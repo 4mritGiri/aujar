@@ -70,7 +70,7 @@ jobs:
       - run: cargo test -p aujar-screen -p aujar-text-extractor -p aujar-ipc -p aujar-hotkeys
       - run: cargo check -p aujar-daemon -p aujar-launcher-app --all-targets
       - run: cargo build --release -p aujar-mwb
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: aujar-mwb-${{ matrix.os }}
           path: |
