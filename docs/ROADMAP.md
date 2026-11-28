@@ -43,7 +43,7 @@ See [SNIP](SNIP.md) and [TEXT_EXTRACTOR](TEXT_EXTRACTOR.md).
         fallback and the Linux engine)
   - [x] Global hotkeys on Windows (`RegisterHotKey`) and macOS (event tap); the launcher, Snip
         and Text Extractor shortcuts on every platform, from the settings
-  - [ ] ScreenCaptureKit on macOS
+  - [x] ScreenCaptureKit on macOS 14+ (`SCScreenshotManager`; CoreGraphics before 14)
 - **P1 Overlay to blueprint:** command pill, cursor telemetry, delay timer, QR/barcode, CMYK
   eyedropper, more PII (phone, SSN, IP), pixelate vs solid, Pin, watermark and audit metadata,
   ephemeral clipboard

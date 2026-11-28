@@ -55,7 +55,7 @@ the backends:
 | Linux, Sway / Hyprland / wlroots | `grim` | `swaymsg` / `hyprctl` | none |
 | Linux, other X11 | `maim` or `scrot` | — | none |
 | Windows | GDI copy of the virtual screen, per-monitor DPI aware | `EnumWindows` + DWM frame bounds | none |
-| macOS | CoreGraphics, one image per display | window server list | Screen Recording, once (macOS asks) |
+| macOS | ScreenCaptureKit (14+; CoreGraphics before), one image per display at full resolution | window server list | Screen Recording, once (macOS asks) |
 
 **Windows and macOS status:** the capture backends, the Windows daemon (named pipe, event
 stream, `CaptureScreen`) and the CLI build and pass their unit tests for those targets, but have

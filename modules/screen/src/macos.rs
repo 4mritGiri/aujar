@@ -4,8 +4,8 @@
 //! wallpaper only, and windows without titles. So the permission is checked first and, the first
 //! time, requested (System Settings > Privacy & Security > Screen Recording).
 //!
-//! `CGDisplayCreateImage` is deprecated in favour of ScreenCaptureKit; it is used because it is
-//! synchronous and works on every supported macOS. Moving to ScreenCaptureKit is a known next step.
+//! Pictures come from ScreenCaptureKit on macOS 14+ ([`crate::sck`]) and from the deprecated
+//! `CGDisplayCreateImage` on older versions.
 
 use crate::{Monitor, Screen, windows::WindowRect};
 use anyhow::{Result, bail};
@@ -37,6 +37,9 @@ pub(crate) fn screen_recording_allowed(ask: bool) -> bool {
     unsafe { CGPreflightScreenCaptureAccess() || (ask && CGRequestScreenCaptureAccess()) }
 }
 
+/// One display's picture and its bounds in points (x, y, width, height; top-left origin).
+pub(crate) type DisplayShot = (image::RgbaImage, (f64, f64, f64, f64));
+
 pub(crate) fn capture() -> Result<Screen> {
     if !screen_recording_allowed(true) {
         bail!(
@@ -45,6 +48,50 @@ pub(crate) fn capture() -> Result<Screen> {
         );
     }
 
+    // ScreenCaptureKit on macOS 14+; the deprecated CoreGraphics call before that.
+    let shots = if crate::sck::available() {
+        crate::sck::capture()?
+    } else {
+        core_graphics_shots()?
+    };
+
+    if shots.is_empty() {
+        bail!("macOS returned no display pictures");
+    }
+
+    // Side by side in one picture; each monitor says where its part is.
+    let total_width: u32 = shots.iter().map(|(picture, _)| picture.width()).sum();
+    let max_height = shots
+        .iter()
+        .map(|(picture, _)| picture.height())
+        .max()
+        .unwrap_or(1);
+    let mut picture = image::RgbaImage::new(total_width, max_height);
+    let mut monitors = Vec::new();
+    let mut x = 0u32;
+
+    for (shot, bounds) in &shots {
+        image::imageops::replace(&mut picture, shot, i64::from(x), 0);
+
+        monitors.push(Monitor {
+            x: bounds.0 as f32,
+            y: bounds.1 as f32,
+            width: bounds.2 as f32,
+            height: bounds.3 as f32,
+            picture_x: x,
+            picture_y: 0,
+            picture_width: shot.width(),
+            picture_height: shot.height(),
+        });
+
+        x += shot.width();
+    }
+
+    Ok(Screen { picture, monitors })
+}
+
+/// One picture per display with CoreGraphics (`CGDisplayCreateImage`), for macOS before 14.
+fn core_graphics_shots() -> Result<Vec<DisplayShot>> {
     let ids = CGDisplay::active_displays()
         .map_err(|error| anyhow::anyhow!("macOS could not list the displays (error {error})"))?;
 
@@ -82,43 +129,16 @@ pub(crate) fn capture() -> Result<Screen> {
         shots.push((
             image::RgbaImage::from_raw(width as u32, height as u32, rgba)
                 .ok_or_else(|| anyhow::anyhow!("the display picture has the wrong size"))?,
-            bounds,
+            (
+                bounds.origin.x,
+                bounds.origin.y,
+                bounds.size.width,
+                bounds.size.height,
+            ),
         ));
     }
 
-    if shots.is_empty() {
-        bail!("macOS returned no display pictures");
-    }
-
-    // Side by side in one picture; each monitor says where its part is.
-    let total_width: u32 = shots.iter().map(|(picture, _)| picture.width()).sum();
-    let max_height = shots
-        .iter()
-        .map(|(picture, _)| picture.height())
-        .max()
-        .unwrap_or(1);
-    let mut picture = image::RgbaImage::new(total_width, max_height);
-    let mut monitors = Vec::new();
-    let mut x = 0u32;
-
-    for (shot, bounds) in &shots {
-        image::imageops::replace(&mut picture, shot, i64::from(x), 0);
-
-        monitors.push(Monitor {
-            x: bounds.origin.x as f32,
-            y: bounds.origin.y as f32,
-            width: bounds.size.width as f32,
-            height: bounds.size.height as f32,
-            picture_x: x,
-            picture_y: 0,
-            picture_width: shot.width(),
-            picture_height: shot.height(),
-        });
-
-        x += shot.width();
-    }
-
-    Ok(Screen { picture, monitors })
+    Ok(shots)
 }
 
 fn number(dictionary: &CFDictionary<CFString, CFType>, key: &CFString) -> Option<f64> {

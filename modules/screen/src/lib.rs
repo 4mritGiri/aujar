@@ -3,7 +3,7 @@
 //!
 //! | | Linux | Windows | macOS |
 //! |---|---|---|---|
-//! | Picture | screenshot portal (GNOME, KDE), `grim` (wlroots), `maim`/`scrot` (X11) | GDI copy of the virtual screen, per-monitor DPI aware | CoreGraphics, one image per display |
+//! | Picture | screenshot portal (GNOME, KDE), `grim` (wlroots), `maim`/`scrot` (X11) | GDI copy of the virtual screen, per-monitor DPI aware | ScreenCaptureKit (14+), CoreGraphics before; one image per display |
 //! | Monitors | not known (the UI uses its own display list) | `EnumDisplayMonitors` + DPI | `CGGetActiveDisplayList` |
 //! | Windows | Aujar Shell extension (GNOME), `swaymsg`, `hyprctl` | `EnumWindows` + DWM frame bounds | `CGWindowListCopyWindowInfo` |
 //! | Permission | GNOME: once, `aujar snip allow` | none | Screen Recording, once |
@@ -14,6 +14,8 @@ pub mod windows;
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod sck;
 #[cfg(windows)]
 mod win;
 
