@@ -46,6 +46,9 @@ const HANDLE_REACH: f32 = 10.0;
 const MIN_DRAG: f32 = 4.0;
 
 const ACCENT: u32 = 0x3b82f6;
+/// Element ids for up to three QR chips.
+const CODE_COPY_IDS: [&str; 3] = ["snip-code-copy-0", "snip-code-copy-1", "snip-code-copy-2"];
+const CODE_OPEN_IDS: [&str; 3] = ["snip-code-open-0", "snip-code-open-1", "snip-code-open-2"];
 const PANEL: u32 = 0x18181bf2;
 const PANEL_BORDER: u32 = 0xffffff24;
 
@@ -63,6 +66,8 @@ enum Tool {
     Selection,
     Screen,
     Window,
+    /// Click a pixel to copy its color.
+    Color,
 }
 
 /// A picture of the whole screen, ready for the overlay.
@@ -556,7 +561,7 @@ fn notify(summary: &str, body: &str) {
 }
 
 /// A frame GPUI can draw (it wants BGRA).
-fn render_image(picture: &RgbaImage) -> Arc<RenderImage> {
+pub(crate) fn render_image(picture: &RgbaImage) -> Arc<RenderImage> {
     let mut frame = picture.clone();
 
     for pixel in frame.pixels_mut() {
@@ -621,6 +626,9 @@ pub(crate) struct SnipView {
     selection: Option<Rect>,
     drag: Drag,
     redacted: Option<Redacted>,
+    /// QR codes found in the selection (`codes_for`), shown as chips with Copy / Open.
+    codes: Vec<aujar_text_extractor::codes::Code>,
+    codes_for: Option<Rect>,
     busy: Option<Busy>,
     /// A message over the overlay (no text found, an error).
     message: Option<String>,
@@ -681,17 +689,61 @@ fn save_folder() -> PathBuf {
     pictures.join("Screenshots")
 }
 
-fn png(picture: &RgbaImage) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
+/// A PNG with what made it and when (and, with `[snip] audit_metadata`, who and where).
+pub(crate) fn png(picture: &RgbaImage) -> Result<Vec<u8>, String> {
+    let audit = aujar_config::Settings::load_or_default()
+        .snip
+        .audit_metadata;
 
-    image::DynamicImage::ImageRgba8(picture.clone())
-        .write_to(
-            &mut std::io::Cursor::new(&mut bytes),
-            image::ImageFormat::Png,
-        )
-        .map_err(|error| format!("Could not make the PNG: {error}"))?;
+    aujar_screen::export::png_with_text(picture, &aujar_screen::export::metadata(audit))
+        .map_err(|error| format!("Could not make the PNG: {error:#}"))
+}
 
-    Ok(bytes)
+/// Whether the clipboard still holds what Aujar put there.
+fn same_clipboard(current: &ClipboardItem, ours: &ClipboardItem) -> bool {
+    let image = |item: &ClipboardItem| {
+        item.entries().iter().find_map(|entry| match entry {
+            gpui::ClipboardEntry::Image(image) => Some(image.bytes.clone()),
+            _ => None,
+        })
+    };
+
+    match (image(ours), image(current)) {
+        (Some(ours), Some(current)) => ours == current,
+        (Some(_), None) => false,
+        _ => ours.text().is_some() && current.text() == ours.text(),
+    }
+}
+
+/// Put `item` on the clipboard. With `[snip] clear_clipboard_minutes`, take it off again after
+/// that long, unless something else was copied meanwhile (best effort: on Wayland the desktop
+/// may not let a program without a focused window change the clipboard).
+pub(crate) fn write_clipboard<T: 'static>(cx: &mut Context<T>, item: ClipboardItem) {
+    let minutes = aujar_config::Settings::load_or_default()
+        .snip
+        .clear_clipboard_minutes;
+
+    cx.write_to_clipboard(item.clone());
+
+    if minutes == 0 {
+        return;
+    }
+
+    cx.spawn(async move |_, cx| {
+        cx.background_executor()
+            .timer(Duration::from_secs(u64::from(minutes) * 60))
+            .await;
+
+        cx.update(|cx| {
+            if cx
+                .read_from_clipboard()
+                .is_some_and(|current| same_clipboard(&current, &item))
+            {
+                cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+            }
+        });
+    })
+    .detach();
 }
 
 /// How an action button is colored.
@@ -720,6 +772,8 @@ impl SnipView {
             selection: None,
             drag: Drag::None,
             redacted: None,
+            codes: Vec::new(),
+            codes_for: None,
             busy: None,
             message: None,
         }
@@ -818,6 +872,11 @@ impl SnipView {
             self.redacted = None;
         }
 
+        if self.codes_for != selection {
+            self.codes.clear();
+            self.codes_for = None;
+        }
+
         self.selection = selection;
     }
 
@@ -839,11 +898,87 @@ impl SnipView {
                 let size = Self::window_size(window);
 
                 self.set_selection(Some(Rect::spanning((0.0, 0.0), size)));
+                self.scan_codes(window, cx);
             }
-            Tool::Window | Tool::Selection => self.set_selection(None),
+            Tool::Window | Tool::Selection | Tool::Color => self.set_selection(None),
         }
 
         cx.notify();
+    }
+
+    /// Look for QR codes in the selection, off the UI thread.
+    fn scan_codes(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let (Some(rect), Some(picture)) = (self.selection, self.selected_picture(window)) else {
+            return;
+        };
+
+        cx.spawn(async move |this, cx| {
+            let codes = cx
+                .background_executor()
+                .spawn(async move { aujar_text_extractor::codes::find(&picture) })
+                .await;
+
+            let _ = this.update(cx, |this, cx| {
+                // Only if the selection is still the one that was scanned.
+                if this.selection == Some(rect) && !codes.is_empty() {
+                    this.codes = codes;
+                    this.codes_for = Some(rect);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Color tool: copy the color under `at` in the default format and remember it.
+    fn pick_color(&mut self, at: (f32, f32), window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.view.as_ref() else {
+            return;
+        };
+
+        let point = to_picture(
+            &Rect::spanning(at, at),
+            Self::window_size(window),
+            &view.crop,
+        );
+        let [r, g, b, _] = self.shot.get_pixel(point.x, point.y).0;
+        let color = aujar_color::Rgb::new(r, g, b);
+        let text =
+            crate::color_picker::default_text(&aujar_config::Settings::load_or_default(), color);
+
+        write_clipboard(cx, ClipboardItem::new_string(text.clone()));
+        crate::color_picker::remember(color);
+        notify("Color copied", &text);
+        self.close(window);
+    }
+
+    /// Close, wait `seconds`, and capture again: time to open a menu or hover a tooltip.
+    fn retake(&mut self, seconds: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let mode = if self.text_mode {
+            Mode::Text
+        } else {
+            Mode::Picture
+        };
+
+        notify("Aujar Snip", &format!("Capturing in {seconds} s"));
+        self.close(window);
+
+        cx.spawn(async move |_, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(seconds))
+                .await;
+
+            cx.update(|cx| start(cx, mode));
+        })
+        .detach();
+    }
+
+    /// Float the selection in its own window above the others.
+    fn pin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(picture) = self.selected_picture(window) {
+            crate::pin::open(cx, picture);
+            self.close(window);
+        }
     }
 
     /// The selection as picture pixels (the redacted copy when it was redacted).
@@ -894,7 +1029,7 @@ impl SnipView {
                 let image = gpui::Image::from_bytes(ImageFormat::Png, bytes);
 
                 // Written while the window still has focus: Wayland wants that.
-                cx.write_to_clipboard(ClipboardItem::new_image(&image));
+                write_clipboard(cx, ClipboardItem::new_image(&image));
                 notify(
                     "Snip copied",
                     &format!(
@@ -970,7 +1105,7 @@ impl SnipView {
 
                 match result {
                     Ok(extracted) if !extracted.text.is_empty() => {
-                        cx.write_to_clipboard(ClipboardItem::new_string(extracted.text.clone()));
+                        write_clipboard(cx, ClipboardItem::new_string(extracted.text.clone()));
                         notify("Text copied", &preview(&extracted.text, 120));
                         this.close(window);
                     }
@@ -1007,7 +1142,9 @@ impl SnipView {
         self.message = None;
         cx.notify();
 
-        let settings = aujar_config::Settings::load_or_default().text_extractor;
+        let all = aujar_config::Settings::load_or_default();
+        let style = all.snip.redact_style.parse().unwrap_or_default();
+        let settings = all.text_extractor;
         let (languages, engine) = (
             settings.languages,
             settings.engine.parse().unwrap_or_default(),
@@ -1017,7 +1154,7 @@ impl SnipView {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    aujar_text_extractor::redact_image(&picture, &languages, engine)
+                    aujar_text_extractor::redact_image(&picture, &languages, engine, style)
                         .map_err(|error| format!("{error:#}"))
                 })
                 .await;
@@ -1081,6 +1218,11 @@ impl SnipView {
         }
 
         if event.button != MouseButton::Left {
+            return;
+        }
+
+        if self.tool == Tool::Color {
+            self.pick_color(at, window, cx);
             return;
         }
 
@@ -1160,6 +1302,8 @@ impl SnipView {
 
         if chosen && self.text_mode {
             self.copy_text(window, cx);
+        } else if drag != Drag::None && self.selection.is_some() {
+            self.scan_codes(window, cx);
         }
 
         cx.notify();
@@ -1196,6 +1340,8 @@ impl SnipView {
             "1" => self.set_tool(Tool::Selection, window, cx),
             "2" => self.set_tool(Tool::Screen, window, cx),
             "3" => self.set_tool(Tool::Window, window, cx),
+            "4" => self.set_tool(Tool::Color, window, cx),
+            "p" if !ctrl => self.pin(window, cx),
             key @ ("left" | "right" | "up" | "down") => {
                 let Some(selection) = self.selection else {
                     return;
@@ -1360,7 +1506,7 @@ impl SnipView {
 
     fn actions_bar(&self, selection: &Rect, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let redacted = self.redacted.is_some();
-        let bar_size = (470.0, 40.0);
+        let bar_size = (540.0, 40.0);
         let (x, y) = place_bar(selection, bar_size, Self::window_size(window));
 
         div()
@@ -1399,6 +1545,10 @@ impl SnipView {
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_redact(window, cx))),
             )
             .child(
+                self.action_button("snip-pin", "icons/pin.svg", "Pin", Tint::Plain)
+                    .on_click(cx.listener(|this, _, window, cx| this.pin(window, cx))),
+            )
+            .child(
                 self.action_button("snip-save", "icons/download.svg", "Save", Tint::Plain)
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             )
@@ -1407,6 +1557,103 @@ impl SnipView {
                     .on_click(cx.listener(|this, _, window, _| this.close(window))),
             )
             .into_any_element()
+    }
+
+    /// One chip per QR code in the selection, next to the action bar: what it holds, Copy, and
+    /// Open for a link.
+    fn codes_bar(
+        &self,
+        selection: &Rect,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.codes.is_empty() || self.codes_for != Some(*selection) {
+            return None;
+        }
+
+        let bounds = Self::window_size(window);
+        let (x, bar_y) = place_bar(selection, (540.0, 40.0), bounds);
+        // Under the action bar, or above it at the bottom of the screen.
+        let y = if bar_y + 92.0 <= bounds.1 {
+            bar_y + 48.0
+        } else {
+            (bar_y - 48.0).max(0.0)
+        };
+
+        let chips = self.codes.iter().take(3).enumerate().map(|(index, code)| {
+            let summary: String = code.summary().chars().take(64).collect();
+            let copy_text = code.copy_text().to_owned();
+            let copy_label = match code.payload {
+                aujar_text_extractor::codes::Payload::Wifi {
+                    password: Some(_), ..
+                } => "Copy password",
+                _ => "Copy",
+            };
+            let url = match &code.payload {
+                aujar_text_extractor::codes::Payload::Url(url) => Some(url.clone()),
+                _ => None,
+            };
+
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .p_1()
+                .pl_2()
+                .rounded_lg()
+                .bg(rgba(PANEL))
+                .border_1()
+                .border_color(rgba(PANEL_BORDER))
+                .shadow_lg()
+                .child(Self::icon("icons/scan-text.svg", rgb(0x93c5fd)))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0xe4e4e7))
+                        .max_w(px(360.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(SharedString::from(summary)),
+                )
+                .child(
+                    self.action_button(
+                        CODE_COPY_IDS[index],
+                        "icons/copy.svg",
+                        copy_label,
+                        Tint::Plain,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        write_clipboard(cx, ClipboardItem::new_string(copy_text.clone()));
+                        notify("QR code copied", &preview(&copy_text, 80));
+                        this.close(window);
+                    })),
+                )
+                .children(url.map(|url| {
+                    self.action_button(
+                        CODE_OPEN_IDS[index],
+                        "icons/arrow-up-right.svg",
+                        "Open",
+                        Tint::Primary,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.open_url(&url);
+                        this.close(window);
+                    }))
+                }))
+        });
+
+        Some(
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(chips)
+                .into_any_element(),
+        )
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1504,7 +1751,7 @@ impl SnipView {
 
         div()
             .absolute()
-            .bottom(px(36.))
+            .top(px(16.))
             .left_0()
             .w_full()
             .flex()
@@ -1545,10 +1792,43 @@ impl SnipView {
                                 "icons/window.svg",
                                 "Window",
                                 Tool::Window,
+                            ))
+                            .child(tool_button(
+                                "snip-tool-color",
+                                "icons/eyedropper.svg",
+                                "Color",
+                                Tool::Color,
                             )),
                     )
                     .child(divider())
                     .child(ocr_button)
+                    .child(divider())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_0p5()
+                            .child(Self::icon("icons/timer.svg", rgb(0xa1a1aa)))
+                            .children([3u64, 5, 10].map(|seconds| {
+                                div()
+                                    .id(SharedString::from(format!("snip-delay-{seconds}")))
+                                    .px_1p5()
+                                    .py_1()
+                                    .rounded_md()
+                                    .text_xs()
+                                    .text_color(rgb(0xa1a1aa))
+                                    .cursor(CursorStyle::PointingHand)
+                                    .hover(|b| b.bg(rgba(0xffffff14)).text_color(rgb(0xffffff)))
+                                    .child(format!("{seconds}s"))
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.retake(seconds, window, cx)
+                                    }))
+                            })),
+                    )
                     .child(divider())
                     .child(shutter)
                     .child(close),
@@ -1582,6 +1862,10 @@ impl SnipView {
                     .to_owned()
             }
             Tool::Window => "Click a window to take it  \u{b7}  Esc cancels".to_owned(),
+            Tool::Color => {
+                "Click a pixel to copy its color (your default format)  \u{b7}  Esc cancels"
+                    .to_owned()
+            }
             _ if self.text_mode => "Drag over text to copy it  \u{b7}  Esc cancels".to_owned(),
             _ => "Drag to select  \u{b7}  Enter copies  \u{b7}  Esc cancels".to_owned(),
         })
@@ -1756,7 +2040,7 @@ impl Render for SnipView {
             (None, None) => {
                 layers.push(shade(0.0, 0.0, bounds.0, bounds.1));
 
-                if self.tool == Tool::Selection {
+                if matches!(self.tool, Tool::Selection | Tool::Color) {
                     // Crosshair guides through the pointer.
                     let (x, y) = self.pointer;
                     let guide = rgba(0xffffff40);
@@ -1785,7 +2069,7 @@ impl Render for SnipView {
             }
         }
 
-        let selecting = self.tool == Tool::Selection
+        let selecting = matches!(self.tool, Tool::Selection | Tool::Color)
             && (self.selection.is_none()
                 || matches!(self.drag, Drag::New(_) | Drag::Resize { .. }));
 
@@ -1797,6 +2081,7 @@ impl Render for SnipView {
             (self.selection, self.drag, self.busy, self.text_mode)
         {
             layers.push(self.actions_bar(&selection, window, cx));
+            layers.extend(self.codes_bar(&selection, window, cx));
         }
 
         if self.drag == Drag::None && self.busy.is_none() {
@@ -1807,7 +2092,8 @@ impl Render for SnipView {
             layers.push(
                 div()
                     .absolute()
-                    .top(px(18.0))
+                    // Under the command pill.
+                    .top(px(72.0))
                     .left_0()
                     .w_full()
                     .flex()
@@ -2129,6 +2415,32 @@ mod tests {
             550.0
         );
         assert_eq!(place_bar(&rect(0.0, 0.0, 100.0, 100.0), bar, window).0, 0.0);
+    }
+
+    #[test]
+    fn only_what_aujar_copied_is_cleared() {
+        let ours = ClipboardItem::new_string("secret".into());
+
+        assert!(same_clipboard(
+            &ClipboardItem::new_string("secret".into()),
+            &ours
+        ));
+        assert!(!same_clipboard(
+            &ClipboardItem::new_string("something else".into()),
+            &ours
+        ));
+
+        let picture = |bytes: &[u8]| {
+            ClipboardItem::new_image(&gpui::Image::from_bytes(ImageFormat::Png, bytes.to_vec()))
+        };
+
+        assert!(same_clipboard(&picture(b"png-1"), &picture(b"png-1")));
+        assert!(!same_clipboard(&picture(b"png-2"), &picture(b"png-1")));
+        // Text copied over our picture: leave it.
+        assert!(!same_clipboard(
+            &ClipboardItem::new_string("x".into()),
+            &picture(b"png-1")
+        ));
     }
 
     #[test]

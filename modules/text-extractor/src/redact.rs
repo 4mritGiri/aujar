@@ -11,6 +11,90 @@ use crate::ocr::Word;
 use regex::Regex;
 use std::sync::OnceLock;
 
+/// How a cover looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CoverStyle {
+    /// A solid box: the pixels underneath are gone. The safe default.
+    #[default]
+    Solid,
+    /// Coarse blocks of the area's colors: looks softer, still unreadable (blocks are a whole
+    /// line tall), but less certain than solid for very large text.
+    Pixelate,
+}
+
+impl std::str::FromStr for CoverStyle {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "solid" => Ok(Self::Solid),
+            "pixelate" => Ok(Self::Pixelate),
+            other => Err(format!(
+                "unknown redaction style `{other}` (solid or pixelate)"
+            )),
+        }
+    }
+}
+
+/// Cover `covers` in `picture`.
+pub fn apply(picture: &mut image::RgbaImage, covers: &[Cover], style: CoverStyle) {
+    let (width, height) = picture.dimensions();
+
+    for cover in covers {
+        let left = cover.left.min(width);
+        let top = cover.top.min(height);
+        let right = (cover.left + cover.width).min(width);
+        let bottom = (cover.top + cover.height).min(height);
+
+        match style {
+            CoverStyle::Solid => {
+                for y in top..bottom {
+                    for x in left..right {
+                        picture.put_pixel(x, y, image::Rgba([17, 17, 17, 255]));
+                    }
+                }
+            }
+            CoverStyle::Pixelate => {
+                // Blocks as tall as the covered line: no glyph shape survives.
+                let block = (bottom - top).max(8);
+
+                for block_y in (top..bottom).step_by(block as usize) {
+                    for block_x in (left..right).step_by(block as usize) {
+                        let x_end = (block_x + block).min(right);
+                        let y_end = (block_y + block).min(bottom);
+                        let mut sum = [0u64; 3];
+                        let mut count = 0u64;
+
+                        for y in block_y..y_end {
+                            for x in block_x..x_end {
+                                let pixel = picture.get_pixel(x, y).0;
+
+                                for channel in 0..3 {
+                                    sum[channel] += u64::from(pixel[channel]);
+                                }
+                                count += 1;
+                            }
+                        }
+
+                        let average = image::Rgba([
+                            (sum[0] / count.max(1)) as u8,
+                            (sum[1] / count.max(1)) as u8,
+                            (sum[2] / count.max(1)) as u8,
+                            255,
+                        ]);
+
+                        for y in block_y..y_end {
+                            for x in block_x..x_end {
+                                picture.put_pixel(x, y, average);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A box to cover, in the same pixels as the words' boxes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cover {
@@ -51,7 +135,12 @@ fn patterns() -> &'static [Regex] {
 }
 
 /// Labels whose value follows them on the same line.
-const LABELS: [&str; 10] = [
+const LABELS: [&str; 15] = [
+    "phone",
+    "mobile",
+    "tel",
+    "ssn",
+    "email",
     "password",
     "passwd",
     "pwd",
@@ -125,6 +214,58 @@ pub fn sensitive_word(word: &str) -> bool {
         .any(|pattern| pattern.is_match(word) || pattern.is_match(value))
         || card_number(word)
         || random_token(value)
+        || ssn(value)
+        || phone_number(value)
+        || internal_ip(value)
+}
+
+/// A US Social Security number, `123-45-6789`.
+fn ssn(word: &str) -> bool {
+    let parts: Vec<&str> = word.split('-').collect();
+
+    parts.len() == 3
+        && [3, 2, 4]
+            .iter()
+            .zip(&parts)
+            .all(|(length, part)| part.len() == *length && part.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// A phone number in one token: `+9779841234567`, `+1-555-123-4567`, `(555)123-4567`,
+/// `555.123.4567`. Nine to fifteen digits, only phone punctuation, and a `+` or separators so
+/// a plain number (an id, an amount) is not taken for one.
+fn phone_number(word: &str) -> bool {
+    let digits = word.bytes().filter(u8::is_ascii_digit).count();
+    let allowed = word
+        .bytes()
+        .all(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.' | b'(' | b')'));
+    let shaped = word.starts_with('+')
+        || word
+            .bytes()
+            // `)` too: surrounding punctuation is trimmed first, so `(555)` loses its `(`.
+            .filter(|b| matches!(b, b'-' | b'.' | b'(' | b')'))
+            .count()
+            >= 2;
+
+    // Dates (2026-11-28) and versions (1.2.3) have too few digits; a card number has its own
+    // check.
+    allowed && shaped && (9..=15).contains(&digits) && !word.contains("..")
+}
+
+/// A private, loopback or link-local IPv4 address (an internal network detail), with an
+/// optional port: `10.0.0.5`, `192.168.1.20:8080`.
+fn internal_ip(word: &str) -> bool {
+    let address = word.rsplit_once(':').map_or(word, |(address, port)| {
+        if port.bytes().all(|b| b.is_ascii_digit()) {
+            address
+        } else {
+            word
+        }
+    });
+    let Ok(ip) = address.parse::<std::net::Ipv4Addr>() else {
+        return false;
+    };
+
+    ip.is_private() || ip.is_loopback() || ip.is_link_local()
 }
 
 /// Whether this word is a label whose value follows (`PASSWORD:`, `api_key=`, `Token:`).
@@ -228,6 +369,40 @@ mod tests {
     }
 
     #[test]
+    fn personal_and_network_details() {
+        for sensitive in [
+            "123-45-6789",
+            "+9779841234567",
+            "+1-555-123-4567",
+            "(555)123-4567",
+            "555.123.4567",
+            "10.0.0.5",
+            "192.168.1.20:8080",
+            "172.20.3.4",
+            "127.0.0.1",
+            "HOST=10.1.2.3",
+        ] {
+            assert!(sensitive_word(sensitive), "{sensitive} not caught");
+        }
+    }
+
+    #[test]
+    fn numbers_that_are_not_personal() {
+        for plain in [
+            "2026-11-28",
+            "1.2.3",
+            "8.8.8.8",
+            "1234567890",
+            "12:30",
+            "v10.0.0.5",
+            "123-456-78",
+            "$1,299.00",
+        ] {
+            assert!(!sensitive_word(plain), "{plain} wrongly caught");
+        }
+    }
+
+    #[test]
     fn ordinary_words_stay() {
         for plain in [
             "kubectl",
@@ -285,6 +460,44 @@ mod tests {
         ];
 
         assert_eq!(covers(&words).len(), 1);
+    }
+
+    #[test]
+    fn solid_destroys_and_pixelate_flattens() {
+        // A striped area: every other column white.
+        let striped = image::RgbaImage::from_fn(40, 10, |x, _| {
+            if x % 2 == 0 {
+                image::Rgba([255, 255, 255, 255])
+            } else {
+                image::Rgba([0, 0, 0, 255])
+            }
+        });
+        let cover = Cover {
+            left: 0,
+            top: 0,
+            width: 40,
+            height: 10,
+        };
+
+        let mut solid = striped.clone();
+        apply(&mut solid, &[cover], CoverStyle::Solid);
+        assert!(solid.pixels().all(|p| p.0 == [17, 17, 17, 255]));
+
+        let mut pixelated = striped.clone();
+        apply(&mut pixelated, &[cover], CoverStyle::Pixelate);
+        // Each 10-pixel block is one flat gray: the stripes are gone.
+        assert_eq!(pixelated.get_pixel(0, 0), pixelated.get_pixel(9, 9));
+        assert_ne!(pixelated.get_pixel(0, 0).0, [255, 255, 255, 255]);
+
+        // Covers past the edge are clipped, not a panic.
+        let mut small = image::RgbaImage::new(5, 5);
+        apply(&mut small, &[cover], CoverStyle::Pixelate);
+
+        assert_eq!(
+            "Pixelate".parse::<CoverStyle>().unwrap(),
+            CoverStyle::Pixelate
+        );
+        assert!("blur".parse::<CoverStyle>().is_err());
     }
 
     #[test]

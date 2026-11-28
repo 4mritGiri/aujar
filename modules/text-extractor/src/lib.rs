@@ -7,6 +7,7 @@
 //! the result ([`tidy`]). [`extract_from_file`] does the same for a picture on disk.
 //! Copying to the clipboard is left to the caller, which runs in the user's session.
 
+pub mod codes;
 pub mod native;
 pub mod ocr;
 pub mod redact;
@@ -159,24 +160,13 @@ pub fn redact_image(
     picture: &image::RgbaImage,
     languages: &[String],
     engine: Engine,
+    style: redact::CoverStyle,
 ) -> Result<(image::RgbaImage, usize)> {
     let (words, _, _) = words_in(picture, languages, engine)?;
     let covers = redact::covers(&words);
     let mut covered = picture.clone();
-    let (width, height) = covered.dimensions();
 
-    for cover in &covers {
-        let left = cover.left.min(width);
-        let top = cover.top.min(height);
-        let right = (cover.left + cover.width).min(width);
-        let bottom = (cover.top + cover.height).min(height);
-
-        for y in top..bottom {
-            for x in left..right {
-                covered.put_pixel(x, y, image::Rgba([17, 17, 17, 255]));
-            }
-        }
-    }
+    redact::apply(&mut covered, &covers, style);
 
     Ok((covered, covers.len()))
 }

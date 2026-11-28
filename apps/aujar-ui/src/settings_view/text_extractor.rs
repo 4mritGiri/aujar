@@ -108,6 +108,47 @@ impl SettingsView {
         .detach();
     }
 
+    /// Redaction style, audit metadata and clearing the clipboard, for the snip overlay.
+    fn snip_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let style = self.settings.snip.redact_style.clone();
+        let styles = ["solid", "pixelate"].map(|name| {
+            self.pill(
+                SharedString::from(format!("snip-style-{name}")),
+                name,
+                style == name,
+            )
+            .on_click(cx.listener(move |this, _event, _window, cx| {
+                this.mutate(cx, |settings| settings.snip.redact_style = name.to_owned());
+            }))
+        });
+
+        vec![
+            self.row(
+                "Auto-Redact style",
+                "solid: a black box, the pixels are gone (safest). pixelate: coarse blocks",
+                div().flex().flex_row().gap_2().children(styles),
+            ),
+            toggle_row!(
+                self,
+                cx,
+                "snip-audit",
+                "Audit metadata",
+                "Write your user and computer name into saved and copied PNGs, for tracing leaks. Off: only Aujar's version and the time",
+                snip.audit_metadata
+            ),
+            stepper_row!(
+                self,
+                cx,
+                "snip-clear",
+                "Clear clipboard after",
+                "Minutes until a copied snip or text is removed from the clipboard (if still there). 0: never",
+                5,
+                " min",
+                snip.clear_clipboard_minutes
+            ),
+        ]
+    }
+
     fn toggle_language(&mut self, code: String, cx: &mut Context<Self>) {
         let chosen = &self.settings.text_extractor.languages;
 
@@ -378,6 +419,7 @@ impl SettingsView {
             self.section("Recognition", language_rows),
             self.section("Selecting an area", selection),
             self.section("Shortcut", shortcut),
+            self.section("Aujar Snip", self.snip_rows(cx)),
         ]
     }
 }

@@ -16,6 +16,7 @@ mod color_editor;
 mod color_picker;
 mod ime;
 mod model;
+mod pin;
 mod settings_view;
 mod snip;
 mod theme;

@@ -4,8 +4,12 @@ fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
     let (input, output) = (args.next().expect("input"), args.next().expect("output"));
     let picture = image::open(&input)?.to_rgba8();
-    let (covered, count) =
-        aujar_text_extractor::redact_image(&picture, &[], aujar_text_extractor::Engine::Auto)?;
+    let (covered, count) = aujar_text_extractor::redact_image(
+        &picture,
+        &[],
+        aujar_text_extractor::Engine::Auto,
+        aujar_text_extractor::redact::CoverStyle::Solid,
+    )?;
 
     covered.save(&output)?;
     println!("covered {count} area(s) -> {output}");

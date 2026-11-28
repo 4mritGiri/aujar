@@ -187,9 +187,13 @@ enum Command {
 
     /// Aujar Snip: freeze the screen, select an area, then copy it, read its text or save it.
     /// Needs the Aujar UI running. Also `snip shortcut-install`.
+    #[command(args_conflicts_with_subcommands = true)]
     Snip {
         #[command(subcommand)]
         action: Option<SnipAction>,
+        /// Wait this many seconds first (time to open a menu or hover a tooltip).
+        #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(0..=60))]
+        delay: Option<u64>,
     },
 
     /// Text Extractor: select part of the screen and copy the text in it (OCR). Also
@@ -435,7 +439,15 @@ async fn main() -> Result<()> {
 
         Command::Text(args) => text::run(args, resolve_socket()).await?,
 
-        Command::Snip { action: None } => {
+        Command::Snip {
+            action: None,
+            delay,
+        } => {
+            if let Some(seconds) = delay.filter(|seconds| *seconds > 0) {
+                eprintln!("Capturing in {seconds} s...");
+                tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
+            }
+
             match send(&resolve_socket(), Request::Launcher(LauncherCommand::Snip)).await? {
                 Response::Delivered { subscribers } if subscribers > 0 => {}
                 Response::Delivered { .. } => anyhow::bail!(
@@ -449,6 +461,7 @@ async fn main() -> Result<()> {
 
         Command::Snip {
             action: Some(SnipAction::Allow { revoke }),
+            ..
         } => {
             use aujar_text_extractor::permission;
 
@@ -470,6 +483,7 @@ async fn main() -> Result<()> {
 
         Command::Snip {
             action: Some(SnipAction::ShortcutInstall { keys }),
+            ..
         } => {
             let keys =
                 keys.unwrap_or_else(|| aujar_config::Settings::load_or_default().snip.shortcut);

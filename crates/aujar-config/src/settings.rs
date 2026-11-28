@@ -524,6 +524,14 @@ pub struct Snip {
     pub folder: String,
     /// `aujar text` uses the overlay (when the UI runs) instead of the desktop's area selection.
     pub text_extractor: bool,
+    /// How Auto-Redact covers what it finds: `solid` (the pixels are gone) or `pixelate`.
+    pub redact_style: String,
+    /// Add who took a snip and on which machine to the PNG's metadata (for tracing leaks).
+    /// Off by default: shared pictures would otherwise carry your user and computer names.
+    pub audit_metadata: bool,
+    /// Clear what a snip put on the clipboard after this many minutes, if it is still there.
+    /// 0 keeps it.
+    pub clear_clipboard_minutes: u32,
 }
 
 impl Default for Snip {
@@ -541,6 +549,9 @@ impl Default for Snip {
             .to_owned(),
             folder: String::new(),
             text_extractor: true,
+            redact_style: "solid".to_owned(),
+            audit_metadata: false,
+            clear_clipboard_minutes: 0,
         }
     }
 }
@@ -771,6 +782,7 @@ impl Settings {
         self.appearance.opacity = self.appearance.opacity.clamp(60, 100);
         self.appearance.corner_radius = self.appearance.corner_radius.clamp(0, 28);
         self.files.max_depth = self.files.max_depth.clamp(1, 8);
+        self.snip.clear_clipboard_minutes = self.snip.clear_clipboard_minutes.min(240);
         // Migrate the original default before the shortcut was switched to Super+Shift+C.
         if self
             .color_picker

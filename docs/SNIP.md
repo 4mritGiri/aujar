@@ -11,14 +11,16 @@ aujar snip shortcut-install     # GNOME: Super+Shift+S runs `aujar snip` (or --k
 
 ## In the overlay
 
-The screen freezes and dims. A toolbar at the bottom picks how you select:
+The screen freezes and dims. The command pill at the top picks how you select:
 
 | Tool | Does |
 |---|---|
 | **Selection** (1) | drag an area; a magnifier shows the pixel's position and color |
 | **Screen** (2, Ctrl+A) | the whole monitor |
-| **Window** (3) | hover a window (it lights up with its name), click to take exactly it. Needs the Aujar Shell extension on GNOME (`aujar gnome-extension install`, then log out and back in); Sway and Hyprland work without it |
+| **Window** (3) | hover a window (it lights up with its name), click to take exactly it. On GNOME this needs the Aujar Shell extension (`aujar gnome-extension install`, then log out and back in); Sway, Hyprland, Windows and macOS need nothing |
+| **Color** (4) | click a pixel: its color is copied in your default format (Color Picker settings, HEX/RGB/HSL/CMYK/...) and added to the color history |
 | **OCR Extract** (O) | capturing copies the text instead of the picture |
+| ⏱ **3s / 5s / 10s** | close, wait, and capture again: time to open a menu or hover a tooltip (also `aujar snip --delay 5`) |
 | round button, Enter, double-click | capture: copy the picture (or its text) |
 
 Under a selection, a bar offers:
@@ -26,9 +28,13 @@ Under a selection, a bar offers:
 | Button | Key | Does |
 |---|---|---|
 | Copy | Ctrl+C | the picture to the clipboard |
-| Extract Text | T | the text in it (Tesseract, see [TEXT_EXTRACTOR](TEXT_EXTRACTOR.md)) |
-| Auto-Redact | R | covers emails, AWS/Stripe/GitHub/Slack/GitLab/Google keys, JWTs, long random tokens, card numbers, and whatever follows `PASSWORD:` / `SECRET=` / `token:` on the same line, with solid boxes; shown in place, so check it before copying. Again (Undo Redact) removes it |
+| Extract Text | T | the text in it (see [TEXT_EXTRACTOR](TEXT_EXTRACTOR.md)) |
+| Auto-Redact | R | covers emails, phone numbers, SSNs, internal IP addresses (10.x, 172.16-31.x, 192.168.x, loopback), AWS/Stripe/GitHub/Slack/GitLab/Google keys, JWTs, long random tokens, card numbers, and whatever follows `PASSWORD:` / `SECRET=` / `token:` / `phone:` / `ssn:` on the same line; solid boxes or pixelation (`[snip] redact_style`), shown in place, so check it before copying. Again (Undo Redact) removes it |
+| Pin | P | float the picture above other windows: drag to move, scroll to zoom, Ctrl+0 for 100 %, Ctrl+C to copy, double-click or Esc to close. GNOME on Wayland cannot keep a window on top, so there it is an ordinary window |
 | Save | Ctrl+S | a PNG in `~/Pictures/Screenshots/Snip <date time>.png` |
+
+When the selection contains **QR codes**, a chip per code appears with what it holds: a link
+(Copy, Open), Wi-Fi credentials (Copy password), or text (Copy). Decoded on this computer.
 
 Drag a handle or inside the selection to resize or move it; arrows nudge (Shift: 10 px),
 Ctrl+arrows resize. Right-click clears the selection, then closes; Esc closes. Results come as a
@@ -80,10 +86,17 @@ uses the desktop's own selection instead of the overlay.
 
 ```toml
 [snip]
-shortcut = "SUPER+SHIFT+S"  # used by `aujar snip shortcut-install`
-folder = ""                 # where Ctrl+S saves; empty: ~/Pictures/Screenshots
-text_extractor = true       # `aujar text` uses this overlay when the UI runs
+shortcut = "SUPER+SHIFT+S"     # Win+Shift+X on Windows, Ctrl+Shift+S on macOS
+folder = ""                    # where Ctrl+S saves; empty: ~/Pictures/Screenshots
+text_extractor = true          # `aujar text` uses this overlay when the UI runs
+redact_style = "solid"         # or "pixelate"
+audit_metadata = false         # add user and computer name to PNGs (for tracing leaks)
+clear_clipboard_minutes = 0    # remove a copied snip/text after N minutes; 0 keeps it
 ```
+
+Every PNG Aujar writes (Save, and the copied picture) carries `Software` (Aujar's version) and
+`Creation Time` (UTC) text fields; with `audit_metadata` also `Author` (user) and `Aujar Machine`.
+The same settings are under Settings > Text Extractor > Aujar Snip.
 
 The capture backend is `[text_extractor] backend` (`auto` picks from the session).
 
@@ -93,7 +106,9 @@ The capture backend is `[text_extractor] backend` (`auto` picks from the session
   several monitors, the picture is cropped to that monitor from the desktop's layout; mixed
   scale factors across monitors may crop inaccurately.
 - About half a second passes between the shortcut and the frozen screen (the portal writes a
-  PNG). Free-form shapes, a delay timer, annotation (Edit), scrolling capture and pinning are not
-  there yet.
+  PNG). Free-form shapes, annotation (Edit), scrolling capture and barcodes other than QR are
+  not there yet.
+- Clearing the clipboard later is best effort: on Wayland the desktop may not let a program
+  without a focused window change it.
 - Window mode on GNOME needs the updated extension (window positions were added for it).
 - Tested with stand-in tools and unit tests; check it on your desktops.

@@ -44,9 +44,12 @@ See [SNIP](SNIP.md) and [TEXT_EXTRACTOR](TEXT_EXTRACTOR.md).
   - [x] Global hotkeys on Windows (`RegisterHotKey`) and macOS (event tap); the launcher, Snip
         and Text Extractor shortcuts on every platform, from the settings
   - [x] ScreenCaptureKit on macOS 14+ (`SCScreenshotManager`; CoreGraphics before 14)
-- **P1 Overlay to blueprint:** command pill, cursor telemetry, delay timer, QR/barcode, CMYK
-  eyedropper, more PII (phone, SSN, IP), pixelate vs solid, Pin, watermark and audit metadata,
-  ephemeral clipboard
+- **P1 Overlay to blueprint**
+  - [x] Command pill at the top; cursor telemetry (position, size, color in the magnifier)
+  - [x] Color tool (copies in the configured format, CMYK included), retake after 3/5/10 s
+  - [x] QR codes (links, Wi-Fi, text); more PII (phone, SSN, internal IP); solid or pixelate
+  - [x] Pin to screen; PNG metadata with optional audit fields; clipboard cleared after N minutes
+  - [ ] Barcodes besides QR; visible watermark footer
 - **P2 Annotation Studio:** vector layers (arrow, box, text, steps, marker, blur/redact, zoom),
   undo/redo, history strip
 - **P3 Screen intelligence:** table to CSV, code formatter, scrolling capture

@@ -13,6 +13,8 @@ aujar-runtime = { workspace = true }
 aujar-screen = { workspace = true }
 image.workspace = true
 regex.workspace = true
+# QR codes in a snip (pure Rust).
+rqrr = "0.9"
 tokio = { workspace = true }
 tracing.workspace = true
 
@@ -43,4 +45,6 @@ objc2-vision = { version = "0.3", default-features = false, features = [
 ] }
 
 [dev-dependencies]
+# Makes real QR codes for the decoder tests.
+qrcode = { version = "0.14", default-features = false, features = ["image"] }
 tempfile = "3"

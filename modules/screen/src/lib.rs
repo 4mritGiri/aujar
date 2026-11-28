@@ -9,6 +9,7 @@
 //! | Permission | GNOME: once, `aujar snip allow` | none | Screen Recording, once |
 
 pub mod capture;
+pub mod export;
 pub mod permission;
 pub mod windows;
 

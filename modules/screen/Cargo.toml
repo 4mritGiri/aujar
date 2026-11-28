@@ -9,6 +9,8 @@ description = "Screen capture, monitor layout and window positions on Linux, Win
 [dependencies]
 anyhow.workspace = true
 image.workspace = true
+# PNG text chunks (software, time, optional audit fields) in saved snips.
+png = "0.18"
 serde_json.workspace = true
 tracing.workspace = true
 
