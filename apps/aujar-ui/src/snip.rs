@@ -25,9 +25,9 @@
 use crate::{UiMessage, color_picker::send_to_ui};
 use aujar_ipc::{ScreenMonitor, ScreenWindow};
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, FocusHandle, Focusable, Hsla,
-    ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ObjectFit, Pixels, RenderImage, SharedString, Stateful, StyledImage, Window,
+    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, DisplayId, Entity, FocusHandle,
+    Focusable, Hsla, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ObjectFit, Pixels, RenderImage, SharedString, Stateful, StyledImage, Window,
     WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, div,
     img, prelude::*, px, rgb, rgba, size, svg,
 };
@@ -487,57 +487,116 @@ fn capture() -> Result<(Arc<RgbaImage>, Vec<ScreenWindow>, Vec<ScreenMonitor>), 
         .map_err(|error| format!("Could not read the screen picture: {error}"))
 }
 
-/// Open the overlay full screen. The desktop puts it on the monitor you are using.
-pub(crate) fn open(cx: &mut App, shot: Shot) -> Option<WindowHandle<SnipView>> {
-    let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Fullscreen(bounds)),
-        titlebar: None,
-        window_decorations: Some(WindowDecorations::Client),
-        window_background: WindowBackgroundAppearance::Opaque,
-        app_id: Some("aujar".into()),
-        focus: true,
-        show: true,
-        ..Default::default()
+/// Open one overlay per monitor, each full screen on its own monitor and showing its part of
+/// the screen, like Windows. The toolbar starts on the primary monitor and follows the pointer.
+pub(crate) fn open(cx: &mut App, shot: Shot) -> Vec<WindowHandle<SnipView>> {
+    let displays: Vec<(DisplayId, Bounds<Pixels>)> = cx
+        .displays()
+        .iter()
+        .map(|display| (display.id(), display.bounds()))
+        .collect();
+    let primary = cx.primary_display().map(|display| display.id());
+
+    let session = cx.new(|_| Session {
+        tool: Tool::Selection,
+        ocr: shot.mode == Mode::Text,
+        active: primary,
+        owner: None,
+        overlays: Vec::new(),
+    });
+
+    // No display list (unusual): one overlay where the desktop puts it.
+    let targets: Vec<Option<(DisplayId, Bounds<Pixels>)>> = if displays.is_empty() {
+        vec![None]
+    } else {
+        displays.into_iter().map(Some).collect()
     };
 
-    let handle = cx
-        .open_window(options, |window, cx| {
-            let view = cx.new(|cx| SnipView::new(shot, cx));
-            let focus = view.read(cx).focus_handle.clone();
+    let mut overlays = Vec::new();
 
-            window.focus(&focus, cx);
+    for target in targets {
+        let bounds = target.map_or_else(
+            || Bounds::centered(None, size(px(1280.), px(800.)), cx),
+            |(_, bounds)| bounds,
+        );
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Fullscreen(bounds)),
+            // Wayland: fullscreen on exactly this monitor (patched GPUI, third_party/README.md);
+            // elsewhere the bounds already say where.
+            display_id: target.map(|(id, _)| id),
+            titlebar: None,
+            window_decorations: Some(WindowDecorations::Client),
+            window_background: WindowBackgroundAppearance::Opaque,
+            app_id: Some("aujar".into()),
+            focus: target.map(|(id, _)| Some(id) == primary).unwrap_or(true),
+            show: true,
+            ..Default::default()
+        };
+        let display = target.map(|(id, bounds)| {
+            (
+                id,
+                (
+                    f32::from(bounds.origin.x),
+                    f32::from(bounds.origin.y),
+                    f32::from(bounds.size.width),
+                    f32::from(bounds.size.height),
+                ),
+            )
+        });
+        let session = session.clone();
+        let shot = &shot;
+
+        let opened = cx.open_window(options, move |window, cx| {
+            let view = cx.new(|cx| SnipView::new(session, display, shot, cx));
+
+            if display.is_none_or(|(id, _)| Some(id) == primary) {
+                let focus = view.read(cx).focus_handle.clone();
+                window.focus(&focus, cx);
+            }
 
             view
-        })
-        .ok()?;
+        });
+
+        if let Ok(handle) = opened {
+            overlays.push((target.map(|(id, _)| id), handle));
+        }
+    }
+
+    session.update(cx, |session, _| session.overlays = overlays.clone());
 
     // The desktop may ignore a fullscreen request made before the window was shown; ask again
-    // once it is up, so the overlay never sits in a window of its own.
+    // once they are up, so no overlay sits in a window of its own.
+    let handles: Vec<WindowHandle<SnipView>> = overlays.iter().map(|(_, handle)| *handle).collect();
+    let retry = handles.clone();
+
     cx.spawn(async move |cx| {
         for _ in 0..3 {
             cx.background_executor()
                 .timer(Duration::from_millis(150))
                 .await;
 
-            let done = handle
-                .update(cx, |_, window, _| {
-                    if !window.is_fullscreen() {
-                        window.toggle_fullscreen();
-                    }
+            let mut all = true;
 
-                    window.is_fullscreen()
-                })
-                .unwrap_or(true);
+            for handle in &retry {
+                all &= handle
+                    .update(cx, |_, window, _| {
+                        if !window.is_fullscreen() {
+                            window.toggle_fullscreen();
+                        }
 
-            if done {
+                        window.is_fullscreen()
+                    })
+                    .unwrap_or(true);
+            }
+
+            if all {
                 break;
             }
         }
     })
     .detach();
 
-    Some(handle)
+    handles
 }
 
 /// A desktop notification (`notify-send`); best effort, off the UI thread.
@@ -611,7 +670,24 @@ struct View {
     targets: Vec<Target>,
 }
 
+/// What the overlays share: one overlay per monitor, like Windows (every monitor dims at once;
+/// the toolbar follows the pointer; the selection lives on one monitor at a time).
+pub(crate) struct Session {
+    tool: Tool,
+    ocr: bool,
+    /// The monitor the pointer is on: its overlay shows the toolbar.
+    active: Option<DisplayId>,
+    /// The overlay holding the selection; the others show the plain dim.
+    owner: Option<DisplayId>,
+    overlays: Vec<(Option<DisplayId>, WindowHandle<SnipView>)>,
+}
+
 pub(crate) struct SnipView {
+    session: Entity<Session>,
+    /// This overlay's monitor and its bounds (logical pixels); `None` when the platform listed
+    /// no displays (one overlay, the old way).
+    display: Option<(DisplayId, (f32, f32, f32, f32))>,
+    _session_changes: gpui::Subscription,
     shot: Arc<RgbaImage>,
     windows: Vec<ScreenWindow>,
     monitors: Vec<ScreenMonitor>,
@@ -756,13 +832,42 @@ enum Tint {
 }
 
 impl SnipView {
-    fn new(shot: Shot, cx: &mut Context<Self>) -> Self {
+    fn new(
+        session: Entity<Session>,
+        display: Option<(DisplayId, (f32, f32, f32, f32))>,
+        shot: &Shot,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let text_mode = shot.mode == Mode::Text;
 
+        // Follow the session: the tool, OCR Extract, and a selection made on another monitor.
+        let changes = cx.observe(&session, |this: &mut Self, session, cx| {
+            let session = session.read(cx);
+
+            this.tool = session.tool;
+            this.ocr = session.ocr;
+
+            if session.owner.is_some()
+                && session.owner != this.display_id()
+                && this.selection.is_some()
+            {
+                this.selection = None;
+                this.redacted = None;
+                this.codes.clear();
+                this.codes_for = None;
+                this.drag = Drag::None;
+            }
+
+            cx.notify();
+        });
+
         Self {
-            shot: shot.pixels,
-            windows: shot.windows,
-            monitors: shot.monitors,
+            session,
+            display,
+            _session_changes: changes,
+            shot: shot.pixels.clone(),
+            windows: shot.windows.clone(),
+            monitors: shot.monitors.clone(),
             focus_handle: cx.focus_handle(),
             view: None,
             tool: Tool::Selection,
@@ -808,8 +913,12 @@ impl SnipView {
             .map(|display| rect(display.bounds()))
             .collect();
 
-        // The window's display: the one GPUI names, else the only one this size.
-        let named = window.display(cx).map(|display| rect(display.bounds()));
+        // The window's display: the one it was opened on, else the one GPUI names, else the
+        // only one this size.
+        let named = self
+            .display
+            .map(|(_, bounds)| bounds)
+            .or_else(|| window.display(cx).map(|display| rect(display.bounds())));
         let sized: Vec<_> = displays
             .iter()
             .copied()
@@ -862,8 +971,56 @@ impl SnipView {
         self.redacted = None;
     }
 
-    fn close(&mut self, window: &mut Window) {
+    fn display_id(&self) -> Option<DisplayId> {
+        self.display.map(|(id, _)| id)
+    }
+
+    /// Close every overlay (this one, and the other monitors').
+    fn close(&mut self, window: &mut Window, cx: &mut App) {
+        let others: Vec<WindowHandle<SnipView>> = self
+            .session
+            .read(cx)
+            .overlays
+            .iter()
+            .filter(|(display, _)| *display != self.display_id())
+            .map(|(_, handle)| *handle)
+            .collect();
+
+        for handle in others {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        }
+
         window.remove_window();
+    }
+
+    /// Whether this overlay shows the toolbar: the pointer is on its monitor.
+    fn is_active(&self, cx: &App) -> bool {
+        let session = self.session.read(cx);
+
+        session.active.is_none() || session.active == self.display_id()
+    }
+
+    /// Share a tool change with the other overlays.
+    fn share_tool(&self, cx: &mut Context<Self>) {
+        let (tool, ocr) = (self.tool, self.ocr);
+
+        self.session.update(cx, |session, cx| {
+            session.tool = tool;
+            session.ocr = ocr;
+            cx.notify();
+        });
+    }
+
+    /// This overlay now holds the selection: the others drop theirs.
+    fn claim_selection(&self, cx: &mut Context<Self>) {
+        let me = self.display_id();
+
+        self.session.update(cx, |session, cx| {
+            if session.owner != me {
+                session.owner = me;
+                cx.notify();
+            }
+        });
     }
 
     /// The selection changed: an earlier redaction no longer applies.
@@ -892,6 +1049,11 @@ impl SnipView {
     fn set_tool(&mut self, tool: Tool, window: &Window, cx: &mut Context<Self>) {
         self.tool = tool;
         self.message = None;
+        self.share_tool(cx);
+
+        if tool == Tool::Screen {
+            self.claim_selection(cx);
+        }
 
         match tool {
             Tool::Screen => {
@@ -949,7 +1111,7 @@ impl SnipView {
         write_clipboard(cx, ClipboardItem::new_string(text.clone()));
         crate::color_picker::remember(color);
         notify("Color copied", &text);
-        self.close(window);
+        self.close(window, cx);
     }
 
     /// Close, wait `seconds`, and capture again: time to open a menu or hover a tooltip.
@@ -961,7 +1123,7 @@ impl SnipView {
         };
 
         notify("Aujar Snip", &format!("Capturing in {seconds} s"));
-        self.close(window);
+        self.close(window, cx);
 
         cx.spawn(async move |_, cx| {
             cx.background_executor()
@@ -977,7 +1139,7 @@ impl SnipView {
     fn pin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(picture) = self.selected_picture(window) {
             crate::pin::open(cx, picture);
-            self.close(window);
+            self.close(window, cx);
         }
     }
 
@@ -1038,7 +1200,7 @@ impl SnipView {
                         picture.height()
                     ),
                 );
-                self.close(window);
+                self.close(window, cx);
             }
             Err(error) => {
                 self.message = Some(error);
@@ -1062,7 +1224,7 @@ impl SnipView {
         match saved {
             Ok(()) => {
                 notify("Snip saved", &path.display().to_string());
-                self.close(window);
+                self.close(window, cx);
             }
             Err(error) => {
                 self.message = Some(format!("Could not save in {}: {error}", folder.display()));
@@ -1107,7 +1269,7 @@ impl SnipView {
                     Ok(extracted) if !extracted.text.is_empty() => {
                         write_clipboard(cx, ClipboardItem::new_string(extracted.text.clone()));
                         notify("Text copied", &preview(&extracted.text, 120));
-                        this.close(window);
+                        this.close(window, cx);
                     }
                     Ok(extracted) => {
                         this.message = Some(format!(
@@ -1209,7 +1371,7 @@ impl SnipView {
             if self.selection.is_some() {
                 self.set_selection(None);
             } else {
-                self.close(window);
+                self.close(window, cx);
             }
 
             self.drag = Drag::None;
@@ -1247,6 +1409,7 @@ impl SnipView {
 
         if let Drag::New(origin) = self.drag {
             self.set_selection(Some(Rect::spanning(origin, origin)));
+            self.claim_selection(cx);
         }
 
         cx.notify();
@@ -1260,6 +1423,16 @@ impl SnipView {
     ) {
         let at = (f32::from(event.position.x), f32::from(event.position.y));
         let bounds = Self::window_size(window);
+
+        let me = self.display_id();
+        if self.session.read(cx).active != me {
+            // Keys typed in the focused overlay are forwarded here (`on_key_down`): asking the
+            // desktop to move focus would be refused on Wayland, with an attention notice.
+            self.session.update(cx, |session, cx| {
+                session.active = me;
+                cx.notify();
+            });
+        }
 
         self.pointer = at;
 
@@ -1312,9 +1485,28 @@ impl SnipView {
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
 
+        // Keys act on the overlay with the selection, else on the one under the pointer; the
+        // focused overlay may be another monitor's.
+        let session = self.session.read(cx);
+        let target = session.owner.or(session.active);
+
+        if self.selection.is_none() && target.is_some() && target != self.display_id() {
+            let handle = session
+                .overlays
+                .iter()
+                .find(|(display, _)| *display == target)
+                .map(|(_, handle)| *handle);
+
+            if let Some(handle) = handle {
+                let event = event.clone();
+                let _ = handle.update(cx, |view, window, cx| view.on_key_down(&event, window, cx));
+                return;
+            }
+        }
+
         if self.busy.is_some() {
             if event.keystroke.key == "escape" {
-                self.close(window);
+                self.close(window, cx);
             }
 
             return;
@@ -1326,7 +1518,7 @@ impl SnipView {
         let step = if shift { 10.0 } else { 1.0 };
 
         match event.keystroke.key.as_str() {
-            "escape" => self.close(window),
+            "escape" => self.close(window, cx),
             "enter" => self.capture(window, cx),
             "c" if ctrl => self.copy_picture(window, cx),
             "s" if ctrl => self.save(window, cx),
@@ -1335,6 +1527,7 @@ impl SnipView {
             "r" if !ctrl => self.toggle_redact(window, cx),
             "o" if !ctrl => {
                 self.ocr = !self.ocr;
+                self.share_tool(cx);
                 cx.notify();
             }
             "1" => self.set_tool(Tool::Selection, window, cx),
@@ -1554,7 +1747,7 @@ impl SnipView {
             )
             .child(
                 self.action_button("snip-close", "icons/x.svg", "", Tint::Plain)
-                    .on_click(cx.listener(|this, _, window, _| this.close(window))),
+                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
             )
             .into_any_element()
     }
@@ -1626,7 +1819,7 @@ impl SnipView {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         write_clipboard(cx, ClipboardItem::new_string(copy_text.clone()));
                         notify("QR code copied", &preview(&copy_text, 80));
-                        this.close(window);
+                        this.close(window, cx);
                     })),
                 )
                 .children(url.map(|url| {
@@ -1638,7 +1831,7 @@ impl SnipView {
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.open_url(&url);
-                        this.close(window);
+                        this.close(window, cx);
                     }))
                 }))
         });
@@ -1711,6 +1904,7 @@ impl SnipView {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.ocr = !this.ocr;
+                this.share_tool(cx);
                 cx.notify();
             }));
 
@@ -1747,7 +1941,7 @@ impl SnipView {
             .cursor(CursorStyle::PointingHand)
             .child(Self::icon("icons/x.svg", rgb(0xe4e4e7)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|this, _, window, _| this.close(window)));
+            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
 
         div()
             .absolute()
@@ -1877,7 +2071,8 @@ impl Render for SnipView {
         self.ensure_view(window, cx);
 
         let bounds = Self::window_size(window);
-        let dim = rgba(0x0000008f);
+        // Light, as on Windows: the screen stays readable.
+        let dim = rgba(0x00000066);
         let picture = self.view.as_ref().map(|view| view.render.clone());
 
         let mut layers: Vec<AnyElement> = Vec::new();
@@ -2084,11 +2279,13 @@ impl Render for SnipView {
             layers.extend(self.codes_bar(&selection, window, cx));
         }
 
-        if self.drag == Drag::None && self.busy.is_none() {
+        let active = self.is_active(cx);
+
+        if active && self.drag == Drag::None && self.busy.is_none() {
             layers.push(self.toolbar(cx));
         }
 
-        if let Some(banner) = self.banner() {
+        if let Some(banner) = self.banner().filter(|_| active || self.selection.is_some()) {
             layers.push(
                 div()
                     .absolute()

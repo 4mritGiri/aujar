@@ -5669,8 +5669,8 @@ struct UiState {
     launcher: Option<WindowHandle<LauncherView>>,
     settings: Option<WindowHandle<SettingsView>>,
     color_editor: Option<WindowHandle<color_editor::ColorEditorView>>,
-    /// The snipping overlay, while it is open (one at a time).
-    snip: Option<WindowHandle<snip::SnipView>>,
+    /// The snipping overlays (one per monitor), while they are open.
+    snip: Vec<WindowHandle<snip::SnipView>>,
     /// Clipboard history, newest first (memory only).
     clips: Vec<ClipEntry>,
 }
@@ -5735,8 +5735,8 @@ fn handle_message(
         UiMessage::Launcher(command @ (LauncherCommand::Snip | LauncherCommand::SnipText)) => {
             let open = state
                 .snip
-                .as_ref()
-                .is_some_and(|handle| handle.update(cx, |_, _, _| ()).is_ok());
+                .iter()
+                .any(|handle| handle.update(cx, |_, _, _| ()).is_ok());
 
             // A second press while the overlay is up does nothing (it is already frozen).
             if !open {

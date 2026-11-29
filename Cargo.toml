@@ -2,7 +2,7 @@
 resolver = "2"
 
 # NexDesk lives in its own workspace (git submodule, see docs/NEXDESK.md); Aujar never builds it.
-exclude = ["integrations/nexdesk"]
+exclude = ["integrations/nexdesk", "third_party"]
 
 members = [
     "crates/aujar-core",
@@ -188,3 +188,7 @@ opt-level = 2
 # Dependencies' build scripts and proc macros run on every build: optimizing them is free speed.
 [profile.dev.build-override]
 opt-level = 1
+
+# GPUI's Linux crate with one patch: fullscreen on a chosen monitor (third_party/README.md).
+[patch.crates-io]
+gpui-pre-linux = { path = "third_party/gpui-pre-linux" }

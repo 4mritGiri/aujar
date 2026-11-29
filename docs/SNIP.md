@@ -11,7 +11,11 @@ aujar snip shortcut-install     # GNOME: Super+Shift+S runs `aujar snip` (or --k
 
 ## In the overlay
 
-The screen freezes and dims. The command pill at the top picks how you select:
+Every monitor freezes and dims lightly at once, each showing its own part of the screen, as on
+Windows. The command pill sits at the top of the monitor the pointer is on and follows it from
+monitor to monitor; select on any of them (a new selection on one clears the others). Keys work
+wherever the keyboard focus is: they act on the monitor with the selection, else the one under
+the pointer. The command pill picks how you select:
 
 | Tool | Does |
 |---|---|
@@ -102,9 +106,10 @@ The capture backend is `[text_extractor] backend` (`auto` picks from the session
 
 ## Limits
 
-- The overlay covers the monitor the desktop puts it on (usually the one you are using). With
-  several monitors, the picture is cropped to that monitor from the desktop's layout; mixed
-  scale factors across monitors may crop inaccurately.
+- One overlay per monitor. On Wayland this relies on a small patch to GPUI (fullscreen on a
+  chosen output; `third_party/README.md`). On Linux the picture is cropped per monitor from the
+  desktop's layout, so mixed scale factors across monitors may crop slightly off there (Windows
+  and macOS report exact monitor rectangles). A selection stays on one monitor.
 - About half a second passes between the shortcut and the frozen screen (the portal writes a
   PNG). Free-form shapes, annotation (Edit), scrolling capture and barcodes other than QR are
   not there yet.

@@ -46,6 +46,12 @@ translates arguments into a request.
 The UI is a separate GPUI process that talks to the daemon over IPC; see [UI_UX](UI_UX.md) and
 [ADR 0002](adr/0002-ui-framework-gpui.md).
 
+## Vendored code
+
+`third_party/gpui-pre-linux` is GPUI's Linux platform crate with one marked patch (fullscreen on a
+chosen monitor), used through `[patch.crates-io]`; see `third_party/README.md`. It is excluded from
+the workspace, so its code is not linted as Aujar's.
+
 ## Known debt
 
 - `aujar-ipc` depends on `aujar-rename`; move protocol types out of domain crates.
