@@ -164,6 +164,10 @@ pub fn resolve_languages(requested: &[String], installed: &[String]) -> Result<V
     Ok(wanted)
 }
 
+/// Tesseract page segmentation "a single column of text of variable sizes": every row is read
+/// left to right, so a label and its value stay on one line.
+pub const PSM_ROWS: u8 = 4;
+
 /// How much to enlarge a picture before recognition. Screen text is small (about 96 dpi) and
 /// Tesseract reads it much better at two or three times the size.
 pub fn scale_factor(width: u32, height: u32) -> u32 {

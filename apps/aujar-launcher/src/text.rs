@@ -174,16 +174,14 @@ async fn extract(args: ExtractArgs, socket: PathBuf) -> Result<()> {
             (extracted.text, extracted.languages)
         }
         None => {
-            // Plain `aujar text` (the shortcut): Aujar's own overlay, when the UI is running.
+            // Plain `aujar text` (the shortcut): Aujar's own overlay, when the UI is running and
+            // `[snip] overlay` picks it; else the desktop's selection, through the daemon.
             // The UI copies the text and reports it. Options still go through the daemon.
             let plain = args.languages.is_empty() && !args.single_line && !args.no_copy;
 
-            if plain
-                && aujar_config::Settings::load_or_default()
-                    .snip
-                    .text_extractor
-                && overlay_can_capture()
-            {
+            let snip = aujar_config::Settings::load_or_default().snip;
+
+            if plain && snip.text_extractor && snip.uses_overlay() && overlay_can_capture() {
                 let overlay = send(
                     &socket,
                     Request::Launcher(aujar_ipc::LauncherCommand::SnipText),

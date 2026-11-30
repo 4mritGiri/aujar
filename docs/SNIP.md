@@ -1,18 +1,36 @@
 # Aujar Snip
 
-Aujar's own snipping tool. The screen freezes, you drag an area, then copy it, copy the text in
-it, or save it.
+Aujar's own snipping tool. You drag an area (or pick a window, the screen, or a pixel) and copy
+it, copy the text in it, redact, pin or save it. On Windows and macOS the toolbar appears at once
+over the live screen and the screen is captured once you have chosen; on Linux the screen freezes
+first (see below).
+
+**On GNOME, Snip uses GNOME's own screenshot tool by default** (`[snip] overlay = "auto"`): its
+tools appear at once. The picture you take is copied, and opens in a small window with Aujar's
+actions: Copy (Ctrl+C, Enter), Extract Text (T), Auto-Redact (R, again to undo; Copy then copies
+the redacted picture), Pin (P) and Save (Ctrl+S); Esc closes it. `aujar text` (Super+Shift+T)
+copies the text of what you take instead, with no window. Set
+`overlay = "aujar"` (Settings > Text Extractor > Aujar Snip > Selection) for Aujar's overlay with
+Auto-Redact, Pin, QR codes, Color and Window mode; `overlay = "desktop"` uses the desktop's
+selection on any Linux desktop (`slurp` on Sway/Hyprland, `maim`/`scrot` on X11).
 
 ```bash
 aujar snip allow                # GNOME, once: let Aujar take screenshots without asking
-aujar snip                      # freeze the screen and select (needs the Aujar UI running)
+aujar snip                      # open the overlay and select (needs the Aujar UI running)
 aujar snip shortcut-install     # GNOME: Super+Shift+S runs `aujar snip` (or --keys CTRL+SHIFT+S)
 ```
 
 ## In the overlay
 
-Every monitor freezes and dims lightly at once, each showing its own part of the screen, as on
-Windows. The command pill sits at the top of the monitor the pointer is on and follows it from
+Every monitor dims lightly at once. On Windows and macOS this happens over the live screen as soon
+as you press the shortcut: when you have chosen (let go of a drag, click a window, Screen or a
+pixel, or press Enter), the overlay turns invisible for a moment while the screen is captured,
+then freezes on that picture with your selection kept, and the actions below work on it.
+
+On Linux the screen is captured first and the overlay opens frozen on it: GNOME (and Sway) paint
+a black layer behind every full-screen window that is not opaque, so an overlay cannot show the
+live screen through it there. The delayed capture (3/5/10 s) always captures first, so an open
+menu stays in the picture. The command pill sits at the top of the monitor the pointer is on and follows it from
 monitor to monitor; select on any of them (a new selection on one clears the others). Keys work
 wherever the keyboard focus is: they act on the monitor with the selection, else the one under
 the pointer. The command pill picks how you select:
@@ -91,8 +109,9 @@ uses the desktop's own selection instead of the overlay.
 ```toml
 [snip]
 shortcut = "SUPER+SHIFT+S"     # Win+Shift+X on Windows, Ctrl+Shift+S on macOS
+overlay = "auto"               # "aujar", "desktop" (Linux); auto: desktop on GNOME, else aujar
 folder = ""                    # where Ctrl+S saves; empty: ~/Pictures/Screenshots
-text_extractor = true          # `aujar text` uses this overlay when the UI runs
+text_extractor = true          # `aujar text` uses Aujar's overlay when the UI runs (and overlay picks it)
 redact_style = "solid"         # or "pixelate"
 audit_metadata = false         # add user and computer name to PNGs (for tracing leaks)
 clear_clipboard_minutes = 0    # remove a copied snip/text after N minutes; 0 keeps it
@@ -110,8 +129,10 @@ The capture backend is `[text_extractor] backend` (`auto` picks from the session
   chosen output; `third_party/README.md`). On Linux the picture is cropped per monitor from the
   desktop's layout, so mixed scale factors across monitors may crop slightly off there (Windows
   and macOS report exact monitor rectangles). A selection stays on one monitor.
-- About half a second passes between the shortcut and the frozen screen (the portal writes a
-  PNG). Free-form shapes, annotation (Edit), scrolling capture and barcodes other than QR are
+- The desktop's selection copies with `wl-copy` (or `xclip`): install wl-clipboard.
+- Linux: about half a second passes between the shortcut and the frozen screen (the portal
+  writes a PNG). Windows and macOS: the dim goes away for a moment after you choose, so it is not
+  in the picture, and the magnifier appears only then (there are no pixels to show before). Free-form shapes, annotation (Edit), scrolling capture and barcodes other than QR are
   not there yet.
 - Clearing the clipboard later is best effort: on Wayland the desktop may not let a program
   without a focused window change it.

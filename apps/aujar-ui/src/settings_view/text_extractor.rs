@@ -122,7 +122,24 @@ impl SettingsView {
             }))
         });
 
+        let overlay = self.settings.snip.overlay.clone();
+        let overlays = ["auto", "aujar", "desktop"].map(|name| {
+            self.pill(
+                SharedString::from(format!("snip-overlay-{name}")),
+                name,
+                overlay == name,
+            )
+            .on_click(cx.listener(move |this, _event, _window, cx| {
+                this.mutate(cx, |settings| settings.snip.overlay = name.to_owned());
+            }))
+        });
+
         vec![
+            self.row(
+                "Selection",
+                "aujar: Aujar's overlay (Redact, Pin, QR, Color, Window). desktop: your desktop's own screenshot tool, then copy. auto: desktop on GNOME, Aujar elsewhere",
+                div().flex().flex_row().gap_2().children(overlays),
+            ),
             self.row(
                 "Auto-Redact style",
                 "solid: a black box, the pixels are gone (safest). pixelate: coarse blocks",

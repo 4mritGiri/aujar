@@ -94,7 +94,9 @@ fn words_in(
     let languages = ocr::resolve_languages(languages, &ocr::languages()?)?;
     let dynamic = DynamicImage::ImageRgba8(picture.clone());
     let (png, factor) = ocr::prepare_scaled(&dynamic)?;
-    let mut words = ocr::recognize_words(&png, &languages, 3)?;
+    // Rows, left to right (see `extract_from_image`): a label and its value share a line, which
+    // Auto-Redact's `PASSWORD: ...` rule relies on.
+    let mut words = ocr::recognize_words(&png, &languages, ocr::PSM_ROWS)?;
 
     if words.is_empty() {
         // Sparse text: find as much as possible in no particular order.
@@ -139,9 +141,11 @@ pub fn extract_from_image(picture: &DynamicImage, options: &Options) -> Result<E
     let languages = ocr::resolve_languages(&options.languages, &ocr::languages()?)?;
     let png = ocr::prepare(picture)?;
 
-    // Fully automatic layout first; a small or sparse area can come back empty, so try once
-    // more as one uniform block of text.
-    let mut raw = ocr::recognize(&png, &languages, 3)?;
+    // Read in rows, left to right, as the eye does on a screen: Tesseract's automatic layout
+    // (psm 3) splits a form's labels and values into separate columns and can drop coloured
+    // values on dark boxes. A small or sparse area can come back empty, so try once more as
+    // one uniform block of text.
+    let mut raw = ocr::recognize(&png, &languages, ocr::PSM_ROWS)?;
 
     if raw.trim().is_empty() {
         raw = ocr::recognize(&png, &languages, 6)?;

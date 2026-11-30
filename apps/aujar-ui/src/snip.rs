@@ -1,7 +1,10 @@
 //! Aujar Snip: Aujar's own snipping overlay.
 //!
-//! The daemon takes a picture of the whole screen without asking anything (`CaptureScreen`),
-//! with the places of the visible windows, and this window shows it frozen, full screen.
+//! The overlay opens at once over the live screen (one per monitor, lightly dimmed), with the
+//! toolbar. Once an area is chosen (a drag, a window, the whole screen, a pixel, or Enter), the
+//! overlays turn invisible for a moment while the daemon takes a picture of the screen without
+//! asking anything (`CaptureScreen`); then they freeze on it, with the selection kept, and the
+//! actions apply to that picture. The delayed capture (3/5/10 s) takes the picture first.
 //!
 //! A toolbar at the bottom picks how to select: **Selection** (drag an area), **Screen** (the
 //! whole monitor) or **Window** (hover a window, click to take exactly it); **OCR Extract** makes
@@ -36,6 +39,8 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 /// Longest wait for the daemon's picture of the screen.
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(15);
+/// Time for the desktop to repaint the overlays invisible before the screen is captured.
+const CAPTURE_SETTLE: Duration = Duration::from_millis(150);
 /// Half the side of the magnifier, in screen pixels (the magnifier shows 2n+1 squared).
 const LOUPE_RADIUS: i64 = 6;
 /// Side of one magnified pixel, in window pixels.
@@ -70,10 +75,11 @@ enum Tool {
     Color,
 }
 
-/// A picture of the whole screen, ready for the overlay.
+/// What the overlay opens with: the visible windows, and the picture of the screen when it was
+/// taken first (delayed capture); `None` opens over the live screen.
 pub(crate) struct Shot {
     pub mode: Mode,
-    pub pixels: Arc<RgbaImage>,
+    pub pixels: Option<Arc<RgbaImage>>,
     pub windows: Vec<ScreenWindow>,
     /// Where each monitor is in `pixels` (Windows, macOS); empty on Linux.
     pub monitors: Vec<ScreenMonitor>,
@@ -411,17 +417,193 @@ pub(crate) fn place_bar(selection: &Rect, bar: (f32, f32), window: (f32, f32)) -
     (x, y)
 }
 
-// ---- Starting: capture, then open the window ---------------------------------------------
+// ---- Starting: open over the live screen, or capture first ------------------------------
 
-/// Ask the daemon for the screen, then open the overlay (on the UI thread, via a message).
+/// Whether the overlay can open see-through over the live screen. GNOME paints a black layer
+/// behind every full-screen window that is not opaque (mutter's
+/// `maybe_configure_black_background`), and Sway does too, so on Linux the screen is captured
+/// first and the overlay opens frozen on it.
+const LIVE_OVERLAY: bool = cfg!(any(windows, target_os = "macos"));
+
+/// Open the overlay: over the live screen where the desktop allows it (the screen is captured
+/// once an area is chosen; only the window list is read first, for window mode), else frozen
+/// on a picture taken first.
 pub(crate) fn start(cx: &mut App, mode: Mode) {
+    if !LIVE_OVERLAY {
+        start_frozen(cx, mode);
+        return;
+    }
+
+    cx.spawn(async move |cx| {
+        let windows = cx
+            .background_executor()
+            .spawn(async move { visible_windows() })
+            .await;
+
+        send_to_ui(UiMessage::SnipReady(Shot {
+            mode,
+            pixels: None,
+            windows,
+            monitors: Vec::new(),
+        }));
+    })
+    .detach();
+}
+
+/// What a snip with the desktop's selection ended with.
+enum DesktopSnip {
+    Cancelled,
+    /// Show this notification.
+    Notify(String, String),
+    /// The picture, already copied: show it with the snip actions.
+    Picture(RgbaImage),
+}
+
+/// Snip with the desktop's own screenshot selection instead of Aujar's overlay (`[snip]
+/// overlay`; GNOME by default): its tools appear at once. The picture is copied and shown with
+/// Aujar's actions (`snip_result`); with `Mode::Text` its text is copied instead.
+pub(crate) fn start_desktop(cx: &mut App, mode: Mode) {
+    cx.spawn(async move |cx| {
+        let result = cx
+            .background_executor()
+            .spawn(async move { desktop_snip(mode) })
+            .await;
+
+        match result {
+            Ok(DesktopSnip::Picture(picture)) => {
+                cx.update(|cx| crate::snip_result::open(cx, picture));
+            }
+            Ok(DesktopSnip::Notify(summary, body)) => notify(&summary, &body),
+            Ok(DesktopSnip::Cancelled) => {}
+            Err(error) => {
+                crate::debug(&format!("snip: {error}"));
+                notify("Aujar Snip", &error);
+            }
+        }
+    })
+    .detach();
+}
+
+/// Select with the desktop, then copy the picture (and show it) or its text.
+fn desktop_snip(mode: Mode) -> Result<DesktopSnip, String> {
+    let settings = aujar_config::Settings::load_or_default().text_extractor;
+    let backend = settings.backend.parse().unwrap_or_default();
+
+    let picture = match aujar_screen::capture::select_area(backend) {
+        Ok(picture) => picture,
+        Err(error) if error.downcast_ref::<aujar_screen::Cancelled>().is_some() => {
+            return Ok(DesktopSnip::Cancelled);
+        }
+        Err(error) => return Err(format!("{error:#}")),
+    };
+
+    if mode == Mode::Text {
+        let options = aujar_text_extractor::Options {
+            engine: settings.engine.parse().unwrap_or_default(),
+            languages: settings.languages,
+            single_line: settings.single_line,
+            backend: aujar_text_extractor::Backend::Auto,
+        };
+        let extracted = aujar_text_extractor::extract_from_image(&picture, &options)
+            .map_err(|error| format!("{error:#}"))?;
+
+        if extracted.text.is_empty() {
+            return Ok(DesktopSnip::Notify(
+                "No text found".to_owned(),
+                format!(
+                    "Languages: {}. Try a larger area.",
+                    extracted.languages.join("+")
+                ),
+            ));
+        }
+
+        copy_with_tool(extracted.text.as_bytes(), "text/plain;charset=utf-8")?;
+
+        return Ok(DesktopSnip::Notify(
+            "Text copied".to_owned(),
+            preview(&extracted.text, 120),
+        ));
+    }
+
+    let picture = picture.to_rgba8();
+
+    // Copied at once, as on Windows; the window offers the rest.
+    copy_with_tool(&png(&picture)?, "image/png")?;
+
+    Ok(DesktopSnip::Picture(picture))
+}
+
+/// Put `bytes` of type `mime` on the clipboard with the desktop's clipboard tool. Aujar has no
+/// focused window here, and Wayland only lets a focused program set the clipboard itself.
+pub(crate) fn copy_with_tool(bytes: &[u8], mime: &str) -> Result<(), String> {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+
+    let tools: [(&str, Vec<&str>); 2] = [
+        ("wl-copy", vec!["--type", mime]),
+        ("xclip", vec!["-selection", "clipboard", "-t", mime]),
+    ];
+
+    for (program, args) in tools {
+        let mut child = match Command::new(program)
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("{program}: {error}")),
+        };
+
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(bytes)
+                .map_err(|error| format!("{program}: {error}"))?;
+        }
+
+        let status = child
+            .wait()
+            .map_err(|error| format!("{program}: {error}"))?;
+
+        return if status.success() {
+            Ok(())
+        } else {
+            Err(format!("{program} could not set the clipboard"))
+        };
+    }
+
+    Err("Install wl-clipboard (or xclip) so Aujar can copy the snip.".to_owned())
+}
+
+/// The visible windows (Aujar's own are left out), topmost first.
+fn visible_windows() -> Vec<ScreenWindow> {
+    aujar_screen::windows::visible_windows()
+        .into_iter()
+        .map(|window| ScreenWindow {
+            title: window.title,
+            app: window.app,
+            x: window.x,
+            y: window.y,
+            width: window.width,
+            height: window.height,
+        })
+        .collect()
+}
+
+/// Ask the daemon for the screen first, then open the overlay frozen on it (Linux, and the
+/// delayed capture: the menu or tooltip opened meanwhile must be in the picture).
+fn start_frozen(cx: &mut App, mode: Mode) {
     cx.spawn(async move |cx| {
         let shot = cx
             .background_executor()
             .spawn(async move {
                 capture().map(|(pixels, windows, monitors)| Shot {
                     mode,
-                    pixels,
+                    pixels: Some(pixels),
                     windows,
                     monitors,
                 })
@@ -439,8 +621,7 @@ pub(crate) fn start(cx: &mut App, mode: Mode) {
     .detach();
 }
 
-#[allow(clippy::type_complexity)]
-fn capture() -> Result<(Arc<RgbaImage>, Vec<ScreenWindow>, Vec<ScreenMonitor>), String> {
+fn capture() -> Result<CaptureResult, String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -487,8 +668,57 @@ fn capture() -> Result<(Arc<RgbaImage>, Vec<ScreenWindow>, Vec<ScreenMonitor>), 
         .map_err(|error| format!("Could not read the screen picture: {error}"))
 }
 
-/// Open one overlay per monitor, each full screen on its own monitor and showing its part of
-/// the screen, like Windows. The toolbar starts on the primary monitor and follows the pointer.
+type CaptureResult = (Arc<RgbaImage>, Vec<ScreenWindow>, Vec<ScreenMonitor>);
+
+/// Hand the picture of the screen to every overlay, then run what the choosing overlay waits
+/// for; on failure that overlay shows why.
+fn deliver(cx: &mut App, session: &Entity<Session>, captured: Result<CaptureResult, String>) {
+    let (owner, overlays) = {
+        let session = session.read(cx);
+
+        (session.owner, session.overlays.clone())
+    };
+    let chooser = overlays
+        .iter()
+        .find(|(display, _)| *display == owner)
+        .map(|(_, handle)| *handle);
+
+    match captured {
+        Ok(captured) => {
+            for (_, handle) in &overlays {
+                let _ = handle.update(cx, |view, window, cx| view.freeze(&captured, window, cx));
+            }
+        }
+        Err(error) => {
+            crate::debug(&format!("snip: {error}"));
+
+            if let Some(handle) = chooser {
+                let _ = handle.update(cx, |view, _, cx| {
+                    view.after = None;
+                    view.message = Some(error);
+                    cx.notify();
+                });
+            }
+        }
+    }
+
+    session.update(cx, |session, cx| {
+        session.capturing = false;
+        cx.notify();
+    });
+
+    if let Some(handle) = chooser {
+        let _ = handle.update(cx, |view, window, cx| {
+            if let Some(after) = view.after.take() {
+                view.run_after(after, window, cx);
+            }
+        });
+    }
+}
+
+/// Open one overlay per monitor, each full screen on its own monitor, like Windows: see-through
+/// over the live screen, or showing its part of the picture when there is one. The toolbar
+/// starts on the primary monitor and follows the pointer.
 pub(crate) fn open(cx: &mut App, shot: Shot) -> Vec<WindowHandle<SnipView>> {
     let displays: Vec<(DisplayId, Bounds<Pixels>)> = cx
         .displays()
@@ -496,12 +726,14 @@ pub(crate) fn open(cx: &mut App, shot: Shot) -> Vec<WindowHandle<SnipView>> {
         .map(|display| (display.id(), display.bounds()))
         .collect();
     let primary = cx.primary_display().map(|display| display.id());
+    let live = shot.pixels.is_none();
 
     let session = cx.new(|_| Session {
         tool: Tool::Selection,
         ocr: shot.mode == Mode::Text,
         active: primary,
         owner: None,
+        capturing: false,
         overlays: Vec::new(),
     });
 
@@ -526,7 +758,13 @@ pub(crate) fn open(cx: &mut App, shot: Shot) -> Vec<WindowHandle<SnipView>> {
             display_id: target.map(|(id, _)| id),
             titlebar: None,
             window_decorations: Some(WindowDecorations::Client),
-            window_background: WindowBackgroundAppearance::Opaque,
+            // See-through over the live screen; opaque when frozen on a picture (also the only
+            // way GNOME shows a full-screen window without a black layer behind it).
+            window_background: if live {
+                WindowBackgroundAppearance::Transparent
+            } else {
+                WindowBackgroundAppearance::Opaque
+            },
             app_id: Some("aujar".into()),
             focus: target.map(|(id, _)| Some(id) == primary).unwrap_or(true),
             show: true,
@@ -600,7 +838,7 @@ pub(crate) fn open(cx: &mut App, shot: Shot) -> Vec<WindowHandle<SnipView>> {
 }
 
 /// A desktop notification (`notify-send`); best effort, off the UI thread.
-fn notify(summary: &str, body: &str) {
+pub(crate) fn notify(summary: &str, body: &str) {
     let (summary, body) = (summary.to_owned(), body.to_owned());
 
     std::thread::spawn(move || {
@@ -665,9 +903,28 @@ struct Redacted {
 /// What the overlay shows of the screen, worked out for one window size.
 struct View {
     size: (f32, f32),
+    /// This window's part of the picture; `None` while the overlay is over the live screen.
+    picture: Option<Picture>,
+    targets: Vec<Target>,
+}
+
+/// This window's part of the screen picture.
+struct Picture {
     crop: Crop,
     render: Arc<RenderImage>,
-    targets: Vec<Target>,
+}
+
+/// What to do once the screen has been captured for a choice made over the live screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum After {
+    /// Show the selection with its actions (and look for QR codes in it).
+    Show,
+    /// The round button / Enter: copy the picture, or its text with OCR Extract on.
+    Capture,
+    /// Started for text: copy the text of the selection.
+    CopyText,
+    /// Color tool: copy the color of the pixel at this point.
+    PickColor((f32, f32)),
 }
 
 /// What the overlays share: one overlay per monitor, like Windows (every monitor dims at once;
@@ -679,6 +936,8 @@ pub(crate) struct Session {
     active: Option<DisplayId>,
     /// The overlay holding the selection; the others show the plain dim.
     owner: Option<DisplayId>,
+    /// The overlays are invisible while the screen is being captured.
+    capturing: bool,
     overlays: Vec<(Option<DisplayId>, WindowHandle<SnipView>)>,
 }
 
@@ -688,7 +947,10 @@ pub(crate) struct SnipView {
     /// no displays (one overlay, the old way).
     display: Option<(DisplayId, (f32, f32, f32, f32))>,
     _session_changes: gpui::Subscription,
-    shot: Arc<RgbaImage>,
+    /// The picture of the whole screen; `None` while over the live screen.
+    shot: Option<Arc<RgbaImage>>,
+    /// What to do once the screen is captured (the choice was made over the live screen).
+    after: Option<After>,
     windows: Vec<ScreenWindow>,
     monitors: Vec<ScreenMonitor>,
     focus_handle: FocusHandle,
@@ -763,6 +1025,20 @@ fn save_folder() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir);
 
     pictures.join("Screenshots")
+}
+
+/// Save `picture` as `Snip <date time>.png` in the snip folder; returns where.
+pub(crate) fn save_png(picture: &RgbaImage) -> Result<PathBuf, String> {
+    let folder = save_folder();
+    let path = folder.join(format!("Snip {}.png", file_stamp()));
+
+    std::fs::create_dir_all(&folder)
+        .map_err(|error| error.to_string())
+        .and_then(|()| png(picture))
+        .and_then(|bytes| std::fs::write(&path, bytes).map_err(|error| error.to_string()))
+        .map_err(|error| format!("Could not save in {}: {error}", folder.display()))?;
+
+    Ok(path)
 }
 
 /// A PNG with what made it and when (and, with `[snip] audit_metadata`, who and where).
@@ -866,6 +1142,7 @@ impl SnipView {
             display,
             _session_changes: changes,
             shot: shot.pixels.clone(),
+            after: None,
             windows: shot.windows.clone(),
             monitors: shot.monitors.clone(),
             focus_handle: cx.focus_handle(),
@@ -891,11 +1168,17 @@ impl SnipView {
     }
 
     /// Work out which part of the screen picture this window shows, and where the windows are
-    /// in it; again whenever the window size changes (it becomes full screen after opening).
+    /// in it; again whenever the window size changes (it becomes full screen after opening) and
+    /// when the picture arrives.
     fn ensure_view(&mut self, window: &Window, cx: &App) {
         let size = Self::window_size(window);
+        let previous = self.view.as_ref().map(|view| view.size);
 
-        if self.view.as_ref().is_some_and(|view| view.size == size) {
+        if self
+            .view
+            .as_ref()
+            .is_some_and(|view| view.size == size && view.picture.is_some() == self.shot.is_some())
+        {
             return;
         }
 
@@ -930,45 +1213,111 @@ impl SnipView {
 
         // Windows and macOS say exactly where each monitor is in the picture (right also with
         // mixed scale factors); on Linux the picture is matched to the display layout.
-        let (crop, origin, logical) = match pick_monitor(&self.monitors, display, size) {
-            Some(index) => {
-                let m = &self.monitors[index];
-
-                (
-                    Crop {
-                        x: m.picture_x.min(self.shot.width().saturating_sub(1)),
-                        y: m.picture_y.min(self.shot.height().saturating_sub(1)),
-                        width: m
-                            .picture_width
-                            .clamp(1, self.shot.width().saturating_sub(m.picture_x).max(1)),
-                        height: m
-                            .picture_height
-                            .clamp(1, self.shot.height().saturating_sub(m.picture_y).max(1)),
-                    },
-                    (m.x, m.y),
-                    (m.width, m.height),
-                )
-            }
+        let monitor =
+            pick_monitor(&self.monitors, display, size).map(|index| &self.monitors[index]);
+        let (origin, logical) = match monitor {
+            Some(m) => ((m.x, m.y), (m.width, m.height)),
             None => (
-                crop_for_display((self.shot.width(), self.shot.height()), &displays, display),
                 display.map_or((0.0, 0.0), |d| (d.0, d.1)),
                 display.map_or(size, |d| (d.2, d.3)),
             ),
         };
-        let frame =
-            image::imageops::crop_imm(self.shot.as_ref(), crop.x, crop.y, crop.width, crop.height)
-                .to_image();
+        let picture = self.shot.as_ref().map(|shot| {
+            let (width, height) = (shot.width(), shot.height());
+            let crop = match monitor {
+                Some(m) => Crop {
+                    x: m.picture_x.min(width.saturating_sub(1)),
+                    y: m.picture_y.min(height.saturating_sub(1)),
+                    width: m
+                        .picture_width
+                        .clamp(1, width.saturating_sub(m.picture_x).max(1)),
+                    height: m
+                        .picture_height
+                        .clamp(1, height.saturating_sub(m.picture_y).max(1)),
+                },
+                None => crop_for_display((width, height), &displays, display),
+            };
+            let frame =
+                image::imageops::crop_imm(shot.as_ref(), crop.x, crop.y, crop.width, crop.height)
+                    .to_image();
+
+            Picture {
+                crop,
+                render: render_image(&frame),
+            }
+        });
 
         self.view = Some(View {
             size,
-            crop,
-            render: render_image(&frame),
+            picture,
             targets: targets(&self.windows, origin, logical, size),
         });
 
-        // A selection made for another size no longer lines up.
-        self.selection = None;
-        self.redacted = None;
+        // A selection made for another size no longer lines up (the picture arriving for the
+        // same size keeps it: it was chosen over the live screen).
+        if previous.is_some_and(|previous| previous != size) {
+            self.selection = None;
+            self.redacted = None;
+        }
+    }
+
+    /// The screen is captured for a choice made over the live screen; run `after` then.
+    /// Already frozen: run it now.
+    fn freeze_then(&mut self, after: After, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shot.is_some() {
+            self.run_after(after, window, cx);
+            return;
+        }
+
+        if self.session.read(cx).capturing {
+            return;
+        }
+
+        let me = self.display_id();
+
+        self.after = Some(after);
+        self.message = None;
+        // Every overlay turns invisible, so none is in the picture.
+        self.session.update(cx, |session, cx| {
+            session.capturing = true;
+            session.owner = me;
+            cx.notify();
+        });
+
+        let session = self.session.clone();
+
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(CAPTURE_SETTLE).await;
+
+            let captured = cx.background_executor().spawn(async { capture() }).await;
+
+            cx.update(|cx| deliver(cx, &session, captured));
+        })
+        .detach();
+    }
+
+    /// The picture arrived: freeze on it.
+    fn freeze(
+        &mut self,
+        (pixels, windows, monitors): &CaptureResult,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.shot = Some(pixels.clone());
+        self.windows.clone_from(windows);
+        self.monitors.clone_from(monitors);
+        self.view = None;
+        self.ensure_view(window, cx);
+        cx.notify();
+    }
+
+    fn run_after(&mut self, after: After, window: &mut Window, cx: &mut Context<Self>) {
+        match after {
+            After::Show => self.scan_codes(window, cx),
+            After::Capture => self.capture(window, cx),
+            After::CopyText => self.copy_text(window, cx),
+            After::PickColor(at) => self.pick_color(at, window, cx),
+        }
     }
 
     fn display_id(&self) -> Option<DisplayId> {
@@ -1046,7 +1395,7 @@ impl SnipView {
             .map(|index| &view.targets[index])
     }
 
-    fn set_tool(&mut self, tool: Tool, window: &Window, cx: &mut Context<Self>) {
+    fn set_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
         self.tool = tool;
         self.message = None;
         self.share_tool(cx);
@@ -1060,7 +1409,7 @@ impl SnipView {
                 let size = Self::window_size(window);
 
                 self.set_selection(Some(Rect::spanning((0.0, 0.0), size)));
-                self.scan_codes(window, cx);
+                self.freeze_then(After::Show, window, cx);
             }
             Tool::Window | Tool::Selection | Tool::Color => self.set_selection(None),
         }
@@ -1094,16 +1443,20 @@ impl SnipView {
 
     /// Color tool: copy the color under `at` in the default format and remember it.
     fn pick_color(&mut self, at: (f32, f32), window: &mut Window, cx: &mut Context<Self>) {
-        let Some(view) = self.view.as_ref() else {
+        let (Some(shot), Some(picture)) = (
+            self.shot.as_ref(),
+            self.view.as_ref().and_then(|view| view.picture.as_ref()),
+        ) else {
+            self.freeze_then(After::PickColor(at), window, cx);
             return;
         };
 
         let point = to_picture(
             &Rect::spanning(at, at),
             Self::window_size(window),
-            &view.crop,
+            &picture.crop,
         );
-        let [r, g, b, _] = self.shot.get_pixel(point.x, point.y).0;
+        let [r, g, b, _] = shot.get_pixel(point.x, point.y).0;
         let color = aujar_color::Rgb::new(r, g, b);
         let text =
             crate::color_picker::default_text(&aujar_config::Settings::load_or_default(), color);
@@ -1130,7 +1483,7 @@ impl SnipView {
                 .timer(Duration::from_secs(seconds))
                 .await;
 
-            cx.update(|cx| start(cx, mode));
+            cx.update(|cx| start_frozen(cx, mode));
         })
         .detach();
     }
@@ -1151,11 +1504,11 @@ impl SnipView {
             return Some(redacted.picture.clone());
         }
 
-        let view = self.view.as_ref()?;
-        let area = to_picture(&selection, Self::window_size(window), &view.crop);
+        let (shot, picture) = (self.shot.as_ref()?, self.view.as_ref()?.picture.as_ref()?);
+        let area = to_picture(&selection, Self::window_size(window), &picture.crop);
 
         Some(
-            image::imageops::crop_imm(self.shot.as_ref(), area.x, area.y, area.width, area.height)
+            image::imageops::crop_imm(shot.as_ref(), area.x, area.y, area.width, area.height)
                 .to_image(),
         )
     }
@@ -1171,6 +1524,11 @@ impl SnipView {
         if self.selection.is_none() {
             self.message = Some("Select an area first".to_owned());
             cx.notify();
+            return;
+        }
+
+        if self.shot.is_none() {
+            self.freeze_then(After::Capture, window, cx);
             return;
         }
 
@@ -1214,20 +1572,13 @@ impl SnipView {
             return;
         };
 
-        let folder = save_folder();
-        let path = folder.join(format!("Snip {}.png", file_stamp()));
-        let saved = std::fs::create_dir_all(&folder)
-            .map_err(|error| error.to_string())
-            .and_then(|()| png(&picture))
-            .and_then(|bytes| std::fs::write(&path, bytes).map_err(|error| error.to_string()));
-
-        match saved {
-            Ok(()) => {
+        match save_png(&picture) {
+            Ok(path) => {
                 notify("Snip saved", &path.display().to_string());
                 self.close(window, cx);
             }
             Err(error) => {
-                self.message = Some(format!("Could not save in {}: {error}", folder.display()));
+                self.message = Some(error);
                 cx.notify();
             }
         }
@@ -1360,7 +1711,7 @@ impl SnipView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy.is_some() {
+        if self.busy.is_some() || self.session.read(cx).capturing {
             return;
         }
 
@@ -1473,7 +1824,18 @@ impl SnipView {
 
         let chosen = matches!(drag, Drag::New(_)) && self.selection.is_some();
 
-        if chosen && self.text_mode {
+        if self.shot.is_none() {
+            // Chosen over the live screen: capture it now, then carry on frozen.
+            if chosen {
+                let after = if self.text_mode {
+                    After::CopyText
+                } else {
+                    After::Show
+                };
+
+                self.freeze_then(after, window, cx);
+            }
+        } else if chosen && self.text_mode {
             self.copy_text(window, cx);
         } else if drag != Drag::None && self.selection.is_some() {
             self.scan_codes(window, cx);
@@ -1504,7 +1866,7 @@ impl SnipView {
             }
         }
 
-        if self.busy.is_some() {
+        if self.busy.is_some() || self.session.read(cx).capturing {
             if event.keystroke.key == "escape" {
                 self.close(window, cx);
             }
@@ -1572,7 +1934,8 @@ impl SnipView {
     // ---- Drawing ----
 
     fn loupe(&self, window: &Window) -> Option<AnyElement> {
-        let view = self.view.as_ref()?;
+        // Over the live screen there are no pixels to magnify yet.
+        let (shot, view) = (self.shot.as_ref()?, self.view.as_ref()?.picture.as_ref()?);
         let bounds = Self::window_size(window);
 
         if !Rect::spanning((0.0, 0.0), bounds).contains(self.pointer) {
@@ -1597,9 +1960,9 @@ impl SnipView {
                 let (x, y) = (cx0 + dx, cy0 + dy);
                 let color = (x >= 0
                     && y >= 0
-                    && x < i64::from(self.shot.width())
-                    && y < i64::from(self.shot.height()))
-                .then(|| self.shot.get_pixel(x as u32, y as u32).0)
+                    && x < i64::from(shot.width())
+                    && y < i64::from(shot.height()))
+                .then(|| shot.get_pixel(x as u32, y as u32).0)
                 .map_or(0x101010, |[r, g, b, _]| {
                     (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
                 });
@@ -2070,10 +2433,26 @@ impl Render for SnipView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_view(window, cx);
 
+        let root = div()
+            .id("snip")
+            .track_focus(&self.focus_handle)
+            .relative()
+            .size_full()
+            .on_key_down(cx.listener(Self::on_key_down));
+
+        // Invisible while the screen is captured, so the picture is the screen alone.
+        if self.session.read(cx).capturing {
+            return root;
+        }
+
         let bounds = Self::window_size(window);
         // Light, as on Windows: the screen stays readable.
         let dim = rgba(0x00000066);
-        let picture = self.view.as_ref().map(|view| view.render.clone());
+        let picture = self
+            .view
+            .as_ref()
+            .and_then(|view| view.picture.as_ref())
+            .map(|picture| picture.render.clone());
 
         let mut layers: Vec<AnyElement> = Vec::new();
 
@@ -2160,9 +2539,25 @@ impl Render for SnipView {
                     }
                 }
 
-                // The size, above the top-left corner (inside it at the top of the screen).
-                if let Some(view) = &self.view {
-                    let area = to_picture(&s, bounds, &view.crop);
+                // The size, above the top-left corner (inside it at the top of the screen):
+                // picture pixels, or device pixels over the live screen.
+                {
+                    let (width, height) = match self.view.as_ref().and_then(|v| v.picture.as_ref())
+                    {
+                        Some(picture) => {
+                            let area = to_picture(&s, bounds, &picture.crop);
+
+                            (area.width, area.height)
+                        }
+                        None => {
+                            let scale = window.scale_factor();
+
+                            (
+                                (s.width() * scale).round() as u32,
+                                (s.height() * scale).round() as u32,
+                            )
+                        }
+                    };
                     let label_y = if s.top >= 30.0 {
                         s.top - 28.0
                     } else {
@@ -2188,9 +2583,7 @@ impl Render for SnipView {
                             .text_xs()
                             .text_color(rgb(0xe4e4e7))
                             .child(format!(
-                                "{} \u{d7} {} px{}",
-                                area.width,
-                                area.height,
+                                "{width} \u{d7} {height} px{}",
                                 redacted.unwrap_or_default()
                             ))
                             .into_any_element(),
@@ -2323,14 +2716,7 @@ impl Render for SnipView {
             _ => CursorStyle::Crosshair,
         };
 
-        div()
-            .id("snip")
-            .track_focus(&self.focus_handle)
-            .relative()
-            .size_full()
-            .bg(rgb(0x000000))
-            .cursor(cursor)
-            .on_key_down(cx.listener(Self::on_key_down))
+        root.cursor(cursor)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
@@ -2340,7 +2726,7 @@ impl Render for SnipView {
 }
 
 /// The first characters of `text` on one line, for a notification.
-fn preview(text: &str, max_chars: usize) -> String {
+pub(crate) fn preview(text: &str, max_chars: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
 
     if flat.chars().count() <= max_chars {

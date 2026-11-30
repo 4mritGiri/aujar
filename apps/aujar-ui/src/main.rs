@@ -19,6 +19,7 @@ mod model;
 mod pin;
 mod settings_view;
 mod snip;
+mod snip_result;
 mod theme;
 mod thumbs;
 
@@ -5738,9 +5739,9 @@ fn handle_message(
                 .iter()
                 .any(|handle| handle.update(cx, |_, _, _| ()).is_ok());
 
-            // A second press while the overlay is up does nothing (it is already frozen).
+            // A second press while the overlay is up does nothing.
             if !open {
-                // The launcher must not be in the picture of the screen.
+                // The launcher must not be over the screen being snipped.
                 if let Some(handle) = state.launcher.take() {
                     let _ = handle.update(cx, |_, window, _| window.remove_window());
                 }
@@ -5751,7 +5752,15 @@ fn handle_message(
                     snip::Mode::Picture
                 };
 
-                snip::start(cx, mode);
+                if aujar_config::Settings::load_or_default()
+                    .snip
+                    .uses_overlay()
+                {
+                    snip::start(cx, mode);
+                } else {
+                    // The desktop's own selection (GNOME by default): its tools show at once.
+                    snip::start_desktop(cx, mode);
+                }
             }
         }
         UiMessage::SnipReady(shot) => {

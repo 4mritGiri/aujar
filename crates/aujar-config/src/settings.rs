@@ -520,6 +520,10 @@ pub struct Settings {
 pub struct Snip {
     /// Keys for `aujar snip shortcut-install`.
     pub shortcut: String,
+    /// Which selection opens for Snip and Text Extractor: `auto` (the desktop's own on GNOME,
+    /// Aujar's overlay elsewhere), `aujar` (Aujar's overlay), or `desktop` (the desktop's own
+    /// screenshot selection, Linux only). See [`Snip::uses_overlay`].
+    pub overlay: String,
     /// Where Ctrl+S saves. Empty means `~/Pictures/Screenshots`.
     pub folder: String,
     /// `aujar text` uses the overlay (when the UI runs) instead of the desktop's area selection.
@@ -547,12 +551,43 @@ impl Default for Snip {
                 "SUPER+SHIFT+S"
             }
             .to_owned(),
+            overlay: "auto".to_owned(),
             folder: String::new(),
             text_extractor: true,
             redact_style: "solid".to_owned(),
             audit_metadata: false,
             clear_clipboard_minutes: 0,
         }
+    }
+}
+
+impl Snip {
+    /// Whether Snip opens Aujar's overlay rather than the desktop's own screenshot selection.
+    ///
+    /// GNOME paints black behind see-through full-screen windows, so Aujar's overlay must freeze
+    /// the screen first there, while GNOME's own selection shows its tools at once; `auto`
+    /// therefore picks the desktop's selection on GNOME. Only Linux desktops have a selection
+    /// to borrow, so Windows and macOS always use the overlay.
+    pub fn uses_overlay(&self) -> bool {
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+
+        overlay_for(&self.overlay, cfg!(target_os = "linux"), &desktop)
+    }
+}
+
+/// [`Snip::uses_overlay`] for a given `overlay` setting, platform and `XDG_CURRENT_DESKTOP`.
+fn overlay_for(setting: &str, linux: bool, current_desktop: &str) -> bool {
+    if !linux {
+        return true;
+    }
+
+    match setting.trim().to_ascii_lowercase().as_str() {
+        "desktop" => false,
+        "aujar" => true,
+        // `auto` and anything unknown.
+        _ => !current_desktop
+            .split(':')
+            .any(|desktop| desktop.eq_ignore_ascii_case("GNOME")),
     }
 }
 
@@ -836,6 +871,20 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn snip_uses_the_desktops_selection_on_gnome_by_default() {
+        assert!(!overlay_for("auto", true, "ubuntu:GNOME"));
+        assert!(!overlay_for("auto", true, "GNOME"));
+        assert!(overlay_for("auto", true, "KDE"));
+        assert!(overlay_for("auto", true, "sway"));
+        assert!(overlay_for("aujar", true, "GNOME"));
+        assert!(!overlay_for("desktop", true, "KDE"));
+        // Windows and macOS have no desktop selection to borrow.
+        assert!(overlay_for("desktop", false, ""));
+        assert_eq!(Snip::default().overlay, "auto");
+    }
+
     use super::*;
 
     #[test]

@@ -8,7 +8,8 @@
 /// pasting a heading or a sentence that wrapped.
 pub fn tidy(raw: &str, single_line: bool) -> String {
     let normalized = raw.replace("\r\n", "\n").replace(['\r', '\u{c}'], "\n");
-    let lines: Vec<&str> = normalized.lines().map(str::trim_end).collect();
+    let repaired: Vec<String> = normalized.lines().map(repair_spacing).collect();
+    let lines: Vec<&str> = repaired.iter().map(|line| line.trim_end()).collect();
 
     if single_line {
         return join_lines(&lines);
@@ -32,6 +33,85 @@ pub fn tidy(raw: &str, single_line: bool) -> String {
     }
 
     out
+}
+
+/// Top-level domains common enough to join `name. io` back into `name.io`.
+const TLDS: [&str; 16] = [
+    "com", "org", "net", "io", "dev", "app", "co", "ai", "gov", "edu", "uk", "de", "in", "np",
+    "us", "info",
+];
+
+/// Undo spaces OCR puts into addresses: `https: //host` and `host. internal. example.io`.
+///
+/// Monospaced and small screen text makes Tesseract read the gap after `.` or `:` as a space.
+/// Only lowercase address-like pieces are joined, so prose (`Done. Next`) is left alone.
+pub fn repair_spacing(line: &str) -> String {
+    let mut tokens: Vec<String> = line.split(' ').map(str::to_owned).collect();
+
+    // `https: //x` -> `https://x`.
+    let mut i = 0;
+    while i + 1 < tokens.len() {
+        let scheme = tokens[i].strip_suffix(':').is_some_and(|scheme| {
+            matches!(
+                scheme.to_ascii_lowercase().as_str(),
+                "http" | "https" | "ftp" | "file" | "ssh" | "ws" | "wss" | "git" | "s3"
+            )
+        });
+
+        if scheme && tokens[i + 1].starts_with("//") {
+            let next = tokens.remove(i + 1);
+            tokens[i].push_str(&next);
+        } else {
+            i += 1;
+        }
+    }
+
+    // `a. b. c.io` -> `a.b.c.io`, from the right so a chain joins up to its real address.
+    let mut i = tokens.len().saturating_sub(1);
+    while i > 0 {
+        let (left, right) = (&tokens[i - 1], &tokens[i]);
+
+        if address_piece(left) && address_tail(right, left) {
+            let right = tokens.remove(i);
+            tokens[i - 1].push_str(&right);
+        }
+
+        i -= 1;
+    }
+
+    tokens.join(" ")
+}
+
+/// `name.` (or `user@name.`): lowercase address characters ending with the dot OCR split at.
+fn address_piece(token: &str) -> bool {
+    token.strip_suffix('.').is_some_and(|body| {
+        body.len() >= 2
+            && body.chars().all(|c| {
+                c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.' | '@')
+            })
+    })
+}
+
+/// What can follow a split dot: a piece that is itself already an address (`example.io`,
+/// `example.io/path`), or a known top-level domain followed by a path (`io/path`) or after
+/// something already address-like (`user@example.` + `io`; a bare `works.` + `in` is a
+/// sentence).
+fn address_tail(token: &str, left: &str) -> bool {
+    let start = token
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+    let host = token.split(['/', ':', '?', '#']).next().unwrap_or_default();
+    let bare = host.trim_end_matches(['.', ',', ';', ')']);
+
+    start
+        && ((TLDS.contains(&bare)
+            && (left[..left.len() - 1].contains(['@', '.', '-']) || token.contains('/')))
+            || (bare.contains('.')
+                && !bare.ends_with('.')
+                && bare.chars().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '.')
+                })))
 }
 
 fn join_lines(lines: &[&str]) -> String {
@@ -60,6 +140,42 @@ fn join_lines(lines: &[&str]) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn spaces_ocr_put_into_addresses_are_removed() {
+        assert_eq!(
+            repair_spacing("Internal Endpoint: https: //10.240.18.92:8443/v2/ledger"),
+            "Internal Endpoint: https://10.240.18.92:8443/v2/ledger"
+        );
+        assert_eq!(
+            repair_spacing("Service Account: svc-payment-processor@enterprise. io"),
+            "Service Account: svc-payment-processor@enterprise.io"
+        );
+        assert_eq!(
+            repair_spacing("eee console. internal. enterprise.io/iam/credentials"),
+            "eee console.internal.enterprise.io/iam/credentials"
+        );
+        assert_eq!(
+            repair_spacing("console. internal. enterprise. io/iam/credentials"),
+            "console.internal.enterprise.io/iam/credentials"
+        );
+    }
+
+    #[test]
+    fn prose_keeps_its_spaces() {
+        for line in [
+            "Done. Next step",
+            "It works. it is fine",
+            "See: //comment",
+            "Version 2. 3 items",
+            "Ratio 1: 2",
+            "It works. in the end",
+            "Made in the u. us style",
+        ] {
+            assert_eq!(repair_spacing(line), line);
+        }
+    }
+
     use super::*;
 
     #[test]
