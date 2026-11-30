@@ -10,6 +10,6 @@ description = "Scheduled database and file backups to the local machine for Auja
 aujar-config = { workspace = true }
 flate2 = "1"
 serde.workspace = true
-sha2 = "0.10"
+sha2 = "0.11"
 thiserror.workspace = true
 toml.workspace = true
