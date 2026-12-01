@@ -19,11 +19,11 @@ comes as a desktop notification (`notify-send`).
 
 ## Engines
 
-| Platform | Default engine | Notes |
-|---|---|---|
+| Platform      | Default engine                    | Notes                                                                                                                     |
+| ------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | Windows 10/11 | Windows OCR (`Windows.Media.Ocr`) | Built in; reads the languages whose OCR pack is installed (Settings > Time & language > Language). One language at a time |
-| macOS | Apple Vision | Built in; accurate mode with language correction |
-| Linux | Tesseract | Install below |
+| macOS         | Apple Vision                      | Built in; accurate mode with language correction                                                                          |
+| Linux         | Tesseract                         | Install below                                                                                                             |
 
 `[text_extractor] engine = "auto"` (default) uses the built-in engine when it reads every
 requested language and falls back to Tesseract otherwise (Nepali, for one, is Tesseract's).
@@ -36,13 +36,13 @@ word's box, so Auto-Redact works the same everywhere.
 Needed on Linux, and on Windows/macOS for languages the built-in engine does not read.
 Tesseract and at least one language:
 
-| Distribution | Command |
-|---|---|
+| Distribution    | Command                                                                                                  |
+| --------------- | -------------------------------------------------------------------------------------------------------- |
 | Debian / Ubuntu | `sudo apt install tesseract-ocr` (English included), more: `tesseract-ocr-nep`, `tesseract-ocr-deu`, ... |
-| Fedora | `sudo dnf install tesseract` (more: `tesseract-langpack-nep`, ...) |
-| Arch | `sudo pacman -S tesseract tesseract-data-eng` (more: `tesseract-data-nep`, ...) |
-| Windows | `winget install UB-Mannheim.TesseractOCR` (add it to `PATH`, or set `AUJAR_TESSERACT_BIN`) |
-| macOS | `brew install tesseract tesseract-lang` |
+| Fedora          | `sudo dnf install tesseract` (more: `tesseract-langpack-nep`, ...)                                       |
+| Arch            | `sudo pacman -S tesseract tesseract-data-eng` (more: `tesseract-data-nep`, ...)                          |
+| Windows         | `winget install UB-Mannheim.TesseractOCR` (add it to `PATH`, or set `AUJAR_TESSERACT_BIN`)               |
+| macOS           | `brew install tesseract tesseract-lang`                                                                  |
 
 `aujar doctor` shows whether Tesseract runs and which languages it has.
 
@@ -56,11 +56,11 @@ selection is used. Set `[snip] text_extractor = false` to always use the desktop
 Otherwise (no UI, or with `--lang`, `--single-line` or `--no-copy`) Aujar uses the desktop's own
 area selection:
 
-| Desktop | Backend | What you see |
-|---|---|---|
-| GNOME, KDE (Wayland or X11) | `portal` | The desktop's interactive screenshot dialog: choose an area there |
-| Sway, Hyprland, river, Wayfire, labwc | `grim` | `slurp`'s crosshair: drag an area (needs `grim` and `slurp`) |
-| Other X11 | `maim` or `scrot` | A crosshair: drag an area |
+| Desktop                               | Backend           | What you see                                                      |
+| ------------------------------------- | ----------------- | ----------------------------------------------------------------- |
+| GNOME, KDE (Wayland or X11)           | `portal`          | The desktop's interactive screenshot dialog: choose an area there |
+| Sway, Hyprland, river, Wayfire, labwc | `grim`            | `slurp`'s crosshair: drag an area (needs `grim` and `slurp`)      |
+| Other X11                             | `maim` or `scrot` | A crosshair: drag an area                                         |
 
 `auto` (the default) picks from the session. Press Esc to cancel; that is not an error.
 
@@ -71,7 +71,7 @@ soon as it is read, including the copy the screenshot portal saves (often in `~/
 
 The **Text Extractor** page of the settings window shows whether Tesseract works, lets you pick
 the languages (one pill per installed language), the area selection and one-line mode, assigns
-the GNOME shortcut, and has an *Extract text now* button. The same settings live in
+the GNOME shortcut, and has an _Extract text now_ button. The same settings live in
 `~/.config/aujar/settings.toml`:
 
 ```toml
