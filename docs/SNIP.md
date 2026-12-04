@@ -8,7 +8,8 @@ first (see below).
 **On GNOME, Snip uses GNOME's own screenshot tool by default** (`[snip] overlay = "auto"`): its
 tools appear at once. The picture you take is copied, and opens in a small window with Aujar's
 actions: Copy (Ctrl+C, Enter), Extract Text (T), Auto-Redact (R, again to undo; Copy then copies
-the redacted picture), Pin (P) and Save (Ctrl+S); Esc closes it. `aujar text` (Super+Shift+T)
+the redacted picture), Pin (P) and Save (Ctrl+S); Esc closes it. Mark-up tools along the top of
+that window draw on the picture (see [Marking up](#marking-up)). `aujar text` (Super+Shift+T)
 copies the text of what you take instead, with no window. Set
 `overlay = "aujar"` (Settings > Text Extractor > Aujar Snip > Selection) for Aujar's overlay with
 Auto-Redact, Pin, QR codes, Color and Window mode; `overlay = "desktop"` uses the desktop's
@@ -61,6 +62,26 @@ When the selection contains **QR codes**, a chip per code appears with what it h
 Drag a handle or inside the selection to resize or move it; arrows nudge (Shift: 10 px),
 Ctrl+arrows resize. Right-click clears the selection, then closes; Esc closes. Results come as a
 notification.
+
+### Marking up
+
+The window that opens after GNOME's screenshot tool has mark-up tools along its top. Pick one
+(click it, or its number key; again, or Esc, to put it down) and drag on the picture:
+
+| Tool | Key | Does |
+|---|---|---|
+| Pen | 1 | free-hand line in the chosen colour |
+| Highlighter | 2 | wide yellow marker; dark text under it stays readable |
+| Arrow | 3 | from where you press to where you let go |
+| Box | 4 | rectangle outline |
+| Text | 5 | click, type (Shift+Enter: new line), Enter or a click elsewhere to finish, Esc to drop it |
+| Hide | 6 | cover an area by hand, the same way as Auto-Redact (`[snip] redact_style`: solid or pixelated) |
+| Crop | 7 | keep only the area you drag; again to crop further, undo to get the rest back |
+
+Six colours (red, amber, green, blue, black, white) are next to the tools. Ctrl+Z undoes,
+Ctrl+Shift+Z or Ctrl+Y redoes. Every change is copied at once, and Copy, Extract Text, Pin and
+Save use the picture as shown: marked up, cropped and redacted. Line widths and text size are
+measured in window pixels, so a mark looks the same whatever the zoom.
 
 Auto-Redact uses text recognition, which can miss things (small or stylised text, unusual
 secrets): always look at the result before sharing.
