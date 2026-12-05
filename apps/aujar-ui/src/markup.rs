@@ -1,5 +1,6 @@
-//! Mark-up for a snip: pen, highlighter, arrow, box, text and hide (blur) marks, and a crop,
-//! drawn onto the picture so Copy, Save and Pin hand over what the user sees.
+//! Mark-up for a snip: pen, highlighter, arrow, box, numbered step, text and hide (blur)
+//! marks, a crop, and an optional gradient frame, drawn onto the picture so Copy, Save and Pin
+//! hand over what the user sees.
 //!
 //! Marks are kept as a list in the picture's own pixels (not window pixels), so undo is just
 //! dropping the last change and the result does not depend on how large the window was. Each
@@ -10,7 +11,10 @@ use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 use aujar_text_extractor::redact::{self, Cover, CoverStyle};
 use image::{Rgba, RgbaImage};
 use std::sync::OnceLock;
-use tiny_skia::{FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use tiny_skia::{
+    FillRule, FilterQuality, GradientStop, IntSize, LineCap, LineJoin, LinearGradient, Paint,
+    PathBuilder, Pattern, Pixmap, PremultipliedColorU8, SpreadMode, Stroke, Transform,
+};
 
 /// A point in picture pixels.
 pub(crate) type Point = (f32, f32);
@@ -21,12 +25,16 @@ pub(crate) type Rgb = [u8; 3];
 /// The colours offered for marks; the first is the default.
 pub(crate) const COLORS: [Rgb; 6] = [
     [0xef, 0x44, 0x44], // red
-    [0xf5, 0x9e, 0x0b], // amber
+    [0xd9, 0x77, 0x06], // amber
     [0x22, 0xc5, 0x5e], // green
     [0x3b, 0x82, 0xf6], // blue
-    [0x11, 0x11, 0x11], // black
-    [0xff, 0xff, 0xff], // white
+    [0xa8, 0x55, 0xf7], // purple
+    [0xe4, 0xe4, 0xe7], // light grey
 ];
+
+/// The frame's gradient, from the top-left corner to the bottom-right one.
+pub(crate) const FRAME_FROM: Rgb = [0x63, 0x66, 0xf1];
+pub(crate) const FRAME_TO: Rgb = [0xec, 0x48, 0x99];
 
 /// The highlighter's colour (multiplied, so dark text stays readable under it).
 pub(crate) const HIGHLIGHT: Rgb = [0xfd, 0xe0, 0x47];
@@ -36,6 +44,7 @@ pub(crate) const HIGHLIGHT: Rgb = [0xfd, 0xe0, 0x47];
 pub(crate) const PEN_WIDTH: f32 = 3.0;
 pub(crate) const HIGHLIGHT_WIDTH: f32 = 18.0;
 pub(crate) const TEXT_SIZE: f32 = 20.0;
+pub(crate) const STEP_RADIUS: f32 = 13.0;
 
 /// Areas smaller than this (picture pixels) are taken as a stray click, not a drag.
 const MIN_AREA: u32 = 3;
@@ -56,17 +65,19 @@ pub(crate) enum Tool {
     Highlighter,
     Arrow,
     Box,
+    Step,
     Text,
     Hide,
     Crop,
 }
 
 impl Tool {
-    pub(crate) const ALL: [Tool; 7] = [
+    pub(crate) const ALL: [Tool; 8] = [
         Tool::Pen,
         Tool::Highlighter,
         Tool::Arrow,
         Tool::Box,
+        Tool::Step,
         Tool::Text,
         Tool::Hide,
         Tool::Crop,
@@ -78,6 +89,7 @@ impl Tool {
             Tool::Highlighter => "icons/highlighter.svg",
             Tool::Arrow => "icons/arrow-up-right.svg",
             Tool::Box => "icons/square.svg",
+            Tool::Step => "icons/step.svg",
             Tool::Text => "icons/type.svg",
             Tool::Hide => "icons/eye-off.svg",
             Tool::Crop => "icons/crop.svg",
@@ -90,13 +102,14 @@ impl Tool {
             Tool::Highlighter => "Highlighter",
             Tool::Arrow => "Arrow",
             Tool::Box => "Box",
+            Tool::Step => "Step",
             Tool::Text => "Text",
             Tool::Hide => "Hide",
             Tool::Crop => "Crop",
         }
     }
 
-    /// The tool picked with the digit key `key` (1 = Pen ... 7 = Crop).
+    /// The tool picked with the digit key `key` (1 = Pen ... 8 = Crop).
     pub(crate) fn for_key(key: &str) -> Option<Tool> {
         let index = key.parse::<usize>().ok()?.checked_sub(1)?;
 
@@ -105,7 +118,10 @@ impl Tool {
 
     /// Whether the tool draws in the chosen colour.
     pub(crate) fn uses_color(self) -> bool {
-        matches!(self, Tool::Pen | Tool::Arrow | Tool::Box | Tool::Text)
+        matches!(
+            self,
+            Tool::Pen | Tool::Arrow | Tool::Box | Tool::Step | Tool::Text
+        )
     }
 }
 
@@ -185,6 +201,14 @@ pub(crate) enum Mark {
         color: Rgb,
         size: f32,
     },
+    /// A numbered circle, for steps to follow in order.
+    Step {
+        /// The circle's centre.
+        at: Point,
+        number: u32,
+        color: Rgb,
+        radius: f32,
+    },
     /// Covered the way Auto-Redact covers (solid or pixelated, per the setting).
     Hide(Area),
 }
@@ -198,6 +222,17 @@ pub(crate) struct Edits {
 }
 
 impl Edits {
+    /// The number the next step mark gets.
+    pub(crate) fn next_step(&self) -> u32 {
+        let steps = self
+            .marks
+            .iter()
+            .filter(|mark| matches!(mark, Mark::Step { .. }))
+            .count();
+
+        u32::try_from(steps).unwrap_or(u32::MAX - 1) + 1
+    }
+
     /// The part of a `picture` that is shown.
     pub(crate) fn shown_area(&self, picture: &RgbaImage) -> Area {
         self.crop.unwrap_or_else(|| Area::of(picture))
@@ -365,6 +400,12 @@ pub(crate) fn draw(picture: &mut RgbaImage, mark: &Mark, hide: CoverStyle) {
             color,
             size,
         } => draw_text(picture, *at, text, *color, *size),
+        Mark::Step {
+            at,
+            number,
+            color,
+            radius,
+        } => draw_step(picture, *at, *number, *color, *radius),
         Mark::Hide(area) => redact::apply(
             picture,
             &[Cover {
@@ -420,6 +461,184 @@ fn draw_arrow(picture: &mut RgbaImage, from: Point, to: Point, color: Rgb, width
             mask.fill_path(&tip, &white(), FillRule::Winding, t, None);
         },
     );
+}
+
+fn draw_step(picture: &mut RgbaImage, at: Point, number: u32, color: Rgb, radius: f32) {
+    let Some(circle) = PathBuilder::from_circle(at.0, at.1, radius) else {
+        return;
+    };
+    let corners = [
+        (at.0 - radius, at.1 - radius),
+        (at.0 + radius, at.1 + radius),
+    ];
+
+    blend_shape(
+        picture,
+        bounds_of(&corners, 1.0),
+        color,
+        Blend::Over,
+        |mask, t| mask.fill_path(&circle, &white(), FillRule::Winding, t, None),
+    );
+
+    let label = number.to_string();
+    let size = radius * if label.len() > 1 { 1.05 } else { 1.25 };
+    let (widths, _) = text_extent(&label, size);
+    let width = widths.first().copied().unwrap_or(0.0);
+    // Digits are about 0.73 of the size tall; centre them on the circle.
+    let top = at.1 + 0.365 * size - ascent(size);
+
+    draw_text(
+        picture,
+        (at.0 - width / 2.0, top),
+        &label,
+        contrast_on(color),
+        size,
+    );
+}
+
+/// White, or near-black on light colours.
+pub(crate) fn contrast_on(color: Rgb) -> Rgb {
+    let luma =
+        0.299 * f32::from(color[0]) + 0.587 * f32::from(color[1]) + 0.114 * f32::from(color[2]);
+
+    if luma > 170.0 {
+        [0x18, 0x18, 0x1b]
+    } else {
+        [0xff, 0xff, 0xff]
+    }
+}
+
+fn ascent(size: f32) -> f32 {
+    font().map_or(size * 0.97, |font| {
+        font.as_scaled(PxScale::from(size)).ascent()
+    })
+}
+
+/// Space around a framed picture of `width` x `height` pixels.
+pub(crate) fn frame_padding(width: u32, height: u32) -> u32 {
+    (width.max(height) / 16).clamp(24, 120)
+}
+
+/// `picture` on the gradient frame, with rounded corners (outside them is transparent).
+pub(crate) fn frame(picture: &RgbaImage) -> RgbaImage {
+    let (width, height) = picture.dimensions();
+    let pad = frame_padding(width, height);
+    let (outer_w, outer_h) = (width + 2 * pad, height + 2 * pad);
+    let Some(mut canvas) = Pixmap::new(outer_w, outer_h) else {
+        return picture.clone();
+    };
+    let gradient = LinearGradient::new(
+        tiny_skia::Point::from_xy(0.0, 0.0),
+        tiny_skia::Point::from_xy(outer_w as f32, outer_h as f32),
+        vec![
+            GradientStop::new(0.0, skia_color(FRAME_FROM)),
+            GradientStop::new(1.0, skia_color(FRAME_TO)),
+        ],
+        SpreadMode::Pad,
+        Transform::identity(),
+    );
+
+    if let (Some(shader), Some(outer)) = (
+        gradient,
+        rounded_rect(0.0, 0.0, outer_w as f32, outer_h as f32, pad as f32 * 0.5),
+    ) {
+        let paint = Paint {
+            shader,
+            anti_alias: true,
+            ..Paint::default()
+        };
+
+        canvas.fill_path(
+            &outer,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+
+    let inner = rounded_rect(
+        pad as f32,
+        pad as f32,
+        width as f32,
+        height as f32,
+        pad as f32 * 0.3,
+    );
+
+    if let (Some(inner), Some(source)) = (inner, to_pixmap(picture)) {
+        let paint = Paint {
+            shader: Pattern::new(
+                source.as_ref(),
+                SpreadMode::Pad,
+                FilterQuality::Nearest,
+                1.0,
+                Transform::from_translate(pad as f32, pad as f32),
+            ),
+            anti_alias: true,
+            ..Paint::default()
+        };
+
+        canvas.fill_path(
+            &inner,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+
+    from_pixmap(&canvas)
+}
+
+fn skia_color(color: Rgb) -> tiny_skia::Color {
+    tiny_skia::Color::from_rgba8(color[0], color[1], color[2], 255)
+}
+
+/// A rectangle with rounded corners of `radius`.
+fn rounded_rect(x: f32, y: f32, w: f32, h: f32, radius: f32) -> Option<tiny_skia::Path> {
+    let r = radius.min(w / 2.0).min(h / 2.0).max(0.0);
+    // Control point distance that makes a cubic close to a quarter circle.
+    let c = r * 0.552_284_8;
+    let mut path = PathBuilder::new();
+
+    path.move_to(x + r, y);
+    path.line_to(x + w - r, y);
+    path.cubic_to(x + w - r + c, y, x + w, y + r - c, x + w, y + r);
+    path.line_to(x + w, y + h - r);
+    path.cubic_to(x + w, y + h - r + c, x + w - r + c, y + h, x + w - r, y + h);
+    path.line_to(x + r, y + h);
+    path.cubic_to(x + r - c, y + h, x, y + h - r + c, x, y + h - r);
+    path.line_to(x, y + r);
+    path.cubic_to(x, y + r - c, x + r - c, y, x + r, y);
+    path.close();
+    path.finish()
+}
+
+fn to_pixmap(picture: &RgbaImage) -> Option<Pixmap> {
+    let (width, height) = picture.dimensions();
+    let mut data = picture.as_raw().clone();
+
+    for pixel in data.chunks_exact_mut(4) {
+        let alpha = u16::from(pixel[3]);
+
+        for channel in &mut pixel[..3] {
+            *channel = (u16::from(*channel) * alpha / 255) as u8;
+        }
+    }
+
+    Pixmap::from_vec(data, IntSize::from_wh(width, height)?)
+}
+
+fn from_pixmap(pixmap: &Pixmap) -> RgbaImage {
+    let mut picture = RgbaImage::new(pixmap.width(), pixmap.height());
+
+    for (target, source) in picture.pixels_mut().zip(pixmap.pixels()) {
+        let color = PremultipliedColorU8::demultiply(source);
+
+        *target = Rgba([color.red(), color.green(), color.blue(), color.alpha()]);
+    }
+
+    picture
 }
 
 /// Width of each line of `text` drawn at `size`, and the line height.
@@ -636,6 +855,8 @@ fn bounds_of(points: &[Point], width: f32) -> (f32, f32, f32, f32) {
 mod tests {
     use super::*;
 
+    const BLACK: Rgb = [0x11, 0x11, 0x11];
+
     fn white_picture() -> RgbaImage {
         RgbaImage::from_pixel(100, 60, Rgba([255, 255, 255, 255]))
     }
@@ -716,7 +937,7 @@ mod tests {
             Mark::Text {
                 at: (90.0, 50.0),
                 text: "outside\nlines".to_owned(),
-                color: COLORS[4],
+                color: BLACK,
                 size: 30.0,
             },
         ] {
@@ -738,7 +959,7 @@ mod tests {
             &mut picture,
             &Mark::Box {
                 area,
-                color: COLORS[4],
+                color: BLACK,
                 width: 4.0,
             },
             CoverStyle::Solid,
@@ -757,7 +978,7 @@ mod tests {
             &Mark::Text {
                 at: (5.0, 5.0),
                 text: "Hi".to_owned(),
-                color: COLORS[4],
+                color: BLACK,
                 size: 30.0,
             },
             CoverStyle::Solid,
@@ -849,8 +1070,68 @@ mod tests {
     #[test]
     fn digit_keys_pick_tools() {
         assert_eq!(Tool::for_key("1"), Some(Tool::Pen));
-        assert_eq!(Tool::for_key("7"), Some(Tool::Crop));
+        assert_eq!(Tool::for_key("5"), Some(Tool::Step));
+        assert_eq!(Tool::for_key("8"), Some(Tool::Crop));
         assert_eq!(Tool::for_key("0"), None);
-        assert_eq!(Tool::for_key("8"), None);
+        assert_eq!(Tool::for_key("9"), None);
+    }
+
+    #[test]
+    fn steps_are_numbered_in_order_with_a_readable_number() {
+        let mut edits = Edits::default();
+
+        assert_eq!(edits.next_step(), 1);
+
+        let step = |number| Mark::Step {
+            at: (30.0, 30.0),
+            number,
+            color: COLORS[0],
+            radius: 14.0,
+        };
+
+        edits.marks.push(step(1));
+        edits.marks.push(Mark::Hide(Area {
+            left: 0,
+            top: 0,
+            width: 4,
+            height: 4,
+        }));
+        assert_eq!(edits.next_step(), 2);
+
+        let mut picture = white_picture();
+
+        draw(&mut picture, &step(7), CoverStyle::Solid);
+
+        let red = COLORS[0];
+
+        // The circle's edge is the colour, its middle has the white number.
+        assert_eq!(picture.get_pixel(30, 18).0, [red[0], red[1], red[2], 255]);
+        assert!(
+            (14..46)
+                .flat_map(|x| (20..40).map(move |y| (x, y)))
+                .any(|(x, y)| picture.get_pixel(x, y).0[1] > 200)
+        );
+        assert_eq!(contrast_on(COLORS[5]), [0x18, 0x18, 0x1b]);
+        assert_eq!(contrast_on(COLORS[3]), [0xff, 0xff, 0xff]);
+    }
+
+    #[test]
+    fn the_frame_surrounds_the_picture_with_the_gradient() {
+        let picture = RgbaImage::from_pixel(200, 100, Rgba([10, 20, 30, 255]));
+        let framed = frame(&picture);
+        let pad = frame_padding(200, 100);
+
+        assert_eq!(framed.dimensions(), (200 + 2 * pad, 100 + 2 * pad));
+        // The picture, untouched, in the middle.
+        assert_eq!(framed.get_pixel(pad + 100, pad + 50).0, [10, 20, 30, 255]);
+        // Outside its rounded corner: the frame.
+        assert_ne!(framed.get_pixel(pad, pad).0, [10, 20, 30, 255]);
+        // The outer corner is transparent; the frame's edges are opaque gradient.
+        assert_eq!(framed.get_pixel(0, 0).0[3], 0);
+
+        let left = framed.get_pixel(2, framed.height() / 2).0;
+
+        assert_eq!(left[3], 255);
+        assert!(left[2] > left[1], "indigo-ish on the left: {left:?}");
     }
 }

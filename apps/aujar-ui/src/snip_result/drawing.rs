@@ -1,0 +1,451 @@
+//! Drawing on the picture with the mouse and keyboard: the mark being drawn (a draft) until
+//! it is finished, then kept as a [`Mark`]; and the layer that paints drafts and the text
+//! panel's line boxes over the picture.
+
+use super::SnipResult;
+use super::layout::Fit;
+use super::view::to_u32;
+use crate::markup::{self, Area, Edits, Mark, Point, Tool};
+use aujar_text_extractor::redact::CoverStyle;
+use gpui::{
+    BorderStyle, Bounds, Context, Hsla, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PathBuilder, Window, canvas, fill, outline, point, prelude::*,
+    px, quad, rgb, rgba, size,
+};
+
+/// A mark being drawn.
+#[derive(Debug, Clone)]
+pub(super) enum Draft {
+    /// Pen or highlighter: the points so far.
+    Line { tool: Tool, points: Vec<Point> },
+    /// Arrow, box, step, hide or crop: from where the drag started to the pointer.
+    Drag { tool: Tool, from: Point, to: Point },
+    /// Text being typed at a point.
+    Text { at: Point, text: String },
+}
+
+impl SnipResult {
+    pub(super) fn text_mark(&self, at: Point, text: &str, window: &Window) -> Mark {
+        Mark::Text {
+            at,
+            text: text.to_owned(),
+            color: self.color,
+            size: markup::TEXT_SIZE / self.fit_in(window).k,
+        }
+    }
+
+    /// End the text being typed, keeping it as a mark.
+    pub(super) fn finish_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Draft::Text { at, text }) = self.draft.take() {
+            if text.trim().is_empty() {
+                self.refresh_shown(window);
+            } else {
+                let mark = self.text_mark(at, &text, window);
+
+                self.edit(|edits| edits.marks.push(mark), window, cx);
+            }
+        }
+    }
+
+    pub(super) fn on_picture_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = (f32::from(event.position.x), f32::from(event.position.y));
+        let fit = self.fit_in(window);
+
+        self.finish_text(window, cx);
+
+        let Some(tool) = self.tool.filter(|_| fit.contains(at)) else {
+            // Around the picture, or with no tool: move the window.
+            window.start_window_move();
+            return;
+        };
+        let from = fit.to_picture(at);
+
+        self.draft = Some(match tool {
+            Tool::Pen | Tool::Highlighter => Draft::Line {
+                tool,
+                points: vec![from],
+            },
+            Tool::Text => Draft::Text {
+                at: from,
+                text: String::new(),
+            },
+            Tool::Arrow | Tool::Box | Tool::Step | Tool::Hide | Tool::Crop => Draft::Drag {
+                tool,
+                from,
+                to: from,
+            },
+        });
+        cx.notify();
+    }
+
+    pub(super) fn on_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let fit = self.fit_in(window);
+        let position = (f32::from(event.position.x), f32::from(event.position.y));
+
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.track_color(fit, position, cx);
+            return;
+        }
+
+        let at = fit.to_picture(position);
+
+        match &mut self.draft {
+            Some(Draft::Line { points, .. }) => {
+                // Skip moves under a window pixel: they add points, not detail.
+                if points
+                    .last()
+                    .is_none_or(|last| (last.0 - at.0).hypot(last.1 - at.1) * fit.k >= 1.0)
+                {
+                    points.push(at);
+                    cx.notify();
+                }
+            }
+            Some(Draft::Drag { to, .. }) => {
+                *to = at;
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    /// Remember the colour of the pixel under the pointer, for the action bar.
+    fn track_color(&mut self, fit: Fit, position: (f32, f32), cx: &mut Context<Self>) {
+        if !fit.contains(position) {
+            return;
+        }
+
+        let (x, y) = fit.to_picture(position);
+        let (width, height) = self.shown.dimensions();
+        let column = (x as u32)
+            .saturating_sub(fit.area.left)
+            .min(width.saturating_sub(1));
+        let row = (y as u32)
+            .saturating_sub(fit.area.top)
+            .min(height.saturating_sub(1));
+        let [r, g, b, _] = self.shown.get_pixel(column, row).0;
+
+        if self.hover_color != Some([r, g, b]) {
+            self.hover_color = Some([r, g, b]);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn on_mouse_up(
+        &mut self,
+        _event: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let k = self.fit_in(window).k;
+        let within = self.edits().shown_area(&self.picture);
+        let draft = match self.draft.take() {
+            Some(Draft::Text { at, text }) => {
+                // Typing goes on after the click.
+                self.draft = Some(Draft::Text { at, text });
+                return;
+            }
+            Some(draft) => draft,
+            None => return,
+        };
+        let color = self.color;
+        let width = markup::PEN_WIDTH / k;
+        // A mark to add, or the area to crop to.
+        let finished: Option<Result<Mark, Area>> = match draft {
+            Draft::Line {
+                tool: Tool::Highlighter,
+                points,
+            } => Some(Ok(Mark::Highlight {
+                points,
+                width: markup::HIGHLIGHT_WIDTH / k,
+            })),
+            Draft::Line { points, .. } => Some(Ok(Mark::Pen {
+                points,
+                color,
+                width,
+            })),
+            Draft::Drag {
+                tool: Tool::Arrow,
+                from,
+                to,
+            } => ((to.0 - from.0).hypot(to.1 - from.1) * k >= 6.0).then_some(Ok(Mark::Arrow {
+                from,
+                to,
+                color,
+                width,
+            })),
+            Draft::Drag {
+                tool: Tool::Step,
+                to,
+                ..
+            } => Some(Ok(Mark::Step {
+                at: to,
+                number: self.edits().next_step(),
+                color,
+                radius: markup::STEP_RADIUS / k,
+            })),
+            Draft::Drag { tool, from, to } => {
+                Area::between(from, to, within).map(|area| match tool {
+                    Tool::Crop => Err(area),
+                    Tool::Hide => Ok(Mark::Hide(area)),
+                    _ => Ok(Mark::Box { area, color, width }),
+                })
+            }
+            Draft::Text { .. } => None,
+        };
+
+        match finished {
+            Some(Ok(mark)) => self.edit(|edits: &mut Edits| edits.marks.push(mark), window, cx),
+            Some(Err(area)) => {
+                self.edit(|edits| edits.crop = Some(area), window, cx);
+                // One crop at a time: the picture just changed size under the pointer.
+                self.tool = None;
+            }
+            None => cx.notify(),
+        }
+    }
+
+    /// Typing into a text mark; false when the key is not for the text.
+    pub(super) fn type_text(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(Draft::Text { text, .. }) = &mut self.draft else {
+            return false;
+        };
+        let keystroke = &event.keystroke;
+        let modifiers = &keystroke.modifiers;
+
+        if modifiers.control || modifiers.platform {
+            return false;
+        }
+
+        match keystroke.key.as_str() {
+            "escape" => {
+                self.draft = None;
+                self.refresh_shown(window);
+            }
+            "enter" if modifiers.shift => text.push('\n'),
+            "enter" => self.finish_text(window, cx),
+            "backspace" => {
+                text.pop();
+            }
+            _ => match keystroke.key_char.as_deref() {
+                Some(typed) if !typed.chars().any(char::is_control) => text.push_str(typed),
+                _ => return true,
+            },
+        }
+
+        if matches!(self.draft, Some(Draft::Text { .. })) {
+            self.refresh_shown(window);
+        }
+        cx.notify();
+        true
+    }
+
+    /// Painted over the picture: the mark being drawn until it is finished, and the text
+    /// panel's line boxes.
+    pub(super) fn overlay_layer(&self, fit: Fit) -> impl IntoElement {
+        let draft = self.draft.clone();
+        let color = Hsla::from(rgb(to_u32(self.color)));
+        let hide_style = self.hide_style;
+        let lines = self
+            .text_panel
+            .as_ref()
+            .filter(|panel| panel.overlay)
+            .map(|panel| panel.line_areas())
+            .unwrap_or_default();
+
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                for line in lines {
+                    paint_line_box(window, fit, line);
+                }
+
+                if let Some(draft) = draft {
+                    paint_draft(window, fit, draft, color, hide_style);
+                }
+            },
+        )
+        .absolute()
+        .size_full()
+    }
+}
+
+/// A recognised line's box, kept on the shown picture.
+fn paint_line_box(window: &mut Window, fit: Fit, line: Area) {
+    let shown = fit.area;
+    let left = line.left.max(shown.left);
+    let top = line.top.max(shown.top);
+    let right = line.right().min(shown.right());
+    let bottom = line.bottom().min(shown.bottom());
+
+    if right <= left || bottom <= top {
+        return;
+    }
+
+    let area = Area {
+        left,
+        top,
+        width: right - left,
+        height: bottom - top,
+    };
+    let bounds = fit.bounds(area).dilate(px(2.));
+
+    window.paint_quad(quad(
+        bounds,
+        px(3.),
+        rgba(0x4ade801a),
+        px(1.),
+        rgba(0x4ade80cc),
+        BorderStyle::Solid,
+    ));
+}
+
+fn paint_draft(window: &mut Window, fit: Fit, draft: Draft, color: Hsla, hide_style: CoverStyle) {
+    match draft {
+        Draft::Line { tool, points } => {
+            let (width, color) = if tool == Tool::Highlighter {
+                (
+                    markup::HIGHLIGHT_WIDTH,
+                    Hsla::from(rgb(to_u32(markup::HIGHLIGHT))).opacity(0.45),
+                )
+            } else {
+                (markup::PEN_WIDTH, color)
+            };
+            let mut path = PathBuilder::stroke(px(width));
+
+            for (index, at) in points.iter().enumerate() {
+                if index == 0 {
+                    path.move_to(fit.to_window(*at));
+                } else {
+                    path.line_to(fit.to_window(*at));
+                }
+            }
+            if let [only] = points.as_slice() {
+                path.line_to(fit.to_window((only.0 + 0.5 / fit.k, only.1)));
+            }
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        }
+        Draft::Drag {
+            tool: Tool::Arrow,
+            from,
+            to,
+        } => {
+            let head = markup::arrow_head(from, to, markup::PEN_WIDTH / fit.k);
+            let mut shaft = PathBuilder::stroke(px(markup::PEN_WIDTH));
+
+            shaft.move_to(fit.to_window(from));
+            shaft.line_to(
+                fit.to_window(((head[1].0 + head[2].0) / 2.0, (head[1].1 + head[2].1) / 2.0)),
+            );
+            if let Ok(path) = shaft.build() {
+                window.paint_path(path, color);
+            }
+
+            let mut tip = PathBuilder::fill();
+
+            tip.move_to(fit.to_window(head[0]));
+            tip.line_to(fit.to_window(head[1]));
+            tip.line_to(fit.to_window(head[2]));
+            tip.close();
+            if let Ok(path) = tip.build() {
+                window.paint_path(path, color);
+            }
+        }
+        Draft::Drag {
+            tool: Tool::Step,
+            to,
+            ..
+        } => {
+            // The circle where it will land (its number is drawn when it is placed).
+            let centre = fit.to_window(to);
+            let r = markup::STEP_RADIUS;
+
+            window.paint_quad(quad(
+                Bounds::new(
+                    point(centre.x - px(r), centre.y - px(r)),
+                    size(px(2.0 * r), px(2.0 * r)),
+                ),
+                px(r),
+                color,
+                px(0.),
+                color,
+                BorderStyle::Solid,
+            ));
+        }
+        Draft::Drag { tool, from, to } => {
+            let Some(area) = Area::between(from, to, fit.area) else {
+                return;
+            };
+            let bounds = fit.bounds(area);
+
+            match tool {
+                Tool::Box => {
+                    let mut frame = outline(bounds, color, BorderStyle::Solid);
+
+                    frame.border_widths = px(markup::PEN_WIDTH).into();
+                    window.paint_quad(frame);
+                }
+                Tool::Hide => {
+                    let cover = match hide_style {
+                        CoverStyle::Solid => rgba(0x111111e6),
+                        CoverStyle::Pixelate => rgba(0x52525be6),
+                    };
+
+                    window.paint_quad(fill(bounds, cover));
+                    window.paint_quad(outline(bounds, rgba(0xffffff99), BorderStyle::Dashed));
+                }
+                _ => {
+                    // Crop: dim what will be cut away.
+                    let all = fit.bounds(fit.area);
+                    let shade = rgba(0x000000a0);
+                    let (top, bottom) = (bounds.top(), bounds.bottom());
+
+                    for part in [
+                        Bounds::from_corners(all.origin, point(all.right(), top)),
+                        Bounds::from_corners(point(all.left(), bottom), all.bottom_right()),
+                        Bounds::from_corners(point(all.left(), top), point(bounds.left(), bottom)),
+                        Bounds::from_corners(
+                            point(bounds.right(), top),
+                            point(all.right(), bottom),
+                        ),
+                    ] {
+                        window.paint_quad(fill(part, shade));
+                    }
+                    window.paint_quad(outline(bounds, rgba(0xffffffff), BorderStyle::Dashed));
+                }
+            }
+        }
+        Draft::Text { at, text } => {
+            // The text itself is in the picture; this is the caret after it.
+            let text_size = markup::TEXT_SIZE / fit.k;
+            let (widths, line) = markup::text_extent(&text, text_size);
+            let last = widths.len().saturating_sub(1);
+            let x = at.0 + widths.last().copied().unwrap_or(0.0);
+            let y = at.1 + last as f32 * line;
+
+            window.paint_quad(fill(
+                Bounds::new(
+                    fit.to_window((x, y)),
+                    size(px(2.), px(markup::TEXT_SIZE * 1.2)),
+                ),
+                color,
+            ));
+        }
+    }
+}

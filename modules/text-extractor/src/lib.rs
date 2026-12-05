@@ -8,6 +8,7 @@
 //! Copying to the clipboard is left to the caller, which runs in the user's session.
 
 pub mod codes;
+pub mod layout;
 pub mod native;
 pub mod ocr;
 pub mod redact;
@@ -155,6 +156,24 @@ pub fn extract_from_image(picture: &DynamicImage, options: &Options) -> Result<E
         text: tidy(&raw, options.single_line),
         languages,
         engine: "Tesseract",
+    })
+}
+
+/// Read `picture` keeping its layout: indented lines and the box of each ([`layout`]). For
+/// code and SQL, where indentation matters, and to show what was recognised. Blocking.
+pub fn read_layout(
+    picture: &image::RgbaImage,
+    languages: &[String],
+    engine: Engine,
+) -> Result<layout::Reading> {
+    let (words, languages, engine) = words_in(picture, languages, engine)?;
+    let (text, lines) = layout::lay_out(&words);
+
+    Ok(layout::Reading {
+        text,
+        lines,
+        languages,
+        engine,
     })
 }
 

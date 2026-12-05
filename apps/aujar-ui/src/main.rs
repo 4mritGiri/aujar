@@ -6274,6 +6274,15 @@ fn main() {
         .with_assets(assets::Assets)
         .with_quit_mode(gpui::QuitMode::Explicit)
         .run(move |cx: &mut App| {
+            // Development builds: open the snip window on a picture, to work on it without
+            // taking a screenshot each time.
+            #[cfg(debug_assertions)]
+            if let Some(picture) =
+                std::env::var_os("AUJAR_DEV_SNIP_RESULT").and_then(|path| image::open(path).ok())
+            {
+                snip_result::open(cx, picture.to_rgba8());
+            }
+
             cx.spawn(async move |cx| {
                 let mut state = UiState::default();
 
