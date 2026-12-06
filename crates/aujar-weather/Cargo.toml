@@ -1,0 +1,16 @@
+[package]
+name = "aujar-weather"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Typed weather card for Aujar: Open-Meteo parsing, sky conditions and forecast lookup behind a JSON source port (no HTTP of its own)"
+
+# Pure domain logic plus one port (`JsonSource`): the daemon's launcher module supplies the
+# HTTP adapter, the UI only reads the `WeatherCard` it receives. Tested with a mock source.
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

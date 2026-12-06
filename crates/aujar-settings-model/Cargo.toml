@@ -1,0 +1,15 @@
+[package]
+name = "aujar-settings-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Settings catalog, badges, filtering and navigation for Aujar's in-launcher settings (no UI, no I/O)"
+
+# Pure domain logic: no GPUI, no files, no network, no clock. The UI (apps/aujar-ui) renders
+# what this crate decides, so the rules are unit-tested without a window.
+
+[dependencies]
+aujar-config = { workspace = true }
+thiserror.workspace = true
+tracing.workspace = true
