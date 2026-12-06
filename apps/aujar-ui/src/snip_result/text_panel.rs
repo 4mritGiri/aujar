@@ -1,4 +1,4 @@
-//! The text panel: the text in the picture, laid out as it looks (indentation kept, for code
+//! The OCR Text tab: the text in the picture, laid out as it looks (indentation kept, for code
 //! and SQL), with the box of each recognised line shown over the picture, Copy All Text and
 //! Clean Indentation. Recognition runs on this computer.
 
@@ -7,10 +7,10 @@ use super::{SnipResult, Tone};
 use crate::markup::Area;
 use crate::snip::copy_with_tool;
 use aujar_text_extractor::layout::{Reading, clean_indentation};
-use gpui::{Context, CursorStyle, FontWeight, IntoElement, Window, div, prelude::*, px, rgb, rgba};
+use gpui::{Context, CursorStyle, IntoElement, Window, div, prelude::*, px, rgb, rgba};
 
 /// A monospace font every desktop has.
-const MONO: &str = if cfg!(windows) {
+pub(super) const MONO: &str = if cfg!(windows) {
     "Consolas"
 } else if cfg!(target_os = "macos") {
     "Menlo"
@@ -59,14 +59,8 @@ impl TextPanel {
 }
 
 impl SnipResult {
-    /// Open the panel and read the picture, or close it.
-    pub(super) fn toggle_text_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.text_panel.take().is_some() {
-            self.resize_for_panel(window, cx);
-            cx.notify();
-            return;
-        }
-
+    /// Read the text in the picture as shown now (the tab shows it when done).
+    pub(super) fn read_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_text(window, cx);
 
         let picture = self.shown.clone();
@@ -81,7 +75,6 @@ impl SnipResult {
             cleaned: None,
             overlay: true,
         });
-        self.resize_for_panel(window, cx);
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -130,13 +123,14 @@ impl SnipResult {
         }
     }
 
-    pub(super) fn text_panel_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let panel = self.text_panel.as_ref()?;
-        let (body, detail) = match &panel.reading {
+    /// The OCR Text tab.
+    pub(super) fn text_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let panel = self.text_panel.as_ref();
+        let (body, detail) = match panel.and_then(|panel| panel.reading.as_ref()) {
             None => ("Reading text\u{2026}".to_owned(), "100% offline".to_owned()),
             Some(Err(error)) => (error.clone(), "100% offline".to_owned()),
             Some(Ok(reading)) => (
-                match panel.text() {
+                match panel.and_then(TextPanel::text) {
                     Some("") | None => "No text found.".to_owned(),
                     Some(text) => text.to_owned(),
                 },
@@ -147,133 +141,106 @@ impl SnipResult {
                 ),
             ),
         };
-        let has_text = panel.text().is_some_and(|text| !text.is_empty());
-        let overlay = panel.overlay;
-        let cleaned = panel.cleaned.is_some();
+        let has_text = panel
+            .and_then(TextPanel::text)
+            .is_some_and(|text| !text.is_empty());
+        let overlay = panel.is_some_and(|panel| panel.overlay);
+        let cleaned = panel.is_some_and(|panel| panel.cleaned.is_some());
 
-        Some(
-            div()
-                .w(px(super::layout::PANEL_W))
-                .h_full()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .p_4()
-                .border_l_1()
-                .border_color(rgba(BORDER))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(div().size(px(8.)).rounded_full().bg(rgb(0x22c55e)))
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(0xf4f4f5))
-                                .child("Live Text & Code OCR"),
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(rgb(0xa1a1aa))
+                    .child(div().size(px(7.)).rounded_full().bg(rgb(0x22c55e)))
+                    .child(div().flex_1().min_w_0().truncate().child(detail))
+                    .child(
+                        div()
+                            .id("panel-overlay")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1p5()
+                            .cursor(CursorStyle::PointingHand)
+                            .child(
+                                div()
+                                    .size(px(14.))
+                                    .rounded(px(3.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .when(overlay, |d| d.bg(rgb(0x2563eb)))
+                                    .when(!overlay, |d| d.border_1().border_color(rgba(0xffffff4d)))
+                                    .when(overlay, |d| {
+                                        d.child(icon("icons/check.svg", 10.0, rgb(0xffffff)))
+                                    }),
+                            )
+                            .child("Show Overlay")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(panel) = &mut this.text_panel {
+                                    panel.overlay = !panel.overlay;
+                                    cx.notify();
+                                }
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .id("panel-text")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p_3()
+                    .rounded_lg()
+                    .bg(rgb(0x0b0b10))
+                    .border_1()
+                    .border_color(rgba(BORDER))
+                    .font_family(MONO)
+                    .text_xs()
+                    .line_height(px(18.))
+                    .text_color(rgb(if has_text { 0x86efac } else { 0xa1a1aa }))
+                    .child(body),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        button(
+                            "panel-copy",
+                            "icons/copy.svg",
+                            "Copy All Text",
+                            Style::Primary,
                         )
-                        .child(
-                            button("panel-close", "icons/x.svg", "", Style::Plain).on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.toggle_text_panel(window, cx)
-                                }),
-                            ),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .text_xs()
-                        .text_color(rgb(0xa1a1aa))
-                        .child(div().flex_1().min_w_0().truncate().child(detail))
-                        .child(
-                            div()
-                                .id("panel-overlay")
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_1p5()
-                                .cursor(CursorStyle::PointingHand)
-                                .child(
-                                    div()
-                                        .size(px(14.))
-                                        .rounded(px(3.))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .when(overlay, |d| d.bg(rgb(0x2563eb)))
-                                        .when(!overlay, |d| {
-                                            d.border_1().border_color(rgba(0xffffff4d))
-                                        })
-                                        .when(overlay, |d| {
-                                            d.child(icon("icons/check.svg", 10.0, rgb(0xffffff)))
-                                        }),
-                                )
-                                .child("Show Overlay")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(panel) = &mut this.text_panel {
-                                        panel.overlay = !panel.overlay;
-                                        cx.notify();
-                                    }
-                                })),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("panel-text")
                         .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .p_3()
-                        .rounded_lg()
-                        .bg(rgb(0x0b0b10))
-                        .border_1()
-                        .border_color(rgba(BORDER))
-                        .font_family(MONO)
-                        .text_xs()
-                        .line_height(px(18.))
-                        .text_color(rgb(if has_text { 0x86efac } else { 0xa1a1aa }))
-                        .child(body),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap_2()
-                        .child(
-                            button(
-                                "panel-copy",
-                                "icons/copy.svg",
-                                "Copy All Text",
-                                Style::Primary,
-                            )
-                            .flex_1()
-                            .justify_center()
-                            .on_click(cx.listener(|this, _, _, cx| this.copy_all_text(cx))),
+                        .justify_center()
+                        .on_click(cx.listener(|this, _, _, cx| this.copy_all_text(cx))),
+                    )
+                    .child(
+                        button(
+                            "panel-clean",
+                            "icons/code.svg",
+                            if cleaned {
+                                "Original Layout"
+                            } else {
+                                "Clean Indentation"
+                            },
+                            Style::Muted,
                         )
-                        .child(
-                            button(
-                                "panel-clean",
-                                "icons/code.svg",
-                                if cleaned {
-                                    "Original Layout"
-                                } else {
-                                    "Clean Indentation"
-                                },
-                                Style::Muted,
-                            )
-                            .flex_1()
-                            .justify_center()
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_clean(cx))),
-                        ),
-                ),
-        )
+                        .flex_1()
+                        .justify_center()
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_clean(cx))),
+                    ),
+            )
     }
 }

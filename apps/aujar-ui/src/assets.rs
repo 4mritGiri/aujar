@@ -7,6 +7,7 @@ use std::borrow::Cow;
 const ICONS: &[(&str, &[u8])] = &[
     ("icons/step.svg", include_bytes!("../assets/icons/step.svg")),
     ("icons/lock.svg", include_bytes!("../assets/icons/lock.svg")),
+    ("icons/eye.svg", include_bytes!("../assets/icons/eye.svg")),
     (
         "icons/frame.svg",
         include_bytes!("../assets/icons/frame.svg"),

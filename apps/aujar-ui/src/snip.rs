@@ -1029,8 +1029,18 @@ fn save_folder() -> PathBuf {
 
 /// Save `picture` as `Snip <date time>.png` in the snip folder; returns where.
 pub(crate) fn save_png(picture: &RgbaImage) -> Result<PathBuf, String> {
+    save_png_as(picture, &file_name())
+}
+
+/// The name a snip taken now is saved under: `Snip 2026-11-28 12-03-04.png`.
+pub(crate) fn file_name() -> String {
+    format!("Snip {}.png", file_stamp())
+}
+
+/// Save `picture` in the snip folder as `name`.
+pub(crate) fn save_png_as(picture: &RgbaImage, name: &str) -> Result<PathBuf, String> {
     let folder = save_folder();
-    let path = folder.join(format!("Snip {}.png", file_stamp()));
+    let path = folder.join(name);
 
     std::fs::create_dir_all(&folder)
         .map_err(|error| error.to_string())

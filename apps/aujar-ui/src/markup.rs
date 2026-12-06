@@ -1,6 +1,6 @@
 //! Mark-up for a snip: pen, highlighter, arrow, box, numbered step, text and hide (blur)
-//! marks, a crop, and an optional gradient frame, drawn onto the picture so Copy, Save and Pin
-//! hand over what the user sees.
+//! marks, a crop, and an optional backdrop (the picture on a gradient, with rounded corners
+//! and a shadow), drawn onto the picture so Copy, Save and Pin hand over what the user sees.
 //!
 //! Marks are kept as a list in the picture's own pixels (not window pixels), so undo is just
 //! dropping the last change and the result does not depend on how large the window was. Each
@@ -12,8 +12,8 @@ use aujar_text_extractor::redact::{self, Cover, CoverStyle};
 use image::{Rgba, RgbaImage};
 use std::sync::OnceLock;
 use tiny_skia::{
-    FillRule, FilterQuality, GradientStop, IntSize, LineCap, LineJoin, LinearGradient, Paint,
-    PathBuilder, Pattern, Pixmap, PremultipliedColorU8, SpreadMode, Stroke, Transform,
+    FillRule, FilterQuality, GradientStop, IntSize, LineCap, LineJoin, LinearGradient, Mask, Paint,
+    PathBuilder, Pattern, Pixmap, PixmapPaint, PremultipliedColorU8, SpreadMode, Stroke, Transform,
 };
 
 /// A point in picture pixels.
@@ -32,9 +32,59 @@ pub(crate) const COLORS: [Rgb; 6] = [
     [0xe4, 0xe4, 0xe7], // light grey
 ];
 
-/// The frame's gradient, from the top-left corner to the bottom-right one.
-pub(crate) const FRAME_FROM: Rgb = [0x63, 0x66, 0xf1];
-pub(crate) const FRAME_TO: Rgb = [0xec, 0x48, 0x99];
+/// The backdrops' gradients, from the top-left corner to the bottom-right one.
+pub(crate) const BACKDROPS: [(Rgb, Rgb); 4] = [
+    ([0x63, 0x66, 0xf1], [0xec, 0x48, 0x99]), // indigo to pink
+    ([0x38, 0xbd, 0xf8], [0x1d, 0x4e, 0xd8]), // sky to blue
+    ([0x2d, 0xd4, 0xbf], [0x13, 0x4e, 0x4a]), // teal to deep green
+    ([0xfb, 0xbf, 0x24], [0xea, 0x58, 0x0c]), // amber to orange
+];
+
+/// The largest backdrop padding and corner roundness, in picture pixels.
+pub(crate) const MAX_PADDING: u32 = 160;
+pub(crate) const MAX_ROUNDNESS: u32 = 40;
+
+/// How the picture sits on a backdrop. Sizes are in picture pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Backdrop {
+    /// Which of [`BACKDROPS`].
+    pub(crate) preset: usize,
+    /// Space between the picture and the backdrop's edge.
+    pub(crate) padding: u32,
+    /// Radius of the picture's corners.
+    pub(crate) roundness: u32,
+    /// How dark the shadow under the picture is, 0 to 100.
+    pub(crate) shadow: u32,
+}
+
+impl Default for Backdrop {
+    fn default() -> Self {
+        Self {
+            preset: 0,
+            padding: 48,
+            roundness: 12,
+            shadow: 60,
+        }
+    }
+}
+
+impl Backdrop {
+    pub(crate) fn colors(self) -> (Rgb, Rgb) {
+        BACKDROPS[self.preset % BACKDROPS.len()]
+    }
+
+    /// Radius of the backdrop's own corners.
+    pub(crate) fn outer_radius(self) -> f32 {
+        self.roundness as f32 + self.padding as f32 * 0.4
+    }
+
+    /// The shadow's blur, how far down it falls and its opacity (0 to 1).
+    pub(crate) fn shadow_shape(self) -> (f32, f32, f32) {
+        let blur = (self.padding as f32 * 0.5).max(2.0);
+
+        (blur, blur * 0.5, self.shadow.min(100) as f32 / 100.0 * 0.85)
+    }
+}
 
 /// The highlighter's colour (multiplied, so dark text stays readable under it).
 pub(crate) const HIGHLIGHT: Rgb = [0xfd, 0xe0, 0x47];
@@ -73,10 +123,10 @@ pub(crate) enum Tool {
 
 impl Tool {
     pub(crate) const ALL: [Tool; 8] = [
-        Tool::Pen,
-        Tool::Highlighter,
         Tool::Arrow,
         Tool::Box,
+        Tool::Pen,
+        Tool::Highlighter,
         Tool::Step,
         Tool::Text,
         Tool::Hide,
@@ -109,7 +159,7 @@ impl Tool {
         }
     }
 
-    /// The tool picked with the digit key `key` (1 = Pen ... 8 = Crop).
+    /// The tool picked with the digit key `key` (1 = Arrow ... 8 = Crop).
     pub(crate) fn for_key(key: &str) -> Option<Tool> {
         let index = key.parse::<usize>().ok()?.checked_sub(1)?;
 
@@ -213,10 +263,88 @@ pub(crate) enum Mark {
     Hide(Area),
 }
 
+impl Mark {
+    /// The tool that makes this kind of mark.
+    pub(crate) fn tool(&self) -> Tool {
+        match self {
+            Mark::Pen { .. } => Tool::Pen,
+            Mark::Highlight { .. } => Tool::Highlighter,
+            Mark::Arrow { .. } => Tool::Arrow,
+            Mark::Box { .. } => Tool::Box,
+            Mark::Text { .. } => Tool::Text,
+            Mark::Step { .. } => Tool::Step,
+            Mark::Hide(_) => Tool::Hide,
+        }
+    }
+
+    /// What the layers list calls it.
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Mark::Step { number, .. } => format!("Step {number}"),
+            Mark::Text { text, .. } => {
+                let first = text.lines().next().unwrap_or_default();
+                let short: String = first.chars().take(24).collect();
+
+                if short.len() < first.len() || text.contains('\n') {
+                    format!("\u{201c}{short}\u{2026}\u{201d}")
+                } else {
+                    format!("\u{201c}{short}\u{201d}")
+                }
+            }
+            other => other.tool().name().to_owned(),
+        }
+    }
+
+    pub(crate) fn color(&self) -> Option<Rgb> {
+        match self {
+            Mark::Pen { color, .. }
+            | Mark::Arrow { color, .. }
+            | Mark::Box { color, .. }
+            | Mark::Text { color, .. }
+            | Mark::Step { color, .. } => Some(*color),
+            Mark::Highlight { .. } => Some(HIGHLIGHT),
+            Mark::Hide(_) => None,
+        }
+    }
+
+    /// The box the mark covers (left, top, right, bottom), in picture pixels.
+    pub(crate) fn extent(&self) -> (f32, f32, f32, f32) {
+        let of_area = |area: &Area| {
+            (
+                area.left as f32,
+                area.top as f32,
+                area.right() as f32,
+                area.bottom() as f32,
+            )
+        };
+
+        match self {
+            Mark::Pen { points, width, .. } | Mark::Highlight { points, width } => {
+                bounds_of(points, width / 2.0)
+            }
+            Mark::Arrow {
+                from, to, width, ..
+            } => bounds_of(&[*from, *to], width * 3.0),
+            Mark::Box { area, .. } | Mark::Hide(area) => of_area(area),
+            Mark::Text { at, text, size, .. } => {
+                let (widths, line) = text_extent(text, *size);
+                let width = widths.iter().copied().fold(0.0, f32::max);
+
+                (at.0, at.1, at.0 + width, at.1 + line * widths.len() as f32)
+            }
+            Mark::Step { at, radius, .. } => {
+                (at.0 - radius, at.1 - radius, at.0 + radius, at.1 + radius)
+            }
+        }
+    }
+}
+
 /// Everything done to the picture.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Edits {
     pub(crate) marks: Vec<Mark>,
+    /// Marks turned off in the layers list, by index in `marks`.
+    pub(crate) hidden: Vec<usize>,
     /// The part of the picture kept, in the full picture's pixels.
     pub(crate) crop: Option<Area>,
 }
@@ -231,6 +359,44 @@ impl Edits {
             .count();
 
         u32::try_from(steps).unwrap_or(u32::MAX - 1) + 1
+    }
+
+    pub(crate) fn is_hidden(&self, index: usize) -> bool {
+        self.hidden.contains(&index)
+    }
+
+    /// The marks drawn (not turned off).
+    pub(crate) fn shown_marks(&self) -> impl Iterator<Item = &Mark> {
+        self.marks
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !self.is_hidden(*index))
+            .map(|(_, mark)| mark)
+    }
+
+    /// Turn mark `index` off, or on again.
+    pub(crate) fn toggle_hidden(&mut self, index: usize) {
+        if self.is_hidden(index) {
+            self.hidden.retain(|hidden| *hidden != index);
+        } else if index < self.marks.len() {
+            self.hidden.push(index);
+        }
+    }
+
+    /// Delete mark `index`.
+    pub(crate) fn remove(&mut self, index: usize) {
+        if index >= self.marks.len() {
+            return;
+        }
+
+        self.marks.remove(index);
+        self.hidden.retain(|hidden| *hidden != index);
+
+        for hidden in &mut self.hidden {
+            if *hidden > index {
+                *hidden -= 1;
+            }
+        }
     }
 
     /// The part of a `picture` that is shown.
@@ -296,7 +462,11 @@ impl History {
 }
 
 /// `base` with every mark drawn, uncropped.
-pub(crate) fn draw_all(base: &RgbaImage, marks: &[Mark], hide: CoverStyle) -> RgbaImage {
+pub(crate) fn draw_all<'a>(
+    base: &RgbaImage,
+    marks: impl IntoIterator<Item = &'a Mark>,
+    hide: CoverStyle,
+) -> RgbaImage {
     let mut picture = base.clone();
 
     for mark in marks {
@@ -514,34 +684,35 @@ fn ascent(size: f32) -> f32 {
     })
 }
 
-/// Space around a framed picture of `width` x `height` pixels.
-pub(crate) fn frame_padding(width: u32, height: u32) -> u32 {
-    (width.max(height) / 16).clamp(24, 120)
-}
-
-/// `picture` on the gradient frame, with rounded corners (outside them is transparent).
-pub(crate) fn frame(picture: &RgbaImage) -> RgbaImage {
+/// `picture` on `backdrop`: a gradient with rounded corners (outside them is transparent),
+/// the picture's own corners rounded, and a soft shadow under it.
+pub(crate) fn backdrop(picture: &RgbaImage, backdrop: Backdrop) -> RgbaImage {
     let (width, height) = picture.dimensions();
-    let pad = frame_padding(width, height);
+    let pad = backdrop.padding;
     let (outer_w, outer_h) = (width + 2 * pad, height + 2 * pad);
     let Some(mut canvas) = Pixmap::new(outer_w, outer_h) else {
         return picture.clone();
     };
+    let (from, to) = backdrop.colors();
+    let outer = rounded_rect(
+        0.0,
+        0.0,
+        outer_w as f32,
+        outer_h as f32,
+        backdrop.outer_radius(),
+    );
     let gradient = LinearGradient::new(
         tiny_skia::Point::from_xy(0.0, 0.0),
         tiny_skia::Point::from_xy(outer_w as f32, outer_h as f32),
         vec![
-            GradientStop::new(0.0, skia_color(FRAME_FROM)),
-            GradientStop::new(1.0, skia_color(FRAME_TO)),
+            GradientStop::new(0.0, skia_color(from)),
+            GradientStop::new(1.0, skia_color(to)),
         ],
         SpreadMode::Pad,
         Transform::identity(),
     );
 
-    if let (Some(shader), Some(outer)) = (
-        gradient,
-        rounded_rect(0.0, 0.0, outer_w as f32, outer_h as f32, pad as f32 * 0.5),
-    ) {
+    if let (Some(shader), Some(outer)) = (gradient, &outer) {
         let paint = Paint {
             shader,
             anti_alias: true,
@@ -549,7 +720,7 @@ pub(crate) fn frame(picture: &RgbaImage) -> RgbaImage {
         };
 
         canvas.fill_path(
-            &outer,
+            outer,
             &paint,
             FillRule::Winding,
             Transform::identity(),
@@ -557,22 +728,32 @@ pub(crate) fn frame(picture: &RgbaImage) -> RgbaImage {
         );
     }
 
-    let inner = rounded_rect(
-        pad as f32,
-        pad as f32,
-        width as f32,
-        height as f32,
-        pad as f32 * 0.3,
-    );
+    let radius = backdrop.roundness as f32;
+    let (x, y) = (pad as f32, pad as f32);
 
-    if let (Some(inner), Some(source)) = (inner, to_pixmap(picture)) {
+    if backdrop.shadow > 0
+        && pad > 0
+        && let Some(outer) = &outer
+    {
+        draw_shadow(
+            &mut canvas,
+            backdrop,
+            outer,
+            (x, y, width as f32, height as f32),
+        );
+    }
+
+    if let (Some(inner), Some(source)) = (
+        rounded_rect(x, y, width as f32, height as f32, radius),
+        to_pixmap(picture),
+    ) {
         let paint = Paint {
             shader: Pattern::new(
                 source.as_ref(),
                 SpreadMode::Pad,
                 FilterQuality::Nearest,
                 1.0,
-                Transform::from_translate(pad as f32, pad as f32),
+                Transform::from_translate(x, y),
             ),
             anti_alias: true,
             ..Paint::default()
@@ -588,6 +769,112 @@ pub(crate) fn frame(picture: &RgbaImage) -> RgbaImage {
     }
 
     from_pixmap(&canvas)
+}
+
+/// A blurred dark copy of the picture's shape, a little lower, kept inside the backdrop.
+fn draw_shadow(
+    canvas: &mut Pixmap,
+    backdrop: Backdrop,
+    outer: &tiny_skia::Path,
+    (x, y, w, h): (f32, f32, f32, f32),
+) {
+    let (blur, drop, opacity) = backdrop.shadow_shape();
+    let (Some(mut shade), Some(mut clip), Some(shape)) = (
+        Pixmap::new(canvas.width(), canvas.height()),
+        Mask::new(canvas.width(), canvas.height()),
+        rounded_rect(x, y + drop, w, h, backdrop.roundness as f32),
+    ) else {
+        return;
+    };
+    let mut paint = Paint {
+        anti_alias: true,
+        ..Paint::default()
+    };
+
+    paint.set_color(
+        tiny_skia::Color::from_rgba(0.0, 0.0, 0.0, opacity).unwrap_or(tiny_skia::Color::BLACK),
+    );
+    shade.fill_path(
+        &shape,
+        &paint,
+        FillRule::Winding,
+        Transform::identity(),
+        None,
+    );
+    // Three box blurs come close to a Gaussian one.
+    blur_alpha(&mut shade, (blur / 2.0).round() as usize, 3);
+    clip.fill_path(outer, FillRule::Winding, true, Transform::identity());
+    canvas.draw_pixmap(
+        0,
+        0,
+        shade.as_ref(),
+        &PixmapPaint::default(),
+        Transform::identity(),
+        Some(&clip),
+    );
+}
+
+/// Blur a black pixmap (only its alpha varies) with `passes` box blurs of `radius`.
+fn blur_alpha(pixmap: &mut Pixmap, radius: usize, passes: usize) {
+    let (w, h) = (pixmap.width() as usize, pixmap.height() as usize);
+
+    if radius == 0 || w == 0 || h == 0 {
+        return;
+    }
+
+    let mut alpha: Vec<u8> = pixmap
+        .data()
+        .chunks_exact(4)
+        .map(|pixel| pixel[3])
+        .collect();
+    let mut turned = vec![0u8; w * h];
+
+    for _ in 0..passes {
+        blur_rows(&mut alpha, w, radius);
+        transpose(&alpha, &mut turned, w, h);
+        blur_rows(&mut turned, h, radius);
+        transpose(&turned, &mut alpha, h, w);
+    }
+
+    for (pixel, value) in pixmap.data_mut().chunks_exact_mut(4).zip(alpha) {
+        // Black, premultiplied: the colour channels stay 0.
+        pixel[3] = value;
+    }
+}
+
+/// Box-blur each row of `width` values (outside the row counts as 0).
+fn blur_rows(values: &mut [u8], width: usize, radius: usize) {
+    let span = (2 * radius + 1) as u32;
+    let mut row = vec![0u8; width];
+
+    for line in values.chunks_exact_mut(width) {
+        row.copy_from_slice(line);
+
+        let mut sum: u32 = row[..=radius.min(width - 1)]
+            .iter()
+            .map(|v| u32::from(*v))
+            .sum();
+
+        for x in 0..width {
+            line[x] = (sum / span) as u8;
+
+            if let Some(next) = row.get(x + radius + 1) {
+                sum += u32::from(*next);
+            }
+            if x >= radius {
+                sum -= u32::from(row[x - radius]);
+            }
+        }
+    }
+}
+
+/// `from` (rows of `width`) turned so its columns are rows, into `to`.
+fn transpose(from: &[u8], to: &mut [u8], width: usize, height: usize) {
+    for y in 0..height {
+        for x in 0..width {
+            to[x * height + y] = from[y * width + x];
+        }
+    }
 }
 
 fn skia_color(color: Rgb) -> tiny_skia::Color {
@@ -1069,7 +1356,7 @@ mod tests {
 
     #[test]
     fn digit_keys_pick_tools() {
-        assert_eq!(Tool::for_key("1"), Some(Tool::Pen));
+        assert_eq!(Tool::for_key("1"), Some(Tool::Arrow));
         assert_eq!(Tool::for_key("5"), Some(Tool::Step));
         assert_eq!(Tool::for_key("8"), Some(Tool::Crop));
         assert_eq!(Tool::for_key("0"), None);
@@ -1116,22 +1403,69 @@ mod tests {
     }
 
     #[test]
-    fn the_frame_surrounds_the_picture_with_the_gradient() {
+    fn the_backdrop_surrounds_the_picture_with_a_gradient_and_a_shadow() {
         let picture = RgbaImage::from_pixel(200, 100, Rgba([10, 20, 30, 255]));
-        let framed = frame(&picture);
-        let pad = frame_padding(200, 100);
+        let flat = Backdrop {
+            shadow: 0,
+            ..Backdrop::default()
+        };
+        let plain = backdrop(&picture, flat);
+        let pad = flat.padding;
 
-        assert_eq!(framed.dimensions(), (200 + 2 * pad, 100 + 2 * pad));
+        assert_eq!(plain.dimensions(), (200 + 2 * pad, 100 + 2 * pad));
         // The picture, untouched, in the middle.
-        assert_eq!(framed.get_pixel(pad + 100, pad + 50).0, [10, 20, 30, 255]);
-        // Outside its rounded corner: the frame.
-        assert_ne!(framed.get_pixel(pad, pad).0, [10, 20, 30, 255]);
-        // The outer corner is transparent; the frame's edges are opaque gradient.
-        assert_eq!(framed.get_pixel(0, 0).0[3], 0);
+        assert_eq!(plain.get_pixel(pad + 100, pad + 50).0, [10, 20, 30, 255]);
+        // Its corner is rounded: the backdrop shows there.
+        assert_ne!(plain.get_pixel(pad, pad).0, [10, 20, 30, 255]);
+        // The outer corner is transparent; the edges are opaque gradient.
+        assert_eq!(plain.get_pixel(0, 0).0[3], 0);
 
-        let left = framed.get_pixel(2, framed.height() / 2).0;
+        let left = plain.get_pixel(2, plain.height() / 2).0;
 
         assert_eq!(left[3], 255);
         assert!(left[2] > left[1], "indigo-ish on the left: {left:?}");
+
+        // The shadow darkens the backdrop just under the picture.
+        let shadowed = backdrop(&picture, Backdrop::default());
+        let under = (pad + 100, pad + 100 + 8);
+        let sum = |p: [u8; 4]| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]);
+
+        assert!(
+            sum(shadowed.get_pixel(under.0, under.1).0) + 30
+                < sum(plain.get_pixel(under.0, under.1).0)
+        );
+        // The picture itself is not shaded.
+        assert_eq!(shadowed.get_pixel(pad + 100, pad + 50).0, [10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn marks_can_be_turned_off_and_deleted() {
+        let mark = |n| {
+            Mark::Hide(Area {
+                left: n,
+                top: 0,
+                width: 5,
+                height: 5,
+            })
+        };
+        let mut edits = Edits {
+            marks: vec![mark(0), mark(1), mark(2)],
+            ..Edits::default()
+        };
+
+        edits.toggle_hidden(2);
+        assert_eq!(edits.shown_marks().count(), 2);
+
+        // Deleting an earlier mark keeps the same mark turned off.
+        edits.remove(0);
+        assert_eq!(edits.hidden, vec![1]);
+        assert_eq!(
+            edits.shown_marks().cloned().collect::<Vec<_>>(),
+            vec![mark(1)]
+        );
+
+        edits.toggle_hidden(1);
+        assert!(edits.hidden.is_empty());
+        assert_eq!(edits.marks[1].label(), "Hide");
     }
 }

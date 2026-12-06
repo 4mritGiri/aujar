@@ -1,16 +1,17 @@
 //! Drawing on the picture with the mouse and keyboard: the mark being drawn (a draft) until
-//! it is finished, then kept as a [`Mark`]; and the layer that paints drafts and the text
-//! panel's line boxes over the picture.
+//! it is finished, then kept as a [`Mark`]; moving a zoomed picture around; and the layer that
+//! paints drafts, the OCR line boxes and the mark hovered in the layers list over the picture.
 
 use super::SnipResult;
-use super::layout::Fit;
+use super::layout::{Fit, stage_bounds};
+use super::panel::Tab;
 use super::view::to_u32;
 use crate::markup::{self, Area, Edits, Mark, Point, Tool};
 use aujar_text_extractor::redact::CoverStyle;
 use gpui::{
-    BorderStyle, Bounds, Context, Hsla, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PathBuilder, Window, canvas, fill, outline, point, prelude::*,
-    px, quad, rgb, rgba, size,
+    BorderStyle, Bounds, ContentMask, Context, Hsla, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, ScrollDelta, ScrollWheelEvent,
+    Window, canvas, fill, outline, point, prelude::*, px, quad, rgb, rgba, size,
 };
 
 /// A mark being drawn.
@@ -59,8 +60,14 @@ impl SnipResult {
         self.finish_text(window, cx);
 
         let Some(tool) = self.tool.filter(|_| fit.contains(at)) else {
-            // Around the picture, or with no tool: move the window.
-            window.start_window_move();
+            if fit.pannable {
+                // Zoomed in: move the picture around.
+                self.panning = Some(at);
+                cx.notify();
+            } else {
+                // Around the picture, or with no tool: move the window.
+                window.start_window_move();
+            }
             return;
         };
         let from = fit.to_picture(at);
@@ -89,8 +96,22 @@ impl SnipResult {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(slider) = self.sliding {
+            self.slide(slider, event.position.x, cx);
+            return;
+        }
+
         let fit = self.fit_in(window);
         let position = (f32::from(event.position.x), f32::from(event.position.y));
+
+        if let Some(last) = self.panning {
+            self.pan.0 += position.0 - last.0;
+            self.pan.1 += position.1 - last.1;
+            self.pan = self.fit_in(window).pan;
+            self.panning = Some(position);
+            cx.notify();
+            return;
+        }
 
         if event.pressed_button != Some(MouseButton::Left) {
             self.track_color(fit, position, cx);
@@ -146,6 +167,14 @@ impl SnipResult {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.end_slide(window, cx) {
+            return;
+        }
+        if self.panning.take().is_some() {
+            cx.notify();
+            return;
+        }
+
         let k = self.fit_in(window).k;
         let within = self.edits().shown_area(&self.picture);
         let draft = match self.draft.take() {
@@ -214,6 +243,38 @@ impl SnipResult {
         }
     }
 
+    /// Scrolling moves a zoomed picture; with Ctrl (Cmd), it zooms around the pointer.
+    pub(super) fn on_scroll(
+        &mut self,
+        event: &ScrollWheelEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (dx, dy) = match event.delta {
+            ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y)),
+            ScrollDelta::Lines(delta) => (delta.x * 40.0, delta.y * 40.0),
+        };
+
+        if event.modifiers.control || event.modifiers.platform {
+            if dy != 0.0 {
+                let at = (f32::from(event.position.x), f32::from(event.position.y));
+
+                self.zoom_step(dy > 0.0, Some(at), window, cx);
+            }
+            return;
+        }
+
+        let before = self.pan;
+
+        self.pan.0 += dx;
+        self.pan.1 += dy;
+        self.pan = self.fit_in(window).pan;
+
+        if self.pan != before {
+            cx.notify();
+        }
+    }
+
     /// Typing into a text mark; false when the key is not for the text.
     pub(super) fn type_text(
         &mut self,
@@ -254,29 +315,54 @@ impl SnipResult {
         true
     }
 
-    /// Painted over the picture: the mark being drawn until it is finished, and the text
-    /// panel's line boxes.
-    pub(super) fn overlay_layer(&self, fit: Fit) -> impl IntoElement {
+    /// Painted over the picture, kept on the stage: the mark being drawn until it is
+    /// finished, the OCR line boxes and the mark hovered in the layers list.
+    pub(super) fn overlay_layer(&self, fit: Fit, window: &Window) -> impl IntoElement {
         let draft = self.draft.clone();
         let color = Hsla::from(rgb(to_u32(self.color)));
         let hide_style = self.hide_style;
         let lines = self
             .text_panel
             .as_ref()
-            .filter(|panel| panel.overlay)
+            .filter(|panel| panel.overlay && self.panel == Some(Tab::Text))
             .map(|panel| panel.line_areas())
             .unwrap_or_default();
+        let hovered = self
+            .hovered_layer
+            .filter(|_| self.panel == Some(Tab::Layers))
+            .and_then(|index| self.edits().marks.get(index))
+            .map(|mark| mark.extent());
+        let stage = stage_bounds(Self::viewport(window), self.panel.is_some());
 
         canvas(
             |_, _, _| {},
             move |_, _, window, _| {
-                for line in lines {
-                    paint_line_box(window, fit, line);
-                }
+                window.with_content_mask(Some(ContentMask { bounds: stage }), |window| {
+                    for line in lines {
+                        paint_line_box(window, fit, line);
+                    }
 
-                if let Some(draft) = draft {
-                    paint_draft(window, fit, draft, color, hide_style);
-                }
+                    if let Some((left, top, right, bottom)) = hovered {
+                        let bounds = Bounds::from_corners(
+                            fit.to_window((left, top)),
+                            fit.to_window((right, bottom)),
+                        )
+                        .dilate(px(3.));
+
+                        window.paint_quad(quad(
+                            bounds,
+                            px(4.),
+                            rgba(0x3b82f61f),
+                            px(1.5),
+                            rgba(0x60a5faff),
+                            BorderStyle::Dashed,
+                        ));
+                    }
+
+                    if let Some(draft) = draft {
+                        paint_draft(window, fit, draft, color, hide_style);
+                    }
+                });
             },
         )
         .absolute()

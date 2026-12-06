@@ -7,9 +7,9 @@ first (see below).
 
 **On GNOME, Snip uses GNOME's own screenshot tool by default** (`[snip] overlay = "auto"`): its
 tools appear at once. The picture you take is copied, and opens in a small window with Aujar's
-actions: Copy (Ctrl+C, Enter), Extract Text (T, a panel with the text), Auto-Redact (R, again to
-undo; Copy then copies the redacted picture), Pin (P) and Save (Ctrl+S); Esc closes it. Mark-up
-tools and Frame along the top of that window change the picture (see [Marking up](#marking-up)). `aujar text` (Super+Shift+T)
+actions: Copy (Ctrl+C, Enter), Extract Text (T, the text in a side panel), Auto-Redact (R, again
+to undo; Copy then copies the redacted picture), Backdrop (B), Pin (P) and Save (Ctrl+S); Esc
+closes it. Mark-up tools down its left side change the picture (see [Marking up](#marking-up)). `aujar text` (Super+Shift+T)
 copies the text of what you take instead, with no window. Set
 `overlay = "aujar"` (Settings > Text Extractor > Aujar Snip > Selection) for Aujar's overlay with
 Auto-Redact, Pin, QR codes, Color and Window mode; `overlay = "desktop"` uses the desktop's
@@ -65,37 +65,49 @@ notification.
 
 ### Marking up
 
-The window that opens after GNOME's screenshot tool has mark-up tools along its top. Pick one
-(click it, or its number key; again, or Esc, to put it down) and drag on the picture:
+The window that opens after GNOME's screenshot tool has mark-up tools down its left side. Pick
+one (click it, or its number key; again, or Esc, to put it down) and drag on the picture:
 
 | Tool | Key | Does |
 |---|---|---|
-| Pen | 1 | free-hand line in the chosen colour |
-| Highlighter | 2 | wide yellow marker; dark text under it stays readable |
-| Arrow | 3 | from where you press to where you let go |
-| Box | 4 | rectangle outline |
+| Arrow | 1 | from where you press to where you let go |
+| Box | 2 | rectangle outline |
+| Pen | 3 | free-hand line in the chosen colour |
+| Highlighter | 4 | wide yellow marker; dark text under it stays readable |
 | Step | 5 | click: a numbered circle (1, 2, 3, ... in the order placed) for steps to follow |
 | Text | 6 | click, type (Shift+Enter: new line), Enter or a click elsewhere to finish, Esc to drop it |
 | Hide | 7 | cover an area by hand, the same way as Auto-Redact (`[snip] redact_style`: solid or pixelated) |
 | Crop | 8 | keep only the area you drag; again to crop further, undo to get the rest back |
 
-Six colours (red, amber, green, blue, purple, light grey) are in the middle of the top bar.
-Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes. Every change is copied at once, and Copy, Extract
-Text, Pin and Save use the picture as shown: marked up, cropped and redacted. Line widths and text
-size are measured in window pixels, so a mark looks the same whatever the zoom.
+Six colours (red, amber, green, blue, purple, light grey) are under the tools. Ctrl+Z undoes,
+Ctrl+Shift+Z or Ctrl+Y redoes (also the arrows at the top). Every change is copied at once, and
+Copy, Extract Text, Pin and Save use the picture as shown: marked up, cropped and redacted. Line
+widths and text size are measured in window pixels, so a mark looks the same whatever the zoom.
 
-**Frame** (F) puts the picture on an indigo-to-pink gradient with rounded corners (transparent
-outside them); Copy, Save and Pin then hand over the framed picture.
+**Zoom** with − and + at the top (or Ctrl+= and Ctrl+-, or Ctrl+scroll around the pointer);
+click the percentage, or Ctrl+0, to fit the picture to the window again. Zoomed in, scroll or drag
+the picture (with no tool in hand) to move around.
 
-**Extract Text** (T) opens a panel with the text laid out as it looks: lines in reading order,
-indented as in the picture (code and SQL keep their shape) and blank lines where the picture has a
-gap. Show Overlay outlines each recognised line on the picture, so you can see what was read.
-Copy All Text copies it; Clean Indentation removes the shared indent and evens the rest out to
-steps of two or four spaces (again: back to the original). Recognition runs on this computer.
+The **side panel** (the button at the top right) has three tabs:
+
+- **OCR Text** (T, or Extract Text): the text laid out as it looks: lines in reading order,
+  indented as in the picture (code and SQL keep their shape) and blank lines where the picture has
+  a gap. Show Overlay outlines each recognised line on the picture, so you can see what was read.
+  Copy All Text copies it; Clean Indentation removes the shared indent and evens the rest out to
+  steps of two or four spaces (again: back to the original). Extract Text again reads the picture
+  again, after more edits. Recognition runs on this computer.
+- **Backdrop** (B, or the Backdrop button): puts the picture on one of four gradients (None: no
+  backdrop; F turns it on and off), with sliders for the outer padding, the picture's corner
+  roundness and the shadow under it. Copy, Save and Pin then hand over the picture on its
+  backdrop (corners outside it transparent). The last backdrop chosen is used for the next snip.
+- **Layers** (L, or the Layers count at the bottom): every mark, newest first. Point at one to
+  outline it on the picture; the eye turns it off (and on again), × deletes it. The crop is listed
+  too, to remove it. Clear All removes every mark and the crop; all of these can be undone.
 
 The bottom bar shows the colour of the pixel under the pointer (click it to copy its hex code),
-the picture's size and what happened last. The red, yellow and green dots at the top left close,
-minimise and maximise the window.
+the number of marks and the picture's size; what happened last is at the top right. The red,
+yellow and green dots at the top left close, minimise and maximise the window. Saving uses the
+name shown at the top.
 
 Auto-Redact uses text recognition, which can miss things (small or stylised text, unusual
 secrets): always look at the result before sharing.
