@@ -10,7 +10,8 @@ use std::time::Duration;
 use aujar_ipc::{NexDeskRequest, NexDeskResponse, NexDeskStatus, Request, Response};
 use gpui::{AnyElement, Context, div, prelude::*, px, rgb};
 
-use super::{Page, SettingsView};
+use super::SettingsView;
+use aujar_settings_model::PageId;
 
 /// How often the status refreshes while the page is open.
 const REFRESH: Duration = Duration::from_secs(2);
@@ -58,6 +59,16 @@ fn fetch_status() -> Result<NexDeskStatus, String> {
 }
 
 impl SettingsView {
+    /// Whether NexDesk is installed, for the sidebar badge; `None` until the daemon answered.
+    pub(super) fn nexdesk_installed(&self) -> Option<bool> {
+        self.nexdesk
+            .status
+            .as_ref()?
+            .as_ref()
+            .ok()
+            .map(|status| status.installed)
+    }
+
     pub(super) fn refresh_nexdesk(&mut self, cx: &mut Context<Self>) {
         if self.nexdesk.refreshing {
             return;
@@ -86,7 +97,7 @@ impl SettingsView {
         cx.spawn(async move |this, cx| {
             loop {
                 let alive = this.update(cx, |this, cx| {
-                    if this.page == Page::NexDesk {
+                    if this.page() == PageId::NexDesk {
                         this.refresh_nexdesk(cx);
                     }
                 });

@@ -33,16 +33,18 @@ impl SettingsView {
                     self.row("Look up a word", "Define the selected text or the query", self.keycap("Ctrl+L").into_any_element()),
                     self.row("Copy", "Copy the path, URL or answer of the selected row", self.keycap("Ctrl+C").into_any_element()),
                     self.row("Launch row 1 to 9", "Skip the arrow keys", self.keycap("Alt+1\u{2026}9").into_any_element()),
-                    self.row("Settings", "Open this window from the launcher", self.keycap("Ctrl+,").into_any_element()),
+                    self.row("Settings", "Show settings in the launcher; press again to go back", self.keycap("Ctrl+,").into_any_element()),
                     self.row("Close", "First press clears the search, the second closes", self.keycap("Esc").into_any_element()),
                 ],
             ),
             self.section(
-                "Settings window",
+                "Settings keys",
                 vec![
-                    self.row("Search settings", "Find a setting by name", self.keycap("Ctrl+F").into_any_element()),
-                    self.row("Back / forward", "Between pages you visited", self.keycap("Alt+\u{2190} / \u{2192}").into_any_element()),
-                    self.row("Move the window", "Drag the title bar. Double-click it to zoom", div()),
+                    self.row("Find a setting", "Type in the search field: the best page opens as you type", div()),
+                    self.row("Previous / next page", "Move through the listed pages", self.keycap("\u{2191} / \u{2193}").into_any_element()),
+                    self.row("Group", "Workspace, Utilities, Network, Data", self.keycap("Alt+\u{2190} / \u{2192}").into_any_element()),
+                    self.row("Back", "Close a detail view, then return to search", self.keycap("Backspace").into_any_element()),
+                    self.row("Reset", "Clears the filter, then the group, then leaves settings", self.keycap("Esc").into_any_element()),
                 ],
             ),
             self.section(

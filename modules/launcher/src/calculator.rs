@@ -181,6 +181,7 @@ impl Provider for CalculatorProvider {
             score: 2000,
             icon: None,
             detail: None,
+            weather: None,
         }]
     }
 }

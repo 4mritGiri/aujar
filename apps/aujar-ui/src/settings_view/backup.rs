@@ -22,7 +22,8 @@ use aujar_backup::{
 };
 use gpui::{AnyElement, Context, Div, SharedString, Stateful, div, prelude::*, px, rgb};
 
-use super::{EditTarget, Page, SettingsView};
+use super::{EditTarget, SettingsView};
+use aujar_settings_model::PageId;
 
 /// How often the list of backups and the cron state refresh while the page is open.
 const REFRESH: Duration = Duration::from_secs(15);
@@ -583,7 +584,7 @@ impl SettingsView {
                 cx.background_executor().timer(REFRESH).await;
 
                 let alive = this.update(cx, |this, cx| {
-                    if this.page == Page::Backup && this.backup.busy.is_none() {
+                    if this.page() == PageId::Backup && this.backup.busy.is_none() {
                         this.refresh_backup(cx);
                     }
                 });
@@ -1128,6 +1129,30 @@ impl SettingsView {
 
     // ---- Page ----
 
+    /// Configured jobs, for the sidebar badge; `None` until backup.toml has been read.
+    pub(super) fn backup_job_count(&self) -> Option<usize> {
+        let snapshot = self.backup.snapshot.as_ref()?;
+
+        snapshot
+            .config
+            .as_ref()
+            .ok()
+            .map(|config| config.jobs.len())
+    }
+
+    /// Back from a job's detail view to the overview.
+    pub(super) fn close_backup_detail(&mut self) {
+        self.backup.selected = None;
+    }
+
+    /// The job whose detail view is open, if it still exists.
+    pub(super) fn backup_detail(&self) -> Option<&str> {
+        let name = self.backup.selected.as_deref()?;
+        let config = self.backup.snapshot.as_ref()?.config.as_ref().ok()?;
+
+        config.job(name).map(|job| job.name.as_str())
+    }
+
     pub(super) fn backup_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let config = match &self.backup.snapshot {
             None => {
@@ -1169,11 +1194,7 @@ impl SettingsView {
             ));
         }
 
-        page.push(self.backup_setup_section(config, cx));
-        page.push(self.backup_machine_section(config, cx));
-        page.push(self.backup_clusters_section(config, cx));
-        page.push(self.backup_jobs_section(config, cx));
-
+        // A job's settings are a detail view of their own (Backspace or Esc goes back).
         if let Some(job) = self
             .backup
             .selected
@@ -1181,8 +1202,14 @@ impl SettingsView {
             .and_then(|name| config.job(name))
         {
             page.push(self.backup_job_section(job, cx));
+
+            return page;
         }
 
+        page.push(self.backup_setup_section(config, cx));
+        page.push(self.backup_machine_section(config, cx));
+        page.push(self.backup_clusters_section(config, cx));
+        page.push(self.backup_jobs_section(config, cx));
         page.push(self.backup_cron_section(config, cx));
 
         page

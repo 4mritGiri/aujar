@@ -25,7 +25,7 @@
 - [x] Command provider (programs on `PATH` run in a terminal; `>` shell commands, opt-in; system actions)
 - [x] Keyboard shortcut integration (native via `GlobalShortcuts` portal; manual fallback `aujar launcher toggle`)
 - [x] Search ranking (tiered match scoring)
-- [x] Native desktop UI (`aujar-ui`, GPUI: search field with selection, undo and IME, results, previews, settings window)
+- [x] Native desktop UI (`aujar-ui`, GPUI: search field with selection, undo and IME, results, previews, settings inside the launcher)
 
 ## Screen suite (Aujar Snip, Text Extractor) — all platforms
 

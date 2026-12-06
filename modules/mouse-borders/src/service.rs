@@ -1,7 +1,10 @@
 //! Keeps the engine in step with the user's settings and security key.
 //!
 //! The supervisor watches `settings.toml` and the key file. When Mouse Borders is enabled and
-//! everything needed is in place it runs an [`Engine`]; when settings change it restarts it;
+//! everything needed is in place it runs an [`Engine`]; when its own settings (the
+//! `[mouse_borders]` section) or the key change it restarts it. Other edits to `settings.toml`
+//! (theme, launcher width, plugins) leave a running engine alone: a restart opens a new
+//! input-capture portal session, and GNOME then asks the user for permission again.
 //! when something is missing it says what (and keeps checking). It never fails to start for
 //! configuration reasons: a daemon must not die because of a typo in a layout.
 //!
@@ -10,7 +13,7 @@
 
 use std::{
     collections::HashSet,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -122,11 +125,44 @@ enum Request {
     Reload,
 }
 
-/// What the running engine was started from, to notice when it needs restarting.
+/// Modification time and size of the settings and key files: cheap to read on every poll,
+/// so the settings are parsed only when one of them changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Fingerprint {
+struct Stamps {
     settings: Option<(SystemTime, u64)>,
     key: Option<(SystemTime, u64)>,
+}
+
+impl Stamps {
+    fn read(settings: &Path, key: &Path) -> Self {
+        Self {
+            settings: stamp(settings),
+            key: stamp(key),
+        }
+    }
+}
+
+/// What the running engine was started from, to notice when it needs restarting.
+///
+/// Only the `[mouse_borders]` section counts, not the whole settings file: the launcher saves
+/// the file for every theme, width or plugin change (and on each slider release), and none of
+/// those may restart the engine.
+#[derive(Debug, Clone, PartialEq)]
+struct Fingerprint {
+    /// The section as loaded, or why the file could not be read.
+    mouse_borders: std::result::Result<aujar_config::MouseBorders, String>,
+    key: Option<(SystemTime, u64)>,
+}
+
+impl Fingerprint {
+    fn read(settings: &Path, key: &Path) -> Self {
+        Self {
+            mouse_borders: Settings::load_from(settings)
+                .map(|settings| settings.mouse_borders)
+                .map_err(|error| error.to_string()),
+            key: stamp(key),
+        }
+    }
 }
 
 fn stamp(path: &std::path::Path) -> Option<(SystemTime, u64)> {
@@ -322,20 +358,31 @@ async fn supervise(
     mut stop: watch::Receiver<bool>,
 ) {
     let mut running: Option<(EngineHandle, Fingerprint)> = None;
+    let mut last_stamps: Option<Stamps> = None;
     let mut last_checked: Option<Fingerprint> = None;
     let mut failed_at: Option<tokio::time::Instant> = None;
     let mut force = true;
     let mut engine_status: Option<watch::Receiver<Status>> = None;
 
     loop {
-        let now_fingerprint = Fingerprint {
-            settings: stamp(&profile.settings_path),
-            key: stamp(profile.key_store.path()),
-        };
+        let stamps = Stamps::read(&profile.settings_path, profile.key_store.path());
+        let touched = last_stamps.as_ref() != Some(&stamps);
         let retry_due = failed_at.is_some_and(|at| at.elapsed() >= RETRY);
-        let changed = last_checked.as_ref() != Some(&now_fingerprint);
 
-        if force || changed || retry_due {
+        last_stamps = Some(stamps);
+
+        // A touched file is parsed; the engine restarts only if what it uses changed.
+        let now_fingerprint = (force || touched || retry_due)
+            .then(|| Fingerprint::read(&profile.settings_path, profile.key_store.path()));
+        let changed = now_fingerprint
+            .as_ref()
+            .is_some_and(|now| last_checked.as_ref() != Some(now));
+
+        if touched && !changed {
+            tracing::debug!("settings saved without Mouse Borders changes; engine kept");
+        }
+
+        if let Some(now_fingerprint) = now_fingerprint.filter(|_| force || changed || retry_due) {
             force = false;
             failed_at = None;
             last_checked = Some(now_fingerprint.clone());
@@ -478,6 +525,57 @@ impl Module for MouseBordersModule {
         if let Some(supervisor) = self.inner.supervisor.lock().await.take() {
             supervisor.shutdown().await;
         }
+
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::*;
+
+    fn write(path: &Path, settings: &Settings) -> std::io::Result<()> {
+        let text = toml::to_string_pretty(settings).map_err(std::io::Error::other)?;
+
+        std::fs::write(path, text)
+    }
+
+    #[test]
+    fn other_sections_do_not_change_the_fingerprint() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (settings_path, key_path) = (dir.path().join("settings.toml"), dir.path().join("key"));
+        let mut settings = Settings::default();
+
+        write(&settings_path, &settings)?;
+        let before = Fingerprint::read(&settings_path, &key_path);
+
+        settings.appearance.width = 980;
+        settings.appearance.opacity = 80;
+        settings.plugins.shell = true;
+        write(&settings_path, &settings)?;
+
+        assert_eq!(Fingerprint::read(&settings_path, &key_path), before);
+
+        Ok(())
+    }
+
+    #[test]
+    fn mouse_borders_and_key_changes_do() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (settings_path, key_path) = (dir.path().join("settings.toml"), dir.path().join("key"));
+        let mut settings = Settings::default();
+
+        write(&settings_path, &settings)?;
+        let before = Fingerprint::read(&settings_path, &key_path);
+
+        settings.mouse_borders.wrap_mouse = !settings.mouse_borders.wrap_mouse;
+        write(&settings_path, &settings)?;
+        let after_setting = Fingerprint::read(&settings_path, &key_path);
+
+        assert_ne!(after_setting, before);
+
+        std::fs::write(&key_path, "new key")?;
+        assert_ne!(Fingerprint::read(&settings_path, &key_path), after_setting);
 
         Ok(())
     }

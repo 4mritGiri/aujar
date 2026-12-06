@@ -1,5 +1,5 @@
 //! Aujar launcher UI (GPUI): a Spotlight-style search window with PowerToys-style
-//! plugins, and a settings window.
+//! plugins, and settings shown inside it (Ctrl+, — see `launcher_settings.rs`).
 //!
 //! Design: the UI holds **no search logic**. A background thread (tokio) talks to the
 //! daemon over IPC; the GPUI thread only renders state and forwards keystrokes.
@@ -15,6 +15,10 @@ mod clips;
 mod color_editor;
 mod color_picker;
 mod ime;
+mod launcher_quick;
+mod launcher_resize;
+mod launcher_settings;
+mod launcher_split;
 mod markup;
 mod model;
 mod pin;
@@ -23,20 +27,23 @@ mod snip;
 mod snip_result;
 mod theme;
 mod thumbs;
+mod weather_card;
+mod weather_scene;
 
 use anyhow::{Result, bail};
-use aujar_config::{History, LauncherPosition, Settings};
+use aujar_config::{History, LauncherPosition, PreviewSide, Settings};
 use aujar_ipc::{
     Event, ExecuteRequest, LauncherCommand, Request, Response, SearchHit, SearchRequest, send,
     subscribe,
 };
+use aujar_settings_model::PageId;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, AnyView, App, Bounds, ClipboardEntry, ClipboardItem,
-    Context, ElementInputHandler, ExternalDragPayload, FileDragPaths, FocusHandle, Focusable,
-    FontWeight, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
-    ScrollHandle, SharedString, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowDecorations, WindowHandle, WindowOptions, canvas, div, img, point, prelude::*, px, rgb,
-    rgba, size, svg,
+    Context, ElementInputHandler, Entity, ExternalDragPayload, FileDragPaths, FocusHandle,
+    Focusable, FontWeight, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Pixels, ScrollHandle, SharedString, Subscription, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowHandle, WindowOptions, canvas, div, img, point, prelude::*, px, rgb, rgba,
+    size, svg,
 };
 use gpui_platform::application;
 use model::{
@@ -80,11 +87,17 @@ fn ease_out_cubic(t: f32) -> f32 {
 const ROW_H: f32 = 52.0;
 const ROW_GAP: f32 = 8.0;
 
-/// Height of the results card: tall when it lists something or shows the tips, short for a
-/// notice or a few examples. The window is resized to fit exactly, so no empty strip of window
-/// (and the shadow the compositor draws around it) is left below the card.
-const CARD_FULL_H: f32 = 500.0;
+/// Height of the short results card (a notice or a few examples). The full card's height is a
+/// setting (`appearance.height`, dragged at the card's bottom edge). The window is resized to
+/// fit exactly, so no empty strip of window (and the shadow the compositor draws around it) is
+/// left below the card.
 const CARD_SHORT_H: f32 = 150.0;
+
+/// The window height to open with: tall enough for the full card, so the first frame never
+/// clips it before the window fits its content.
+fn opening_height(settings: &Settings) -> f32 {
+    (ROW_H + ROW_GAP + settings.appearance.height as f32).max(WINDOW_H)
+}
 
 /// Bridge thread -> UI thread.
 enum UiMessage {
@@ -96,7 +109,8 @@ enum UiMessage {
         attempt: u32,
     },
     Failed(String),
-    OpenSettings,
+    /// Show settings in the launcher, on a page when given (opens the launcher if needed).
+    OpenSettings(Option<PageId>),
     /// New text on the system clipboard (from the watcher thread).
     Clipboard(String),
     /// "Clear history" in the clipboard view.
@@ -125,7 +139,6 @@ enum UiRequest {
         attempt: u32,
     },
     Execute(String),
-    OpenSettings,
     /// Ask the daemon for the file history (`kind:recent`).
     Recents,
     /// Make the picture for a PDF, video or document in the thumbnail cache.
@@ -188,6 +201,7 @@ fn web_hit(title: String, subtitle: String, url: String) -> SearchHit {
         score: 0,
         icon: None,
         detail: None,
+        weather: None,
     }
 }
 
@@ -765,6 +779,7 @@ fn build_preview(hit: &SearchHit, clips: &[ClipEntry]) -> Preview {
                         score: 0,
                         icon: None,
                         detail: None,
+                        weather: None,
                     };
 
                     preview = build_preview(&file, &[]);
@@ -913,6 +928,8 @@ struct ContextMenu {
 
 const MENU_W: f32 = 232.0;
 const MENU_ROW_H: f32 = 32.0;
+/// Round icon buttons inside the search bar.
+const BAR_BUTTON: f32 = 34.0;
 
 // ---- Launcher view ----------------------------------------------------------------------
 
@@ -1341,6 +1358,18 @@ struct LauncherView {
     closing: bool,
     /// The height the window was last resized to.
     window_h: f32,
+    /// The width the window was last resized to (wider while settings are shown).
+    window_w: f32,
+    /// The settings panel, while settings are shown in place of the results (Ctrl+,).
+    settings_panel: Option<Entity<SettingsView>>,
+    /// Keeps the launcher listening to the panel's changes (live restyle).
+    settings_events: Option<Subscription>,
+    /// An edge of the launcher is being dragged to resize it.
+    resize: Option<aujar_settings_model::ResizeDrag>,
+    /// The divider between the results and the preview pane is being dragged.
+    split: Option<aujar_settings_model::SplitDrag>,
+    /// A quick setting changed and the results are fetched again shortly.
+    quick_refreshing: bool,
     /// The "..." menu is open.
     more: bool,
     /// The tips panel replaces the results.
@@ -1427,7 +1456,13 @@ impl LauncherView {
             file_kind: None,
             suggested: 0,
             closing: false,
-            window_h: WINDOW_H,
+            window_h: opening_height(&settings),
+            window_w: settings.appearance.width as f32,
+            settings_panel: None,
+            settings_events: None,
+            resize: None,
+            split: None,
+            quick_refreshing: false,
             more: false,
             tips: false,
             row_index: Vec::new(),
@@ -1592,7 +1627,11 @@ impl LauncherView {
         self.tips = false;
         self.cursor = self.cursor.min(self.query.len());
         self.anchor = self.anchor.min(self.query.len());
-        self.request_search();
+
+        if !self.filter_settings(cx) {
+            self.request_search();
+        }
+
         cx.notify();
     }
 
@@ -1888,6 +1927,7 @@ impl LauncherView {
             score: 0,
             icon: entry.icon.clone(),
             detail: None,
+            weather: None,
         };
 
         let recent = self.history.recent(5);
@@ -1945,6 +1985,7 @@ impl LauncherView {
             score: 0,
             icon: None,
             detail: None,
+            weather: None,
         };
 
         match clip_view(clip) {
@@ -2121,6 +2162,7 @@ impl LauncherView {
                 score: 0,
                 icon: None,
                 detail: None,
+                weather: None,
             });
         }
 
@@ -2471,6 +2513,11 @@ impl LauncherView {
             return;
         }
 
+        // Settings mode routes its own keys; the rest edit the search field (the filter).
+        if self.settings_key_down(event, cx) {
+            return;
+        }
+
         let keystroke = &event.keystroke;
         let modifiers = &keystroke.modifiers;
         let key = keystroke.key.as_str();
@@ -2681,10 +2728,7 @@ impl LauncherView {
                     self.tips = !self.tips;
                     cx.notify();
                 }
-                "," => {
-                    let _ = self.requests.try_send(UiRequest::OpenSettings);
-                    self.close(window, cx);
-                }
+                "," => self.toggle_settings(window, cx),
                 _ => {}
             }
             return;
@@ -2814,8 +2858,10 @@ impl LauncherView {
                     cx.open_url(url);
                 }
             }
+            // The "Aujar Settings" result: settings open right here.
             "action" => {
-                let _ = self.requests.try_send(UiRequest::OpenSettings);
+                self.enter_settings(None, window, cx);
+                return;
             }
             "file" | "folder" if reveal => {
                 if let Some(path) = hit.id.strip_prefix("files:open:") {
@@ -3178,6 +3224,14 @@ impl LauncherView {
             return None;
         }
 
+        // A weather card from the daemon: Spotlight's forecast on an animated sky.
+        if let Some(card) = hit.weather.as_ref() {
+            let quick = self.render_quick_settings(&hit.kind, true, cx);
+            let pane = self.render_weather_pane(card, quick);
+
+            return Some(self.preview_frame(pane, cx));
+        }
+
         let label = |text: &str| {
             div()
                 .text_xs()
@@ -3511,36 +3565,48 @@ impl LauncherView {
         });
 
         // The pane scrolls; its content keeps its natural height (flex_shrink_0) and overflows
-        // the pane's maximum height instead of being squeezed or cut off.
-        Some(
-            div()
-                .id("preview")
-                .flex()
-                .flex_col()
-                .w(px(304.))
-                .max_w_full()
-                .min_h(px(0.))
-                .flex_shrink_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.preview_scroll)
-                .border_l_1()
-                .border_color(rgba(pal.divider))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_shrink_0()
-                        .gap_3()
-                        .w_full()
-                        .p_4()
-                        .child(header)
-                        .children(info)
-                        .children(contents)
-                        .children(body)
-                        .children(buttons),
-                )
-                .into_any_element(),
-        )
+        // the pane's maximum height instead of being squeezed or cut off. Its width is dragged
+        // at the divider; the swap button (shown on hover) moves it to the other side.
+        let quick = self.render_quick_settings(&hit.kind, false, cx);
+        let pane = div()
+            .id("preview")
+            .flex()
+            .flex_col()
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.preview_scroll)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_shrink_0()
+                    .gap_3()
+                    .w_full()
+                    .p_4()
+                    .child(header)
+                    // Settings for this kind of result, changed in place (°C / °F).
+                    .children(quick)
+                    .children(info)
+                    .children(contents)
+                    .children(body)
+                    .children(buttons),
+            );
+
+        Some(self.preview_frame(pane.into_any_element(), cx))
+    }
+
+    /// The pane's frame: its dragged width, and the swap button shown on hover.
+    fn preview_frame(&self, pane: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .group("preview-pane")
+            .relative()
+            .w(px(self.preview_width()))
+            .max_w_full()
+            .min_h(px(0.))
+            .flex_shrink_0()
+            .child(pane)
+            .child(self.render_swap_button(cx))
+            .into_any_element()
     }
 
     fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3685,7 +3751,7 @@ impl LauncherView {
                 .top_0()
                 .left_0()
                 .w_full()
-                .h(px(WINDOW_H))
+                .h(px(self.window_h.max(WINDOW_H)))
                 .child(
                     div()
                         .absolute()
@@ -3731,12 +3797,14 @@ impl LauncherView {
         .absolute()
         .size_full();
 
+        // `min_w(0)` lets the field shrink inside the bar instead of pushing its buttons out.
         div()
             .relative()
             .flex()
             .flex_row()
             .items_center()
             .flex_1()
+            .min_w(px(0.))
             .child(self.render_query_field(cx))
             .child(input)
             .into_any_element()
@@ -3763,11 +3831,14 @@ impl LauncherView {
                 )
         };
 
+        // `min_w(0)`: without it the field is as wide as its text and pushes the bar's
+        // buttons out; with it, long text is clipped and the placeholder ends in an ellipsis.
         let field = div()
             .flex()
             .flex_row()
             .items_center()
             .flex_1()
+            .min_w(px(0.))
             .h(px(36.))
             .overflow_hidden()
             .cursor_text()
@@ -3817,13 +3888,21 @@ impl LauncherView {
         }
 
         if self.query.is_empty() {
+            let placeholder = if self.settings_mode() {
+                "Search settings\u{2026}"
+            } else {
+                "Search apps, files, windows, weather, math\u{2026}"
+            };
+
             return field
                 .child(caret())
                 .child(
                     div()
+                        .min_w(px(0.))
                         .pl_1()
+                        .truncate()
                         .text_color(rgb(pal.text_dim))
-                        .child("Search apps, files, windows, weather, math\u{2026}"),
+                        .child(placeholder),
                 )
                 .child(filler)
                 .into_any_element();
@@ -3965,46 +4044,80 @@ impl LauncherView {
         self.set_scope(quick, cx);
     }
 
+    /// The round buttons inside the search bar: the four scopes, then Settings.
     fn render_quick_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = self.palette;
-        let active = self.active_quick();
+        let settings_on = self.settings_mode();
+        let active = self.active_quick().filter(|_| !settings_on);
+
+        let scopes = Quick::ALL.into_iter().map(|quick| {
+            let on = active == Some(quick);
+
+            self.bar_button(
+                SharedString::from(format!("quick-{quick:?}")),
+                quick.icon(),
+                quick.hint(on),
+                on,
+            )
+            .on_click(cx.listener(move |this, _event, _window, cx| {
+                if this.settings_mode() {
+                    this.leave_settings(cx);
+                }
+
+                this.quick_action(quick, cx);
+            }))
+        });
+
+        let gear = self
+            .bar_button(
+                SharedString::from("quick-settings"),
+                "icons/settings.svg",
+                if settings_on {
+                    "Back to search (Ctrl+,)"
+                } else {
+                    "Settings (Ctrl+,)"
+                },
+                settings_on,
+            )
+            .on_click(cx.listener(|this, _event, window, cx| this.toggle_settings(window, cx)));
 
         div()
             .flex()
             .flex_row()
             .items_center()
-            .gap_2()
+            .gap_1()
             .flex_shrink_0()
-            .children(Quick::ALL.into_iter().map(|quick| {
-                let on = active == Some(quick);
+            .child(div().w(px(1.)).h(px(22.)).mr_1().bg(rgba(pal.divider)))
+            .children(scopes)
+            .child(gear)
+    }
 
-                rounded_px(div(), 26.)
-                    .id(SharedString::from(format!("quick-{quick:?}")))
-                    .tooltip(self.hover_tip(quick.hint(on)))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(52.))
-                    .flex_shrink_0()
-                    .border_1()
-                    .cursor_pointer()
-                    .when(on, |this| {
-                        this.bg(rgba(pal.accent_soft)).border_color(rgb(pal.accent))
-                    })
-                    .when(!on, |this| {
-                        this.bg(rgba(pal.card))
-                            .border_color(rgba(pal.border))
-                            .hover(|style| style.bg(rgba(pal.accent_soft)))
-                    })
-                    .child(self.glyph(
-                        quick.icon(),
-                        22.,
-                        if on { pal.accent_fg } else { pal.text_dim },
-                    ))
-                    .on_click(cx.listener(move |this, _event, _window, cx| {
-                        this.quick_action(quick, cx);
-                    }))
-            }))
+    /// One round icon button of the search bar. Presses never start a window drag.
+    fn bar_button(
+        &self,
+        id: SharedString,
+        icon: &'static str,
+        hint: &'static str,
+        on: bool,
+    ) -> gpui::Stateful<gpui::Div> {
+        let pal = self.palette;
+
+        div()
+            .id(id)
+            .tooltip(self.hover_tip(hint))
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(BAR_BUTTON))
+            .flex_shrink_0()
+            .rounded_full()
+            .cursor_pointer()
+            .when(on, |this| this.bg(rgb(pal.accent)))
+            .when(!on, |this| this.hover(|style| style.bg(rgba(pal.hover))))
+            .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                cx.stop_propagation()
+            })
+            .child(self.glyph(icon, 18., if on { pal.on_accent } else { pal.text_dim }))
     }
 
     /// The sections present in the last search that can be filtered to, in display order.
@@ -4551,8 +4664,7 @@ impl LauncherView {
             }
             MoreAction::Tips => self.tips = true,
             MoreAction::Settings => {
-                let _ = self.requests.try_send(UiRequest::OpenSettings);
-                self.close(window, cx);
+                self.enter_settings(None, window, cx);
                 return;
             }
         }
@@ -4624,7 +4736,7 @@ impl LauncherView {
                 .top_0()
                 .left_0()
                 .w_full()
-                .h(px(WINDOW_H))
+                .h(px(self.window_h.max(WINDOW_H)))
                 .child(
                     div()
                         .absolute()
@@ -5096,8 +5208,17 @@ impl Render for LauncherView {
 
         let show_footer = self.settings.appearance.show_footer;
         let preview = if grid { None } else { self.render_preview(cx) };
+        // The pane goes left or right of the list, with the draggable divider between them.
+        let divider = preview.as_ref().map(|_| self.render_split_divider(cx));
+        let (preview_before, divider_before, preview_after, divider_after) =
+            match self.preview_side() {
+                PreviewSide::Left => (preview, divider, None, None),
+                PreviewSide::Right => (None, None, preview, divider),
+            };
         let menu = self.render_menu(cx);
-        let tips_on = self.tips;
+        let settings_card_h = self.settings_card_height(cx);
+        let settings_mode = settings_card_h.is_some();
+        let tips_on = self.tips && !settings_mode;
         let chips = if tips_on { None } else { self.render_chips(cx) };
         let clip_header = if tips_on {
             None
@@ -5119,16 +5240,19 @@ impl Render for LauncherView {
             && !tips_on
             && self.notice.is_none()
             && self.status.is_none();
-        let has_card = !rows_empty
+        let has_card = settings_mode
+            || !rows_empty
             || self.notice.is_some()
             || self.status.is_some()
             || tips_on
             || files_view
             || show_try;
-        let card_h = if !rows_empty || tips_on {
-            CARD_FULL_H
-        } else {
-            CARD_SHORT_H
+        // Only the full card resizes at its bottom edge; the short one fits its few lines.
+        let full_card = settings_mode || !rows_empty || tips_on;
+        let card_h = match settings_card_h {
+            Some(height) => height,
+            None if !rows_empty || tips_on => self.settings.appearance.height as f32,
+            None => CARD_SHORT_H,
         };
 
         // Fit the window to what is drawn: the search row alone, or the row and the card. The
@@ -5143,12 +5267,15 @@ impl Render for LauncherView {
             want_h = want_h.max(ROW_H + ROW_GAP + 150.0);
         }
 
-        if (self.window_h - want_h).abs() > 0.5 {
+        // Settings mode may need a wider window than the configured launcher width, and the
+        // Width slider changes it live. One place sizes the window, so the two never race.
+        let want_w = self.content_width(cx);
+
+        if (self.window_h - want_h).abs() > 0.5 || (self.window_w - want_w).abs() > 0.5 {
             self.window_h = want_h;
+            self.window_w = want_w;
 
-            let width = window.viewport_size().width;
-
-            window.on_next_frame(move |window, _cx| window.resize(size(width, px(want_h))));
+            window.on_next_frame(move |window, _cx| window.resize(size(px(want_w), px(want_h))));
         }
 
         // The search field: a pill of its own, with the round quick buttons beside it.
@@ -5172,14 +5299,15 @@ impl Render for LauncherView {
                     cx.listener(|_this, _event, window, _cx| begin_window_move(window)),
                 )
             })
-            .child(match self.scoped_quick() {
-                // The active button's icon takes the place of the magnifier.
-                Some(quick) => self.glyph(quick.icon(), 20., pal.accent_fg),
-                None => self.glyph("icons/search.svg", 20., pal.text_faint),
+            .child(match (settings_mode, self.scoped_quick()) {
+                // Settings, or the active button's icon, take the place of the magnifier.
+                (true, _) => self.glyph("icons/settings.svg", 20., pal.accent_fg),
+                (false, Some(quick)) => self.glyph(quick.icon(), 20., pal.accent_fg),
+                (false, None) => self.glyph("icons/search.svg", 20., pal.text_faint),
             })
             .child(self.render_query(cx))
             // The icon of the result Enter would open, like Spotlight's at the right of the bar.
-            .when_some(self.bar_hit(), |this, hit| {
+            .when_some(self.bar_hit().filter(|_| !settings_mode), |this, hit| {
                 this.child(self.leading(hit, 30.))
             })
             // Clear what was typed (the scope, if any, stays).
@@ -5240,19 +5368,19 @@ impl Render for LauncherView {
                             cx.notify();
                         }),
                     ),
-            );
+            )
+            // The scope buttons and the gear sit inside the bar, after a hairline.
+            .child(self.render_quick_buttons(cx));
 
         let search_row = div()
             .flex()
             .flex_row()
             .items_center()
-            .gap_3()
             .w_full()
-            .child(search_bar)
-            .child(self.render_quick_buttons(cx));
+            .child(search_bar);
 
         // The results, in a card of their own below the search row.
-        let card = rounded_px(div(), pal.radius)
+        let results_card = rounded_px(div(), pal.radius)
             .flex()
             .flex_col()
             .w_full()
@@ -5271,6 +5399,10 @@ impl Render for LauncherView {
                         .flex_row()
                         .flex_1()
                         .min_h(px(0.))
+                        .when_some(preview_before, |this, preview| {
+                            this.child(preview)
+                                .when_some(divider_before, |this, divider| this.child(divider))
+                        })
                         .child(
                             div()
                                 .id("results")
@@ -5285,7 +5417,10 @@ impl Render for LauncherView {
                                 .pb_2()
                                 .children(rows),
                         )
-                        .when_some(preview, |this, preview| this.child(preview)),
+                        .when_some(preview_after, |this, preview| {
+                            this.when_some(divider_after, |this, divider| this.child(divider))
+                                .child(preview)
+                        }),
                 )
             })
             .when_some(self.notice.clone(), |this, notice| {
@@ -5314,6 +5449,12 @@ impl Render for LauncherView {
                 this.child(self.render_footer(cx))
             });
 
+        // Settings mode shows the settings panel in the same card slot instead.
+        let card = match self.render_settings_card(card_h, cx) {
+            Some(card) => card,
+            None => results_card.into_any_element(),
+        };
+
         // The window is transparent: only the search row and the card are painted. The menu
         // floats above them.
         let root = div()
@@ -5328,8 +5469,12 @@ impl Render for LauncherView {
             .flex_col()
             .gap_2()
             .w_full()
+            .when_some(self.resize_cursor(), |this, cursor| this.cursor(cursor))
             .child(search_row)
             .when(has_card, |this| this.child(card))
+            // Drag the right edge, the card's bottom edge or its corner to resize.
+            .children(self.render_resize_handles(has_card && full_card, cx))
+            .when(has_card, |this| this.children(self.render_resize_label(cx)))
             .when_some(menu, |this, menu| this.child(menu))
             .when_some(more_menu, |this, menu| this.child(menu));
 
@@ -5368,7 +5513,8 @@ impl Render for LauncherView {
 
 /// Where the launcher window goes, from the Appearance settings.
 fn launcher_bounds(settings: &Settings, cx: &App) -> Bounds<gpui::Pixels> {
-    let launcher_size = size(px(settings.appearance.width as f32), px(WINDOW_H));
+    let window_h = opening_height(settings);
+    let launcher_size = size(px(settings.appearance.width as f32), px(window_h));
     let centered = Bounds::centered(None, launcher_size, cx);
 
     if !can_place_windows() {
@@ -5386,7 +5532,7 @@ fn launcher_bounds(settings: &Settings, cx: &App) -> Bounds<gpui::Pixels> {
                 let (screen_w, screen_h) =
                     (f32::from(area.size.width), f32::from(area.size.height));
                 let x = left + (screen_w - settings.appearance.width as f32) / 2.0;
-                let y = top + (screen_h * 0.16).min((screen_h - WINDOW_H).max(0.0));
+                let y = top + (screen_h * 0.16).min((screen_h - window_h).max(0.0));
 
                 Bounds::new(point(px(x), px(y)), launcher_size)
             }
@@ -5529,37 +5675,6 @@ fn open_launcher(
     .ok()
 }
 
-fn open_settings(cx: &mut App) -> Option<WindowHandle<SettingsView>> {
-    let settings = Settings::load_or_default();
-    let bounds = Bounds::centered(None, size(px(980.), px(720.)), cx);
-
-    // The settings window draws its own title bar and frame (traffic lights, rounded corners,
-    // translucency), so ask for client-side decorations and a transparent surface.
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions {
-            title: Some("Aujar Settings".into()),
-            appears_transparent: true,
-            traffic_light_position: None,
-        }),
-        window_decorations: Some(WindowDecorations::Client),
-        window_background: background_for(&settings),
-        window_min_size: Some(size(px(720.), px(520.))),
-        app_id: Some("aujar".into()),
-        ..Default::default()
-    };
-
-    cx.open_window(options, |window, cx| {
-        let view = cx.new(SettingsView::new);
-        let focus_handle = view.read(cx).focus_handle.clone();
-
-        window.focus(&focus_handle, cx);
-
-        view
-    })
-    .ok()
-}
-
 /// Newest first, de-duplicated, bounded. Memory only: never written to disk.
 fn push_clip(clips: &mut Vec<ClipEntry>, text: String) {
     let text = text.trim().to_owned();
@@ -5666,10 +5781,32 @@ fn capture_clip(clips: &mut Vec<ClipEntry>, item: ClipboardItem) {
 
 // ---- Window bookkeeping -----------------------------------------------------------------
 
+/// Settings live in the launcher: open it if needed (or if it is fading out), then switch it to
+/// settings, on `page` when given.
+fn show_settings(
+    cx: &mut App,
+    state: &mut UiState,
+    requests: &async_channel::Sender<UiRequest>,
+    page: Option<PageId>,
+) {
+    let usable = state.launcher.as_ref().is_some_and(|handle| {
+        handle
+            .update(cx, |view, _, _| !view.closing)
+            .unwrap_or(false)
+    });
+
+    if !usable {
+        state.launcher = open_launcher(cx, requests.clone(), &mut state.clips);
+    }
+
+    if let Some(handle) = state.launcher.as_ref() {
+        let _ = handle.update(cx, |view, window, cx| view.enter_settings(page, window, cx));
+    }
+}
+
 #[derive(Default)]
 struct UiState {
     launcher: Option<WindowHandle<LauncherView>>,
-    settings: Option<WindowHandle<SettingsView>>,
     color_editor: Option<WindowHandle<color_editor::ColorEditorView>>,
     /// The snipping overlays (one per monitor), while they are open.
     snip: Vec<WindowHandle<snip::SnipView>>,
@@ -5693,14 +5830,6 @@ fn handle_message(
     }
 
     if state
-        .settings
-        .as_ref()
-        .is_some_and(|handle| handle.update(cx, |_, _, _| ()).is_err())
-    {
-        state.settings = None;
-    }
-
-    if state
         .color_editor
         .as_ref()
         .is_some_and(|handle| handle.update(cx, |_, _, _| ()).is_err())
@@ -5709,14 +5838,8 @@ fn handle_message(
     }
 
     match message {
-        UiMessage::Launcher(LauncherCommand::Settings) | UiMessage::OpenSettings => {
-            // Replace any existing settings window: it re-reads the file and comes to front.
-            if let Some(handle) = state.settings.take() {
-                let _ = handle.update(cx, |_, window, _| window.remove_window());
-            }
-
-            state.settings = open_settings(cx);
-        }
+        UiMessage::Launcher(LauncherCommand::Settings) => show_settings(cx, state, requests, None),
+        UiMessage::OpenSettings(page) => show_settings(cx, state, requests, page),
         UiMessage::Launcher(LauncherCommand::ColorPicker) => {
             let settings = Settings::load_or_default();
 
@@ -5806,7 +5929,8 @@ fn handle_message(
             if let Some(handle) = state.launcher.as_ref() {
                 let _ = handle.update(cx, |view, _, cx| {
                     // Ignore answers for a query the user has already edited.
-                    if view.search_text() == query {
+                    // Settings mode shows no results: a search still in flight is dropped.
+                    if view.search_text() == query && !view.settings_mode() {
                         view.set_results(results);
 
                         // A lookup (definition, weather, ...) is still being fetched: ask
@@ -5976,11 +6100,6 @@ async fn serve_requests(
             UiRequest::Execute(id) => {
                 if let Err(error) = execute(&socket, &id).await {
                     tracing::warn!("launch failed: {error:#}");
-                }
-            }
-            UiRequest::OpenSettings => {
-                if tx.send(UiMessage::OpenSettings).await.is_err() {
-                    break;
                 }
             }
             UiRequest::Recents => {
@@ -6439,6 +6558,7 @@ mod tests {
             score: 0,
             icon: None,
             detail: detail.map(str::to_owned),
+            weather: None,
         };
 
         let mut hits = vec![
@@ -6594,11 +6714,22 @@ mod tests {
 
     #[test]
     fn the_window_fits_its_content() {
+        use aujar_config::Appearance;
+
         // The row alone, the row with a short card, the row with the full card.
         const { assert!(ROW_H < ROW_H + ROW_GAP + CARD_SHORT_H) };
-        const { assert!(CARD_SHORT_H < CARD_FULL_H) };
+        assert!(CARD_SHORT_H < *Appearance::HEIGHT_RANGE.start() as f32);
+
         // Never taller than the window the launcher opens with.
-        const { assert!(ROW_H + ROW_GAP + CARD_FULL_H <= WINDOW_H) };
+        let mut settings = Settings::default();
+
+        for height in [
+            *Appearance::HEIGHT_RANGE.start(),
+            *Appearance::HEIGHT_RANGE.end(),
+        ] {
+            settings.appearance.height = height;
+            assert!(ROW_H + ROW_GAP + height as f32 <= opening_height(&settings));
+        }
     }
 
     #[test]
@@ -6611,6 +6742,7 @@ mod tests {
             score: 0,
             icon: None,
             detail: None,
+            weather: None,
         };
 
         assert_eq!(
@@ -6643,6 +6775,7 @@ mod tests {
             score: 0,
             icon: None,
             detail: detail.map(str::to_owned),
+            weather: None,
         };
 
         assert_eq!(app_group(&hit(Some("group:Internet"))), Some("Internet"));

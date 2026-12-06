@@ -286,6 +286,7 @@ impl Provider for CurrencyProvider {
             score: 1950,
             icon: None,
             detail: None,
+            weather: None,
         }]
     }
 }

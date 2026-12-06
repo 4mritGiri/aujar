@@ -33,10 +33,10 @@ combination of the three systems works together.
 ## Quick start
 
 On every machine install Aujar and make sure the daemon runs (`systemctl --user enable --now aujar`).
-Then pair them. In the settings window nothing has to be copied, sent or pasted: the two
+Then pair them. In Settings nothing has to be copied, sent or pasted: the two
 machines find each other on the network and you compare a short code on both screens.
 
-**In the settings window** (open the launcher, then Settings → **Mouse Borders**):
+**In Settings** (open the launcher, press Ctrl+, and pick **Mouse Borders**):
 
 1. On the first machine choose **Start pairing**. This turns Mouse Borders on, creates the key,
    adds the machine to the layout and makes it visible on the network for two minutes.
@@ -130,8 +130,8 @@ works the same as `aujar mwb …` below. The agent keeps its settings in the sam
 | File transfer, 100 MB limit | ✅ CLI | `aujar mwb send laptop file…`. Drag-and-drop and paste-a-file are 📅 |
 | Service mode (login screen, elevated windows) | ✅ | A least-privilege system service ([below](#service-mode)) |
 | Multi-machine input mode | ✅ | `Ctrl+Alt+M` |
-| Device layout: row, 2×2 or free board | ✅ | Settings window (drag machines on a 4 × 3 board) or `matrix` and `slot` in the config |
-| Pair over the network | ✅ | Settings window: Start pairing / Find devices, compare an 8-digit code |
+| Device layout: row, 2×2 or free board | ✅ | Settings (drag machines on a 4 × 3 board) or `matrix` and `slot` in the config |
+| Pair over the network | ✅ | Settings: Start pairing / Find devices, compare an 8-digit code |
 | Wrap mouse | ✅ | `wrap_mouse = true` |
 | Easy Mouse (always / hold Shift / hold Ctrl / off) | ✅ | `easy_mouse = …`, toggle with `Ctrl+Alt+E` |
 | Block mouse at corners | ✅ | `block_corners = true` |

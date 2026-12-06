@@ -49,7 +49,7 @@ test for the crate of the current file* runs a whole crate.
 
 ### `aujar-ui` and rust-analyzer
 
-`aujar-ui` (the GPUI launcher and settings window) needs windowing and GPU headers and has a
+`aujar-ui` (the GPUI launcher, with settings inside it) needs windowing and GPU headers and has a
 large dependency tree, so, like `just lint` and CI, the editor's on-save diagnostics skip it
 (`"extraArgs": ["--exclude", "aujar-ui"]` in `.zed/settings.json`). Completion and
 go-to-definition still work inside it. When you work on the UI:
@@ -63,7 +63,7 @@ If rust-analyzer reports missing system libraries for the UI, run `./scripts/set
 
 ```text
 apps/aujar-launcher/   the `aujar` CLI. Cargo package: aujar-launcher-app (binary: aujar)
-apps/aujar-ui/         GPUI launcher + settings window (separate process, talks to the daemon)
+apps/aujar-ui/         GPUI launcher with in-launcher settings (separate process, talks to the daemon)
 apps/aujar-mwb/        standalone Mouse Borders agent (also Windows and macOS)
 crates/aujar-core/     shared types (Capability, Rect, ...)
 crates/aujar-config/   typed settings, policy, persistent state
@@ -71,6 +71,8 @@ crates/aujar-ipc/      versioned JSON-line protocol (Request / Response / Event)
 crates/aujar-log/      logging setup shared by every binary (RUST_LOG, -v, IPC trace, log file)
 crates/aujar-daemon/   the daemon: socket server, module wiring, events
 crates/aujar-runtime/  module lifecycle and registry
+crates/aujar-settings-model/ settings catalog, badges, filtering and navigation (pure, no UI)
+crates/aujar-weather/        weather card, Open-Meteo parsing and lookup behind a JSON source port
 crates/aujar-platform/ session / desktop detection
 crates/aujar-hotkeys/  global shortcuts through the desktop portal
 crates/aujar-plugin/   plugin manifest (extension SDK to come)

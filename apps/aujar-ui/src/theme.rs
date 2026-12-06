@@ -1,4 +1,4 @@
-//! Colors for the launcher and the settings window, derived from the user's settings.
+//! Colors for the launcher (and the settings shown in it), derived from the user's settings.
 
 use aujar_config::{Settings, Theme};
 

@@ -2,92 +2,38 @@
 //!
 //! Data comes from Open-Meteo (open-meteo.com): no account or key. The place name is sent to
 //! its geocoding endpoint and the resulting coordinates to its forecast endpoint, only after
-//! you type one of the trigger phrases.
+//! you type one of the trigger phrases. Parsing and the card live in `aujar-weather`; this
+//! module is its HTTP adapter and the launcher provider.
 
 use crate::{
     model::{LaunchSpec, Provider, ResultKind, SearchResult},
     web::{self, Lookup, WebCache},
 };
+use aujar_weather::{ForecastConfig, JsonSource, Units, WeatherCard};
 use std::time::Duration;
 
 const GEOCODE: &str = "https://geocoding-api.open-meteo.com/v1/search";
 const FORECAST: &str = "https://api.open-meteo.com/v1/forecast";
 const TTL: Duration = Duration::from_secs(10 * 60);
+/// Days in the daily list and hours in the hourly strip of the card.
 const FORECAST_DAYS: usize = 5;
+const FORECAST_HOURS: usize = 24;
 
-#[derive(Debug, Clone, PartialEq)]
-struct Day {
-    /// `YYYY-MM-DD`.
-    date: String,
-    high: f64,
-    low: f64,
-    code: i64,
-}
+/// The HTTP adapter for `aujar_weather`'s source port.
+struct Http;
 
-#[derive(Debug, Clone, PartialEq)]
-struct Report {
-    place: String,
-    temperature: f64,
-    feels_like: f64,
-    humidity: f64,
-    wind: f64,
-    code: i64,
-    is_day: bool,
-    days: Vec<Day>,
-    imperial: bool,
-}
-
-/// A place the geocoder found.
-#[derive(Debug, Clone, PartialEq)]
-struct Place {
-    label: String,
-    latitude: f64,
-    longitude: f64,
-}
-
-/// WMO weather interpretation code -> description.
-fn describe(code: i64) -> &'static str {
-    match code {
-        0 => "Clear sky",
-        1 => "Mostly clear",
-        2 => "Partly cloudy",
-        3 => "Overcast",
-        45 | 48 => "Fog",
-        51 | 53 | 55 => "Drizzle",
-        56 | 57 => "Freezing drizzle",
-        61 => "Light rain",
-        63 => "Rain",
-        65 => "Heavy rain",
-        66 | 67 => "Freezing rain",
-        71 => "Light snow",
-        73 => "Snow",
-        75 => "Heavy snow",
-        77 => "Snow grains",
-        80..=82 => "Rain showers",
-        85 | 86 => "Snow showers",
-        95 => "Thunderstorm",
-        96 | 99 => "Thunderstorm with hail",
-        _ => "Unknown",
+impl JsonSource for Http {
+    fn get_json(&self, url: &str) -> Result<serde_json::Value, String> {
+        web::get_json(url)
     }
 }
 
-/// Day of the week for a `YYYY-MM-DD` date (Sakamoto's method).
-fn weekday(date: &str) -> Option<&'static str> {
-    let mut parts = date.split('-');
-    let year: i32 = parts.next()?.parse().ok()?;
-    let month: usize = parts.next()?.parse().ok()?;
-    let day: i32 = parts.next()?.parse().ok()?;
-
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-
-    const OFFSETS: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
-    let year = if month < 3 { year - 1 } else { year };
-    let index =
-        (year + year / 4 - year / 100 + year / 400 + OFFSETS[month - 1] + day).rem_euclid(7);
-
-    Some(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][index as usize])
+fn fetch(
+    config: &ForecastConfig,
+    place: &str,
+    units: Units,
+) -> Result<Option<WeatherCard>, String> {
+    aujar_weather::lookup(&Http, config, place, units).map_err(|error| error.to_string())
 }
 
 /// The city in `weather in paris`, `paris weather`, `forecast paris`; `None` if not a weather query.
@@ -132,197 +78,32 @@ fn parse_query(query: &str) -> Option<String> {
     plausible.then(|| place.to_owned())
 }
 
-fn parse_place(value: &serde_json::Value) -> Option<Place> {
-    let first = value.get("results")?.as_array()?.first()?;
+fn result_for(card: WeatherCard) -> SearchResult {
+    // The icon key travels in the id so older UIs can pick a glyph without the card.
+    let id = format!("weather:{}:{}", card.sky.icon_key(card.is_day), card.place);
 
-    let name = first.get("name")?.as_str()?;
-    let region = first.get("admin1").and_then(|v| v.as_str());
-    let country = first.get("country").and_then(|v| v.as_str());
-
-    let mut parts = vec![name];
-
-    for extra in [region, country].into_iter().flatten() {
-        if !parts.contains(&extra) {
-            parts.push(extra);
-        }
-    }
-
-    let label = parts.join(", ");
-
-    Some(Place {
-        label,
-        latitude: first.get("latitude")?.as_f64()?,
-        longitude: first.get("longitude")?.as_f64()?,
-    })
-}
-
-fn parse_report(value: &serde_json::Value, place: &str, imperial: bool) -> Option<Report> {
-    let current = value.get("current")?;
-    let number = |object: &serde_json::Value, key: &str| object.get(key)?.as_f64();
-
-    let daily = value.get("daily")?;
-    let dates = daily.get("time")?.as_array()?;
-    let highs = daily.get("temperature_2m_max")?.as_array()?;
-    let lows = daily.get("temperature_2m_min")?.as_array()?;
-    let codes = daily.get("weather_code")?.as_array()?;
-
-    let days = dates
-        .iter()
-        .enumerate()
-        .filter_map(|(index, date)| {
-            Some(Day {
-                date: date.as_str()?.to_owned(),
-                high: highs.get(index)?.as_f64()?,
-                low: lows.get(index)?.as_f64()?,
-                code: codes.get(index)?.as_i64()?,
-            })
-        })
-        .take(FORECAST_DAYS)
-        .collect();
-
-    Some(Report {
-        place: place.to_owned(),
-        temperature: number(current, "temperature_2m")?,
-        feels_like: number(current, "apparent_temperature").unwrap_or(f64::NAN),
-        humidity: number(current, "relative_humidity_2m").unwrap_or(f64::NAN),
-        wind: number(current, "wind_speed_10m").unwrap_or(f64::NAN),
-        code: current.get("weather_code")?.as_i64()?,
-        is_day: current
-            .get("is_day")
-            .and_then(|v| v.as_i64())
-            .is_none_or(|v| v != 0),
-        days,
-        imperial,
-    })
-}
-
-fn fetch(place_name: &str, imperial: bool) -> Result<Option<Report>, String> {
-    let geocoded = web::get_json(&format!(
-        "{GEOCODE}?name={}&count=1&language=en&format=json",
-        web::url_encode(place_name)
-    ))?;
-
-    let Some(place) = parse_place(&geocoded) else {
-        return Ok(None);
-    };
-
-    let units = if imperial {
-        "&temperature_unit=fahrenheit&wind_speed_unit=mph"
-    } else {
-        ""
-    };
-
-    let forecast = web::get_json(&format!(
-        "{FORECAST}?latitude={:.4}&longitude={:.4}\
-         &current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day\
-         &daily=weather_code,temperature_2m_max,temperature_2m_min\
-         &timezone=auto&forecast_days={FORECAST_DAYS}{units}",
-        place.latitude, place.longitude
-    ))?;
-
-    parse_report(&forecast, &place.label, imperial)
-        .map(Some)
-        .ok_or_else(|| "the weather service sent an unexpected answer".to_owned())
-}
-
-fn degrees(value: f64, imperial: bool) -> String {
-    format!("{:.0}\u{b0}{}", value, if imperial { "F" } else { "C" })
-}
-
-fn result_for(report: &Report) -> SearchResult {
-    let unit = report.imperial;
-    let condition = describe(report.code);
-
-    let mut facts = Vec::new();
-
-    if let Some(today) = report.days.first() {
-        facts.push(format!(
-            "H {}  L {}",
-            degrees(today.high, unit),
-            degrees(today.low, unit)
-        ));
-    }
-
-    if report.feels_like.is_finite() {
-        facts.push(format!("feels {}", degrees(report.feels_like, unit)));
-    }
-
-    let mut lines = vec![condition.to_owned()];
-
-    if report.humidity.is_finite() {
-        lines.push(format!("Humidity {:.0}%", report.humidity));
-    }
-
-    if report.wind.is_finite() {
-        lines.push(format!(
-            "Wind {:.0} {}",
-            report.wind,
-            if unit { "mph" } else { "km/h" }
-        ));
-    }
-
-    lines.push(String::new());
-
-    for (index, day) in report.days.iter().enumerate() {
-        let name = if index == 0 {
-            "Today"
-        } else {
-            weekday(&day.date).unwrap_or("")
-        };
-
-        lines.push(format!(
-            "{name}|{}|{}|{}",
-            describe(day.code),
-            degrees(day.high, unit),
-            degrees(day.low, unit)
-        ));
-    }
-
-    // The icon key travels in the id so the UI can pick a glyph without parsing prose.
-    let icon_key = icon_key(report.code, report.is_day);
-
-    SearchResult::new(
-        format!("weather:{icon_key}:{}", report.place),
-        format!("{}  {condition}", degrees(report.temperature, unit)),
-        ResultKind::Weather,
-        1850,
-    )
-    .with_subtitle(if facts.is_empty() {
-        report.place.clone()
-    } else {
-        format!("{} \u{b7} {}", report.place, facts.join(" \u{b7} "))
-    })
-    .with_detail(lines.join("\n"))
-}
-
-/// A coarse icon name for the UI: `clear`, `clear-night`, `cloudy`, `fog`, `rain`, `snow`, `storm`.
-fn icon_key(code: i64, is_day: bool) -> &'static str {
-    match code {
-        0 | 1 => {
-            if is_day {
-                "clear"
-            } else {
-                "clear-night"
-            }
-        }
-        2 | 3 => "cloudy",
-        45 | 48 => "fog",
-        51..=67 | 80..=82 => "rain",
-        71..=77 | 85 | 86 => "snow",
-        95..=99 => "storm",
-        _ => "cloudy",
-    }
+    SearchResult::new(id, card.title(), ResultKind::Weather, 1850)
+        .with_subtitle(card.subtitle())
+        .with_detail(card.detail_lines().join("\n"))
+        .with_weather(card)
 }
 
 pub struct WeatherProvider {
-    imperial: bool,
-    cache: WebCache<Option<Report>>,
+    units: Units,
+    /// `None` only if the constants above were ever made invalid (logged once).
+    config: Option<ForecastConfig>,
+    cache: WebCache<Option<WeatherCard>>,
 }
 
 impl WeatherProvider {
     pub fn new(imperial: bool) -> Self {
+        let config = ForecastConfig::new(GEOCODE, FORECAST, FORECAST_DAYS, FORECAST_HOURS)
+            .inspect_err(|error| tracing::error!(%error, "weather provider misconfigured"))
+            .ok();
+
         Self {
-            imperial,
+            units: Units::from_imperial(imperial),
+            config,
             cache: WebCache::new(),
         }
     }
@@ -339,10 +120,20 @@ impl Provider for WeatherProvider {
         };
 
         let what = format!("the weather in {}", title_case(&place));
-        let imperial = self.imperial;
+        let Some(config) = self.config.clone() else {
+            return vec![web::failure_result(
+                &place,
+                &what,
+                "weather is not configured",
+            )];
+        };
+        let units = self.units;
         let owned = place.clone();
 
-        match self.cache.get(&place, TTL, move || fetch(&owned, imperial)) {
+        match self
+            .cache
+            .get(&place, TTL, move || fetch(&config, &owned, units))
+        {
             Lookup::Loading => vec![web::loading_result(&place, &what)],
             Lookup::Failed(reason) => vec![web::failure_result(&place, &what, &reason)],
             Lookup::Ready(None) => vec![
@@ -354,7 +145,7 @@ impl Provider for WeatherProvider {
                 )
                 .with_subtitle("Check the spelling or add a country"),
             ],
-            Lookup::Ready(Some(report)) => vec![result_for(&report)],
+            Lookup::Ready(Some(card)) => vec![result_for(card)],
         }
     }
 
@@ -396,16 +187,30 @@ fn title_case(text: &str) -> String {
 mod tests {
     use super::*;
 
-    const GEOCODE_SAMPLE: &str = r#"{"results":[{"name":"Paris","latitude":48.85341,"longitude":2.3488,"country":"France","admin1":"Île-de-France"}]}"#;
-
     const FORECAST_SAMPLE: &str = r#"{
         "current": {"temperature_2m": 18.4, "apparent_temperature": 17.1, "relative_humidity_2m": 62,
                     "weather_code": 2, "wind_speed_10m": 11.5, "is_day": 1},
+        "hourly": {"time": ["2026-10-11T14:00","2026-10-11T15:00"],
+                   "temperature_2m": [18.4, 19.0], "weather_code": [2, 61],
+                   "precipitation_probability": [20, 65], "is_day": [1, 1]},
         "daily": {"time": ["2026-10-11","2026-10-12","2026-10-13"],
                   "weather_code": [2, 61, 3],
                   "temperature_2m_max": [20.1, 17.0, 16.2],
-                  "temperature_2m_min": [11.0, 10.4, 9.8]}
+                  "temperature_2m_min": [11.0, 10.4, 9.8],
+                  "precipitation_probability_max": [20, 80, 5]}
     }"#;
+
+    fn card(units: Units) -> WeatherCard {
+        let config = ForecastConfig::new(GEOCODE, FORECAST, FORECAST_DAYS, FORECAST_HOURS).unwrap();
+
+        aujar_weather::open_meteo::parse_forecast(
+            &serde_json::from_str(FORECAST_SAMPLE).unwrap(),
+            "Paris",
+            units,
+            &config,
+        )
+        .unwrap()
+    }
 
     #[test]
     fn recognises_weather_queries() {
@@ -434,70 +239,35 @@ mod tests {
     }
 
     #[test]
-    fn finds_weekdays() {
-        // 2026-10-11 is a Sunday.
-        assert_eq!(weekday("2026-10-11"), Some("Sun"));
-        assert_eq!(weekday("2000-01-01"), Some("Sat"));
-        assert_eq!(weekday("2024-02-29"), Some("Thu"));
-        assert_eq!(weekday("nonsense"), None);
-    }
-
-    #[test]
-    fn labels_places_without_repeating_names() {
-        let place = parse_place(&serde_json::from_str(GEOCODE_SAMPLE).unwrap()).unwrap();
-
-        assert_eq!(place.label, "Paris, Île-de-France, France");
-        assert!((place.latitude - 48.85341).abs() < 1e-9);
-        assert_eq!(parse_place(&serde_json::json!({})), None);
-    }
-
-    #[test]
-    fn builds_a_result_with_forecast_lines() {
-        let report = parse_report(
-            &serde_json::from_str(FORECAST_SAMPLE).unwrap(),
-            "Paris, France",
-            false,
-        )
-        .unwrap();
-
-        let result = result_for(&report);
+    fn builds_a_result_with_the_card_and_plain_lines() {
+        let result = result_for(card(Units::Metric));
 
         assert_eq!(result.title, "18\u{b0}C  Partly cloudy");
+        assert!(result.subtitle.as_deref().unwrap().contains("H 20\u{b0}C"));
         assert!(
             result
-                .subtitle
+                .detail
                 .as_deref()
                 .unwrap()
-                .starts_with("Paris, France")
+                .contains("Mon|Light rain|17\u{b0}C|10\u{b0}C")
         );
-        assert!(result.subtitle.as_deref().unwrap().contains("H 20\u{b0}C"));
-
-        let detail = result.detail.unwrap();
-
-        assert!(detail.contains("Today|Partly cloudy|20\u{b0}C|11\u{b0}C"));
-        assert!(detail.contains("Mon|Light rain|17\u{b0}C|10\u{b0}C"));
         assert!(result.id.starts_with("weather:cloudy:"));
+        assert_eq!(result.weather.unwrap().hours[0].label, "Now");
     }
 
     #[test]
     fn imperial_units_are_labelled() {
-        let report =
-            parse_report(&serde_json::from_str(FORECAST_SAMPLE).unwrap(), "X", true).unwrap();
+        let result = result_for(card(Units::Imperial));
 
-        assert!(result_for(&report).title.contains("\u{b0}F"));
-        assert!(result_for(&report).detail.unwrap().contains("mph"));
+        assert!(result.title.contains("\u{b0}F"));
+        assert!(result.detail.unwrap().contains("mph"));
     }
 
     #[test]
     fn serves_cache_and_resolves_safely() {
         let provider = WeatherProvider::new(false);
-        let report = parse_report(
-            &serde_json::from_str(FORECAST_SAMPLE).unwrap(),
-            "Paris",
-            false,
-        );
 
-        provider.cache.insert("paris", report);
+        provider.cache.insert("paris", Some(card(Units::Metric)));
 
         let results = provider.search("weather paris");
 

@@ -25,7 +25,8 @@ use gpui::{
     AnyElement, ClipboardItem, Context, FontWeight, SharedString, div, prelude::*, px, rgb, rgba,
 };
 
-use super::{Page, SettingsView};
+use super::SettingsView;
+use aujar_settings_model::PageId;
 
 /// How often the page looks at a running pairing and repaints it.
 const TICK: Duration = Duration::from_millis(500);
@@ -169,7 +170,7 @@ impl SettingsView {
                 let alive = this.update(cx, |this, cx| {
                     this.poll_pairing(cx);
 
-                    if tick % REFRESH_EVERY == 0 && this.page == Page::MouseBorders {
+                    if tick % REFRESH_EVERY == 0 && this.page() == PageId::MouseBorders {
                         this.refresh_mouse_borders(cx);
                     }
                 });

@@ -421,6 +421,7 @@ impl Provider for FilesProvider {
                     score: 560 + (count - order as u32),
                     icon: None,
                     detail: Some(format!("meta:{size}:{modified}")),
+                    weather: None,
                 }
             })
             .collect()

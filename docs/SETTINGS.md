@@ -1,12 +1,62 @@
 # Settings and launcher features
 
-Open the settings window with any of:
+Settings open **inside the launcher**, in place of the results. Any of these shows them:
 
-- type `aujar settings` in the launcher,
-- `aujar launcher settings`.
+- **Ctrl+,** in the launcher (press it again to go back to search),
+- the gear button at the right end of the search bar,
+- the "..." menu → Settings, or typing `aujar settings` and pressing Enter,
+- `aujar launcher settings` from a terminal (opens the launcher if it is closed).
 
-Changes save immediately to `~/.config/aujar/settings.toml`. The launcher re-reads the file
-each time it opens, and the daemon reloads its plugins when the file changes (no restart).
+Changes save immediately to `~/.config/aujar/settings.toml`, and the launcher restyles itself
+as you change them: theme, accent, opacity, corner radius, width and blur apply at once (the
+sliders preview while you drag and save when you let go). The daemon reloads its plugins when
+the file changes (no restart).
+
+## Settings in the launcher
+
+| Part | What it does |
+| --- | --- |
+| Search field | Filters the pages; the best match opens as you type (`blur` opens Appearance, `pg_dump` opens Backup) |
+| Chips under the field | All, Workspace, Utilities, Network, Data |
+| Sidebar | Pages under Workspace, Utilities & Network, and Data & Resilience, each with its current value (`720px`, `14/17`, `HEX`, `Subnet`, `3 jobs`) |
+| Footer | The settings keys, and `Ready`, `Saved` or why saving failed |
+
+Keys: Up/Down move between pages, Alt+Left/Right between groups. Esc undoes one thing at a
+time: a detail view (one backup job's settings), then the filter, then the group, then it goes
+back to search. Backspace in an empty field closes a detail view, then goes back to search.
+
+Settings need room for the sidebar, so they are drawn at least 720 × 440 px even if the
+launcher is set smaller.
+
+## Resizing the launcher
+
+Drag the launcher's right edge to change its width, the results card's bottom edge to change
+its height, or the card's bottom-right corner (a grip appears when you point at it) for both. A
+small `820 × 580` label shows the size while you drag. The size is saved when you let go
+(`appearance.width`, 480–1000, and `appearance.height`, 300–900) and the launcher opens at that
+size from then on. Double-click an edge or the corner to go back to the default 720 × 500. The
+Launcher Width and Results Height sliders on the Appearance page set the same values.
+
+The launcher grows to the right and downwards, from its top-left corner.
+
+## Quick settings on a result
+
+Some results carry their own settings in the preview pane, so you can change them where you
+see the effect. A weather result has **Units: °C | °F**: click one and it is saved
+(`weather.imperial`), and the forecast is fetched again in the new units a moment later.
+**All settings ›** opens the settings page with the rest. The list of quick settings per kind
+of result lives in `aujar-settings-model` (`QuickSetting`), so other results can gain some.
+
+## Resizing and moving the preview pane
+
+Drag the line between the results and the preview pane to make the pane wider or narrower
+(220–560 px; the list always keeps at least 280 px). Double-click the line to go back to 304 px.
+Point at the pane and click the ⇄ button in its top corner to move it to the other side of the
+list. Both are saved at once (`appearance.preview_width`, `appearance.preview_side`), and the
+Appearance page has a Preview Width slider and a Preview side choice for the same values.
+
+The rules behind the panel (pages, groups, filtering, badges, Esc and Backspace) live in the
+`aujar-settings-model` crate and are unit-tested without a window.
 
 ## What you can type in the launcher
 
@@ -55,7 +105,7 @@ Editing the query: Shift+Left/Right/Home/End select; Ctrl+Left/Right jump words 
 Ctrl+Shift+Left/Right select words; Ctrl+A selects all; Ctrl+C/X/V copy, cut, paste (Ctrl+C with
 nothing selected copies the selected result); Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y undo and redo.
 With the mouse: click to place the caret, drag to select, double-click a word, triple-click
-everything. Ctrl+B searches the web for the query, Ctrl+, opens settings, Esc clears then closes.
+everything. Ctrl+B searches the web for the query, Ctrl+, shows settings, Esc clears then closes.
 
 Keys: Left/Right/Home/End/Delete edit the query (Ctrl+E end);
 Up/Down/Tab/Shift+Tab or Ctrl+N/P/J/K move; Enter runs; Alt+1..9 runs that row;
@@ -67,7 +117,10 @@ Ctrl+U clears; Ctrl+W deletes a word; Ctrl+V pastes; Esc clears, then closes.
 [appearance]
 theme = "dark"        # "dark" | "light"
 accent = "blue"       # blue | purple | pink | orange | green | teal
-width = 860           # 480..1000
+width = 860           # 480..1000; drag the launcher's right edge
+height = 500          # 300..900, the results card; drag its bottom edge
+preview_width = 304   # 220..560; drag the line beside the preview pane
+preview_side = "right" # "left" | "right"; the ⇄ button on the pane
 max_results = 6       # 3..12
 show_icons = true
 show_footer = true

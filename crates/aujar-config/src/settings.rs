@@ -46,6 +46,36 @@ impl LauncherPosition {
     }
 }
 
+/// Which side of the results list the preview pane sits on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PreviewSide {
+    /// Left of the list.
+    Left,
+    /// Right of the list, like Spotlight.
+    #[default]
+    Right,
+}
+
+impl PreviewSide {
+    pub const ALL: [PreviewSide; 2] = [PreviewSide::Left, PreviewSide::Right];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            PreviewSide::Left => "Left",
+            PreviewSide::Right => "Right",
+        }
+    }
+
+    /// The other side.
+    pub const fn flipped(self) -> Self {
+        match self {
+            PreviewSide::Left => PreviewSide::Right,
+            PreviewSide::Right => PreviewSide::Left,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Accent {
@@ -126,8 +156,11 @@ impl Engine {
 pub struct Appearance {
     pub theme: Theme,
     pub accent: Accent,
-    /// Launcher width in pixels.
+    /// Launcher width in pixels. Drag the launcher's right edge to change it.
     pub width: u32,
+    /// Height of the results card below the search field, in pixels. Drag the card's bottom
+    /// edge to change it.
+    pub height: u32,
     /// Maximum application results shown (other sections are capped lower).
     pub max_results: u32,
     pub show_icons: bool,
@@ -135,8 +168,12 @@ pub struct Appearance {
     pub show_footer: bool,
     /// Fade the launcher in when it opens and out when it closes.
     pub animations: bool,
-    /// Details panel on the right showing the selected result.
+    /// Details panel beside the list showing the selected result.
     pub show_preview: bool,
+    /// Width of the preview pane in pixels. Drag the line between the list and the pane.
+    pub preview_width: u32,
+    /// Which side of the list the preview pane is on.
+    pub preview_side: PreviewSide,
     /// Recent and frequently used items when the search box is empty.
     pub show_recents: bool,
     /// Hide the launcher when it loses focus (click elsewhere).
@@ -147,7 +184,7 @@ pub struct Appearance {
     pub corner_radius: u32,
     /// Ask the compositor to blur what is behind the windows, where it supports that.
     pub blur: bool,
-    /// Draw macOS-style close / minimize / zoom buttons in the settings window.
+    /// Draw macOS-style close / minimize / zoom buttons in the color editor window.
     pub traffic_lights: bool,
     /// The launcher can be moved by dragging its search bar.
     pub launcher_movable: bool,
@@ -158,17 +195,35 @@ pub struct Appearance {
     pub launcher_origin: Option<(i32, i32)>,
 }
 
+impl Appearance {
+    /// Allowed launcher widths, in pixels.
+    pub const WIDTH_RANGE: std::ops::RangeInclusive<u32> = 480..=1000;
+    /// Allowed results card heights, in pixels.
+    pub const HEIGHT_RANGE: std::ops::RangeInclusive<u32> = 300..=900;
+    /// Allowed preview pane widths, in pixels.
+    pub const PREVIEW_WIDTH_RANGE: std::ops::RangeInclusive<u32> = 220..=560;
+    /// Allowed result counts per section.
+    pub const MAX_RESULTS_RANGE: std::ops::RangeInclusive<u32> = 3..=12;
+    /// Allowed window opacity, in percent.
+    pub const OPACITY_RANGE: std::ops::RangeInclusive<u32> = 60..=100;
+    /// Allowed corner radius, in pixels.
+    pub const CORNER_RADIUS_RANGE: std::ops::RangeInclusive<u32> = 0..=28;
+}
+
 impl Default for Appearance {
     fn default() -> Self {
         Self {
             theme: Theme::Dark,
             accent: Accent::Blue,
             width: 720,
+            height: 500,
             max_results: 6,
             show_icons: true,
             show_footer: true,
             animations: true,
             show_preview: true,
+            preview_width: 304,
+            preview_side: PreviewSide::Right,
             show_recents: true,
             close_on_blur: true,
             opacity: 96,
@@ -220,6 +275,39 @@ pub struct Plugins {
     pub nexdesk: bool,
     /// `wifi`, `bluetooth`, `display`... open that page of GNOME Settings.
     pub settings_panels: bool,
+}
+
+impl Plugins {
+    /// Every provider switch, in declaration order. Adding a field to [`Plugins`] means adding
+    /// it here too, so counts such as [`Plugins::enabled_count`] stay correct.
+    pub const fn flags(&self) -> [bool; 17] {
+        [
+            self.applications,
+            self.calculator,
+            self.units,
+            self.currency,
+            self.clipboard,
+            self.files,
+            self.system,
+            self.shell,
+            self.commands,
+            self.dictionary,
+            self.weather,
+            self.stocks,
+            self.nepse,
+            self.sports,
+            self.windows,
+            self.nexdesk,
+            self.settings_panels,
+        ]
+    }
+
+    /// `(enabled, total)` provider switches, e.g. for an `8/17` badge.
+    pub fn enabled_count(&self) -> (usize, usize) {
+        let flags = self.flags();
+
+        (flags.iter().filter(|on| **on).count(), flags.len())
+    }
 }
 
 impl Default for Plugins {
@@ -812,10 +900,23 @@ impl Settings {
 
     /// Clamp values into ranges the UI can render.
     pub fn sanitized(mut self) -> Self {
-        self.appearance.width = self.appearance.width.clamp(480, 1000);
-        self.appearance.max_results = self.appearance.max_results.clamp(3, 12);
-        self.appearance.opacity = self.appearance.opacity.clamp(60, 100);
-        self.appearance.corner_radius = self.appearance.corner_radius.clamp(0, 28);
+        let clamp = |value: u32, range: std::ops::RangeInclusive<u32>| {
+            value.clamp(*range.start(), *range.end())
+        };
+
+        self.appearance.width = clamp(self.appearance.width, Appearance::WIDTH_RANGE);
+        self.appearance.height = clamp(self.appearance.height, Appearance::HEIGHT_RANGE);
+        self.appearance.preview_width = clamp(
+            self.appearance.preview_width,
+            Appearance::PREVIEW_WIDTH_RANGE,
+        );
+        self.appearance.max_results =
+            clamp(self.appearance.max_results, Appearance::MAX_RESULTS_RANGE);
+        self.appearance.opacity = clamp(self.appearance.opacity, Appearance::OPACITY_RANGE);
+        self.appearance.corner_radius = clamp(
+            self.appearance.corner_radius,
+            Appearance::CORNER_RADIUS_RANGE,
+        );
         self.files.max_depth = self.files.max_depth.clamp(1, 8);
         self.snip.clear_clipboard_minutes = self.snip.clear_clipboard_minutes.min(240);
         // Migrate the original default before the shortcut was switched to Super+Shift+C.
@@ -871,6 +972,19 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn plugin_count_follows_the_switches() {
+        let mut plugins = Plugins::default();
+        let (on, total) = plugins.enabled_count();
+
+        assert_eq!(total, 17);
+        // currency, clipboard and shell are off by default.
+        assert_eq!(on, total - 3);
+
+        plugins.shell = true;
+        assert_eq!(plugins.enabled_count().0, on + 1);
+    }
 
     #[test]
     fn snip_uses_the_desktops_selection_on_gnome_by_default() {
@@ -949,11 +1063,15 @@ mod tests {
     fn sanitized_clamps() {
         let mut settings = Settings::default();
         settings.appearance.width = 5;
+        settings.appearance.height = 5000;
+        settings.appearance.preview_width = 1;
         settings.appearance.max_results = 500;
 
         let settings = settings.sanitized();
 
         assert_eq!(settings.appearance.width, 480);
+        assert_eq!(settings.appearance.height, 900);
+        assert_eq!(settings.appearance.preview_width, 220);
         assert_eq!(settings.appearance.max_results, 12);
     }
 

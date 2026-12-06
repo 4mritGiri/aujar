@@ -69,7 +69,7 @@ soon as it is read, including the copy the screenshot portal saves (often in `~/
 
 ## Settings
 
-The **Text Extractor** page of the settings window shows whether Tesseract works, lets you pick
+The **Text Extractor** page of Settings (Ctrl+, in the launcher) shows whether Tesseract works, lets you pick
 the languages (one pill per installed language), the area selection and one-line mode, assigns
 the GNOME shortcut, and has an _Extract text now_ button. The same settings live in
 `~/.config/aujar/settings.toml`:

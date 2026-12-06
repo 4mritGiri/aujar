@@ -10,7 +10,8 @@ use aujar_awake::api::describe_seconds;
 use aujar_ipc::{AwakeMode, AwakeRequest, AwakeResponse, AwakeStatus, Request, Response};
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb};
 
-use super::{EditTarget, Page, SettingsView};
+use super::{EditTarget, SettingsView};
+use aujar_settings_model::{AwakeLive, PageId};
 
 /// How often the status refreshes while the page is open.
 const REFRESH: Duration = Duration::from_secs(2);
@@ -171,6 +172,21 @@ fn ask(request: AwakeRequest) -> Result<AwakeStatus, String> {
 }
 
 impl SettingsView {
+    /// Awake's state for the sidebar badge; `None` until the daemon has answered.
+    pub(super) fn awake_live(&self) -> Option<AwakeLive> {
+        Some(match self.awake.status.as_ref()? {
+            Err(_) => AwakeLive::Unavailable,
+            Ok(status) if status.error.is_some() => AwakeLive::Unavailable,
+            Ok(status) => match status.mode {
+                AwakeMode::Off => AwakeLive::Off,
+                AwakeMode::Indefinite => AwakeLive::On,
+                AwakeMode::Timed => AwakeLive::Timed {
+                    remaining_seconds: status.remaining_seconds.unwrap_or_default(),
+                },
+            },
+        })
+    }
+
     pub(super) fn refresh_awake(&mut self, cx: &mut Context<Self>) {
         if self.awake.refreshing {
             return;
@@ -199,7 +215,7 @@ impl SettingsView {
         cx.spawn(async move |this, cx| {
             loop {
                 let alive = this.update(cx, |this, cx| {
-                    if this.page == Page::Awake {
+                    if this.page() == PageId::Awake {
                         this.refresh_awake(cx);
                     }
                 });
@@ -603,13 +619,14 @@ mod tests {
 
     #[test]
     fn the_page_is_in_the_sidebar_and_found_by_the_words_people_use() {
-        assert!(Page::MAIN.contains(&Page::Awake));
-        assert!(Page::ALL.contains(&Page::Awake));
+        use aujar_settings_model::filter::matches;
+
+        assert!(PageId::ALL.contains(&PageId::Awake));
 
         for word in ["awake", "sleep", "caffeine", "suspend", "screen"] {
-            assert!(Page::Awake.matches(word), "{word}");
+            assert!(matches(PageId::Awake, word), "{word}");
         }
 
-        assert!(!Page::Awake.matches("clipboard"));
+        assert!(!matches(PageId::Awake, "clipboard"));
     }
 }

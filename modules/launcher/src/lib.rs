@@ -284,6 +284,7 @@ mod tests {
             score,
             icon: None,
             detail: None,
+            weather: None,
         }
     }
 

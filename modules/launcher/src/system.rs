@@ -251,6 +251,7 @@ impl Provider for SystemProvider {
                         score: points,
                         icon: None,
                         detail: None,
+                        weather: None,
                     })
                 })
                 .collect();
@@ -273,6 +274,7 @@ impl Provider for SystemProvider {
                     score: best.saturating_sub(250),
                     icon: None,
                     detail: None,
+                    weather: None,
                 })
             })
             .collect()

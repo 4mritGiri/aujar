@@ -1160,7 +1160,9 @@ impl ColorEditorView {
                 self.popup("more-settings", "Color picker settings")
                     .on_click(cx.listener(|this, _event, _window, cx| {
                         this.more_menu = false;
-                        send_to_ui(UiMessage::OpenSettings);
+                        send_to_ui(UiMessage::OpenSettings(Some(
+                            aujar_settings_model::PageId::ColorPicker,
+                        )));
                         cx.notify();
                     })),
             )
@@ -1337,7 +1339,7 @@ pub(crate) fn open_window(cx: &mut App) -> Option<WindowHandle<ColorEditorView>>
     let settings = Settings::load_or_default();
     let bounds = Bounds::centered(None, size(px(WINDOW_W), px(WINDOW_H)), cx);
 
-    // Like the settings window, this one draws its own title bar and frame.
+    // This window draws its own title bar and frame.
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {

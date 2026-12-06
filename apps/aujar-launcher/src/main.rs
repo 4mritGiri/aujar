@@ -44,7 +44,7 @@ enum LauncherAction {
     Show,
     Hide,
     Toggle,
-    /// Open the settings window.
+    /// Show settings in the launcher.
     Settings,
 }
 

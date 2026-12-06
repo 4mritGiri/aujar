@@ -54,7 +54,7 @@ const EVENT_BUFFER: usize = 64;
 use modules::CoreModule;
 
 /// The launcher plus the settings file it was built from. The launcher is rebuilt when the
-/// file changes, so toggling a plugin in the settings window needs no daemon restart.
+/// file changes, so toggling a plugin in settings needs no daemon restart.
 struct LauncherState {
     launcher: Arc<Launcher>,
     options: aujar_launcher::LauncherOptions,
@@ -802,6 +802,7 @@ async fn dispatch(request: Request, shared: &Shared) -> Response {
                     score: result.score,
                     icon: result.icon,
                     detail: result.detail,
+                    weather: result.weather,
                 })
                 .collect();
 

@@ -64,6 +64,10 @@ pub struct SearchResult {
     /// per line. `None` for results that have nothing more to say.
     #[serde(default)]
     pub detail: Option<String>,
+    /// The full weather card, for `weather <place>` results; clients that cannot draw it use
+    /// `detail`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weather: Option<aujar_weather::WeatherCard>,
 }
 
 impl SearchResult {
@@ -82,6 +86,7 @@ impl SearchResult {
             score,
             icon: None,
             detail: None,
+            weather: None,
         }
     }
 
@@ -97,6 +102,11 @@ impl SearchResult {
 
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
+        self
+    }
+
+    pub fn with_weather(mut self, card: aujar_weather::WeatherCard) -> Self {
+        self.weather = Some(card);
         self
     }
 

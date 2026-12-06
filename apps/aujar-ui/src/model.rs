@@ -381,6 +381,7 @@ mod tests {
             score: 0,
             icon: None,
             detail: None,
+            weather: None,
         }
     }
 

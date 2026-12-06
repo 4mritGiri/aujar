@@ -15,6 +15,8 @@ members = [
     "crates/aujar-daemon",
     "crates/aujar-plugin",
     "crates/aujar-runtime",
+    "crates/aujar-settings-model",
+    "crates/aujar-weather",
     "apps/aujar-launcher",
     "apps/aujar-mwb",
     # The GPUI launcher UI is a member (so `cargo run -p aujar-ui --release` works) but NOT a
@@ -47,6 +49,8 @@ default-members = [
     "crates/aujar-hotkeys",
     "crates/aujar-daemon",
     "crates/aujar-plugin",
+    "crates/aujar-settings-model",
+    "crates/aujar-weather",
     "apps/aujar-launcher",
     "apps/aujar-mwb",
     "modules/launcher",
@@ -123,6 +127,8 @@ aujar-nexdesk = { path = "modules/nexdesk", version = "0.1.1" }
 aujar-platform = { path = "crates/aujar-platform", version = "0.1.1" }
 aujar-rename = { path = "modules/rename", version = "0.1.1" }
 aujar-runtime = { path = "crates/aujar-runtime", version = "0.1.1" }
+aujar-settings-model = { path = "crates/aujar-settings-model", version = "0.1.1" }
+aujar-weather = { path = "crates/aujar-weather", version = "0.1.1" }
 
 # ---- build profiles (see docs/DEVELOPMENT.md, "Faster builds") ------------------------------
 # Debug builds are what `cargo test`, `cargo run` and the editor use all day. Two changes keep

@@ -100,7 +100,7 @@ pub enum LauncherCommand {
     Show,
     Hide,
     Toggle,
-    /// Open the settings window.
+    /// Show settings in the launcher (opening the launcher if needed).
     Settings,
     /// The color picker shortcut: pick from the screen, or open the editor first, as set up in
     /// the color picker settings.
@@ -326,6 +326,10 @@ pub struct SearchHit {
     /// line. Additive: older clients ignore it, older daemons omit it.
     #[serde(default)]
     pub detail: Option<String>,
+    /// The full weather card of a `weather` result. Additive like `detail`: older clients
+    /// ignore it, older daemons omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weather: Option<aujar_weather::WeatherCard>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,8 +1,9 @@
-//! Appearance: theme, window style (opacity, corners, blur, window buttons) and what the
-//! launcher window shows and where it opens.
+//! Appearance: color scheme and accent, the surface (opacity, corners, width as live sliders,
+//! blur), and what the launcher shows and where it opens.
 
 use super::SettingsView;
-use aujar_config::{Accent, LauncherPosition, Theme};
+use super::slider::SliderId;
+use aujar_config::{Accent, LauncherPosition, PreviewSide, Theme};
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb};
 
 impl SettingsView {
@@ -74,57 +75,55 @@ impl SettingsView {
                 .collect(),
         );
 
+        let preview_sides = self.choices(
+            PreviewSide::ALL
+                .into_iter()
+                .map(|side| {
+                    self.pill(
+                        SharedString::from(format!("preview-side-{}", side.name())),
+                        side.name(),
+                        self.settings.appearance.preview_side == side,
+                    )
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.mutate(cx, |settings| settings.appearance.preview_side = side)
+                    }))
+                })
+                .collect(),
+        );
+
+        // Scheme and accent side by side as equal-height tiles (they wrap when narrow).
+        let tiles = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap_3()
+            .flex_shrink_0()
+            .child(self.tile(self.row("Color Scheme", "", theme_control)))
+            .child(self.tile(self.row("Accent", "", accent_control)))
+            .into_any_element();
+
         vec![
-            self.section(
-                "Theme",
-                vec![
-                    self.row("Theme", "Launcher and settings colors", theme_control),
-                    self.row("Accent color", "Selected rows, sidebar and switches", accent_control),
+            tiles,
+            self.slider_card(
+                &[
+                    SliderId::Opacity,
+                    SliderId::CornerRadius,
+                    SliderId::Width,
+                    SliderId::Height,
+                    SliderId::PreviewWidth,
                 ],
+                cx,
             ),
+            self.card(vec![toggle_row!(
+                self,
+                cx,
+                "win-blur",
+                "Glass Blur",
+                "Blur the desktop behind the launcher. Needs a compositor that supports it (KDE, Hyprland); GNOME ignores it",
+                appearance.blur
+            )]),
             self.section(
-                "Window style",
-                vec![
-                    stepper_row!(
-                        self,
-                        cx,
-                        "opacity",
-                        "Opacity",
-                        "How solid the windows are. Lower lets the desktop show through",
-                        5,
-                        " %",
-                        appearance.opacity
-                    ),
-                    stepper_row!(
-                        self,
-                        cx,
-                        "radius",
-                        "Corner radius",
-                        "Roundness of the launcher and settings windows",
-                        2,
-                        " px",
-                        appearance.corner_radius
-                    ),
-                    toggle_row!(
-                        self,
-                        cx,
-                        "win-blur",
-                        "Blur behind windows",
-                        "Needs a compositor that supports it (KDE, Hyprland). GNOME ignores it",
-                        appearance.blur
-                    ),
-                    toggle_row!(
-                        self,
-                        cx,
-                        "traffic",
-                        "Window buttons",
-                        "Red / yellow / green close, minimize and zoom in the settings window. Esc always closes it",
-                        appearance.traffic_lights
-                    ),
-                ],
-            ),
-            self.section(
-                "Launcher window",
+                "Launcher",
                 vec![
                     toggle_row!(
                         self,
@@ -138,16 +137,6 @@ impl SettingsView {
                         "Opens at",
                         "Where the launcher appears. Wayland lets the compositor place new windows, so this works on X11; dragging works everywhere",
                         positions,
-                    ),
-                    stepper_row!(
-                        self,
-                        cx,
-                        "width",
-                        "Width",
-                        "Launcher width in pixels",
-                        40,
-                        " px",
-                        appearance.width
                     ),
                     stepper_row!(
                         self,
@@ -188,8 +177,13 @@ impl SettingsView {
                         cx,
                         "preview",
                         "Preview pane",
-                        "Spotlight-style preview of the selected file, folder or result on the right",
+                        "Spotlight-style preview of the selected file, folder or result. Drag the line beside it to resize it",
                         appearance.show_preview
+                    ),
+                    self.row(
+                        "Preview side",
+                        "Which side of the results the preview pane is on (also the \u{21c4} button on the pane)",
+                        preview_sides,
                     ),
                     toggle_row!(
                         self,
@@ -198,6 +192,14 @@ impl SettingsView {
                         "Recent & frequent",
                         "Show what you use most when the search box is empty",
                         appearance.show_recents
+                    ),
+                    toggle_row!(
+                        self,
+                        cx,
+                        "traffic",
+                        "Window buttons",
+                        "Red / yellow / green close, minimize and zoom in the color editor",
+                        appearance.traffic_lights
                     ),
                     toggle_row!(
                         self,

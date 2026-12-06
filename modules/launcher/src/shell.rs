@@ -28,6 +28,7 @@ impl Provider for ShellProvider {
             score: 1800,
             icon: None,
             detail: None,
+            weather: None,
         }]
     }
 

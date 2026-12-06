@@ -289,6 +289,7 @@ impl Provider for UnitsProvider {
             score: 1900,
             icon: None,
             detail: None,
+            weather: None,
         }]
     }
 }
