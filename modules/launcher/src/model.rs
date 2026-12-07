@@ -26,6 +26,11 @@ pub enum ResultKind {
     Loading,
     /// A message instead of a result: a failed lookup or a missing backend. Not launchable.
     Notice,
+    /// A query to try (`weather Pokhara`). Enter puts it in the search field. Ids are
+    /// `suggest:<icon-key>:<query>`.
+    Suggestion,
+    /// One of Aujar's own utilities (`snip`, `awake 2h`). Ids are `tool:<tool>:<action>`.
+    Tool,
 }
 
 impl ResultKind {
@@ -44,12 +49,14 @@ impl ResultKind {
             Self::Window => "window",
             Self::Loading => "loading",
             Self::Notice => "notice",
+            Self::Suggestion => "suggestion",
+            Self::Tool => "tool",
         }
     }
 }
 
 /// A single ranked launcher result.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SearchResult {
     /// Stable identifier, prefixed by the provider id (e.g. `apps:firefox.desktop`).
     pub id: String,
@@ -68,6 +75,10 @@ pub struct SearchResult {
     /// `detail`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weather: Option<aujar_weather::WeatherCard>,
+    /// The full quote card, for stock and NEPSE results; clients that cannot draw it use
+    /// `detail`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<Box<aujar_market::QuoteCard>>,
 }
 
 impl SearchResult {
@@ -87,6 +98,7 @@ impl SearchResult {
             icon: None,
             detail: None,
             weather: None,
+            quote: None,
         }
     }
 
@@ -107,6 +119,11 @@ impl SearchResult {
 
     pub fn with_weather(mut self, card: aujar_weather::WeatherCard) -> Self {
         self.weather = Some(card);
+        self
+    }
+
+    pub fn with_quote(mut self, card: aujar_market::QuoteCard) -> Self {
+        self.quote = Some(Box::new(card));
         self
     }
 

@@ -6,13 +6,15 @@
 
 use crate::card::{Day, Hour, Units, WeatherCard};
 use crate::error::WeatherError;
-use crate::sky::{Sky, describe};
+use crate::sky::{Intensity, Sky, describe};
 use serde_json::Value;
 
 /// Most days Open-Meteo forecasts.
 const MAX_DAYS: usize = 16;
 /// Most hours this crate asks for.
 const MAX_HOURS: usize = 48;
+/// Most places a geocoding request asks for.
+const MAX_CANDIDATES: usize = 20;
 
 /// Where to ask and how much to ask for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,29 +23,38 @@ pub struct ForecastConfig {
     forecast_url: String,
     days: usize,
     hours: usize,
+    candidates: usize,
 }
 
 impl ForecastConfig {
-    /// `geocode_url` and `forecast_url` must be `http(s)` URLs; `days` is 1..=16 and `hours`
-    /// 1..=48.
+    /// `geocode_url` and `forecast_url` must be `http(s)` URLs; `days` is 1..=16, `hours`
+    /// 1..=48 and `candidates` (places a name search returns) 1..=20.
     pub fn new(
         geocode_url: impl Into<String>,
         forecast_url: impl Into<String>,
         days: usize,
         hours: usize,
+        candidates: usize,
     ) -> Result<Self, WeatherError> {
         let geocode_url = endpoint("geocode_url", geocode_url.into())?;
         let forecast_url = endpoint("forecast_url", forecast_url.into())?;
 
         within("days", days, MAX_DAYS)?;
         within("hours", hours, MAX_HOURS)?;
+        within("candidates", candidates, MAX_CANDIDATES)?;
 
         Ok(Self {
             geocode_url,
             forecast_url,
             days,
             hours,
+            candidates,
         })
+    }
+
+    /// Places a name search returns.
+    pub fn candidates(&self) -> usize {
+        self.candidates
     }
 
     /// Days in the daily list.
@@ -102,18 +113,72 @@ fn url_encode(text: &str) -> String {
         .collect()
 }
 
-/// The geocoding request for `name`.
+/// The geocoding request for `name` (the part before any comma: the geocoder matches names,
+/// not `city, country`).
 pub fn geocode_url(config: &ForecastConfig, name: &str) -> String {
     format!(
-        "{}?name={}&count=1&language=en&format=json",
+        "{}?name={}&count={}&language=en&format=json",
         config.geocode_url,
-        url_encode(name)
+        url_encode(search_name(name)),
+        config.candidates
     )
+}
+
+/// `Paris` from `Paris, Texas, United States`.
+fn search_name(text: &str) -> &str {
+    text.split(',').next().unwrap_or(text).trim()
 }
 
 /// The first place in a geocoding answer, `None` when nothing was found.
 pub fn parse_place(value: &Value) -> Option<Place> {
-    let first = value.get("results")?.as_array()?.first()?;
+    parse_places(value).into_iter().next()
+}
+
+/// Every place in a geocoding answer, best first, without repeated labels.
+pub fn parse_places(value: &Value) -> Vec<Place> {
+    let mut places: Vec<Place> = value
+        .get("results")
+        .and_then(Value::as_array)
+        .map(|results| results.iter().filter_map(place_from).collect())
+        .unwrap_or_default();
+    let mut seen = Vec::new();
+
+    places.retain(|place| {
+        let fresh = !seen.contains(&place.label);
+
+        seen.push(place.label.clone());
+        fresh
+    });
+
+    places
+}
+
+/// Comparable form of a place text: lowercase, single spaces after commas.
+fn normalized(text: &str) -> String {
+    text.split(',')
+        .map(|part| part.trim().to_lowercase())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The place `wanted` names: the one whose whole label matches (`Paris, Texas, United States`
+/// picks Texas), else the first whose label starts with it, else the best match.
+pub fn pick(places: Vec<Place>, wanted: &str) -> Option<Place> {
+    let wanted = normalized(wanted);
+    let exact = places
+        .iter()
+        .position(|place| normalized(&place.label) == wanted);
+    let prefix = || {
+        places
+            .iter()
+            .position(|place| normalized(&place.label).starts_with(&wanted))
+    };
+    let index = exact.or_else(prefix).unwrap_or(0);
+
+    places.into_iter().nth(index)
+}
+
+fn place_from(first: &Value) -> Option<Place> {
     let name = first.get("name")?.as_str()?;
     let mut parts = vec![name];
 
@@ -280,6 +345,7 @@ pub fn parse_forecast(
         is_day: number("is_day").is_none_or(|value| value != 0.0),
         sky: Sky::from_wmo(code),
         condition: describe(code).to_owned(),
+        intensity: Intensity::from_wmo(code),
         temperature,
         feels_like: rounded(number("apparent_temperature")),
         humidity: percent(number("relative_humidity_2m")),
@@ -319,6 +385,7 @@ pub(crate) mod tests {
             "https://fc.test/v1/forecast",
             5,
             24,
+            5,
         )
     }
 
@@ -328,9 +395,10 @@ pub(crate) mod tests {
 
     #[test]
     fn config_is_validated() {
-        assert!(ForecastConfig::new("ftp://x", "https://y", 5, 24).is_err());
-        assert!(ForecastConfig::new("https://x", "https://y", 0, 24).is_err());
-        assert!(ForecastConfig::new("https://x", "https://y", 5, 49).is_err());
+        assert!(ForecastConfig::new("ftp://x", "https://y", 5, 24, 5).is_err());
+        assert!(ForecastConfig::new("https://x", "https://y", 0, 24, 5).is_err());
+        assert!(ForecastConfig::new("https://x", "https://y", 5, 49, 5).is_err());
+        assert!(ForecastConfig::new("https://x", "https://y", 5, 24, 0).is_err());
         assert!(config().is_ok());
     }
 
@@ -344,6 +412,7 @@ pub(crate) mod tests {
         };
 
         assert!(geocode_url(&config, "são paulo").contains("name=s%C3%A3o%20paulo"));
+        assert!(geocode_url(&config, "Paris, Texas").contains("name=Paris&count=5"));
         assert!(forecast_url(&config, &place, Units::Imperial).contains("fahrenheit"));
         assert!(forecast_url(&config, &place, Units::Metric).contains("forecast_hours=24"));
 
@@ -361,11 +430,37 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn picks_the_place_the_label_names() -> Result<(), WeatherError> {
+        let answer = json(
+            r#"{"results":[
+                {"name":"Paris","latitude":48.85,"longitude":2.35,"country":"France","admin1":"Île-de-France"},
+                {"name":"Paris","latitude":33.66,"longitude":-95.55,"country":"United States","admin1":"Texas"},
+                {"name":"Paris","latitude":33.66,"longitude":-95.55,"country":"United States","admin1":"Texas"}
+            ]}"#,
+        )?;
+        let places = parse_places(&answer);
+
+        assert_eq!(places.len(), 2);
+        assert_eq!(
+            pick(places.clone(), "paris,  texas, united states").map(|place| place.latitude),
+            Some(33.66)
+        );
+        assert_eq!(
+            pick(places.clone(), "paris").map(|place| place.latitude),
+            Some(48.85)
+        );
+        assert_eq!(pick(Vec::new(), "x"), None);
+
+        Ok(())
+    }
+
+    #[test]
     fn parses_now_hours_and_days() -> Result<(), WeatherError> {
         let card = parse_forecast(&json(FORECAST)?, "Paris", Units::Metric, &config()?)?;
 
         assert_eq!(card.title(), "18\u{b0}C  Partly cloudy");
         assert_eq!(card.sky, Sky::PartlyCloudy);
+        assert_eq!(card.intensity, Intensity::Moderate);
         assert_eq!((card.high, card.low), (Some(20), Some(11)));
         assert_eq!(card.precipitation_chance, Some(20));
 
@@ -389,7 +484,7 @@ pub(crate) mod tests {
 
     #[test]
     fn limits_follow_the_config() -> Result<(), WeatherError> {
-        let short = ForecastConfig::new("https://g", "https://f", 2, 2)?;
+        let short = ForecastConfig::new("https://g", "https://f", 2, 2, 1)?;
         let card = parse_forecast(&json(FORECAST)?, "Paris", Units::Imperial, &short)?;
 
         assert_eq!(card.days.len(), 2);

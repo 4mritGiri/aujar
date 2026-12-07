@@ -24,6 +24,7 @@ use crate::{
     stocks::{compact, price_text},
     web::{self, Lookup, WebCache},
 };
+use aujar_market::{Chart, ChartConfig, MarketState, QuoteCard, SourceLink, Stat};
 use serde_json::{Map, Value};
 use std::{
     fs,
@@ -33,12 +34,24 @@ use std::{
 
 const API: &str = "https://warehouse.fintechnepal.com.np/api/nepse";
 const TTL: Duration = Duration::from_secs(60);
+/// Prices move every few seconds while the market is open: ask again after half a minute.
+const PRICES_TTL: Duration = Duration::from_secs(30);
 /// Company details change slowly.
 const DETAILS_TTL: Duration = Duration::from_secs(900);
 const MAX_MATCHES: usize = 8;
 const KEY_ENV: &str = "AUJAR_NEPSE_KEY";
 /// The official NEPSE site. A company page is `{SITE}/company/detail/<securityId>`.
 const SITE: &str = "https://nepalstock.com.np";
+/// Nepal Time (UTC+5:45), for chart labels.
+const NPT_OFFSET: i64 = 5 * 3600 + 45 * 60;
+/// The index chart: points and time labels kept.
+const CHART_POINTS: usize = 240;
+const CHART_LABELS: usize = 6;
+/// Most figures in a card's grid.
+const MAX_STATS: usize = 10;
+const SOURCE_LABEL: &str = "See more on NEPSE";
+/// Today's NEPSE index, minute by minute.
+const INDEX_GRAPH: &str = "/index/graph/";
 
 // ---- API key -------------------------------------------------------------------------------
 
@@ -423,6 +436,10 @@ struct Quote {
     low: Option<f64>,
     volume: Option<f64>,
     turnover: Option<f64>,
+    /// When this price is from: the live feed's last update, or the table's business date.
+    as_of: Option<String>,
+    /// From the live market feed (rather than the day's price table).
+    live: bool,
 }
 
 fn quote_from(row: &Map<String, Value>) -> Option<Quote> {
@@ -524,6 +541,19 @@ fn quote_from(row: &Map<String, Value>) -> Option<Quote> {
                 "amount",
             ],
         ),
+        as_of: field(
+            row,
+            &[
+                "lastupdateddatetime",
+                "lastupdatedtime",
+                "lasttradedtime",
+                "businessdate",
+                "asofdate",
+                "tradedate",
+            ],
+        )
+        .and_then(text),
+        live: false,
     })
 }
 
@@ -559,13 +589,82 @@ fn arrow_text(delta: f64, percent: f64) -> String {
 
     format!(
         "{arrow} {} ({:.2}%)",
-        price_text(delta.abs()),
+        aujar_market::format::amount(delta.abs()),
         percent.abs()
     )
 }
 
 fn rs(value: f64) -> String {
     format!("Rs {}", price_text(value))
+}
+
+/// Short grid labels for the company details worth a place in the card (others stay in the
+/// plain lines).
+const CARD_DETAILS: &[(&str, &str)] = &[
+    ("52-week high", "52W high"),
+    ("52-week low", "52W low"),
+    ("EPS", "EPS"),
+    ("P/E ratio", "P/E"),
+    ("Market cap", "Mkt cap"),
+    ("Book value", "Book value"),
+    ("Sector", "Sector"),
+];
+
+/// The card for one company. The market state is filled in by the caller when known.
+fn company_card(quote: &Quote, extra: &[String]) -> QuoteCard {
+    let mut stats = Vec::new();
+    let mut stat = |label: &str, value: Option<String>| {
+        if let Some(value) = value {
+            stats.push(Stat::new(label, value));
+        }
+    };
+
+    stat("Open", quote.open.map(price_text));
+    stat("Prev close", quote.previous_close.map(price_text));
+    stat("Vol", quote.volume.map(compact));
+    stat(
+        "Turnover",
+        quote.turnover.map(|value| format!("Rs {}", compact(value))),
+    );
+
+    for (long, short) in CARD_DETAILS {
+        let value = extra.iter().find_map(|line| {
+            let (label, value) = line.split_once('|')?;
+
+            (label == *long).then(|| value.to_owned())
+        });
+
+        stat(short, value);
+    }
+
+    stats.truncate(MAX_STATS - 1);
+    // Where the price comes from: worth knowing when it looks old.
+    stats.push(Stat::new(
+        "Source",
+        if quote.live {
+            "Live market"
+        } else {
+            "Day's price table"
+        },
+    ));
+
+    QuoteCard {
+        symbol: quote.symbol.clone(),
+        name: quote.name.clone(),
+        exchange: Some("NEPSE".to_owned()),
+        currency: Some("Rs".to_owned()),
+        price: quote.price,
+        change: change_of(quote),
+        state: MarketState::Unknown,
+        day_high: quote.high,
+        day_low: quote.low,
+        stats,
+        chart: None,
+        source: Some(SourceLink {
+            label: SOURCE_LABEL.to_owned(),
+        }),
+        as_of: quote.as_of.clone(),
+    }
 }
 
 fn quote_result(quote: &Quote, score: u32, extra: &[String]) -> SearchResult {
@@ -629,6 +728,7 @@ fn quote_result(quote: &Quote, score: u32, extra: &[String]) -> SearchResult {
     )
     .with_subtitle(subtitle)
     .with_detail(lines.join("\n"))
+    .with_quote(company_card(quote, extra))
 }
 
 // ---- Pages (index, market status, movers) ----------------------------------------------------
@@ -638,6 +738,8 @@ struct Page {
     title: String,
     subtitle: String,
     lines: Vec<String>,
+    /// The quote card, for the index.
+    card: Option<Box<QuoteCard>>,
 }
 
 fn parse_index(value: &Value) -> Result<Page, String> {
@@ -743,7 +845,44 @@ fn parse_index(value: &Value) -> Result<Page, String> {
         number_of(record, &["volume", "totalvolume"]).map(compact),
     );
 
+    let mut stats = Vec::new();
+
+    for line in &lines {
+        if let Some((label, value)) = line.split_once('|') {
+            stats.push(Stat::new(label, value));
+        }
+    }
+
+    let as_of = field(
+        record,
+        &[
+            "asofdate",
+            "businessdate",
+            "lastupdateddatetime",
+            "generatedtime",
+        ],
+    )
+    .and_then(text);
+    let card = QuoteCard {
+        as_of,
+        symbol: "NEPSE".to_owned(),
+        name: Some("NEPSE Index".to_owned()),
+        exchange: Some("NEPSE".to_owned()),
+        currency: None,
+        price: current,
+        change: moved,
+        state: MarketState::Unknown,
+        day_high: number_of(record, &["high", "highvalue", "dayhigh"]),
+        day_low: number_of(record, &["low", "lowvalue", "daylow"]),
+        stats,
+        chart: None,
+        source: Some(SourceLink {
+            label: SOURCE_LABEL.to_owned(),
+        }),
+    };
+
     Ok(Page {
+        card: Some(Box::new(card)),
         title: format!("NEPSE Index  {}", price_text(current)),
         subtitle,
         lines,
@@ -809,6 +948,7 @@ fn parse_open(value: &Value) -> Result<Page, String> {
     };
 
     Ok(Page {
+        card: None,
         title: if open {
             "NEPSE market is open"
         } else {
@@ -859,6 +999,7 @@ fn parse_movers(value: &Value, rising: bool) -> Result<Page, String> {
     };
 
     Ok(Page {
+        card: None,
         title: format!("NEPSE top {word}"),
         subtitle: format!(
             "{arrow} Top {} by price {}",
@@ -888,7 +1029,72 @@ fn page_result(id: String, page: &Page) -> SearchResult {
         result = result.with_detail(page.lines.join("\n"));
     }
 
+    if let Some(card) = &page.card {
+        result = result.with_quote((**card).clone());
+    }
+
     result
+}
+
+/// Unix seconds from a graph timestamp, which may be in milliseconds.
+fn graph_time(value: &Value) -> Option<i64> {
+    let raw = num(value)?;
+    let seconds = if raw > 1e11 { raw / 1000.0 } else { raw };
+
+    seconds.is_finite().then_some(seconds as i64)
+}
+
+/// `(unix seconds, value)` points of a NEPSE graph answer: `[time, value]` pairs or records
+/// with a time and a value field, wherever the list sits in the JSON.
+fn parse_graph(value: &Value) -> Vec<(i64, f64)> {
+    fn list(value: &Value) -> Option<&Vec<Value>> {
+        match value {
+            Value::Array(items) => Some(items),
+            Value::Object(map) => map.values().find_map(list),
+            _ => None,
+        }
+    }
+
+    list(value)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| match item {
+                    Value::Array(pair) => Some((graph_time(pair.first()?)?, num(pair.get(1)?)?)),
+                    Value::Object(row) => Some((
+                        graph_time(field(row, &["time", "timestamp", "t", "date"])?)?,
+                        number_of(row, &["value", "index", "close", "indexvalue", "v"])?,
+                    )),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Today's index chart on the index card. A missing or unreadable graph leaves the card as
+/// it is: the chart is a bonus.
+fn attach_index_chart(page: &mut Page, graph: &Value) {
+    let Some(card) = page.card.as_mut() else {
+        return;
+    };
+    let baseline = card.change.map(|(delta, _)| card.price - delta);
+
+    match ChartConfig::new(CHART_POINTS, CHART_LABELS, NPT_OFFSET)
+        .and_then(|config| Chart::build(&parse_graph(graph), None, baseline, &config))
+    {
+        Ok(chart) => card.chart = Some(chart),
+        Err(error) => tracing::debug!(%error, "no NEPSE index chart"),
+    }
+}
+
+/// Whether the market is open, from the cached status page (fetched in the background).
+fn state_of(lookup: Lookup<Page>) -> MarketState {
+    match lookup {
+        Lookup::Ready(page) if page.title.ends_with("open") => MarketState::Open,
+        Lookup::Ready(_) => MarketState::Closed,
+        _ => MarketState::Unknown,
+    }
 }
 
 // ---- Sectors, holidays, depth, news ---------------------------------------------------------
@@ -1008,6 +1214,7 @@ fn parse_sectors(value: &Value) -> Result<Page, String> {
         .collect();
 
     Ok(Page {
+        card: None,
         title: "NEPSE sectors".to_owned(),
         subtitle: format!("{total} sub-indices, best first"),
         lines,
@@ -1062,6 +1269,7 @@ fn parse_holidays(value: &Value, today: &str) -> Result<Page, String> {
 
     if upcoming.is_empty() {
         return Ok(Page {
+            card: None,
             title: "No more NEPSE holidays listed".to_owned(),
             subtitle: format!("{} holidays this year, all before today", holidays.len()),
             lines: Vec::new(),
@@ -1071,6 +1279,7 @@ fn parse_holidays(value: &Value, today: &str) -> Result<Page, String> {
     let (next_date, next_name) = upcoming[0];
 
     Ok(Page {
+        card: None,
         title: "NEPSE holidays".to_owned(),
         subtitle: format!("Next: {next_date} \u{b7} {next_name}"),
         lines: upcoming
@@ -1168,6 +1377,7 @@ fn parse_depth(value: &Value, symbol: &str) -> Result<Page, String> {
 
     if buys.is_empty() && sells.is_empty() {
         return Ok(Page {
+            card: None,
             title: format!("No market depth for {symbol}"),
             subtitle: "The order book is empty (the market may be closed)".to_owned(),
             lines: Vec::new(),
@@ -1225,6 +1435,7 @@ fn parse_depth(value: &Value, symbol: &str) -> Result<Page, String> {
         .join(" \u{b7} ");
 
     Ok(Page {
+        card: None,
         title: format!("{symbol} market depth"),
         subtitle,
         lines,
@@ -1282,6 +1493,7 @@ fn parse_news(value: &Value, symbol: &str) -> Result<Page, String> {
 
     if items.is_empty() {
         return Ok(Page {
+            card: None,
             title: format!("No news for {symbol}"),
             subtitle: "NEPSE has nothing listed for this company".to_owned(),
             lines: Vec::new(),
@@ -1303,6 +1515,7 @@ fn parse_news(value: &Value, symbol: &str) -> Result<Page, String> {
         .collect();
 
     Ok(Page {
+        card: None,
         title: format!("{symbol} news"),
         subtitle: if latest.is_empty() {
             format!("{} items", items.len())
@@ -1661,25 +1874,85 @@ fn market_is_open() -> Option<bool> {
     Some(page.title.ends_with("open"))
 }
 
-/// Every scrip's latest price: the price/volume table, or the live market feed when that one
-/// has no readable rows.
-fn fetch_table() -> Result<Vec<Quote>, String> {
-    for path in ["/price-volume/", "/live-market/"] {
-        let quotes: Vec<Quote> = match fetch_json(path) {
-            Ok(value) => find_rows(&value)
-                .into_iter()
-                .filter_map(quote_from)
-                .collect(),
-            Err(error) if path == "/live-market/" => return Err(error),
-            Err(_) => Vec::new(),
-        };
+/// Price rows of one endpoint, or why there are none. `live` marks rows of the live feed.
+fn fetch_quotes(path: &str, live: bool) -> Result<Vec<Quote>, String> {
+    let value = fetch_json(path)?;
 
-        if !quotes.is_empty() {
-            return Ok(quotes);
+    Ok(find_rows(&value)
+        .into_iter()
+        .filter_map(quote_from)
+        .map(|quote| Quote { live, ..quote })
+        .collect())
+}
+
+/// The live feed laid over the day's price table: a scrip traded since the table was made
+/// takes the live price and figures, field by field; the table fills in what the feed lacks
+/// (names, ids) and the scrips not traded today.
+fn merge_live(table: Vec<Quote>, live: Vec<Quote>) -> Vec<Quote> {
+    let mut merged = table;
+
+    for fresh in live {
+        match merged.iter_mut().find(|quote| quote.symbol == fresh.symbol) {
+            Some(old) => {
+                *old = Quote {
+                    symbol: fresh.symbol,
+                    security_id: fresh.security_id.or(old.security_id.take()),
+                    name: fresh.name.or(old.name.take()),
+                    price: fresh.price,
+                    previous_close: fresh.previous_close.or(old.previous_close),
+                    change_percent: fresh.change_percent.or(old.change_percent),
+                    point_change: fresh.point_change.or(old.point_change),
+                    open: fresh.open.or(old.open),
+                    high: fresh.high.or(old.high),
+                    low: fresh.low.or(old.low),
+                    volume: fresh.volume.or(old.volume),
+                    turnover: fresh.turnover.or(old.turnover),
+                    as_of: fresh.as_of.or(old.as_of.take()),
+                    live: true,
+                };
+            }
+            None => merged.push(Quote {
+                live: true,
+                ..fresh
+            }),
         }
     }
 
-    Err("the NEPSE service sent no readable price rows".to_owned())
+    merged
+}
+
+/// Every scrip's latest price. The day's price/volume table (`securityDailyTradeStat`) lags
+/// while the market is open, so the live market feed is laid over it; either one alone is
+/// used when the other fails or is empty.
+fn fetch_table() -> Result<Vec<Quote>, String> {
+    let table = fetch_quotes("/price-volume/", false);
+    let live = fetch_quotes("/live-market/", true);
+
+    match (table, live) {
+        (Ok(table), Ok(live)) if !(table.is_empty() && live.is_empty()) => {
+            if live.is_empty() {
+                tracing::info!(
+                    table = table.len(),
+                    "NEPSE live feed is empty; using the day's table"
+                );
+            } else {
+                tracing::debug!(table = table.len(), live = live.len(), "NEPSE prices");
+            }
+
+            Ok(merge_live(table, live))
+        }
+        (Ok(table), Err(error)) if !table.is_empty() => {
+            // Worth seeing in the log: prices are then the (possibly old) day's table.
+            tracing::warn!(%error, "NEPSE live feed unavailable; using the day's table");
+            Ok(table)
+        }
+        (Err(error), Ok(live)) if !live.is_empty() => {
+            tracing::debug!(%error, "NEPSE price table unavailable; using the live feed");
+            Ok(live)
+        }
+        (Err(error), _) | (_, Err(error)) => Err(error),
+        _ => Err("the NEPSE service sent no readable price rows".to_owned()),
+    }
 }
 
 pub struct NepseProvider {
@@ -1695,6 +1968,19 @@ impl NepseProvider {
             pages: WebCache::new(),
             details: WebCache::new(),
         }
+    }
+}
+
+impl NepseProvider {
+    /// The market status page, from the cache (fetched in the background when stale).
+    fn market_status(&self) -> Lookup<Page> {
+        self.pages.get(PageKind::Open.key(), TTL, || {
+            parse_page(
+                PageKind::Open,
+                &fetch_json(PageKind::Open.path())?,
+                &today_npt(),
+            )
+        })
     }
 }
 
@@ -1722,7 +2008,7 @@ impl Provider for NepseProvider {
             Intent::Find(text) => {
                 let what = format!("{text} on NEPSE");
 
-                match self.table.get("price-volume", TTL, fetch_table) {
+                match self.table.get("price-volume", PRICES_TTL, fetch_table) {
                     Lookup::Loading => vec![web::loading_result(&text, &what)],
                     Lookup::Failed(reason) => vec![web::failure_result(&text, &what, &reason)],
                     Lookup::Ready(quotes) => {
@@ -1765,7 +2051,15 @@ impl Provider for NepseProvider {
                                 Vec::new()
                             };
 
-                            results.push(quote_result(quote, *score, &extra));
+                            let mut result = quote_result(quote, *score, &extra);
+
+                            if index == 0
+                                && let Some(card) = result.quote.as_mut()
+                            {
+                                card.state = state_of(self.market_status());
+                            }
+
+                            results.push(result);
                         }
 
                         // While the details load, a "loading" row makes the launcher ask again.
@@ -1794,14 +2088,28 @@ impl Provider for NepseProvider {
                 };
 
                 let lookup = self.pages.get(kind.key(), TTL, move || {
-                    parse_page(kind, &fetch_json(kind.path())?, &today_npt())
+                    let mut page = parse_page(kind, &fetch_json(kind.path())?, &today_npt())?;
+
+                    if kind == PageKind::Index
+                        && let Ok(graph) = fetch_json(INDEX_GRAPH)
+                    {
+                        attach_index_chart(&mut page, &graph);
+                    }
+
+                    Ok(page)
                 });
 
                 match lookup {
                     Lookup::Loading => vec![web::loading_result(kind.key(), what)],
                     Lookup::Failed(reason) => vec![web::failure_result(kind.key(), what, &reason)],
                     Lookup::Ready(page) => {
-                        vec![page_result(format!("nepse:{}", kind.key()), &page)]
+                        let mut result = page_result(format!("nepse:{}", kind.key()), &page);
+
+                        if let Some(card) = result.quote.as_mut() {
+                            card.state = state_of(self.market_status());
+                        }
+
+                        vec![result]
                     }
                 }
             }
@@ -1840,7 +2148,7 @@ impl Provider for NepseProvider {
             } => {
                 let what = format!("{symbol} price alert");
 
-                match self.table.get("price-volume", TTL, fetch_table) {
+                match self.table.get("price-volume", PRICES_TTL, fetch_table) {
                     Lookup::Loading => vec![web::loading_result(&symbol, &what)],
                     Lookup::Failed(reason) => vec![web::failure_result(&symbol, &what, &reason)],
                     Lookup::Ready(quotes) => {
@@ -1862,7 +2170,7 @@ impl Provider for NepseProvider {
                 }
 
                 // Current prices are a bonus: the saved alerts show even when they fail.
-                match self.table.get("price-volume", TTL, fetch_table) {
+                match self.table.get("price-volume", PRICES_TTL, fetch_table) {
                     Lookup::Loading => vec![web::loading_result("alerts", "current prices")],
                     Lookup::Failed(_) => alerts_results(None),
                     Lookup::Ready(quotes) => alerts_results(Some(&quotes)),
@@ -2781,5 +3089,131 @@ mod tests {
             1
         );
         assert!(detail.contains("Trades|280"));
+    }
+
+    #[test]
+    fn graphs_read_pairs_and_records() {
+        let pairs = serde_json::json!([
+            [1_791_811_800_000i64, 2650.5],
+            [1_791_811_860_000i64, 2651.0]
+        ]);
+        let records = serde_json::json!({"data": [
+            {"time": 1_791_811_800, "value": 2650.5},
+            {"time": 1_791_811_860, "value": "2,651.00"}
+        ]});
+
+        assert_eq!(
+            parse_graph(&pairs),
+            vec![(1_791_811_800, 2650.5), (1_791_811_860, 2651.0)]
+        );
+        assert_eq!(parse_graph(&records).len(), 2);
+        assert!(parse_graph(&serde_json::json!({"x": 1})).is_empty());
+    }
+
+    #[test]
+    fn the_index_card_gets_a_chart_when_the_graph_reads() {
+        let mut page = Page {
+            card: Some(Box::new(QuoteCard {
+                symbol: "NEPSE".into(),
+                name: None,
+                exchange: None,
+                currency: None,
+                price: 2651.0,
+                change: Some((1.0, 0.04)),
+                state: MarketState::Unknown,
+                day_high: None,
+                day_low: None,
+                stats: Vec::new(),
+                chart: None,
+                source: None,
+                as_of: None,
+            })),
+            title: String::new(),
+            subtitle: String::new(),
+            lines: Vec::new(),
+        };
+
+        attach_index_chart(&mut page, &serde_json::json!([[0]]));
+        assert!(page.card.as_ref().unwrap().chart.is_none());
+
+        attach_index_chart(
+            &mut page,
+            &serde_json::json!([[1_791_811_800, 2650.5], [1_791_815_400, 2651.0]]),
+        );
+        let chart = page.card.unwrap().chart.unwrap();
+
+        assert_eq!(chart.baseline(), Some(2650.0));
+        assert_eq!(chart.len(), 2);
+    }
+
+    #[test]
+    fn company_cards_pick_the_useful_details() {
+        let quote = Quote {
+            symbol: "NABIL".into(),
+            security_id: None,
+            name: Some("Nabil Bank".into()),
+            price: 500.0,
+            previous_close: Some(490.0),
+            change_percent: None,
+            point_change: None,
+            open: Some(492.0),
+            high: Some(505.0),
+            low: Some(488.0),
+            volume: Some(12_345.0),
+            turnover: None,
+            as_of: None,
+            live: false,
+        };
+        let extra = [
+            "P/E ratio|18.20".to_owned(),
+            "Fiscal year|2081/82".to_owned(),
+        ];
+        let card = company_card(&quote, &extra);
+        let labels: Vec<&str> = card.stats.iter().map(|stat| stat.label.as_str()).collect();
+
+        assert_eq!(labels, ["Open", "Prev close", "Vol", "P/E", "Source"]);
+        assert_eq!(card.stats[4].value, "Day's price table");
+        assert_eq!(card.change_text().as_deref(), Some("+10.00 (2.04%)"));
+        assert_eq!(card.currency.as_deref(), Some("Rs"));
+        assert!(quote_result(&quote, 1850, &extra).quote.is_some());
+    }
+
+    #[test]
+    fn live_prices_win_over_the_days_table() {
+        let quote = |symbol: &str, price: f64, name: Option<&str>| Quote {
+            symbol: symbol.into(),
+            security_id: None,
+            name: name.map(str::to_owned),
+            price,
+            previous_close: Some(100.0),
+            change_percent: None,
+            point_change: None,
+            open: None,
+            high: None,
+            low: None,
+            volume: Some(10.0),
+            turnover: None,
+            as_of: None,
+            live: false,
+        };
+        let mut fresh = quote("NABIL", 512.0, None);
+
+        fresh.volume = None;
+
+        let merged = merge_live(
+            vec![
+                quote("NABIL", 500.0, Some("Nabil Bank")),
+                quote("ADBL", 300.0, None),
+            ],
+            vec![fresh, quote("NEW", 50.0, None)],
+        );
+
+        assert_eq!(merged.len(), 3);
+        assert_eq!(merged[0].price, 512.0);
+        // What the feed lacks comes from the table.
+        assert_eq!(merged[0].name.as_deref(), Some("Nabil Bank"));
+        assert_eq!(merged[0].volume, Some(10.0));
+        assert_eq!(merged[1].price, 300.0);
+        assert_eq!(merged[2].symbol, "NEW");
     }
 }

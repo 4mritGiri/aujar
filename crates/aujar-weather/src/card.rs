@@ -1,6 +1,6 @@
 //! The weather card the launcher shows, and how its values are labelled.
 
-use crate::sky::Sky;
+use crate::sky::{Intensity, Sky};
 use serde::{Deserialize, Serialize};
 
 /// Metric (°C, km/h) or imperial (°F, mph).
@@ -118,6 +118,9 @@ pub struct WeatherCard {
     pub sky: Sky,
     /// The condition now in words (`Clear sky`).
     pub condition: String,
+    /// How hard it rains or snows now. Older daemons omit it.
+    #[serde(default)]
+    pub intensity: Intensity,
     /// Rounded temperature now.
     pub temperature: i32,
     /// Rounded apparent temperature now.

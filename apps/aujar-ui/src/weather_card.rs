@@ -10,13 +10,14 @@
 //! are off in Appearance (see `weather_scene`).
 
 use crate::LauncherView;
-use crate::weather_scene::{self, LOOP_SECS, STILL_T, Shape};
+use crate::weather_paint::scene_canvas;
+use crate::weather_scene::{self, LOOP_SECS, Layer, STILL_T, Scene};
 use aujar_weather::{Sky, Units, WeatherCard};
 use gpui::{
     Animation, AnimationExt, AnyElement, FontWeight, Transformation, div, linear_color_stop,
     linear_gradient, percentage, prelude::*, px, rgb, rgba, svg,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Text on the sky: white, and two dimmer whites (`0xRRGGBBAA`).
 const ON_SKY: u32 = 0xffffffff;
@@ -27,6 +28,9 @@ const SKY_LINE: u32 = 0xffffff2e;
 const SKY_CHIP: u32 = 0xffffff1f;
 /// The chance-of-rain text.
 const RAIN_TEXT: u32 = 0xa9d8ffff;
+/// Rain and snow over the results list are fainter than over the weather card, so the list
+/// stays easy to read.
+const OVER_LIST: f32 = 0.7;
 /// Show the chance of rain from this percent up (below it is noise).
 const RAIN_SHOWN_FROM: u8 = 20;
 /// Icon sizes: the header, the hourly strip and the daily list.
@@ -148,8 +152,14 @@ fn hairline() -> AnyElement {
         .into_any_element()
 }
 
-fn white(alpha: f32) -> u32 {
-    0xffffff00 | (alpha.clamp(0.0, 1.0) * 255.0).round() as u32
+/// The scene of a weather card, sized later by the canvas.
+fn scene_of(card: &WeatherCard) -> Scene {
+    Scene {
+        sky: card.sky,
+        is_day: card.is_day,
+        intensity: card.intensity,
+        size: (0.0, 0.0),
+    }
 }
 
 impl LauncherView {
@@ -195,11 +205,18 @@ impl LauncherView {
             .into_any_element()
     }
 
-    /// The gradient and, over it, the particles of the current loop position.
+    /// The gradient and, over it, the sky of the current loop position (and, with weather
+    /// effects off, the rain or snow too).
     fn weather_sky(&self, card: &WeatherCard) -> AnyElement {
         let backdrop = weather_scene::backdrop(card.sky, card.is_day);
-        let size = (self.preview_width(), self.settings.appearance.height as f32);
-        let (sky, is_day) = (card.sky, card.is_day);
+        let scene = scene_of(card);
+        // With weather effects on, what falls is drawn over the whole launcher instead.
+        let layer = if self.weather_effects_on() {
+            Layer::Sky
+        } else {
+            Layer::Both
+        };
+        let since = self.weather_since();
         let base = div()
             .absolute()
             .top_0()
@@ -213,16 +230,91 @@ impl LauncherView {
 
         if !self.settings.appearance.animations {
             return base
-                .children(scene_layer(sky, is_day, STILL_T, size))
+                .child(scene_canvas(scene, STILL_T, 0.0, layer, 1.0))
                 .into_any_element();
         }
 
         base.with_animation(
             "weather-sky",
             Animation::new(Duration::from_secs(LOOP_SECS)).repeat(),
-            move |sky_layer, t| sky_layer.children(scene_layer(sky, is_day, t, size)),
+            move |sky, t| {
+                let gathered = gathered(since, scene.intensity);
+
+                sky.child(scene_canvas(scene, t, gathered, layer, 1.0))
+            },
         )
         .into_any_element()
+    }
+
+    /// Rain, snow and lightning across the launcher card while a weather result is selected
+    /// (Appearance → Weather effects): drops land on the rows and splash, water and snow
+    /// gather along the bottom, beads form on the glass. The layer takes no clicks.
+    pub(crate) fn weather_effects_on(&self) -> bool {
+        let appearance = &self.settings.appearance;
+
+        appearance.weather_effects && appearance.animations
+    }
+
+    /// The weather shown now (the selected result, or the place a selected suggestion
+    /// previews).
+    fn shown_weather(&self) -> Option<&WeatherCard> {
+        self.previewed_card()?.weather.as_ref()
+    }
+
+    /// When the weather shown now first appeared, so rain and snow can gather from then.
+    fn weather_since(&self) -> Instant {
+        self.weather_since
+            .as_ref()
+            .map(|(_, since)| *since)
+            .unwrap_or_else(Instant::now)
+    }
+
+    /// Note when a different weather (place or sky) starts being shown. Called every frame.
+    pub(crate) fn track_weather(&mut self) {
+        let key = self
+            .shown_weather()
+            .map(|card| format!("{}|{:?}|{:?}", card.place, card.sky, card.intensity));
+
+        match (key, &self.weather_since) {
+            (Some(key), Some((shown, _))) if *shown == key => {}
+            (Some(key), _) => self.weather_since = Some((key, Instant::now())),
+            (None, _) => self.weather_since = None,
+        }
+    }
+
+    /// The falling-weather layer over the results card, or `None` when the weather shown has
+    /// nothing falling, or effects are off.
+    pub(crate) fn render_weather_effects(&self) -> Option<AnyElement> {
+        if !self.weather_effects_on() {
+            return None;
+        }
+
+        let card = self.shown_weather()?;
+
+        if !weather_scene::has_weather(card.sky) {
+            return None;
+        }
+
+        let scene = scene_of(card);
+        let since = self.weather_since();
+
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .with_animation(
+                    "weather-effects",
+                    Animation::new(Duration::from_secs(LOOP_SECS)).repeat(),
+                    move |layer, t| {
+                        let gathered = gathered(since, scene.intensity);
+
+                        layer.child(scene_canvas(scene, t, gathered, Layer::Weather, OVER_LIST))
+                    },
+                )
+                .into_any_element(),
+        )
     }
 
     /// Place, condition, rain and high/low on the left; the temperature, large, on the right.
@@ -233,7 +325,14 @@ impl LauncherView {
             .next()
             .unwrap_or(&card.place)
             .to_owned();
-        let mut lines = vec![card.condition.clone()];
+        let mut lines = Vec::new();
+
+        // `Georgia, United States` under `Sweden`: which of the places with that name.
+        if let Some((_, region)) = card.place.split_once(", ") {
+            lines.push(region.to_owned());
+        }
+
+        lines.push(card.condition.clone());
 
         if let Some(chance) = card.precipitation_chance {
             lines.push(format!("Chance of rain: {chance}%"));
@@ -408,26 +507,9 @@ impl LauncherView {
     }
 }
 
-/// The particles at loop position `t`, as absolutely placed white shapes.
-fn scene_layer(sky: Sky, is_day: bool, t: f32, size: (f32, f32)) -> Vec<AnyElement> {
-    weather_scene::particles(sky, is_day, t, size)
-        .into_iter()
-        .map(|particle| {
-            let shape = div()
-                .absolute()
-                .left(px(particle.x))
-                .top(px(particle.y))
-                .w(px(particle.w))
-                .h(px(particle.h))
-                .bg(rgba(white(particle.alpha)));
-
-            match particle.shape {
-                Shape::Streak | Shape::Dot | Shape::Blob => shape.rounded_full(),
-                Shape::Flash => shape,
-            }
-            .into_any_element()
-        })
-        .collect()
+/// How much rain or snow has gathered since `since`.
+fn gathered(since: Instant, intensity: aujar_weather::Intensity) -> f32 {
+    weather_scene::collected(since.elapsed().as_secs_f32(), intensity)
 }
 
 #[cfg(test)]
@@ -442,10 +524,8 @@ mod tests {
     }
 
     #[test]
-    fn white_keeps_the_alpha_in_range() {
-        assert_eq!(white(0.0), 0xffffff00);
-        assert_eq!(white(1.0), 0xffffffff);
-        assert_eq!(white(7.0), 0xffffffff);
+    fn nothing_has_gathered_at_first() {
+        assert!(gathered(Instant::now(), aujar_weather::Intensity::Heavy) < 0.001);
     }
 
     #[test]

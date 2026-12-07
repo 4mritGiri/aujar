@@ -422,6 +422,7 @@ impl Provider for FilesProvider {
                     icon: None,
                     detail: Some(format!("meta:{size}:{modified}")),
                     weather: None,
+                    quote: None,
                 }
             })
             .collect()

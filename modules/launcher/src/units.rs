@@ -290,6 +290,7 @@ impl Provider for UnitsProvider {
             icon: None,
             detail: None,
             weather: None,
+            quote: None,
         }]
     }
 }

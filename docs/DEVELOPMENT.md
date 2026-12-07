@@ -73,6 +73,7 @@ crates/aujar-daemon/   the daemon: socket server, module wiring, events
 crates/aujar-runtime/  module lifecycle and registry
 crates/aujar-settings-model/ settings catalog, badges, filtering and navigation (pure, no UI)
 crates/aujar-weather/        weather card, Open-Meteo parsing and lookup behind a JSON source port
+crates/aujar-market/         quote card, chart geometry and market number formatting (pure)
 crates/aujar-platform/ session / desktop detection
 crates/aujar-hotkeys/  global shortcuts through the desktop portal
 crates/aujar-plugin/   plugin manifest (extension SDK to come)

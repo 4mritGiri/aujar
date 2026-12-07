@@ -665,6 +665,7 @@ dependencies = [
  "anyhow",
  "aujar-awake",
  "aujar-core",
+ "aujar-market",
  "aujar-mouse-borders",
  "aujar-nexdesk",
  "aujar-rename",
@@ -679,6 +680,7 @@ dependencies = [
 name = "aujar-launcher"
 version = "0.1.1"
 dependencies = [
+ "aujar-market",
  "aujar-nexdesk",
  "aujar-weather",
  "serde",
@@ -721,6 +723,15 @@ dependencies = [
  "aujar-config",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "aujar-market"
+version = "0.1.1"
+dependencies = [
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -906,6 +917,7 @@ dependencies = [
  "aujar-config",
  "aujar-ipc",
  "aujar-log",
+ "aujar-market",
  "aujar-mouse-borders",
  "aujar-screen",
  "aujar-settings-model",

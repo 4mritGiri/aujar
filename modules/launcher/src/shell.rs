@@ -29,6 +29,7 @@ impl Provider for ShellProvider {
             icon: None,
             detail: None,
             weather: None,
+            quote: None,
         }]
     }
 

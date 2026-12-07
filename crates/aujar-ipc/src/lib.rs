@@ -312,7 +312,7 @@ pub struct SearchResponse {
 }
 
 /// Wire format of a launcher result (kept independent of the launcher crate).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SearchHit {
     pub id: String,
     pub title: String,
@@ -330,6 +330,9 @@ pub struct SearchHit {
     /// ignore it, older daemons omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weather: Option<aujar_weather::WeatherCard>,
+    /// The full quote card of a `stock` result (stocks, NEPSE). Additive like `detail`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<Box<aujar_market::QuoteCard>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

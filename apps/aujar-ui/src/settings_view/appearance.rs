@@ -167,6 +167,14 @@ impl SettingsView {
                     toggle_row!(
                         self,
                         cx,
+                        "weather-fx",
+                        "Weather effects",
+                        "Rain splashes, snow and lightning across the launcher while a weather result is shown (with animations on)",
+                        appearance.weather_effects
+                    ),
+                    toggle_row!(
+                        self,
+                        cx,
                         "footer",
                         "Keyboard hints",
                         "Show the shortcut bar at the bottom",

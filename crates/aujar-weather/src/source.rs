@@ -22,7 +22,7 @@ pub fn lookup(
         .get_json(&open_meteo::geocode_url(config, place))
         .map_err(WeatherError::Source)?;
 
-    let Some(found) = open_meteo::parse_place(&geocoded) else {
+    let Some(found) = open_meteo::pick(open_meteo::parse_places(&geocoded), place) else {
         tracing::debug!(place, "weather: no such place");
         return Ok(None);
     };
@@ -32,6 +32,19 @@ pub fn lookup(
         .map_err(WeatherError::Source)?;
 
     open_meteo::parse_forecast(&forecast, &found.label, units, config).map(Some)
+}
+
+/// Places whose name starts like `text`, best first (for suggestions while typing).
+pub fn search_places(
+    source: &impl JsonSource,
+    config: &ForecastConfig,
+    text: &str,
+) -> Result<Vec<open_meteo::Place>, WeatherError> {
+    let answer = source
+        .get_json(&open_meteo::geocode_url(config, text))
+        .map_err(WeatherError::Source)?;
+
+    Ok(open_meteo::parse_places(&answer))
 }
 
 #[cfg(test)]
@@ -90,6 +103,17 @@ mod tests {
         assert_eq!(lookup(&source, &config()?, "zzz", Units::Metric)?, None);
         // No forecast is asked for a place that does not exist.
         assert_eq!(source.asked.borrow().len(), 1);
+
+        Ok(())
+    }
+
+    #[test]
+    fn searches_places_for_suggestions() -> Result<(), WeatherError> {
+        let source = canned(GEOCODE, Ok(FORECAST));
+        let places = search_places(&source, &config()?, "par")?;
+
+        assert_eq!(places.len(), 1);
+        assert_eq!(places[0].label, "Paris, Île-de-France, France");
 
         Ok(())
     }

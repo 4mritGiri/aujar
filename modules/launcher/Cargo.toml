@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 aujar-nexdesk = { workspace = true }
+aujar-market = { workspace = true }
 aujar-weather = { workspace = true }
 serde.workspace = true
 serde_json.workspace = true

@@ -15,6 +15,7 @@ mod shell;
 mod sports;
 mod stocks;
 mod system;
+mod tools;
 mod units;
 mod weather;
 mod web;
@@ -60,6 +61,11 @@ pub struct LauncherOptions {
     pub weather: bool,
     /// Fahrenheit and mph instead of Celsius and km/h.
     pub imperial: bool,
+    /// Places suggested when you type `weather` alone.
+    pub weather_places: Vec<String>,
+    /// The `aujar` executable, for Aujar's own utilities (`snip`, `awake 2h`); `None` leaves
+    /// them out.
+    pub aujar_exe: Option<String>,
     /// `stock aapl`. Sends the ticker to Yahoo Finance, only when you ask.
     pub stocks: bool,
     /// `nepse nabil`, `nepse gainers`. Sends the symbol to the Fintech Nepal NEPSE API, with
@@ -93,6 +99,8 @@ impl Default for LauncherOptions {
             dictionary: true,
             weather: true,
             imperial: false,
+            weather_places: Vec::new(),
+            aujar_exe: None,
             stocks: true,
             nepse: true,
             sports: true,
@@ -186,8 +194,15 @@ impl Launcher {
             launcher.register(Box::new(DictionaryProvider::new()));
         }
 
+        if let Some(program) = &options.aujar_exe {
+            launcher.register(Box::new(tools::ToolsProvider::new(program.clone())));
+        }
+
         if options.weather {
-            launcher.register(Box::new(WeatherProvider::new(options.imperial)));
+            launcher.register(Box::new(WeatherProvider::new(
+                options.imperial,
+                options.weather_places.clone(),
+            )));
         }
 
         if options.stocks {
@@ -285,6 +300,7 @@ mod tests {
             icon: None,
             detail: None,
             weather: None,
+            quote: None,
         }
     }
 

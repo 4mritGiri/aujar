@@ -19,5 +19,6 @@ mod source;
 pub use card::{Day, Hour, Units, WeatherCard};
 pub use error::WeatherError;
 pub use open_meteo::ForecastConfig;
-pub use sky::Sky;
-pub use source::{JsonSource, lookup};
+pub use open_meteo::Place;
+pub use sky::{Intensity, Sky};
+pub use source::{JsonSource, lookup, search_places};

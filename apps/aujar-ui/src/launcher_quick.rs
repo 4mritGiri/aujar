@@ -225,6 +225,8 @@ impl LauncherView {
         });
 
         if setting.refreshes_results() {
+            // Previewed suggestions were fetched with the old setting.
+            self.lookahead.clear();
             self.refresh_after_reload(cx);
         }
     }

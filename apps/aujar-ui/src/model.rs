@@ -15,6 +15,8 @@ pub enum Section {
     Answer,
     /// Definitions, weather, quotes, scores, and the placeholders shown while they load.
     Lookup,
+    /// Queries to try next (`weather Pokhara`).
+    Suggestions,
     TopHit,
     Clipboard,
     Applications,
@@ -24,16 +26,17 @@ pub enum Section {
     Web,
 }
 
-pub const SECTION_COUNT: usize = 12;
+pub const SECTION_COUNT: usize = 13;
 
 pub fn section_of(kind: &str) -> Section {
     match kind {
         "calculation" => Section::Answer,
         "definition" | "weather" | "stock" | "sports" | "loading" | "notice" => Section::Lookup,
+        "suggestion" => Section::Suggestions,
         "clip" => Section::Clipboard,
         "application" => Section::Applications,
         "window" => Section::Windows,
-        "system" | "command" | "action" => Section::Commands,
+        "system" | "command" | "action" | "tool" => Section::Commands,
         "file" | "folder" => Section::Files,
         _ => Section::Web,
     }
@@ -46,6 +49,7 @@ pub fn section_title(section: Section) -> &'static str {
         Section::Frequent => "Frequently Used",
         Section::Answer => "Answer",
         Section::Lookup => "Lookup",
+        Section::Suggestions => "Suggestions",
         Section::TopHit => "Top Hit",
         Section::Clipboard => "Clipboard",
         Section::Applications => "Applications",
@@ -74,6 +78,8 @@ pub fn kind_meta(kind: &str) -> (&'static str, &'static str) {
         "window" => ("Window", "Switch"),
         "loading" => ("", "Wait"),
         "notice" => ("", "Dismiss"),
+        "suggestion" => ("Suggestion", "Show"),
+        "tool" => ("Aujar", "Run"),
         _ => ("Web", "Open"),
     }
 }
@@ -120,8 +126,44 @@ pub fn icon_for_kind(kind: &str, id: &str) -> &'static str {
         "window" => "icons/window.svg",
         "loading" => "icons/loader.svg",
         "notice" => "icons/alert.svg",
+        "suggestion" => suggestion_icon(id),
+        "tool" => tool_icon(id),
         _ => "icons/globe.svg",
     }
+}
+
+/// Tool ids look like `tool:<tool>:<action>` (`tool:awake:on`, `tool:settings:backup`).
+pub fn tool_icon(id: &str) -> &'static str {
+    match id.split(':').nth(1).unwrap_or("") {
+        "snip" => "icons/crop.svg",
+        "ocr" => "icons/scan-text.svg",
+        "pick" => "icons/eyedropper.svg",
+        "awake" => "icons/timer.svg",
+        "backup" => "icons/database.svg",
+        _ => "icons/settings.svg",
+    }
+}
+
+/// The settings page a `tool:settings:<page>` result opens.
+pub fn tool_settings_page(id: &str) -> Option<&str> {
+    id.strip_prefix("tool:settings:")
+}
+
+/// Suggestion ids look like `suggest:<icon-key>:<query>`.
+pub fn suggestion_icon(id: &str) -> &'static str {
+    match id.split(':').nth(1).unwrap_or("") {
+        "place" => "icons/map-pin.svg",
+        _ => "icons/search.svg",
+    }
+}
+
+/// The query a suggestion puts in the search field.
+pub fn suggestion_query(id: &str) -> Option<&str> {
+    let rest = id.strip_prefix("suggest:")?;
+
+    rest.split_once(':')
+        .map(|(_, query)| query)
+        .filter(|query| !query.trim().is_empty())
 }
 
 /// Weather ids look like `weather:<icon-key>:<place>`.
@@ -158,6 +200,7 @@ pub fn tile_color(kind: &str, id: &str, accent: u32) -> u32 {
         "sports" => 0xe5732d,
         "window" => 0x5e5ce6,
         "loading" | "notice" => 0x71717a,
+        "tool" => 0x6b5bd6,
         _ => 0x2f8fd8,
     }
 }
@@ -382,6 +425,7 @@ mod tests {
             icon: None,
             detail: None,
             weather: None,
+            quote: None,
         }
     }
 
@@ -403,6 +447,8 @@ mod tests {
             "window",
             "loading",
             "notice",
+            "suggestion",
+            "tool",
             "web",
         ] {
             let _ = section_of(kind);
@@ -419,6 +465,26 @@ mod tests {
     fn section_order_puts_answers_before_applications() {
         assert!((Section::Answer as usize) < (Section::Lookup as usize));
         assert!((Section::Lookup as usize) < (Section::TopHit as usize));
+        assert!((Section::Lookup as usize) < (Section::Suggestions as usize));
+    }
+
+    #[test]
+    fn tools_have_icons_and_settings_pages() {
+        assert_eq!(tool_icon("tool:awake:for:2h"), "icons/timer.svg");
+        assert_eq!(tool_icon("tool:settings:backup"), "icons/settings.svg");
+        assert_eq!(tool_settings_page("tool:settings:backup"), Some("backup"));
+        assert_eq!(tool_settings_page("tool:awake:on"), None);
+    }
+
+    #[test]
+    fn suggestions_carry_their_query() {
+        assert_eq!(
+            suggestion_query("suggest:place:weather Paris, Texas"),
+            Some("weather Paris, Texas")
+        );
+        assert_eq!(suggestion_query("suggest:place: "), None);
+        assert_eq!(suggestion_query("weather:clear:x"), None);
+        assert_eq!(suggestion_icon("suggest:place:x"), "icons/map-pin.svg");
         assert!((Section::Applications as usize) < (Section::Files as usize));
     }
 

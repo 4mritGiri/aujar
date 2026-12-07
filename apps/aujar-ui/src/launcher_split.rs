@@ -149,8 +149,9 @@ impl LauncherView {
             .into_any_element()
     }
 
-    /// The round button in the pane's outer top corner that moves the pane across. It shows
-    /// while the pointer is over the pane (group `preview-pane`).
+    /// The round button in the pane's outer bottom corner that moves the pane across (the top
+    /// holds the pane's headline figures). It shows while the pointer is over the pane (group
+    /// `preview-pane`).
     pub(crate) fn render_swap_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let pal = self.palette;
         let tip = match self.preview_side() {
@@ -160,7 +161,7 @@ impl LauncherView {
         let button = div()
             .id("preview-swap")
             .absolute()
-            .top(px(8.))
+            .bottom(px(8.))
             .flex()
             .items_center()
             .justify_center()

@@ -9,8 +9,8 @@ use crate::{
     model::{LaunchSpec, Provider, ResultKind, SearchResult},
     web::{self, Lookup, WebCache},
 };
-use aujar_weather::{ForecastConfig, JsonSource, Units, WeatherCard};
-use std::time::Duration;
+use aujar_weather::{ForecastConfig, JsonSource, Place, Units, WeatherCard};
+use std::{sync::Mutex, time::Duration};
 
 const GEOCODE: &str = "https://geocoding-api.open-meteo.com/v1/search";
 const FORECAST: &str = "https://api.open-meteo.com/v1/forecast";
@@ -18,6 +18,23 @@ const TTL: Duration = Duration::from_secs(10 * 60);
 /// Days in the daily list and hours in the hourly strip of the card.
 const FORECAST_DAYS: usize = 5;
 const FORECAST_HOURS: usize = 24;
+/// Places a name search returns (one is shown as the weather, the rest as suggestions).
+const GEOCODE_CANDIDATES: usize = 6;
+/// Place names change rarely.
+const PLACES_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+/// Most suggestions listed, and how many recent places are remembered.
+const MAX_SUGGESTIONS: usize = 8;
+const RECENT_PLACES: usize = 5;
+/// `weather` (or one of these) alone: suggest places instead of looking one up.
+const BARE_QUERIES: [&str; 7] = [
+    "weather",
+    "forecast",
+    "weather in",
+    "weather for",
+    "weather at",
+    "forecast for",
+    "forecast in",
+];
 
 /// The HTTP adapter for `aujar_weather`'s source port.
 struct Http;
@@ -34,6 +51,55 @@ fn fetch(
     units: Units,
 ) -> Result<Option<WeatherCard>, String> {
     aujar_weather::lookup(&Http, config, place, units).map_err(|error| error.to_string())
+}
+
+fn fetch_places(config: &ForecastConfig, text: &str) -> Result<Vec<Place>, String> {
+    aujar_weather::search_places(&Http, config, text).map_err(|error| error.to_string())
+}
+
+/// `weather` with no place yet.
+fn is_bare(query: &str) -> bool {
+    let lower = query.trim().to_lowercase();
+
+    BARE_QUERIES.contains(&lower.as_str())
+}
+
+/// Whether two place texts name the same place (case and spacing ignored).
+fn same_place(a: &str, b: &str) -> bool {
+    let key = |text: &str| {
+        text.split(',')
+            .map(|part| part.trim().to_lowercase())
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+
+    key(a) == key(b)
+}
+
+/// Whether `have` already stands for `label`: the same place, or a bare name (`Paris`, from
+/// the settings) and a full label of that name (`Paris, Île-de-France, France`).
+fn covers(have: &str, label: &str) -> bool {
+    let name = |text: &str| text.split(',').next().unwrap_or(text).trim().to_lowercase();
+    let bare = |text: &str| !text.contains(',');
+
+    same_place(have, label) || ((bare(have) || bare(label)) && name(have) == name(label))
+}
+
+/// A place to try: Enter fills `weather <label>`. `Pokhara` over `Gandaki Province, Nepal`.
+fn suggestion(label: &str, score: u32) -> SearchResult {
+    let (name, rest) = label.split_once(", ").unwrap_or((label, ""));
+
+    SearchResult::new(
+        format!("suggest:place:weather {label}"),
+        name.to_owned(),
+        ResultKind::Suggestion,
+        score,
+    )
+    .with_subtitle(if rest.is_empty() {
+        "Show the weather".to_owned()
+    } else {
+        rest.to_owned()
+    })
 }
 
 /// The city in `weather in paris`, `paris weather`, `forecast paris`; `None` if not a weather query.
@@ -69,7 +135,7 @@ fn parse_query(query: &str) -> Option<String> {
     let place = place?.trim().trim_matches(|c: char| matches!(c, '?' | '"'));
     let count = place.chars().count();
 
-    let plausible = (2..=60).contains(&count)
+    let plausible = (2..=100).contains(&count)
         && place
             .chars()
             .all(|c| c.is_alphabetic() || matches!(c, ' ' | ',' | '-' | '.' | '\''))
@@ -93,18 +159,97 @@ pub struct WeatherProvider {
     /// `None` only if the constants above were ever made invalid (logged once).
     config: Option<ForecastConfig>,
     cache: WebCache<Option<WeatherCard>>,
+    /// Places matching what was typed, for suggestions.
+    places: WebCache<Vec<Place>>,
+    /// Places from the settings, suggested for `weather` alone.
+    favorites: Vec<String>,
+    /// Places looked up lately, newest first (suggested before the favorites).
+    recent: Mutex<Vec<String>>,
 }
 
 impl WeatherProvider {
-    pub fn new(imperial: bool) -> Self {
-        let config = ForecastConfig::new(GEOCODE, FORECAST, FORECAST_DAYS, FORECAST_HOURS)
-            .inspect_err(|error| tracing::error!(%error, "weather provider misconfigured"))
-            .ok();
+    pub fn new(imperial: bool, favorites: Vec<String>) -> Self {
+        let config = ForecastConfig::new(
+            GEOCODE,
+            FORECAST,
+            FORECAST_DAYS,
+            FORECAST_HOURS,
+            GEOCODE_CANDIDATES,
+        )
+        .inspect_err(|error| tracing::error!(%error, "weather provider misconfigured"))
+        .ok();
 
         Self {
             units: Units::from_imperial(imperial),
             config,
             cache: WebCache::new(),
+            places: WebCache::new(),
+            favorites,
+            recent: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn recent(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
+        self.recent
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Remember a place that was shown, newest first.
+    fn remember(&self, label: &str) {
+        let mut recent = self.recent();
+
+        recent.retain(|place| !same_place(place, label));
+        recent.insert(0, label.to_owned());
+        recent.truncate(RECENT_PLACES);
+    }
+
+    /// For `weather` alone: recent places, then the favorites.
+    fn starter_suggestions(&self) -> Vec<SearchResult> {
+        let mut labels: Vec<String> = Vec::new();
+
+        for label in self.recent().iter().chain(&self.favorites) {
+            if !labels.iter().any(|have| covers(have, label)) {
+                labels.push(label.clone());
+            }
+        }
+
+        labels
+            .iter()
+            .take(MAX_SUGGESTIONS)
+            .enumerate()
+            .map(|(rank, label)| suggestion(label, 1850 - rank as u32))
+            .collect()
+    }
+
+    /// Other places matching `typed` than the one shown (`shown`), while a name is typed.
+    fn typed_suggestions(
+        &self,
+        config: &ForecastConfig,
+        typed: &str,
+        shown: Option<&str>,
+    ) -> Vec<SearchResult> {
+        // A full label (picked from a suggestion) needs no more choices.
+        if typed.contains(',') {
+            return Vec::new();
+        }
+
+        let config = config.clone();
+        let owned = typed.to_owned();
+
+        match self
+            .places
+            .get(typed, PLACES_TTL, move || fetch_places(&config, &owned))
+        {
+            Lookup::Ready(places) => places
+                .iter()
+                .filter(|place| shown.is_none_or(|shown| !same_place(shown, &place.label)))
+                .take(MAX_SUGGESTIONS - 1)
+                .enumerate()
+                .map(|(rank, place)| suggestion(&place.label, 1700 - rank as u32))
+                .collect(),
+            // The weather lookup's own "loading" row makes the launcher ask again.
+            _ => Vec::new(),
         }
     }
 }
@@ -115,6 +260,10 @@ impl Provider for WeatherProvider {
     }
 
     fn search(&self, query: &str) -> Vec<SearchResult> {
+        if is_bare(query) {
+            return self.starter_suggestions();
+        }
+
         let Some(place) = parse_query(query) else {
             return Vec::new();
         };
@@ -129,10 +278,12 @@ impl Provider for WeatherProvider {
         };
         let units = self.units;
         let owned = place.clone();
+        let fetch_config = config.clone();
+        let mut shown = None;
 
-        match self
+        let mut results = match self
             .cache
-            .get(&place, TTL, move || fetch(&config, &owned, units))
+            .get(&place, TTL, move || fetch(&fetch_config, &owned, units))
         {
             Lookup::Loading => vec![web::loading_result(&place, &what)],
             Lookup::Failed(reason) => vec![web::failure_result(&place, &what, &reason)],
@@ -143,10 +294,19 @@ impl Provider for WeatherProvider {
                     ResultKind::Notice,
                     1850,
                 )
-                .with_subtitle("Check the spelling or add a country"),
+                .with_subtitle("Check the spelling, or pick one of the places below"),
             ],
-            Lookup::Ready(Some(card)) => vec![result_for(card)],
-        }
+            Lookup::Ready(Some(card)) => {
+                self.remember(&card.place);
+                shown = Some(card.place.clone());
+                vec![result_for(card)]
+            }
+        };
+
+        // Other places with that name, while it is being typed (`weather par` → Paris,
+        // Parma, Paris (Texas), ...).
+        results.extend(self.typed_suggestions(&config, &place, shown.as_deref()));
+        results
     }
 
     /// Enter opens a web forecast for the place.
@@ -201,7 +361,14 @@ mod tests {
     }"#;
 
     fn card(units: Units) -> WeatherCard {
-        let config = ForecastConfig::new(GEOCODE, FORECAST, FORECAST_DAYS, FORECAST_HOURS).unwrap();
+        let config = ForecastConfig::new(
+            GEOCODE,
+            FORECAST,
+            FORECAST_DAYS,
+            FORECAST_HOURS,
+            GEOCODE_CANDIDATES,
+        )
+        .unwrap();
 
         aujar_weather::open_meteo::parse_forecast(
             &serde_json::from_str(FORECAST_SAMPLE).unwrap(),
@@ -264,8 +431,79 @@ mod tests {
     }
 
     #[test]
+    fn weather_alone_suggests_recent_then_favorite_places() {
+        let provider = WeatherProvider::new(false, vec!["Pokhara".into(), "Paris".into()]);
+
+        provider.remember("Paris, Île-de-France, France");
+
+        let results = provider.search("weather");
+        let titles: Vec<&str> = results.iter().map(|hit| hit.title.as_str()).collect();
+
+        assert_eq!(titles, ["Paris", "Pokhara"]);
+        assert_eq!(results[0].kind, ResultKind::Suggestion);
+        assert_eq!(
+            results[0].id,
+            "suggest:place:weather Paris, Île-de-France, France"
+        );
+        assert_eq!(
+            results[0].subtitle.as_deref(),
+            Some("Île-de-France, France")
+        );
+        assert!(provider.search("forecast in").len() == 2);
+    }
+
+    #[test]
+    fn typed_names_list_the_other_places() {
+        let provider = WeatherProvider::new(false, Vec::new());
+        let paris = |admin: &str, country: &str| Place {
+            label: format!("Paris, {admin}, {country}"),
+            latitude: 0.0,
+            longitude: 0.0,
+        };
+
+        provider.cache.insert("paris", Some(card(Units::Metric)));
+        provider.places.insert(
+            "paris",
+            vec![
+                paris("Île-de-France", "France"),
+                paris("Texas", "United States"),
+            ],
+        );
+
+        let results = provider.search("weather paris");
+
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0].kind, ResultKind::Weather);
+        assert!(
+            results[1..]
+                .iter()
+                .all(|hit| hit.kind == ResultKind::Suggestion)
+        );
+        // A picked label asks for no more suggestions.
+        assert!(
+            provider
+                .typed_suggestions(provider.config.as_ref().unwrap(), "paris, texas", None)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn recent_places_are_unique_and_bounded() {
+        let provider = WeatherProvider::new(false, Vec::new());
+
+        for index in 0..10 {
+            provider.remember(&format!("Place {index}"));
+        }
+
+        provider.remember("place 9");
+
+        assert_eq!(provider.recent().len(), RECENT_PLACES);
+        assert_eq!(provider.recent()[0], "place 9");
+    }
+
+    #[test]
     fn serves_cache_and_resolves_safely() {
-        let provider = WeatherProvider::new(false);
+        let provider = WeatherProvider::new(false, Vec::new());
 
         provider.cache.insert("paris", Some(card(Units::Metric)));
 

@@ -234,6 +234,29 @@ impl PageId {
         }
     }
 
+    /// A stable short name for the page (`color-picker`), used in result ids.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Appearance => "appearance",
+            Self::Search => "search",
+            Self::Web => "web",
+            Self::Files => "files",
+            Self::General => "general",
+            Self::ColorPicker => "color-picker",
+            Self::TextExtractor => "text-extractor",
+            Self::Awake => "awake",
+            Self::MouseBorders => "mouse-borders",
+            Self::NexDesk => "nexdesk",
+            Self::Backup => "backup",
+            Self::History => "history",
+        }
+    }
+
+    /// The page with that [`PageId::key`].
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|page| page.key() == key)
+    }
+
     /// The pages of one sidebar section, in sidebar order.
     pub fn in_section(section: Section) -> impl Iterator<Item = PageId> {
         Self::ALL
@@ -272,6 +295,15 @@ mod tests {
         }
 
         assert_eq!(seen, Section::ALL);
+    }
+
+    #[test]
+    fn keys_are_unique_and_round_trip() {
+        for page in PageId::ALL {
+            assert_eq!(PageId::from_key(page.key()), Some(page));
+        }
+
+        assert_eq!(PageId::from_key("nope"), None);
     }
 
     #[test]

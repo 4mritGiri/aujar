@@ -85,6 +85,11 @@ fn launcher_options(settings: &aujar_config::Settings) -> aujar_launcher::Launch
         dictionary: settings.plugins.dictionary,
         weather: settings.plugins.weather,
         imperial: settings.weather.imperial,
+        weather_places: settings.weather.places.clone(),
+        // Aujar's utilities run this same executable (`aujar snip`, `aujar awake for 2h`).
+        aujar_exe: std::env::current_exe()
+            .ok()
+            .map(|path| path.to_string_lossy().into_owned()),
         stocks: settings.plugins.stocks,
         nepse: settings.plugins.nepse,
         sports: settings.plugins.sports,
@@ -803,6 +808,7 @@ async fn dispatch(request: Request, shared: &Shared) -> Response {
                     icon: result.icon,
                     detail: result.detail,
                     weather: result.weather,
+                    quote: result.quote,
                 })
                 .collect();
 

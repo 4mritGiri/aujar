@@ -59,6 +59,43 @@ impl Sky {
     }
 }
 
+/// How hard it rains or snows (drizzle counts as light rain).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Intensity {
+    /// Light rain, drizzle, light snow, light showers.
+    Light,
+    /// The usual: moderate rain or snow.
+    #[default]
+    Moderate,
+    /// Heavy rain or snow, thunderstorms.
+    Heavy,
+    /// Violent showers, thunderstorms with hail.
+    Violent,
+}
+
+impl Intensity {
+    /// The intensity a WMO code describes (`Moderate` for codes without precipitation).
+    pub const fn from_wmo(code: i64) -> Self {
+        match code {
+            51 | 56 | 61 | 66 | 71 | 77 | 80 | 85 => Self::Light,
+            55 | 57 | 65 | 67 | 75 | 86 | 95 => Self::Heavy,
+            82 | 96 | 99 => Self::Violent,
+            _ => Self::Moderate,
+        }
+    }
+
+    /// How much more falls than usual: 0.5 (light) to 2.4 (violent).
+    pub const fn scale(self) -> f32 {
+        match self {
+            Self::Light => 0.5,
+            Self::Moderate => 1.0,
+            Self::Heavy => 1.7,
+            Self::Violent => 2.4,
+        }
+    }
+}
+
 /// A WMO weather interpretation code in words.
 pub const fn describe(code: i64) -> &'static str {
     match code {
@@ -107,6 +144,16 @@ mod tests {
         assert_eq!(Sky::Clear.icon_key(false), "clear-night");
         assert_eq!(Sky::PartlyCloudy.icon_key(true), "cloudy");
         assert_eq!(Sky::Drizzle.icon_key(true), "rain");
+    }
+
+    #[test]
+    fn intensity_follows_the_code() {
+        assert_eq!(Intensity::from_wmo(61), Intensity::Light);
+        assert_eq!(Intensity::from_wmo(63), Intensity::Moderate);
+        assert_eq!(Intensity::from_wmo(65), Intensity::Heavy);
+        assert_eq!(Intensity::from_wmo(82), Intensity::Violent);
+        assert_eq!(Intensity::from_wmo(75), Intensity::Heavy);
+        assert!(Intensity::Light.scale() < Intensity::Violent.scale());
     }
 
     #[test]

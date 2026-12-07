@@ -252,6 +252,7 @@ impl Provider for SystemProvider {
                         icon: None,
                         detail: None,
                         weather: None,
+                        quote: None,
                     })
                 })
                 .collect();
@@ -275,6 +276,7 @@ impl Provider for SystemProvider {
                     icon: None,
                     detail: None,
                     weather: None,
+                    quote: None,
                 })
             })
             .collect()

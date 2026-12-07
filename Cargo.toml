@@ -16,6 +16,7 @@ members = [
     "crates/aujar-plugin",
     "crates/aujar-runtime",
     "crates/aujar-settings-model",
+    "crates/aujar-market",
     "crates/aujar-weather",
     "apps/aujar-launcher",
     "apps/aujar-mwb",
@@ -50,6 +51,7 @@ default-members = [
     "crates/aujar-daemon",
     "crates/aujar-plugin",
     "crates/aujar-settings-model",
+    "crates/aujar-market",
     "crates/aujar-weather",
     "apps/aujar-launcher",
     "apps/aujar-mwb",
@@ -128,6 +130,7 @@ aujar-platform = { path = "crates/aujar-platform", version = "0.1.1" }
 aujar-rename = { path = "modules/rename", version = "0.1.1" }
 aujar-runtime = { path = "crates/aujar-runtime", version = "0.1.1" }
 aujar-settings-model = { path = "crates/aujar-settings-model", version = "0.1.1" }
+aujar-market = { path = "crates/aujar-market", version = "0.1.1" }
 aujar-weather = { path = "crates/aujar-weather", version = "0.1.1" }
 
 # ---- build profiles (see docs/DEVELOPMENT.md, "Faster builds") ------------------------------

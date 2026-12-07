@@ -39,6 +39,60 @@ Launcher Width and Results Height sliders on the Appearance page set the same va
 
 The launcher grows to the right and downwards, from its top-left corner.
 
+## Weather: places and effects
+
+Typing `weather ` (or `forecast `) turns the word into a token: it leaves the field, the
+magnifier becomes the weather icon (the sky of the place shown) and the field asks for a city.
+Backspace in the empty field puts the word back as text. See "Tokens" below for every word.
+
+Type `weather` alone and the launcher suggests places: the ones you looked up lately, then
+the list in `[weather] places` (Kathmandu, Pokhara, Biratnagar, London, New York and Tokyo
+unless you change it). While you type a name (`weather par`), the best match shows its weather
+and other places with that name are listed below it (Paraná, Parma, Paris in Texas...). Enter on
+a suggestion fills it in, with the region and country, so the right Paris is used.
+Moving onto a suggestion previews that place's weather in the preview pane (looked up in the
+background where the selection stops), with its region and country under the name.
+
+With **Weather effects** on (Appearance, needs Animations), a rainy, snowy or stormy result
+makes the weather fall across the whole launcher, as hard as it really falls there (light,
+moderate, heavy or violent, from the forecast's weather code):
+
+- rain slants in the wind (more when it pours), near drops longer and brighter than far ones;
+  drops hit the rows and splash, beads form on the glass and some slide down, and water rises
+  along the bottom with small waves;
+- snow falls in depth, near flakes larger and soft-edged; flakes settle on the rows and melt,
+  and a drift builds along the bottom;
+- storms add lightning: a bright flash and a branching bolt.
+
+Water and snow gather from when the weather is shown (faster when it is heavy). Rain over the
+list is fainter so it stays readable.
+
+## Tokens: every utility from the launcher
+
+A word at the start of the field followed by a space (or the symbols `<` and `>`) becomes a
+token with its own icon and hint. Aujar's own utilities run from here too.
+
+| Type | Icon | What you get |
+| --- | --- | --- |
+| `weather `, `forecast ` | the sky | Weather for a place, city suggestions |
+| `stock `, `quote ` | chart | A stock quote |
+| `nepse ` | chart | A NEPSE company; empty: the index |
+| `define ` | book | A dictionary entry |
+| `snip `, `screenshot ` | crop | Aujar Snip (now, in 5 s, or `snip 10`) |
+| `ocr ` | text | Text Extractor (area, or as one line) |
+| `pick ` | eyedropper | Pick a color, or open the color editor |
+| `awake `, `caffeine ` | timer | Keep awake: until off, 30 min, 1 h, 2 h, `awake 45m`, `awake off` |
+| `backup ` | database | Run every backup, or `backup <job>` |
+| `mwb ` | mouse | Mouse Borders settings |
+| `rdp `, `nexdesk ` | monitor | Saved remote desktop connections |
+| `clip `, `cb ` | clipboard | Search the clipboard history |
+| `<` | window | Switch windows |
+| `>` | terminal | Run a shell command |
+| your web shortcut (`g `, `yt `...) | globe | Search that site |
+
+Each needs its plugin (Aujar's own utilities are always there). Settings actions (`backup` →
+Backup settings) open in the launcher.
+
 ## Quick settings on a result
 
 Some results carry their own settings in the preview pane, so you can change them where you
@@ -51,7 +105,7 @@ of result lives in `aujar-settings-model` (`QuickSetting`), so other results can
 
 Drag the line between the results and the preview pane to make the pane wider or narrower
 (220–560 px; the list always keeps at least 280 px). Double-click the line to go back to 304 px.
-Point at the pane and click the ⇄ button in its top corner to move it to the other side of the
+Point at the pane and click the ⇄ button in its bottom corner to move it to the other side of the
 list. Both are saved at once (`appearance.preview_width`, `appearance.preview_side`), and the
 Appearance page has a Preview Width slider and a Preview side choice for the same values.
 
@@ -125,9 +179,14 @@ max_results = 6       # 3..12
 show_icons = true
 show_footer = true
 animations = true      # fade the launcher in and out
+weather_effects = true # rain, snow and lightning across the launcher for weather results
 show_preview = true
 show_recents = true
 close_on_blur = true
+
+[weather]
+imperial = false       # °F and mph instead of °C and km/h (also the °C/°F switch on the card)
+places = ["Kathmandu", "Pokhara", "Biratnagar", "London", "New York", "Tokyo"]  # suggested for `weather`
 
 [plugins]
 applications = true

@@ -9,12 +9,17 @@ use crate::{
     model::{LaunchSpec, Provider, ResultKind, SearchResult},
     web::{self, Lookup, WebCache},
 };
-use std::time::Duration;
+use aujar_market::{ChartConfig, MarketState, QuoteCard, SourceLink, Stat};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const API: &str = "https://query1.finance.yahoo.com/v8/finance/chart/";
 const TTL: Duration = Duration::from_secs(60);
+/// The chart: today's prices every five minutes, thinned to this many points and labels.
+const CHART_QUERY: &str = "range=1d&interval=5m&includePrePost=false";
+const CHART_POINTS: usize = 240;
+const CHART_LABELS: usize = 8;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct Quote {
     symbol: String,
     name: Option<String>,
@@ -27,6 +32,18 @@ struct Quote {
     year_high: Option<f64>,
     year_low: Option<f64>,
     exchange: Option<String>,
+    /// The first price of the day.
+    open: Option<f64>,
+    /// `(unix seconds, price)` through the day.
+    points: Vec<(i64, f64)>,
+    /// The trading day the points belong to.
+    session: Option<(i64, i64)>,
+    /// Today's (or the next) regular session, to tell whether the market is open now.
+    current_session: Option<(i64, i64)>,
+    /// The exchange's offset from UTC, for chart labels.
+    utc_offset: i64,
+    /// When the price is from (unix seconds).
+    market_time: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -103,10 +120,11 @@ fn parse_quote(value: &serde_json::Value, requested: &str) -> Result<Found, Stri
         };
     }
 
-    let meta = chart
+    let first = chart
         .get("result")
         .and_then(|result| result.as_array())
-        .and_then(|result| result.first())
+        .and_then(|result| result.first());
+    let meta = first
         .and_then(|first| first.get("meta"))
         .ok_or_else(|| "the quote service sent an unexpected answer".to_owned())?;
 
@@ -134,14 +152,48 @@ fn parse_quote(value: &serde_json::Value, requested: &str) -> Result<Found, Stri
         year_high: number("fiftyTwoWeekHigh"),
         year_low: number("fiftyTwoWeekLow"),
         exchange: text("fullExchangeName").or_else(|| text("exchangeName")),
+        open: series(first, "open")
+            .into_iter()
+            .map(|(_, value)| value)
+            .next(),
+        points: series(first, "close"),
+        session: period(meta.pointer("/tradingPeriods/0/0")),
+        current_session: period(meta.pointer("/currentTradingPeriod/regular")),
+        utc_offset: meta.get("gmtoffset").and_then(|v| v.as_i64()).unwrap_or(0),
+        market_time: meta.get("regularMarketTime").and_then(|v| v.as_i64()),
     })))
 }
 
+/// `{"start": .., "end": ..}` as a pair of unix seconds.
+fn period(value: Option<&serde_json::Value>) -> Option<(i64, i64)> {
+    let value = value?;
+
+    Some((value.get("start")?.as_i64()?, value.get("end")?.as_i64()?))
+}
+
+/// `(timestamp, value)` pairs of one of the chart's quote series, skipping gaps (`null`).
+fn series(result: Option<&serde_json::Value>, name: &str) -> Vec<(i64, f64)> {
+    let Some(result) = result else {
+        return Vec::new();
+    };
+    let times = result.get("timestamp").and_then(|v| v.as_array());
+    let values = result
+        .pointer("/indicators/quote/0")
+        .and_then(|quote| quote.get(name))
+        .and_then(|v| v.as_array());
+
+    match (times, values) {
+        (Some(times), Some(values)) => times
+            .iter()
+            .zip(values)
+            .filter_map(|(time, value)| Some((time.as_i64()?, value.as_f64()?)))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn fetch(symbol: &str) -> Result<Found, String> {
-    let response = web::get(&format!(
-        "{API}{}?range=1d&interval=1d",
-        web::url_encode(symbol)
-    ))?;
+    let response = web::get(&format!("{API}{}?{CHART_QUERY}", web::url_encode(symbol)))?;
 
     match response.status {
         // Yahoo answers an unknown ticker with 404 and a JSON error body.
@@ -158,40 +210,65 @@ fn fetch(symbol: &str) -> Result<Found, String> {
 
 /// `1234.5` -> `1,234.50`; small prices keep more decimals.
 pub(crate) fn price_text(value: f64) -> String {
-    let decimals = if value.abs() < 1.0 { 4 } else { 2 };
-    let text = format!("{:.*}", decimals, value.abs());
-    let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
-
-    let mut grouped = String::new();
-
-    for (index, digit) in whole.chars().enumerate() {
-        if index > 0 && (whole.len() - index) % 3 == 0 {
-            grouped.push(',');
-        }
-
-        grouped.push(digit);
-    }
-
-    let sign = if value < 0.0 { "-" } else { "" };
-
-    if fraction.is_empty() {
-        format!("{sign}{grouped}")
-    } else {
-        format!("{sign}{grouped}.{fraction}")
-    }
+    aujar_market::format::price(value)
 }
 
 /// `1_250_000` -> `1.25M`.
 pub(crate) fn compact(value: f64) -> String {
-    match value.abs() {
-        v if v >= 1e9 => format!("{:.2}B", value / 1e9),
-        v if v >= 1e6 => format!("{:.2}M", value / 1e6),
-        v if v >= 1e3 => format!("{:.1}K", value / 1e3),
-        _ => format!("{value:.0}"),
+    aujar_market::format::compact(value)
+}
+
+fn now_seconds() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// The card the launcher draws: price and change, high and low, today's chart and the grid.
+fn card_for(quote: &Quote, now: i64) -> QuoteCard {
+    let chart = ChartConfig::new(CHART_POINTS, CHART_LABELS, quote.utc_offset)
+        .and_then(|config| {
+            aujar_market::Chart::build(&quote.points, quote.session, quote.previous_close, &config)
+        })
+        .inspect_err(|error| tracing::debug!(symbol = %quote.symbol, %error, "no chart"))
+        .ok();
+    let mut stats = Vec::new();
+    let mut stat = |label: &str, value: Option<String>| {
+        if let Some(value) = value {
+            stats.push(Stat::new(label, value));
+        }
+    };
+
+    stat("Open", quote.open.map(price_text));
+    stat("52W high", quote.year_high.map(price_text));
+    stat("Vol", quote.volume.map(compact));
+    stat("52W low", quote.year_low.map(price_text));
+    stat("Prev close", quote.previous_close.map(price_text));
+    stat("Exchange", quote.exchange.clone());
+
+    QuoteCard {
+        symbol: quote.symbol.clone(),
+        name: quote.name.clone(),
+        exchange: quote.exchange.clone(),
+        currency: (!quote.currency.is_empty()).then(|| quote.currency.clone()),
+        price: quote.price,
+        change: aujar_market::format::change_from(quote.price, quote.previous_close),
+        state: MarketState::at(now, quote.current_session),
+        day_high: quote.day_high,
+        day_low: quote.day_low,
+        stats,
+        chart,
+        source: Some(SourceLink {
+            label: "See more on Yahoo Finance".to_owned(),
+        }),
+        as_of: quote
+            .market_time
+            .map(|time| aujar_market::format::local_time(time, quote.utc_offset)),
     }
 }
 
-fn result_for(quote: &Quote) -> SearchResult {
+fn result_for(quote: &Quote, now: i64) -> SearchResult {
     let title = if quote.currency.is_empty() {
         format!("{}  {}", quote.symbol, price_text(quote.price))
     } else {
@@ -214,7 +291,7 @@ fn result_for(quote: &Quote) -> SearchResult {
 
             format!(
                 "{arrow} {} ({:.2}%)",
-                price_text(delta.abs()),
+                aujar_market::format::amount(delta.abs()),
                 percent.abs()
             )
         });
@@ -259,6 +336,7 @@ fn result_for(quote: &Quote) -> SearchResult {
     )
     .with_subtitle(subtitle)
     .with_detail(lines.join("\n"))
+    .with_quote(card_for(quote, now))
 }
 
 pub struct StocksProvider {
@@ -304,7 +382,7 @@ impl Provider for StocksProvider {
                 )
                 .with_subtitle("Use the exchange suffix for non-US listings, e.g. RELIANCE.NS"),
             ],
-            Lookup::Ready(Found::Quote(quote)) => vec![result_for(&quote)],
+            Lookup::Ready(Found::Quote(quote)) => vec![result_for(&quote, now_seconds())],
         }
     }
 
@@ -367,7 +445,7 @@ mod tests {
             panic!("expected a quote");
         };
 
-        let result = result_for(&quote);
+        let result = result_for(&quote, 0);
 
         assert_eq!(result.title, "AAPL  227.48 USD");
         assert!(
@@ -395,14 +473,11 @@ mod tests {
             previous_close: Some(100.0),
             day_high: None,
             day_low: None,
-            volume: None,
-            year_high: None,
-            year_low: None,
-            exchange: None,
+            ..Quote::default()
         };
 
         assert!(
-            result_for(&quote)
+            result_for(&quote, 0)
                 .subtitle
                 .unwrap()
                 .starts_with("\u{25bc} 10.00 (10.00%)")
@@ -411,7 +486,7 @@ mod tests {
         quote.previous_close = None;
 
         assert_eq!(
-            result_for(&quote).subtitle.as_deref(),
+            result_for(&quote, 0).subtitle.as_deref(),
             Some("No change data")
         );
     }
@@ -429,6 +504,38 @@ mod tests {
         assert_eq!(parse_quote(&unknown, "ZZZZ"), Ok(Found::Unknown));
         assert!(parse_quote(&broken, "ZZZZ").is_err());
         assert!(parse_quote(&serde_json::json!({}), "ZZZZ").is_err());
+    }
+
+    const INTRADAY: &str = r#"{"chart":{"result":[{"meta":{
+        "currency":"USD","symbol":"AAPL","longName":"Apple Inc.","regularMarketPrice":155.15,
+        "chartPreviousClose":159.54,"regularMarketDayHigh":161.0,"regularMarketDayLow":155.05,
+        "gmtoffset":-14400,
+        "currentTradingPeriod":{"regular":{"start":1000,"end":24400}},
+        "tradingPeriods":[[{"start":1000,"end":24400}]]},
+        "timestamp":[1000,1300,1600,1900],
+        "indicators":{"quote":[{"open":[160.29,160.1,null,158.0],
+                                "close":[160.2,null,158.4,155.15]}]}}],"error":null}}"#;
+
+    #[test]
+    fn intraday_answers_make_a_card_with_a_chart() {
+        let value: serde_json::Value = serde_json::from_str(INTRADAY).unwrap();
+        let Ok(Found::Quote(quote)) = parse_quote(&value, "AAPL") else {
+            panic!("expected a quote");
+        };
+        let card = result_for(&quote, 2000).quote.unwrap();
+
+        assert_eq!(card.change_text().as_deref(), Some("-4.39 (2.75%)"));
+        assert_eq!(card.state, MarketState::Open);
+        assert_eq!(card.stats[0], Stat::new("Open", "160.29"));
+        // The null close is skipped; the chart ends early in the session.
+        let chart = card.chart.unwrap();
+
+        assert_eq!(chart.len(), 3);
+        assert!(chart.points().last().unwrap().0 < 0.1);
+        assert_eq!(
+            result_for(&quote, 30_000).quote.unwrap().state,
+            MarketState::Closed
+        );
     }
 
     #[test]

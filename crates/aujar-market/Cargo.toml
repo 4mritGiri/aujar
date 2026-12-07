@@ -1,0 +1,15 @@
+[package]
+name = "aujar-market"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Typed quote card for Aujar (stocks, NEPSE): price, change, market state, stats and a chart series, with pure formatting and chart geometry"
+
+# Pure domain logic: no HTTP, no clock, no UI. Providers fill a `QuoteCard`; the launcher draws
+# it with the chart geometry computed here.
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

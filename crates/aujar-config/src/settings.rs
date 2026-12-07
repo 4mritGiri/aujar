@@ -168,6 +168,9 @@ pub struct Appearance {
     pub show_footer: bool,
     /// Fade the launcher in when it opens and out when it closes.
     pub animations: bool,
+    /// Rain, snow and lightning across the launcher while a weather result is selected
+    /// (needs `animations`).
+    pub weather_effects: bool,
     /// Details panel beside the list showing the selected result.
     pub show_preview: bool,
     /// Width of the preview pane in pixels. Drag the line between the list and the pane.
@@ -221,6 +224,7 @@ impl Default for Appearance {
             show_icons: true,
             show_footer: true,
             animations: true,
+            weather_effects: true,
             show_preview: true,
             preview_width: 304,
             preview_side: PreviewSide::Right,
@@ -334,11 +338,36 @@ impl Default for Plugins {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Weather {
     /// Fahrenheit and mph instead of Celsius and km/h.
     pub imperial: bool,
+    /// Places suggested when you type `weather` alone (after the ones you looked up lately).
+    pub places: Vec<String>,
+}
+
+impl Weather {
+    /// Most suggested places kept.
+    pub const MAX_PLACES: usize = 12;
+}
+
+impl Default for Weather {
+    fn default() -> Self {
+        Self {
+            imperial: false,
+            places: [
+                "Kathmandu",
+                "Pokhara",
+                "Biratnagar",
+                "London",
+                "New York",
+                "Tokyo",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -918,6 +947,12 @@ impl Settings {
             Appearance::CORNER_RADIUS_RANGE,
         );
         self.files.max_depth = self.files.max_depth.clamp(1, 8);
+        self.weather.places.retain(|place| {
+            let place = place.trim();
+
+            !place.is_empty() && place.chars().count() <= 100 && !place.contains(['\n', '\r'])
+        });
+        self.weather.places.truncate(Weather::MAX_PLACES);
         self.snip.clear_clipboard_minutes = self.snip.clear_clipboard_minutes.min(240);
         // Migrate the original default before the shortcut was switched to Super+Shift+C.
         if self

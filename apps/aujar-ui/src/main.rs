@@ -15,19 +15,23 @@ mod clips;
 mod color_editor;
 mod color_picker;
 mod ime;
+mod keyword;
 mod launcher_quick;
 mod launcher_resize;
 mod launcher_settings;
 mod launcher_split;
+mod lookahead;
 mod markup;
 mod model;
 mod pin;
+mod quote_card;
 mod settings_view;
 mod snip;
 mod snip_result;
 mod theme;
 mod thumbs;
 mod weather_card;
+mod weather_paint;
 mod weather_scene;
 
 use anyhow::{Result, bail};
@@ -49,7 +53,8 @@ use gpui_platform::application;
 use model::{
     Action, MenuItem, SECTION_COUNT, Section, define_query, definition_parts, has_loading,
     icon_for_kind, is_card, is_dangerous, is_inert, kind_meta, menu_items, price_direction,
-    scoreboard, section_of, section_title, stock_rows, tile_color, weather_parts,
+    scoreboard, section_of, section_title, stock_rows, suggestion_query, tile_color,
+    tool_settings_page, weather_icon, weather_parts,
 };
 use settings_view::SettingsView;
 use std::{
@@ -72,6 +77,11 @@ const SEARCH_DEBOUNCE: Duration = Duration::from_millis(30);
 const POLL_DELAY: Duration = Duration::from_millis(450);
 /// Re-asks per search (about 20 s), after which the placeholder stays.
 const MAX_POLLS: u32 = 44;
+/// Wait before previewing a selected suggestion, so moving quickly through the list only
+/// looks up where you stop.
+const LOOKAHEAD_DEBOUNCE: Duration = Duration::from_millis(160);
+/// Suggestion previews kept (one per query).
+const LOOKAHEAD_CAPACITY: usize = 24;
 /// How long the launcher takes to fade in and out (milliseconds), and how far it rises while
 /// fading in (pixels). Turned off with `appearance.animations`.
 const OPEN_MS: u64 = 150;
@@ -109,6 +119,14 @@ enum UiMessage {
         attempt: u32,
     },
     Failed(String),
+    /// The answer to a `Lookahead` request.
+    Lookahead {
+        query: String,
+        results: Vec<SearchHit>,
+        attempt: u32,
+    },
+    /// A `Lookahead` request was superseded or failed before it was answered.
+    LookaheadDropped(String),
     /// Show settings in the launcher, on a page when given (opens the launcher if needed).
     OpenSettings(Option<PageId>),
     /// New text on the system clipboard (from the watcher thread).
@@ -139,6 +157,12 @@ enum UiRequest {
         attempt: u32,
     },
     Execute(String),
+    /// Search a selected suggestion's query in the background, for its preview. `attempt`
+    /// works as for `Search`.
+    Lookahead {
+        query: String,
+        attempt: u32,
+    },
     /// Ask the daemon for the file history (`kind:recent`).
     Recents,
     /// Make the picture for a PDF, video or document in the thumbnail cache.
@@ -202,6 +226,7 @@ fn web_hit(title: String, subtitle: String, url: String) -> SearchHit {
         icon: None,
         detail: None,
         weather: None,
+        quote: None,
     }
 }
 
@@ -780,6 +805,7 @@ fn build_preview(hit: &SearchHit, clips: &[ClipEntry]) -> Preview {
                         icon: None,
                         detail: None,
                         weather: None,
+                        quote: None,
                     };
 
                     preview = build_preview(&file, &[]);
@@ -1366,6 +1392,12 @@ struct LauncherView {
     settings_events: Option<Subscription>,
     /// An edge of the launcher is being dragged to resize it.
     resize: Option<aujar_settings_model::ResizeDrag>,
+    /// Previews of suggestions (`weather Pokhara`), searched in the background.
+    lookahead: lookahead::Lookahead,
+    /// A keyword typed as a token (`weather `): its word is not in the field any more.
+    keyword: Option<keyword::Token>,
+    /// The weather shown now and when it appeared (rain and snow gather from then).
+    weather_since: Option<(String, Instant)>,
     /// The divider between the results and the preview pane is being dragged.
     split: Option<aujar_settings_model::SplitDrag>,
     /// A quick setting changed and the results are fetched again shortly.
@@ -1461,6 +1493,9 @@ impl LauncherView {
             settings_panel: None,
             settings_events: None,
             resize: None,
+            lookahead: lookahead::Lookahead::new(LOOKAHEAD_CAPACITY),
+            keyword: None,
+            weather_since: None,
             split: None,
             quick_refreshing: false,
             more: false,
@@ -1564,9 +1599,28 @@ impl LauncherView {
         cx.notify();
     }
 
+    /// The field as typed, with a keyword token written out (`weather pok|`), for undo and
+    /// redo: restoring it turns the word back into a token.
+    fn typed_state(&self) -> (String, usize, usize) {
+        match &self.keyword {
+            Some(keyword) => {
+                let typed = keyword.typed();
+                let prefix = typed.len();
+
+                (
+                    format!("{typed}{}", self.query),
+                    self.anchor + prefix,
+                    self.cursor + prefix,
+                )
+            }
+            None => (self.query.clone(), self.anchor, self.cursor),
+        }
+    }
+
     fn snapshot(&mut self) {
-        self.undo
-            .push((self.query.clone(), self.anchor, self.cursor));
+        let state = self.typed_state();
+
+        self.undo.push(state);
 
         if self.undo.len() > 100 {
             self.undo.remove(0);
@@ -1603,8 +1657,10 @@ impl LauncherView {
 
     fn undo(&mut self, cx: &mut Context<Self>) {
         if let Some(previous) = self.undo.pop() {
-            self.redo
-                .push((self.query.clone(), self.anchor, self.cursor));
+            let state = self.typed_state();
+
+            self.redo.push(state);
+            self.keyword = None;
             self.restore(previous);
             self.edited(cx);
         }
@@ -1612,8 +1668,10 @@ impl LauncherView {
 
     fn redo(&mut self, cx: &mut Context<Self>) {
         if let Some(next) = self.redo.pop() {
-            self.undo
-                .push((self.query.clone(), self.anchor, self.cursor));
+            let state = self.typed_state();
+
+            self.undo.push(state);
+            self.keyword = None;
             self.restore(next);
             self.edited(cx);
         }
@@ -1625,6 +1683,7 @@ impl LauncherView {
         self.marked = None;
         self.more = false;
         self.tips = false;
+        self.detect_keyword();
         self.cursor = self.cursor.min(self.query.len());
         self.anchor = self.anchor.min(self.query.len());
 
@@ -1850,6 +1909,45 @@ impl LauncherView {
     }
 
     /// Scroll the preview pane by `delta` pixels (positive is down), within its content.
+    /// A suggestion is selected: look its query up in the background for the preview.
+    fn look_ahead(&mut self) {
+        if !self.settings.appearance.show_preview {
+            return;
+        }
+
+        let Some(query) = self
+            .results
+            .get(self.selected)
+            .filter(|hit| hit.kind == "suggestion")
+            .and_then(|hit| suggestion_query(&hit.id))
+            .map(str::to_owned)
+        else {
+            return;
+        };
+
+        if self.lookahead.begin(&query) {
+            let _ = self
+                .requests
+                .try_send(UiRequest::Lookahead { query, attempt: 0 });
+        }
+    }
+
+    /// The card a selected suggestion previews, once its look-ahead has found one.
+    pub(crate) fn previewed_card(&self) -> Option<&SearchHit> {
+        let hit = self.results.get(self.selected)?;
+
+        if hit.kind != "suggestion" {
+            return Some(hit);
+        }
+
+        match self.lookahead.get(suggestion_query(&hit.id)?)? {
+            lookahead::Peek::Ready(card) => Some(card),
+            lookahead::Peek::Pending | lookahead::Peek::Nothing | lookahead::Peek::Failed(_) => {
+                None
+            }
+        }
+    }
+
     fn scroll_preview(&self, delta: f32, cx: &mut Context<Self>) {
         let offset = self.preview_scroll.offset();
         let furthest = f32::from(self.preview_scroll.max_offset().y).abs();
@@ -1861,10 +1959,13 @@ impl LauncherView {
 
     fn refresh_preview(&mut self) {
         self.preview_scroll.set_offset(point(px(0.), px(0.)));
+        self.look_ahead();
 
         self.preview = if self.settings.appearance.show_preview {
             self.results
                 .get(self.selected)
+                // A suggestion is only a query to try: nothing to preview.
+                .filter(|hit| hit.kind != "suggestion")
                 .map(|hit| build_preview(hit, &self.clips))
         } else {
             None
@@ -1928,6 +2029,7 @@ impl LauncherView {
             icon: entry.icon.clone(),
             detail: None,
             weather: None,
+            quote: None,
         };
 
         let recent = self.history.recent(5);
@@ -1986,6 +2088,7 @@ impl LauncherView {
             icon: None,
             detail: None,
             weather: None,
+            quote: None,
         };
 
         match clip_view(clip) {
@@ -2163,6 +2266,7 @@ impl LauncherView {
                 icon: None,
                 detail: None,
                 weather: None,
+                quote: None,
             });
         }
 
@@ -2240,6 +2344,7 @@ impl LauncherView {
                 match section {
                     Section::Answer => 2,
                     Section::Lookup => 6,
+                    Section::Suggestions => 8,
                     Section::Windows => 8,
                     Section::Applications => apps_cap,
                     Section::Commands => 4,
@@ -2356,6 +2461,8 @@ impl LauncherView {
         let text: String = text.chars().take(MAX_QUERY_CHARS).collect();
 
         self.snapshot();
+        // The whole query is replaced: a keyword in it becomes a token again in `edited`.
+        self.keyword = None;
         self.query = text;
         self.cursor = self.query.len();
         self.anchor = self.cursor;
@@ -2531,6 +2638,17 @@ impl LauncherView {
         // The keyboard route to the right-click menu.
         if key == "menu" || (key == "f10" && shift) {
             self.open_menu(self.selected, None, cx);
+            return;
+        }
+
+        // Backspace on an empty field turns a keyword token back into its word.
+        if self.keyword.is_some()
+            && self.query.is_empty()
+            && !ctrl
+            && !alt
+            && key == "backspace"
+            && self.drop_keyword(cx)
+        {
             return;
         }
 
@@ -2831,6 +2949,23 @@ impl LauncherView {
         };
 
         if is_inert(&hit.kind) {
+            return;
+        }
+
+        // An Aujar settings page (`backup` → Backup settings) opens right here.
+        if hit.kind == "tool"
+            && let Some(page) = tool_settings_page(&hit.id)
+        {
+            self.enter_settings(PageId::from_key(page), window, cx);
+            return;
+        }
+
+        // A suggestion is a query to try: it goes into the search field.
+        if hit.kind == "suggestion" {
+            if let Some(query) = suggestion_query(&hit.id) {
+                self.set_query(query, cx);
+            }
+
             return;
         }
 
@@ -3216,8 +3351,14 @@ impl LauncherView {
     }
 
     fn render_preview(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let preview = self.preview.as_ref()?;
         let hit = self.results.get(self.selected)?;
+
+        // A suggestion previews what its query finds (the weather of that place).
+        if hit.kind == "suggestion" {
+            return self.render_suggestion_preview(hit, cx);
+        }
+
+        let preview = self.preview.as_ref()?;
         let pal = self.palette;
 
         if is_inert(&hit.kind) {
@@ -3228,6 +3369,13 @@ impl LauncherView {
         if let Some(card) = hit.weather.as_ref() {
             let quick = self.render_quick_settings(&hit.kind, true, cx);
             let pane = self.render_weather_pane(card, quick);
+
+            return Some(self.preview_frame(pane, cx));
+        }
+
+        // A quote card (stocks, NEPSE): price, change, today's chart and the key figures.
+        if let Some(card) = hit.quote.as_deref() {
+            let pane = self.render_quote_pane(card, cx);
 
             return Some(self.preview_frame(pane, cx));
         }
@@ -3595,6 +3743,72 @@ impl LauncherView {
         Some(self.preview_frame(pane.into_any_element(), cx))
     }
 
+    /// The preview of a selected suggestion: its card once looked up, a short "Looking up"
+    /// line meanwhile, nothing when its query has no card.
+    fn render_suggestion_preview(
+        &self,
+        hit: &SearchHit,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.settings.appearance.show_preview {
+            return None;
+        }
+
+        let pane = match self.lookahead.get(suggestion_query(&hit.id)?)? {
+            lookahead::Peek::Ready(card) => match (&card.weather, &card.quote) {
+                (Some(weather), _) => {
+                    let quick = self.render_quick_settings(&card.kind, true, cx);
+
+                    self.render_weather_pane(weather, quick)
+                }
+                (None, Some(quote)) => self.render_quote_pane(quote, cx),
+                (None, None) => return None,
+            },
+            lookahead::Peek::Pending => {
+                let pal = self.palette;
+
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .text_sm()
+                    .text_color(rgb(pal.text_dim))
+                    .child(self.glyph("icons/loader.svg", 20., pal.text_faint))
+                    .child(format!("Looking up {}\u{2026}", hit.title))
+                    .into_any_element()
+            }
+            lookahead::Peek::Failed(reason) => {
+                let pal = self.palette;
+
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .px_6()
+                    .text_sm()
+                    .text_color(rgb(pal.text_dim))
+                    .child(self.glyph("icons/alert.svg", 20., pal.text_faint))
+                    .child(div().text_center().child(reason.clone()))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(pal.text_faint))
+                            .child("Select it again to retry"),
+                    )
+                    .into_any_element()
+            }
+            lookahead::Peek::Nothing => return None,
+        };
+
+        Some(self.preview_frame(pane, cx))
+    }
+
     /// The pane's frame: its dragged width, and the swap button shown on hover.
     fn preview_frame(&self, pane: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         div()
@@ -3621,17 +3835,28 @@ impl LauncherView {
             Some(hit) => {
                 hints.push(("Enter", action_label_for(hit)));
 
+                // Suggestions, Aujar's tools, windows and commands have nothing to copy;
+                // looking a word up makes no sense while a token (`awake `) is active.
+                let suggestion = hit.kind == "suggestion";
+                let copyable = !matches!(
+                    hit.kind.as_str(),
+                    "suggestion" | "tool" | "window" | "system" | "command" | "action"
+                );
+
                 match hit.kind.as_str() {
                     "file" | "folder" => {
                         hints.push(("Ctrl+Enter", "Show in folder"));
                         hints.push(("Drag", "Share file"));
                     }
-                    _ => hints.push(("Ctrl+C", "Copy")),
+                    _ if copyable => hints.push(("Ctrl+C", "Copy")),
+                    _ => {}
                 }
 
-                hints.push(("Ctrl+K", "Actions"));
+                if !suggestion {
+                    hints.push(("Ctrl+K", "Actions"));
+                }
 
-                if self.settings.plugins.dictionary {
+                if self.settings.plugins.dictionary && copyable && self.keyword.is_none() {
                     hints.push(("Ctrl+L", "Look up"));
                 }
 
@@ -3660,7 +3885,7 @@ impl LauncherView {
             hints.push(("Alt+\u{2190}\u{2192}", "Filter"));
         }
 
-        if self.scope.is_some() && self.query.is_empty() {
+        if (self.scope.is_some() || self.keyword.is_some()) && self.query.is_empty() {
             hints.push(("Backspace", "Back"));
         }
 
@@ -3888,10 +4113,10 @@ impl LauncherView {
         }
 
         if self.query.is_empty() {
-            let placeholder = if self.settings_mode() {
-                "Search settings\u{2026}"
-            } else {
-                "Search apps, files, windows, weather, math\u{2026}"
+            let placeholder: SharedString = match (self.settings_mode(), &self.keyword) {
+                (true, _) => "Search settings\u{2026}".into(),
+                (false, Some(keyword)) => keyword.placeholder.clone().into(),
+                (false, None) => "Search apps, files, windows, weather, math\u{2026}".into(),
             };
 
             return field
@@ -4006,7 +4231,78 @@ impl LauncherView {
 
     /// What the daemon is asked: the typed text, behind the scope's prefix (`kind:app fire`).
     fn search_text(&self) -> String {
-        scoped_query(self.scope, self.file_kind, &self.query)
+        match &self.keyword {
+            Some(keyword) => keyword.query(&self.query),
+            None => scoped_query(self.scope, self.file_kind, &self.query),
+        }
+    }
+
+    /// `weather ` typed at the start of the field becomes a token: the word leaves the field
+    /// (the cursor stays on the same character) and the bar shows the keyword's icon.
+    fn detect_keyword(&mut self) {
+        if self.keyword.is_some() || self.scope.is_some() || self.settings_mode() {
+            return;
+        }
+
+        let plugins = &self.settings.plugins;
+        let enabled = |plugin: &str| match plugin {
+            "weather" => plugins.weather,
+            "stocks" => plugins.stocks,
+            "nepse" => plugins.nepse,
+            "dictionary" => plugins.dictionary,
+            "nexdesk" => plugins.nexdesk,
+            "clipboard" => plugins.clipboard,
+            "windows" => plugins.windows,
+            "shell" => plugins.shell,
+            _ => false,
+        };
+        let shortcuts: Vec<(String, String)> = self
+            .settings
+            .web
+            .shortcuts
+            .iter()
+            .map(|shortcut| (shortcut.keyword.clone(), shortcut.name.clone()))
+            .collect();
+
+        if let Some((keyword, prefix)) =
+            keyword::Tokens::new(enabled, &shortcuts).split(&self.query)
+        {
+            self.query.drain(..prefix);
+            self.cursor = self.cursor.saturating_sub(prefix);
+            self.anchor = self.anchor.saturating_sub(prefix);
+            self.keyword = Some(keyword);
+        }
+    }
+
+    /// The icon of a keyword token: the weather keyword shows the sky of the weather result
+    /// (sun, rain, moon...) once there is one.
+    fn keyword_icon(&self, keyword: &keyword::Token) -> &'static str {
+        // The weather previewed now (a suggestion's place), else the first weather result.
+        let shown = self
+            .previewed_card()
+            .filter(|hit| hit.kind == "weather")
+            .or_else(|| self.results.iter().find(|hit| hit.kind == "weather"));
+
+        if keyword.id == "weather"
+            && let Some(hit) = shown
+        {
+            return weather_icon(&hit.id);
+        }
+
+        keyword.icon
+    }
+
+    /// Backspace in the empty field: the token turns back into its word, as text.
+    fn drop_keyword(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(keyword) = self.keyword.take() else {
+            return false;
+        };
+
+        self.query = keyword.word().to_owned();
+        self.cursor = self.query.len();
+        self.anchor = self.cursor;
+        self.edited(cx);
+        true
     }
 
     fn set_scope(&mut self, quick: Quick, cx: &mut Context<Self>) {
@@ -5172,6 +5468,7 @@ impl Focusable for LauncherView {
 
 impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.track_weather();
         let pal = self.palette;
 
         let mut rows: Vec<AnyElement> = Vec::new();
@@ -5303,7 +5600,11 @@ impl Render for LauncherView {
                 // Settings, or the active button's icon, take the place of the magnifier.
                 (true, _) => self.glyph("icons/settings.svg", 20., pal.accent_fg),
                 (false, Some(quick)) => self.glyph(quick.icon(), 20., pal.accent_fg),
-                (false, None) => self.glyph("icons/search.svg", 20., pal.text_faint),
+                // A keyword token: its icon (for weather, the sky of the result shown).
+                (false, None) => match &self.keyword {
+                    Some(keyword) => self.glyph(self.keyword_icon(keyword), 20., pal.accent_fg),
+                    None => self.glyph("icons/search.svg", 20., pal.text_faint),
+                },
             })
             .child(self.render_query(cx))
             // The icon of the result Enter would open, like Spotlight's at the right of the bar.
@@ -5380,7 +5681,9 @@ impl Render for LauncherView {
             .child(search_bar);
 
         // The results, in a card of their own below the search row.
+        let weather_effects = self.render_weather_effects();
         let results_card = rounded_px(div(), pal.radius)
+            .relative()
             .flex()
             .flex_col()
             .w_full()
@@ -5447,7 +5750,9 @@ impl Render for LauncherView {
             .when(show_try, |this| this.child(self.render_try(cx)))
             .when(show_footer && !rows_empty && !tips_on, |this| {
                 this.child(self.render_footer(cx))
-            });
+            })
+            // Rain and snow over the whole card while a rainy or snowy result is selected.
+            .children(weather_effects);
 
         // Settings mode shows the settings panel in the same card slot instead.
         let card = match self.render_settings_card(card_h, cx) {
@@ -5947,6 +6252,36 @@ fn handle_message(
                 });
             }
         }
+        UiMessage::Lookahead {
+            query,
+            results,
+            attempt,
+        } => {
+            if let Some(handle) = state.launcher.as_ref() {
+                let _ = handle.update(cx, |view, _, cx| {
+                    let outcome = view.lookahead.finish(&query, &results);
+
+                    if outcome == lookahead::Outcome::AskAgain && attempt < MAX_POLLS {
+                        let _ = view.requests.try_send(UiRequest::Lookahead {
+                            query,
+                            attempt: attempt + 1,
+                        });
+                    }
+
+                    cx.notify();
+                });
+            }
+        }
+        UiMessage::LookaheadDropped(query) => {
+            if let Some(handle) = state.launcher.as_ref() {
+                let _ = handle.update(cx, |view, _, cx| {
+                    view.lookahead.forget(&query);
+                    // Still selected: ask again.
+                    view.look_ahead();
+                    cx.notify();
+                });
+            }
+        }
         UiMessage::Clipboard(text) => push_clip(&mut state.clips, text),
         UiMessage::ClearClips => {
             state.clips.iter().for_each(forget_clip);
@@ -6057,6 +6392,7 @@ async fn serve_requests(
 ) {
     let _ = UI_SENDER.set(tx.clone());
     let latest = Arc::new(AtomicU64::new(0));
+    let latest_lookahead = Arc::new(AtomicU64::new(0));
 
     while let Ok(request) = requests.recv().await {
         match request {
@@ -6095,6 +6431,47 @@ async fn serve_requests(
                     if latest.load(Ordering::SeqCst) == id {
                         let _ = tx.send(message).await;
                     }
+                });
+            }
+            UiRequest::Lookahead { query, attempt } => {
+                // Only where the selection stops is looked up; a re-ask for a loading lookup
+                // always goes through.
+                let id = latest_lookahead.fetch_add(1, Ordering::SeqCst) + 1;
+                let latest = Arc::clone(&latest_lookahead);
+                let socket = socket.clone();
+                let tx = tx.clone();
+
+                tokio::spawn(async move {
+                    let wait = if attempt == 0 {
+                        LOOKAHEAD_DEBOUNCE
+                    } else {
+                        POLL_DELAY
+                    };
+
+                    tokio::time::sleep(wait).await;
+
+                    let message = if attempt == 0 && latest.load(Ordering::SeqCst) != id {
+                        UiMessage::LookaheadDropped(query)
+                    } else {
+                        match search(&socket, &query).await {
+                            Ok(results) => UiMessage::Lookahead {
+                                query,
+                                results,
+                                attempt,
+                            },
+                            // Settles as "nothing to preview": no retry loop on errors.
+                            Err(error) => {
+                                tracing::debug!(%error, "suggestion preview failed");
+                                UiMessage::Lookahead {
+                                    query,
+                                    results: Vec::new(),
+                                    attempt,
+                                }
+                            }
+                        }
+                    };
+
+                    let _ = tx.send(message).await;
                 });
             }
             UiRequest::Execute(id) => {
@@ -6559,6 +6936,7 @@ mod tests {
             icon: None,
             detail: detail.map(str::to_owned),
             weather: None,
+            quote: None,
         };
 
         let mut hits = vec![
@@ -6743,6 +7121,7 @@ mod tests {
             icon: None,
             detail: None,
             weather: None,
+            quote: None,
         };
 
         assert_eq!(
@@ -6776,6 +7155,7 @@ mod tests {
             icon: None,
             detail: detail.map(str::to_owned),
             weather: None,
+            quote: None,
         };
 
         assert_eq!(app_group(&hit(Some("group:Internet"))), Some("Internet"));

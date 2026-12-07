@@ -287,6 +287,7 @@ impl Provider for CurrencyProvider {
             icon: None,
             detail: None,
             weather: None,
+            quote: None,
         }]
     }
 }
