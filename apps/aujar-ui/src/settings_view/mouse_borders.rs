@@ -1148,7 +1148,7 @@ impl SettingsView {
             move |dragged, _offset, _window, cx| {
                 let title = dragged.name.clone();
 
-                cx.new(|_| crate::DragGhost { title, accent })
+                cx.new(|_| crate::view::DragGhost { title, accent })
             },
         )
         .child(div().text_sm().text_color(rgb(pal.text)).child(name))

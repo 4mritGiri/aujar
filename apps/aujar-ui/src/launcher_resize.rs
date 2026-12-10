@@ -10,8 +10,8 @@
 //! `appearance.width` / `appearance.height`; the next launcher opens at that size. The rules
 //! (which edge moves what, the limits) live in `aujar_settings_model::ResizeDrag`.
 
-use crate::LauncherView;
 use crate::launcher_settings::{PANEL_MIN_H, PANEL_MIN_W};
+use crate::view::LauncherView;
 use aujar_config::{Appearance, Settings};
 use aujar_settings_model::{LauncherSize, ModelError, ResizeDrag, ResizeEdge, SizeLimits};
 use gpui::{

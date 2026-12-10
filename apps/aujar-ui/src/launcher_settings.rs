@@ -13,7 +13,10 @@
 //! connects them to the launcher: key routing, the chips, the footer and the window size.
 
 use crate::settings_view::{SettingsChanged, SettingsView};
-use crate::{LauncherView, MAX_QUERY_CHARS, app::background_for};
+use crate::{
+    app::background_for,
+    view::{LauncherView, MAX_QUERY_CHARS},
+};
 use aujar_settings_model::{
     BackAction, EscapeAction, Group, ModelError, NavigatorConfig, PageId, PanelLayout,
 };
@@ -382,7 +385,9 @@ impl LauncherView {
             .when(self.settings.appearance.launcher_movable, |this| {
                 this.on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|_this, _event, window, _cx| crate::begin_window_move(window)),
+                    cx.listener(|_this, _event, window, _cx| {
+                        crate::view::begin_window_move(window)
+                    }),
                 )
             })
             .children(hints.into_iter().map(|(keys, label)| {

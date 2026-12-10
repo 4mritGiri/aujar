@@ -476,7 +476,7 @@ pub(crate) fn start_desktop(cx: &mut App, mode: Mode) {
             Ok(DesktopSnip::Notify(summary, body)) => notify(&summary, &body),
             Ok(DesktopSnip::Cancelled) => {}
             Err(error) => {
-                crate::debug(&format!("snip: {error}"));
+                crate::view::debug(&format!("snip: {error}"));
                 notify("Aujar Snip", &error);
             }
         }
@@ -613,7 +613,7 @@ fn start_frozen(cx: &mut App, mode: Mode) {
         match shot {
             Ok(shot) => send_to_ui(UiMessage::SnipReady(shot)),
             Err(error) => {
-                crate::debug(&format!("snip: {error}"));
+                crate::view::debug(&format!("snip: {error}"));
                 notify("Aujar Snip", &error);
             }
         }
@@ -693,7 +693,7 @@ fn deliver(cx: &mut App, session: &Entity<Session>, captured: Result<CaptureResu
             }
         }
         Err(error) => {
-            crate::debug(&format!("snip: {error}"));
+            crate::view::debug(&format!("snip: {error}"));
 
             if let Some(handle) = chooser {
                 let _ = handle.update(cx, |view, _, cx| {

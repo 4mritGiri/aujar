@@ -6,7 +6,7 @@
 //! dead keys, compose sequences) the not-yet-committed text is "marked": it is shown underlined
 //! and is not searched until it is committed.
 
-use crate::LauncherView;
+use crate::view::LauncherView;
 use gpui::{Bounds, Context, EntityInputHandler, Pixels, Point, UTF16Selection, Window};
 use std::ops::Range;
 
@@ -72,7 +72,7 @@ impl LauncherView {
     fn replace_bytes(&mut self, range: Range<usize>, text: &str, snapshot: bool) -> Range<usize> {
         let end = range.end.min(self.query.len());
         let start = range.start.min(end);
-        let room = crate::MAX_QUERY_CHARS
+        let room = crate::view::MAX_QUERY_CHARS
             .saturating_sub(self.query.chars().count())
             .saturating_add(self.query[start..end].chars().count());
         let text: String = text.chars().take(room).collect();

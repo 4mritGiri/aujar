@@ -6,7 +6,7 @@
 //! "All settings" opens the settings page that has the rest. Which settings a result offers
 //! is decided by `aujar_settings_model::QuickSetting`.
 
-use crate::LauncherView;
+use crate::view::LauncherView;
 use aujar_settings_model::QuickSetting;
 use gpui::{
     AnyElement, Context, FontWeight, MouseButton, Rgba, SharedString, div, prelude::*, px, rgb,

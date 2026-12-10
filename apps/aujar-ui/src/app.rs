@@ -24,7 +24,7 @@ use crate::bridge::{UiMessage, UiRequest, socket_path, spawn_bridge, spawn_clipb
 use crate::clips::{ClipEntry, capture_clip, forget_clip, push_clip};
 use crate::model::has_loading;
 use crate::support::time::now_ms;
-use crate::{
+use crate::view::{
     BLUR_IGNORE_UNTIL, DRAG_ACTIVE, LAUNCHER_ALIVE, LAUNCHER_GENERATION, LauncherView, MAX_POLLS,
     can_place_windows, debug, opening_height,
 };

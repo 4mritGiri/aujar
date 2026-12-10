@@ -11,7 +11,7 @@ use std::{
 use aujar_config::Settings;
 
 use super::message::UiMessage;
-use crate::{LAUNCHER_ALIVE, debug};
+use crate::view::{LAUNCHER_ALIVE, debug};
 
 /// Whether polling the clipboard from the background is safe in this session.
 ///

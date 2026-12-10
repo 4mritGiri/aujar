@@ -9,8 +9,8 @@
 //!
 //! The numbers and chart geometry come from `aujar_market`; this module only draws them.
 
-use crate::LauncherView;
 use crate::theme::Palette;
+use crate::view::LauncherView;
 use aujar_market::{Chart, QuoteCard, Stat, format};
 use gpui::{
     Animation, AnimationExt, AnyElement, Bounds, Context, FontWeight, MouseButton, PathBuilder,

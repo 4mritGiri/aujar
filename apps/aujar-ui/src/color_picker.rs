@@ -139,7 +139,7 @@ pub(crate) fn start_pick(cx: &mut App) {
                 }
             }
             Ok(aujar_ipc::Response::Error(message)) | Err(message) => {
-                crate::debug(&format!("color picker: nothing picked ({message})"));
+                crate::view::debug(&format!("color picker: nothing picked ({message})"));
             }
             Ok(_) => {}
         }

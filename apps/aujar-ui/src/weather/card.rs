@@ -12,7 +12,7 @@
 use super::live::live_canvas;
 use super::paint::scene_canvas;
 use super::scene::{self, LOOP_SECS, Layer, STILL_T, Scene};
-use crate::LauncherView;
+use crate::view::LauncherView;
 use aujar_weather::{Sky, Units, WeatherCard};
 use gpui::{
     Animation, AnimationExt, AnyElement, FontWeight, Transformation, div, linear_color_stop,

@@ -9,7 +9,7 @@
 //! the next launcher. The rules live in `aujar_settings_model::SplitDrag`; the pointer is
 //! followed by the launcher's shared drag tracker (see `launcher_resize`).
 
-use crate::LauncherView;
+use crate::view::LauncherView;
 use aujar_config::{Appearance, PreviewSide};
 use aujar_settings_model::{ModelError, SplitDrag, SplitLimits};
 use gpui::{
