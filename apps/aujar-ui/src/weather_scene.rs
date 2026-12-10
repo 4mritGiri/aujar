@@ -76,10 +76,9 @@ pub(crate) struct Scene {
 /// Which part of the scene to draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Layer {
-    /// Glow, stars, clouds and fog (behind the weather card).
+    /// Glow, stars, clouds and fog (behind the weather card, when what falls is simulated over
+    /// the whole launcher by `weather_physics`).
     Sky,
-    /// What falls, what gathers, and lightning (over the launcher).
-    Weather,
     /// Everything (when the weather stays inside the card).
     Both,
 }
@@ -90,7 +89,7 @@ impl Layer {
     }
 
     fn weather(self) -> bool {
-        matches!(self, Self::Weather | Self::Both)
+        matches!(self, Self::Both)
     }
 }
 
@@ -125,6 +124,12 @@ pub(crate) enum Mark {
     Ground {
         edge: Vec<(f32, f32)>,
         snow: bool,
+        alpha: f32,
+    },
+    /// A stroke through several points (a water surface, a bead's wet trail).
+    Polyline {
+        points: Vec<(f32, f32)>,
+        width: f32,
         alpha: f32,
     },
     /// The whole area lit (lightning).
@@ -398,7 +403,7 @@ fn snow(scene: &Scene, t: f32, collected: f32, out: &mut Vec<Mark>) {
 }
 
 /// Branching lightning: two strikes per loop, each with its own jagged bolt and a flash.
-fn lightning(scene: &Scene, t: f32, out: &mut Vec<Mark>) {
+pub(crate) fn lightning(scene: &Scene, t: f32, out: &mut Vec<Mark>) {
     let (w, h) = scene.size;
     let phase = frac(t * 2.0);
     let strike = (t * 2.0).floor() as u32;
@@ -459,22 +464,34 @@ fn stars(scene: &Scene, t: f32, out: &mut Vec<Mark>) {
     }
 }
 
-/// Puffy clouds drifting across once per loop: a row of circles, biggest in the middle,
-/// drawn twice (a soft wide pass, then the body).
+/// Puffy clouds in two depths: far ones small, faint and slow, near ones larger and faster
+/// (parallax), quicker when a storm drives them. Each cloud is a row of circles, biggest in
+/// the middle, that billow (every puff swells and shrinks on its own beat) and bob gently;
+/// drawn twice (a soft wide pass, then the body). Every motion repeats a whole number of times
+/// per loop, so the loop restarts without a jump.
 fn clouds(scene: &Scene, count: u32, alpha: f32, t: f32, out: &mut Vec<Mark>) {
     let (w, h) = scene.size;
+    let storm = u32::from(scene.sky == Sky::Storm);
 
     for i in 0..count {
-        let width = 120.0 + noise(i, 4) * 130.0;
-        let x = frac(noise(i, 3) + t) * (w + width * 1.4) - width * 1.2;
-        let base = noise(i, 6) * h * 0.3 + 10.0;
+        let near = i % 2 == 1;
+        let depth = if near { 1.0 } else { 0.7 };
+        let width = (120.0 + noise(i, 4) * 130.0) * depth;
+        let laps = if near { 2 + storm } else { 1 + storm } as f32;
+        let x = frac(noise(i, 3) + t * laps) * (w + width * 1.4) - width * 1.2;
+        let bob = 3.0 * (TAU * (t * cycles(i, 9, 2, 4) + noise(i, 10))).sin();
+        let base = noise(i, 6) * h * 0.3 + 10.0 + bob;
         let parts = 4 + (noise(i, 7) * 3.0) as u32;
         let puffs: Vec<(f32, f32, f32)> = (0..parts)
             .map(|p| {
+                let seed = i * 11 + p;
                 let along = (p as f32 + 0.5) / parts as f32;
+                let billow =
+                    1.0 + 0.09 * (TAU * (t * cycles(seed, 12, 3, 7) + noise(seed, 13))).sin();
                 let r = width
                     * (0.14 + 0.12 * (along * PI).sin())
-                    * (0.85 + 0.3 * noise(i * 11 + p, 8));
+                    * (0.85 + 0.3 * noise(seed, 8))
+                    * billow;
 
                 (x + along * width, base - r * 0.35, r)
             })
@@ -483,6 +500,7 @@ fn clouds(scene: &Scene, count: u32, alpha: f32, t: f32, out: &mut Vec<Mark>) {
             .iter()
             .map(|(px, py, r)| (*px, *py, r * 1.18))
             .collect();
+        let alpha = alpha * if near { 1.0 } else { 0.75 };
 
         out.push(Mark::Cloud {
             puffs: soft,
@@ -618,6 +636,7 @@ mod tests {
             | Mark::Ellipse { alpha, .. }
             | Mark::Cloud { alpha, .. }
             | Mark::Ground { alpha, .. }
+            | Mark::Polyline { alpha, .. }
             | Mark::Flash { alpha } => *alpha,
         }
     }
@@ -634,18 +653,8 @@ mod tests {
 
     #[test]
     fn heavier_rain_means_more_drops_and_more_wind() {
-        let light = marks(
-            &scene(Sky::Rain, Intensity::Light),
-            0.5,
-            0.0,
-            Layer::Weather,
-        );
-        let heavy = marks(
-            &scene(Sky::Rain, Intensity::Heavy),
-            0.5,
-            0.0,
-            Layer::Weather,
-        );
+        let light = marks(&scene(Sky::Rain, Intensity::Light), 0.5, 0.0, Layer::Both);
+        let heavy = marks(&scene(Sky::Rain, Intensity::Heavy), 0.5, 0.0, Layer::Both);
 
         assert!(lines(&heavy) > lines(&light) * 2);
         assert!(wind(Intensity::Violent) > wind(Intensity::Light));
@@ -667,13 +676,13 @@ mod tests {
             &scene(Sky::Rain, Intensity::Moderate),
             0.3,
             0.0,
-            Layer::Weather,
+            Layer::Both,
         );
 
         assert!(!fresh.iter().any(|mark| matches!(mark, Mark::Ground { .. })));
 
         let highest = |sky| {
-            marks(&scene(sky, Intensity::Moderate), 0.3, 1.0, Layer::Weather)
+            marks(&scene(sky, Intensity::Moderate), 0.3, 1.0, Layer::Both)
                 .into_iter()
                 .find_map(|mark| match mark {
                     Mark::Ground { edge, .. } => edge.iter().map(|(_, y)| *y).reduce(f32::min),
@@ -693,7 +702,7 @@ mod tests {
                 &scene(Sky::Rain, Intensity::Moderate),
                 0.5,
                 collected,
-                Layer::Weather,
+                Layer::Both,
             )
             .iter()
             .filter(|mark| matches!(mark, Mark::Disc { .. }))
@@ -734,22 +743,9 @@ mod tests {
     fn layers_split_the_sky_from_the_weather() {
         let rain = scene(Sky::Rain, Intensity::Moderate);
         let sky = marks(&rain, 0.5, 0.5, Layer::Sky);
-        let weather = marks(&rain, 0.5, 0.5, Layer::Weather);
 
         assert!(sky.iter().all(|mark| matches!(mark, Mark::Cloud { .. })));
-        assert_eq!(
-            sky.len() + weather.len(),
-            marks(&rain, 0.5, 0.5, Layer::Both).len()
-        );
-        assert!(
-            marks(
-                &scene(Sky::Clear, Intensity::Moderate),
-                0.5,
-                1.0,
-                Layer::Weather
-            )
-            .is_empty()
-        );
+        assert!(marks(&rain, 0.5, 0.5, Layer::Both).len() > sky.len());
         assert!(has_weather(Sky::Storm) && !has_weather(Sky::Fog));
     }
 

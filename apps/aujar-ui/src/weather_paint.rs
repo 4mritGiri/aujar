@@ -35,7 +35,7 @@ fn circle(
 }
 
 /// Paint `marks` inside `bounds`, every alpha scaled by `strength`.
-fn paint(marks: &[Mark], bounds: Bounds<Pixels>, strength: f32, window: &mut Window) {
+pub(crate) fn paint(marks: &[Mark], bounds: Bounds<Pixels>, strength: f32, window: &mut Window) {
     let (left, top) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let at = |x: f32, y: f32| point(px(left + x), px(top + y));
@@ -55,6 +55,28 @@ fn paint(marks: &[Mark], bounds: Bounds<Pixels>, strength: f32, window: &mut Win
                 line.line_to(at(to.0, to.1));
 
                 if let Ok(path) = line.build() {
+                    window.paint_path(path, white(*alpha));
+                }
+            }
+            Mark::Polyline {
+                points,
+                width,
+                alpha,
+            } => {
+                let mut stroke = PathBuilder::stroke(px(*width));
+                let mut points = points.iter();
+
+                let Some(first) = points.next() else {
+                    continue;
+                };
+
+                stroke.move_to(at(first.0, first.1));
+
+                for (x, y) in points {
+                    stroke.line_to(at(*x, *y));
+                }
+
+                if let Ok(path) = stroke.build() {
                     window.paint_path(path, white(*alpha));
                 }
             }

@@ -10,6 +10,7 @@
 //! are off in Appearance (see `weather_scene`).
 
 use crate::LauncherView;
+use crate::weather_live::live_canvas;
 use crate::weather_paint::scene_canvas;
 use crate::weather_scene::{self, LOOP_SECS, Layer, STILL_T, Scene};
 use aujar_weather::{Sky, Units, WeatherCard};
@@ -17,6 +18,7 @@ use gpui::{
     Animation, AnimationExt, AnyElement, FontWeight, Transformation, div, linear_color_stop,
     linear_gradient, percentage, prelude::*, px, rgb, rgba, svg,
 };
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 /// Text on the sky: white, and two dimmer whites (`0xRRGGBBAA`).
@@ -247,8 +249,10 @@ impl LauncherView {
     }
 
     /// Rain, snow and lightning across the launcher card while a weather result is selected
-    /// (Appearance → Weather effects): drops land on the rows and splash, water and snow
-    /// gather along the bottom, beads form on the glass. The layer takes no clicks.
+    /// (Appearance → Weather effects), simulated with real physics ([`crate::weather_physics`]):
+    /// drops land on the rows and splash, water and snow gather along the bottom for as long as
+    /// the launcher is open and slosh when the window moves, beads run down the glass. The
+    /// layer takes no clicks.
     pub(crate) fn weather_effects_on(&self) -> bool {
         let appearance = &self.settings.appearance;
 
@@ -275,10 +279,20 @@ impl LauncherView {
             .shown_weather()
             .map(|card| format!("{}|{:?}|{:?}", card.place, card.sky, card.intensity));
 
-        match (key, &self.weather_since) {
-            (Some(key), Some((shown, _))) if *shown == key => {}
-            (Some(key), _) => self.weather_since = Some((key, Instant::now())),
-            (None, _) => self.weather_since = None,
+        match (key, self.shown_weather()) {
+            (Some(key), Some(card)) => {
+                self.live_weather
+                    .borrow_mut()
+                    .show(&key, card.sky, card.is_day, card.intensity);
+
+                if !matches!(&self.weather_since, Some((shown, _)) if *shown == key) {
+                    self.weather_since = Some((key, Instant::now()));
+                }
+            }
+            _ => {
+                self.live_weather.borrow_mut().clear();
+                self.weather_since = None;
+            }
         }
     }
 
@@ -295,26 +309,7 @@ impl LauncherView {
             return None;
         }
 
-        let scene = scene_of(card);
-        let since = self.weather_since();
-
-        Some(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .with_animation(
-                    "weather-effects",
-                    Animation::new(Duration::from_secs(LOOP_SECS)).repeat(),
-                    move |layer, t| {
-                        let gathered = gathered(since, scene.intensity);
-
-                        layer.child(scene_canvas(scene, t, gathered, Layer::Weather, OVER_LIST))
-                    },
-                )
-                .into_any_element(),
-        )
+        Some(live_canvas(Rc::clone(&self.live_weather), OVER_LIST))
     }
 
     /// Place, condition, rain and high/low on the left; the temperature, large, on the right.

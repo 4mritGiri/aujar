@@ -57,15 +57,28 @@ With **Weather effects** on (Appearance, needs Animations), a rainy, snowy or st
 makes the weather fall across the whole launcher, as hard as it really falls there (light,
 moderate, heavy or violent, from the forecast's weather code):
 
-- rain slants in the wind (more when it pours), near drops longer and brighter than far ones;
-  drops hit the rows and splash, beads form on the glass and some slide down, and water rises
-  along the bottom with small waves;
-- snow falls in depth, near flakes larger and soft-edged; flakes settle on the rows and melt,
-  and a drift builds along the bottom;
+The weather is simulated with real physics, frame by frame:
+
+- rain falls under gravity against air drag (near drops fast, far ones slower) and is carried
+  by a gusting wind, so it slants more when it pours; drops hit the rows or the water and
+  splash: a ripple, and droplets thrown up that fall back;
+- water gathers along the bottom **for as long as the launcher stays open** (faster when it is
+  heavy), until the card is nine-tenths full. It flows like real shallow water: drops dent it,
+  and waves spread and die down;
+- rain beads on the glass; a bead stays stuck until it is heavy enough, then runs down,
+  sweeping up the beads in its way and leaving a wet trail, and joins the water;
+- snow rides swirling air, settles on the rows and melts, and piles up along the bottom. The
+  pile keeps its slope (snow has friction) and slumps where it gets too steep;
 - storms add lightning: a bright flash and a branching bolt.
 
-Water and snow gather from when the weather is shown (faster when it is heavy). Rain over the
-list is fainter so it stays readable.
+**Moving the window moves the weather.** Fling the launcher and the water sloshes to one side,
+climbs the wall and sprays, then runs back level; snow is shoved into a bank and stays there;
+beads run sideways; what is falling swings with the jolt. This needs to know where the window
+is on screen, which X11 tells apps and GNOME on Wayland does not: on Wayland the weather still
+falls, gathers and flows, but moving the window does not reach it.
+
+Water and snow start fresh each time the launcher opens or a different weather is shown. Rain
+over the list is fainter so it stays readable.
 
 ## Tokens: every utility from the launcher
 

@@ -31,7 +31,9 @@ mod snip_result;
 mod theme;
 mod thumbs;
 mod weather_card;
+mod weather_live;
 mod weather_paint;
+mod weather_physics;
 mod weather_scene;
 mod window_open;
 
@@ -1401,6 +1403,8 @@ struct LauncherView {
     keyword: Option<keyword::Token>,
     /// The weather shown now and when it appeared (rain and snow gather from then).
     weather_since: Option<(String, Instant)>,
+    /// The weather simulation running over the card (see `weather_live`).
+    live_weather: weather_live::SharedWeather,
     /// The divider between the results and the preview pane is being dragged.
     split: Option<aujar_settings_model::SplitDrag>,
     /// A quick setting changed and the results are fetched again shortly.
@@ -1499,6 +1503,7 @@ impl LauncherView {
             lookahead: lookahead::Lookahead::new(LOOKAHEAD_CAPACITY),
             keyword: None,
             weather_since: None,
+            live_weather: Rc::default(),
             split: None,
             quick_refreshing: false,
             more: false,
