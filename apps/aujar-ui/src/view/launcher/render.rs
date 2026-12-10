@@ -443,10 +443,7 @@ impl LauncherView {
                     hints.push(("Ctrl+L", "Look up"));
                 }
 
-                // Only worth a hint when the preview actually has more to show.
-                if f32::from(self.preview_scroll.max_offset().y).abs() > 0.5 {
-                    hints.push(("PgUp/PgDn", "Scroll preview"));
-                }
+                // PgUp/PgDn is hinted over the preview pane itself (`render_scroll_hint`).
             }
             None => {
                 hints.push(("define word", "Dictionary"));

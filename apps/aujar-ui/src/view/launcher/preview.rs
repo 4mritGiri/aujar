@@ -14,8 +14,9 @@ use crate::support::text::first_chars;
 use crate::support::time::age_text;
 use crate::theme::rounded_px;
 use crate::{clips, lookahead, thumbs};
+use aujar_config::PreviewSide;
 use aujar_ipc::SearchHit;
-use gpui::{AnyElement, Context, FontWeight, div, img, point, prelude::*, px, rgb, rgba};
+use gpui::{AnyElement, Context, FontWeight, canvas, div, img, point, prelude::*, px, rgb, rgba};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -763,6 +764,114 @@ impl LauncherView {
             .flex_shrink_0()
             .child(pane)
             .child(self.render_swap_button(cx))
+            .children(self.render_scroll_hint(cx))
             .into_any_element()
     }
+
+    /// Whether the preview pane has more to show below what is in view.
+    fn preview_has_more_below(&self) -> bool {
+        has_more_below(
+            f32::from(self.preview_scroll.offset().y),
+            f32::from(self.preview_scroll.max_offset().y),
+        )
+    }
+
+    /// "PgUp/PgDn Scroll" over the bottom of the preview pane while it has more below.
+    ///
+    /// It floats over the pane, so showing it never changes the pane's size. (In the footer it
+    /// could wrap the footer onto a second row, which shrank the pane until it overflowed and
+    /// so kept the hint on: two layouts were stable and which one appeared depended on timing.)
+    ///
+    /// How far the pane can scroll is only known once it is laid out, so an empty canvas checks
+    /// it then and asks for another frame if the hint drawn now is stale; the next frame is
+    /// final, since the hint does not affect the measurement.
+    fn render_scroll_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let shown = self.preview_has_more_below();
+        let scroll = self.preview_scroll.clone();
+        let view = cx.entity_id();
+        let check = canvas(
+            move |_bounds, window, _cx| {
+                let now = has_more_below(
+                    f32::from(scroll.offset().y),
+                    f32::from(scroll.max_offset().y),
+                );
+
+                // A notify while drawing would not schedule a frame; ask for the next one.
+                if now != shown {
+                    window.on_next_frame(move |_window, cx| cx.notify(view));
+                }
+            },
+            |_bounds, (), _window, _cx| {},
+        )
+        .absolute()
+        .size_0();
+
+        let pal = self.palette;
+        let hint = shown.then(|| {
+            let hint = div()
+                .absolute()
+                .bottom(px(8.))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1p5()
+                .px_2()
+                .py_1()
+                .rounded_full()
+                .bg(rgba(pal.menu))
+                .border_1()
+                .border_color(rgba(pal.border))
+                .child(self.keycap("PgUp/PgDn"))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(pal.text_faint))
+                        .child("Scroll"),
+                );
+
+            // The inner corner: the swap button has the outer one.
+            match self.preview_side() {
+                PreviewSide::Right => hint.left(px(8.)),
+                PreviewSide::Left => hint.right(px(8.)),
+            }
+        });
+
+        Some(div().child(check).children(hint).into_any_element())
+    }
 }
+
+/// Whether a scrolled pane has more below: `offset_y` is how far it is scrolled (GPUI's offset,
+/// zero or negative) and `max_offset_y` how far it can scroll at most (either sign).
+pub fn has_more_below(offset_y: f32, max_offset_y: f32) -> bool {
+    let furthest = max_offset_y.abs();
+
+    furthest > 0.5 && offset_y.abs() < furthest - 0.5
+}
+
+// region:    --- Tests
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_preview_has_more_below_when_it_overflows_and_is_at_the_top() {
+        assert!(has_more_below(0.0, 120.0));
+        assert!(has_more_below(0.0, -120.0));
+    }
+
+    #[test]
+    fn test_preview_has_more_below_not_when_it_fits() {
+        assert!(!has_more_below(0.0, 0.0));
+        assert!(!has_more_below(0.0, 0.4));
+    }
+
+    #[test]
+    fn test_preview_has_more_below_not_once_scrolled_to_the_end() {
+        assert!(has_more_below(-60.0, 120.0));
+        assert!(!has_more_below(-120.0, 120.0));
+        assert!(!has_more_below(-119.8, -120.0));
+    }
+}
+
+// endregion: --- Tests
