@@ -6,6 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 description = "Launch and supervise the NexDesk remote-access suite from Aujar (separate process, no secrets pass through Aujar)"
 
+[lints]
+workspace = true
+
 [dependencies]
 async-trait.workspace = true
 aujar-runtime = { workspace = true }

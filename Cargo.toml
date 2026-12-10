@@ -78,6 +78,13 @@ rust-version = "1.85"
 license = "Apache-2.0"
 repository = "https://github.com/4mritGiri/aujar"
 
+# Every member opts in with `[lints] workspace = true`. Code must not panic on `unwrap` or
+# `expect`: return an error, or make the impossible case unrepresentable. Tests may (see
+# clippy.toml).
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
 [workspace.dependencies]
 anyhow = "1"
 # Prefer ashpd's async-io backend (not tokio) so feature unification with GPUI succeeds.

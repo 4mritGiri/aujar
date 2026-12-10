@@ -6,6 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 description = "Keep the computer from sleeping (Awake): until you say otherwise, or for a set time"
 
+[lints]
+workspace = true
+
 [dependencies]
 async-trait.workspace = true
 aujar-config = { workspace = true }

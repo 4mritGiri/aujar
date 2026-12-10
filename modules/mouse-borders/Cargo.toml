@@ -6,6 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 description = "Share one keyboard and mouse, clipboard and files between Linux machines (Mouse Without Borders for Aujar)"
 
+[lints]
+workspace = true
+
 [features]
 default = ["linux-backend"]
 # evdev/uinput input capture and injection, X11 pointer tracking, clipboard via wl-clipboard/xclip.

@@ -9,6 +9,9 @@ description = "Typed quote card for Aujar (stocks, NEPSE): price, change, market
 # Pure domain logic: no HTTP, no clock, no UI. Providers fill a `QuoteCard`; the launcher draws
 # it with the chart geometry computed here.
 
+[lints]
+workspace = true
+
 [dependencies]
 serde.workspace = true
 thiserror.workspace = true

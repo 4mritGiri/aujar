@@ -1,0 +1,4 @@
+# `#[test]` functions and `#[cfg(test)]` modules may unwrap and expect: a panic there is a
+# failed test. Everywhere else the workspace lints deny both (root Cargo.toml).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

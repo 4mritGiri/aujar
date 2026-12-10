@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Logging setup shared by every Aujar binary"
 
+[lints]
+workspace = true
+
 [dependencies]
 aujar-config.workspace = true
 tracing.workspace = true

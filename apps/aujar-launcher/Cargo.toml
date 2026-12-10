@@ -7,6 +7,9 @@ rust-version.workspace = true
 description = "Aujar command-line client and daemon"
 repository.workspace = true
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "aujar"
 path = "src/main.rs"

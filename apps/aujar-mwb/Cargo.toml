@@ -6,6 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 description = "Mouse Borders agent: share one keyboard and mouse between Linux, macOS and Windows machines"
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "aujar-mwb"
 path = "src/main.rs"

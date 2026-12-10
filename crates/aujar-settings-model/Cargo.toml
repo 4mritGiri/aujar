@@ -9,6 +9,9 @@ description = "Settings catalog, badges, filtering and navigation for Aujar's in
 # Pure domain logic: no GPUI, no files, no network, no clock. The UI (apps/aujar-ui) renders
 # what this crate decides, so the rules are unit-tested without a window.
 
+[lints]
+workspace = true
+
 [dependencies]
 aujar-config = { workspace = true }
 thiserror.workspace = true

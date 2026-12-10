@@ -6,6 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 description = "Screen capture, monitor layout and window positions on Linux, Windows and macOS"
 
+[lints]
+workspace = true
+
 [dependencies]
 anyhow.workspace = true
 image.workspace = true

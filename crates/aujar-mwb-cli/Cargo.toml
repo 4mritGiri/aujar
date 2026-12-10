@@ -6,6 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 description = "The `mwb` command line shared by `aujar mwb` and the standalone `aujar-mwb` agent"
 
+[lints]
+workspace = true
+
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true

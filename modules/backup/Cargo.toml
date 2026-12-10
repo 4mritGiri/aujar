@@ -6,6 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 description = "Scheduled database and file backups to the local machine for Aujar"
 
+[lints]
+workspace = true
+
 [dependencies]
 aujar-config = { workspace = true }
 flate2 = "1"
