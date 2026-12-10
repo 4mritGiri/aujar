@@ -15,6 +15,52 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use gpui::{ClipboardEntry, ClipboardItem, ImageFormat};
+
+use crate::support::time::now_secs;
+
+/// A copied picture: the clipboard item itself (to copy it back) and the file it was saved as
+/// (to show it).
+#[derive(Clone)]
+pub struct ClipImage {
+    pub item: ClipboardItem,
+    pub file: PathBuf,
+    pub extension: &'static str,
+    pub size: u64,
+}
+
+/// One clipboard history entry. A picture has its path as `text`, so the same picture copied
+/// twice is one entry.
+#[derive(Clone)]
+pub struct ClipEntry {
+    pub text: String,
+    /// Unix time in seconds.
+    pub copied_at: u64,
+    pub image: Option<ClipImage>,
+}
+
+/// What a history entry shows as.
+pub enum ClipView<'a> {
+    Text,
+    Image(&'a ClipImage),
+    /// Files copied in the file manager.
+    Files(Vec<PathBuf>),
+}
+
+pub fn clip_view(clip: &ClipEntry) -> ClipView<'_> {
+    if let Some(image) = &clip.image {
+        return ClipView::Image(image);
+    }
+
+    let files = clip_files(&clip.text);
+
+    if files.is_empty() {
+        ClipView::Text
+    } else {
+        ClipView::Files(files)
+    }
+}
+
 /// The largest picture kept in the history.
 pub const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
 
@@ -144,6 +190,110 @@ pub fn clip_files(text: &str) -> Vec<PathBuf> {
     paths
 }
 
+/// Newest first, de-duplicated, bounded. Memory only: never written to disk.
+pub fn push_clip(clips: &mut Vec<ClipEntry>, text: String) {
+    let text = text.trim().to_owned();
+
+    if text.is_empty() || text.chars().count() > 4000 {
+        return;
+    }
+
+    // Copying the same text again moves it to the top with the new time.
+    clips.retain(|existing| existing.text != text);
+    clips.insert(
+        0,
+        ClipEntry {
+            text,
+            copied_at: now_secs(),
+            image: None,
+        },
+    );
+    trim_clips(clips);
+}
+
+/// Forget an entry's saved picture, if it has one.
+pub fn forget_clip(clip: &ClipEntry) {
+    if let Some(image) = &clip.image {
+        let _ = fs::remove_file(&image.file);
+    }
+}
+
+/// At most 50 entries, of which at most `MAX_IMAGES` are pictures; the oldest go first.
+pub fn trim_clips(clips: &mut Vec<ClipEntry>) {
+    let mut images = 0;
+
+    for clip in std::mem::take(clips) {
+        let too_many_images = clip.image.is_some() && {
+            images += 1;
+            images > MAX_IMAGES
+        };
+
+        if clips.len() >= 50 || too_many_images {
+            forget_clip(&clip);
+        } else {
+            clips.push(clip);
+        }
+    }
+}
+
+/// A picture on the clipboard joins the history, saved as a file for its thumbnail.
+pub fn push_clip_image(clips: &mut Vec<ClipEntry>, item: ClipboardItem) {
+    let picture = item.entries().iter().find_map(|entry| match entry {
+        ClipboardEntry::Image(image) => {
+            let extension = match image.format {
+                ImageFormat::Png => "png",
+                ImageFormat::Jpeg => "jpg",
+                ImageFormat::Webp => "webp",
+                ImageFormat::Gif => "gif",
+                ImageFormat::Bmp => "bmp",
+                _ => return None,
+            };
+
+            let big = image.bytes.is_empty() || image.bytes.len() > MAX_IMAGE_BYTES;
+            let file = image_path(&image.bytes, extension);
+
+            (!big && save_image(&file, &image.bytes)).then_some((
+                extension,
+                file,
+                image.bytes.len() as u64,
+            ))
+        }
+        _ => None,
+    });
+
+    let Some((extension, file, size)) = picture else {
+        return;
+    };
+
+    let text = file.to_string_lossy().into_owned();
+
+    // The same picture copied again moves to the top; its file is the same one.
+    clips.retain(|existing| existing.text != text);
+    clips.insert(
+        0,
+        ClipEntry {
+            text,
+            copied_at: now_secs(),
+            image: Some(ClipImage {
+                item,
+                file,
+                extension,
+                size,
+            }),
+        },
+    );
+    trim_clips(clips);
+}
+
+/// Whatever is on the clipboard joins the history: text (or the paths of copied files), else a
+/// picture.
+pub fn capture_clip(clips: &mut Vec<ClipEntry>, item: ClipboardItem) {
+    match item.text().filter(|text| !text.trim().is_empty()) {
+        Some(text) => push_clip(clips, text),
+        None => push_clip_image(clips, item),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,5 +417,31 @@ mod tests {
         assert_eq!(image_label("gif"), "GIF");
         assert_eq!(image_label("bmp"), "BMP");
         assert_eq!(image_label("tiff"), "Image");
+    }
+
+    #[test]
+    fn pushing_a_copy_again_moves_it_to_the_top_with_a_new_time() {
+        let mut clips = vec![
+            ClipEntry {
+                text: "two".into(),
+                copied_at: 200,
+                image: None,
+            },
+            ClipEntry {
+                text: "one".into(),
+                copied_at: 100,
+                image: None,
+            },
+        ];
+
+        push_clip(&mut clips, "  one \n".into());
+
+        let texts: Vec<&str> = clips.iter().map(|clip| clip.text.as_str()).collect();
+
+        assert_eq!(texts, ["one", "two"]);
+        assert!(clips[0].copied_at >= 200);
+
+        push_clip(&mut clips, "   ".into());
+        assert_eq!(clips.len(), 2);
     }
 }
