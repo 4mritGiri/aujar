@@ -160,7 +160,8 @@ pub(crate) fn open(cx: &mut App, picture: RgbaImage) {
         .parse()
         .unwrap_or_default();
 
-    let _ = cx.open_window(options, |window, cx| {
+    // The window opens on the next turn of the loop; nothing needs its handle.
+    cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| SnipResult {
             name: snip::file_name(),
             render: render_image(&picture),
@@ -201,7 +202,9 @@ pub(crate) fn open(cx: &mut App, picture: RgbaImage) {
         window.activate_window();
 
         view
-    });
+    })
+    // Detached: dropping the task would cancel the opening.
+    .detach_and_log_err(cx);
 }
 
 impl SnipResult {

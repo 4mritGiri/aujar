@@ -48,7 +48,7 @@ The UI is a separate GPUI process that talks to the daemon over IPC; see [UI_UX]
 
 ## Vendored code
 
-`third_party/gpui-pre-linux` is GPUI's Linux platform crate with one marked patch (fullscreen on a
+`third_party/gpui_platform_linux` is GPUI's Linux platform crate (official 0.3.0) with one marked patch (fullscreen on a
 chosen monitor), used through `[patch.crates-io]`; see `third_party/README.md`. It is excluded from
 the workspace, so its code is not linted as Aujar's.
 

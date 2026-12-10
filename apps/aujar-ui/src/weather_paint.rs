@@ -4,8 +4,8 @@
 
 use crate::weather_scene::{self, Layer, Mark, Scene};
 use gpui::{
-    AnyElement, Bounds, FillOptions, PathBuilder, PathStyle, Pixels, Window, canvas, fill,
-    linear_color_stop, linear_gradient, point, prelude::*, px, rgba, size,
+    AnyElement, Bounds, FillOptions, FillRule, PathBuilder, PathStyle, Pixels, Window, canvas,
+    fill, linear_color_stop, linear_gradient, point, prelude::*, px, rgba, size,
 };
 
 /// Water is tinted blue; everything else is white.
@@ -87,8 +87,9 @@ fn paint(marks: &[Mark], bounds: Bounds<Pixels>, strength: f32, window: &mut Win
                 .corner_radii(px(radii.0.min(radii.1))),
             ),
             Mark::Cloud { puffs, alpha } => {
-                let mut cloud =
-                    PathBuilder::fill().with_style(PathStyle::Fill(FillOptions::non_zero()));
+                let mut cloud = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
+                    fill_rule: FillRule::NonZero,
+                }));
 
                 for (x, y, r) in puffs {
                     circle(&mut cloud, at, *x, *y, *r);

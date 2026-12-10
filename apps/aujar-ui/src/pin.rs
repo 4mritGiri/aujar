@@ -7,7 +7,7 @@
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, FocusHandle, Focusable, ImageFormat,
-    KeyDownEvent, MouseButton, ObjectFit, RenderImage, ScrollWheelEvent, StyledImage, Window,
+    KeyDownEvent, MouseButton, ObjectFit, RenderImage, ScrollEvent, StyledImage, Window,
     WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowKind, WindowOptions, div,
     img, prelude::*, px, rgb, rgba, size,
 };
@@ -67,7 +67,8 @@ pub(crate) fn open(cx: &mut App, picture: RgbaImage) {
         ..Default::default()
     };
 
-    let _ = cx.open_window(options, |window, cx| {
+    // Detached: dropping the task would cancel the opening.
+    cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| PinView {
             render: crate::snip::render_image(&picture),
             picture,
@@ -80,7 +81,8 @@ pub(crate) fn open(cx: &mut App, picture: RgbaImage) {
         window.focus(&focus, cx);
 
         view
-    });
+    })
+    .detach_and_log_err(cx);
 }
 
 impl PinView {
@@ -94,7 +96,7 @@ impl PinView {
         window.resize(size(px(width), px(height)));
     }
 
-    fn on_scroll(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let delta = f32::from(event.delta.pixel_delta(px(20.0)).y);
 
         if delta != 0.0 {
@@ -150,7 +152,7 @@ impl Render for PinView {
                     .object_fit(ObjectFit::Fill),
             )
             .on_key_down(cx.listener(Self::on_key_down))
-            .on_scroll_wheel(cx.listener(Self::on_scroll))
+            .on_scroll(cx.listener(Self::on_scroll))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, event: &gpui::MouseDownEvent, window, _| {

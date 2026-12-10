@@ -10,8 +10,8 @@ use crate::markup::{self, Area, Edits, Mark, Point, Tool};
 use aujar_text_extractor::redact::CoverStyle;
 use gpui::{
     BorderStyle, Bounds, ContentMask, Context, Hsla, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, ScrollDelta, ScrollWheelEvent,
-    Window, canvas, fill, outline, point, prelude::*, px, quad, rgb, rgba, size,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, ScrollDelta, ScrollEvent, Window,
+    canvas, fill, outline, point, prelude::*, px, quad, rgb, rgba, size,
 };
 
 /// A mark being drawn.
@@ -246,7 +246,7 @@ impl SnipResult {
     /// Scrolling moves a zoomed picture; with Ctrl (Cmd), it zooms around the pointer.
     pub(super) fn on_scroll(
         &mut self,
-        event: &ScrollWheelEvent,
+        event: &ScrollEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

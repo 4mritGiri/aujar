@@ -1,7 +1,7 @@
 # ADR 0002: Use GPUI for the desktop UI
 
-- Status: proposed. Spike result so far: builds with `gpui-pre =0.3.3` and runs on a Wayland
-  session; checklist in [UI_SPIKE](../UI_SPIKE.md) still to be completed.
+- Status: proposed. Spike result so far: builds with the official `gpui =0.3.0` and runs on a
+  Wayland session; checklist in [UI_SPIKE](../UI_SPIKE.md) still to be completed.
 
 ## Context
 
@@ -16,9 +16,13 @@ Known constraints:
   `libc`), and a git dependency on Zed `main` failed to resolve. The spike therefore uses the
   community-published `gpui-pre*` snapshots of Zed `main` (zed@5b055fa), whose API differs from
   0.2.x (separate `gpui_platform`, `application()` entry point).
-- **Supply chain:** these crates are published by a third party (a GPUI contributor), not by
-  Zed. Before shipping: review the publisher and diff the snapshot against the upstream commit
-  recorded in its metadata, and switch to an official Zed release as soon as one builds.
+  *Update (2026-12):* Zed published `gpui` / `gpui_platform` 0.3.0 on crates.io
+  (<https://gpui.rs>), which builds; `aujar-ui` moved to it and the `gpui-pre*` crates are gone.
+  Main API change: `App::open_window` returns a `Task` (the window opens asynchronously, and
+  dropping the task cancels it); `aujar-ui` wraps it in `window_open::open_window_then`.
+- **Supply chain:** the `gpui-pre*` snapshots were published by a third party; that concern is
+  resolved by the move to Zed's own releases. The vendored Linux crate
+  (`third_party/gpui_platform_linux`) must still be diffed against its release on each upgrade.
 - GPUI has no global-hotkey support on Wayland (protocol limitation) and, in at least some
   builds, no `wlr-layer-shell`, which a launcher/overlay wants on Sway, Hyprland and KDE.
 - GPU rendering needs a working Vulkan/GL driver. Headless, VM and very old hardware need a
@@ -28,7 +32,7 @@ Known constraints:
 
 1. Build the UI with GPUI, in a **separate process** (`aujar-ui`) that talks to the daemon
    over the existing IPC. The daemon stays headless and toolkit-free.
-2. Pin GPUI to exact versions (`gpui-pre =0.3.3`, `gpui-pre-platform =0.3.3`) in
+2. Pin GPUI to exact versions (`gpui =0.3.0`, `gpui_platform =0.3.0`; they must move together) in
    `apps/aujar-ui/Cargo.toml` and commit `Cargo.lock`; upgrade deliberately via PR.
 3. Keep `aujar-ui` **outside the default workspace members** so `cargo check` for the platform
    crates does not require GPU/windowing system libraries. UI has its own CI job.

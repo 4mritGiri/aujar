@@ -27,14 +27,11 @@ aujar-color = { path = "../../modules/color", version = "0.1.1" }
 aujar-ipc = { workspace = true }
 aujar-log = { workspace = true }
 aujar-mouse-borders = { path = "../../modules/mouse-borders", version = "0.1.1", default-features = false }
-# GPUI snapshot of Zed `main` (zed@5b055fa), published to crates.io by a GPUI contributor
-# (huacnlee) as `gpui-pre*`. Chosen because:
-#  - the crates.io `gpui 0.2.2` pulls `xattr 0.2.3`, which no longer compiles against recent `libc`;
-#  - a git dependency on Zed `main` fails to resolve (`gpui_platform` vs `windows-manifest`).
-# Third-party snapshot: see the supply-chain note in docs/adr/0002-ui-framework-gpui.md.
-# Exact pins: GPUI's API changes between releases. Upgrade deliberately.
-gpui = { package = "gpui-pre", version = "=0.3.3" }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.3", features = ["font-kit", "wayland", "x11"] }
+# GPUI from Zed's own crates.io releases (github.com/zed-industries/gpui, https://gpui.rs).
+# `gpui` and `gpui_platform` must move together (two copies would mean two `App` types).
+# Exact pins: GPUI is pre-1.0 and its API changes between releases. Upgrade deliberately.
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
 libc = "0.2"
 tiny-skia = "0.11"
 tokio = { version = "1", features = ["rt", "time"] }

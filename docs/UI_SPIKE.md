@@ -31,7 +31,7 @@ cargo run -p aujar-launcher-app -- launcher toggle            # window closes
 
 | Check | How | Result |
 |---|---|---|
-| Builds with pinned `gpui-pre =0.3.3` / `gpui-pre-platform =0.3.3` | `cargo build` | ✅ Ubuntu, rustc 1.97, debug build 2m39s |
+| Builds with pinned `gpui =0.3.0` / `gpui_platform =0.3.0` | `cargo build` | ✅ Ubuntu, rustc 1.97 (earlier `gpui-pre 0.3.3`: debug build 2m39s) |
 | Window opens on your session | toggle | ✅ Wayland (GNOME-style session): window opens with rounded corners and live results |
 | Toggle show/hide from the CLI | `launcher toggle` twice | ✅ "Delivered to 1 subscriber" |
 | Typing, selection, Enter-to-launch, Esc | use the keyboard | |
@@ -57,9 +57,10 @@ cargo run -p aujar-launcher-app -- launcher toggle            # window closes
 - The window looked very slightly translucent in a screenshot (a terminal border line showed through).
   Check whether that is intended; the background color is set opaque in code.
 - The official crates.io `gpui 0.2.2` failed to build on a current toolchain (`xattr 0.2.3` vs
-  `libc`) and a git dependency on Zed `main` failed to resolve, so the spike uses the community
-  `gpui-pre*` snapshot crates (zed@5b055fa). Commit the root `Cargo.lock` (it now also locks the UI).
-- The snapshot's Linux platform crate depends on a wgpu-based renderer crate (`gpui-pre-wgpu`), so
+  `libc`) and a git dependency on Zed `main` failed to resolve, so the spike first used the community
+  `gpui-pre*` snapshot crates (zed@5b055fa). It now uses Zed's official `gpui` 0.3.0. Commit the
+  root `Cargo.lock` (it also locks the UI).
+- The Linux platform crate depends on a wgpu-based renderer crate (`gpui_renderer_wgpu`), so
   rendering goes through wgpu (Vulkan/GL). Confirm the active backend on your machine and record it.
 
 ## Decision rule

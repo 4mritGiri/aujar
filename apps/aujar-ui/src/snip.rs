@@ -719,7 +719,12 @@ fn deliver(cx: &mut App, session: &Entity<Session>, captured: Result<CaptureResu
 /// Open one overlay per monitor, each full screen on its own monitor, like Windows: see-through
 /// over the live screen, or showing its part of the picture when there is one. The toolbar
 /// starts on the primary monitor and follows the pointer.
-pub(crate) fn open(cx: &mut App, shot: Shot) -> Vec<WindowHandle<SnipView>> {
+/// GPUI opens windows on the next turn of the loop: `done` gets the overlays once they are up.
+pub(crate) fn open(
+    cx: &mut App,
+    shot: Shot,
+    done: impl FnOnce(Vec<WindowHandle<SnipView>>, &mut App) + 'static,
+) {
     let displays: Vec<(DisplayId, Bounds<Pixels>)> = cx
         .displays()
         .iter()
@@ -744,7 +749,8 @@ pub(crate) fn open(cx: &mut App, shot: Shot) -> Vec<WindowHandle<SnipView>> {
         displays.into_iter().map(Some).collect()
     };
 
-    let mut overlays = Vec::new();
+    let shot = std::rc::Rc::new(shot);
+    let mut opening = Vec::new();
 
     for target in targets {
         let bounds = target.map_or_else(
@@ -782,10 +788,10 @@ pub(crate) fn open(cx: &mut App, shot: Shot) -> Vec<WindowHandle<SnipView>> {
             )
         });
         let session = session.clone();
-        let shot = &shot;
+        let shot = std::rc::Rc::clone(&shot);
 
         let opened = cx.open_window(options, move |window, cx| {
-            let view = cx.new(|cx| SnipView::new(session, display, shot, cx));
+            let view = cx.new(|cx| SnipView::new(session, display, &shot, cx));
 
             if display.is_none_or(|(id, _)| Some(id) == primary) {
                 let focus = view.read(cx).focus_handle.clone();
@@ -795,19 +801,30 @@ pub(crate) fn open(cx: &mut App, shot: Shot) -> Vec<WindowHandle<SnipView>> {
             view
         });
 
-        if let Ok(handle) = opened {
-            overlays.push((target.map(|(id, _)| id), handle));
-        }
+        opening.push((target.map(|(id, _)| id), opened));
     }
 
-    session.update(cx, |session, _| session.overlays = overlays.clone());
-
-    // The desktop may ignore a fullscreen request made before the window was shown; ask again
-    // once they are up, so no overlay sits in a window of its own.
-    let handles: Vec<WindowHandle<SnipView>> = overlays.iter().map(|(_, handle)| *handle).collect();
-    let retry = handles.clone();
-
     cx.spawn(async move |cx| {
+        let mut overlays = Vec::new();
+
+        for (display, opened) in opening {
+            match opened.await {
+                Ok(handle) => overlays.push((display, handle)),
+                Err(error) => tracing::warn!(%error, "could not open a snip overlay"),
+            }
+        }
+
+        let handles: Vec<WindowHandle<SnipView>> =
+            overlays.iter().map(|(_, handle)| *handle).collect();
+        let retry = handles.clone();
+
+        cx.update(|cx| {
+            session.update(cx, |session, _| session.overlays = overlays);
+            done(handles, cx);
+        });
+
+        // The desktop may ignore a fullscreen request made before the window was shown; ask
+        // again once they are up, so no overlay sits in a window of its own.
         for _ in 0..3 {
             cx.background_executor()
                 .timer(Duration::from_millis(150))
@@ -833,8 +850,6 @@ pub(crate) fn open(cx: &mut App, shot: Shot) -> Vec<WindowHandle<SnipView>> {
         }
     })
     .detach();
-
-    handles
 }
 
 /// A desktop notification (`notify-send`); best effort, off the UI thread.

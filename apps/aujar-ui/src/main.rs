@@ -33,6 +33,7 @@ mod thumbs;
 mod weather_card;
 mod weather_paint;
 mod weather_scene;
+mod window_open;
 
 use anyhow::{Result, bail};
 use aujar_config::{History, LauncherPosition, PreviewSide, Settings};
@@ -58,9 +59,11 @@ use model::{
 };
 use settings_view::SettingsView;
 use std::{
+    cell::RefCell,
     fs,
     path::{Path, PathBuf},
     process::Command,
+    rc::Rc,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -5858,11 +5861,20 @@ fn background_for(settings: &Settings) -> WindowBackgroundAppearance {
     }
 }
 
+/// Open the launcher. GPUI opens windows on the next turn of the loop: until then
+/// `state.launcher_opening` is set and [`with_launcher`] queues what should happen to it.
 fn open_launcher(
     cx: &mut App,
+    shared: &SharedState,
+    state: &mut UiState,
     requests: async_channel::Sender<UiRequest>,
-    clips: &mut Vec<ClipEntry>,
-) -> Option<WindowHandle<LauncherView>> {
+) {
+    if state.launcher_opening {
+        return;
+    }
+
+    let clips = &mut state.clips;
+
     // Re-read the settings every time, so changes apply on the next open.
     let settings = Settings::load_or_default();
     let bounds = launcher_bounds(&settings, cx);
@@ -5894,7 +5906,10 @@ fn open_launcher(
         ..Default::default()
     };
 
-    cx.open_window(options, move |window, cx| {
+    state.launcher_opening = true;
+
+    let shared = Rc::clone(shared);
+    let build = move |window: &mut Window, cx: &mut App| {
         let view = cx.new(|cx| LauncherView::new(requests, settings, snapshot, cx));
         let focus_handle = view.read(cx).focus_handle.clone();
 
@@ -5976,9 +5991,40 @@ fn open_launcher(
         }
 
         view
-    })
-    .ok()
+    };
+
+    window_open::open_window_then(cx, options, build, move |handle, cx| {
+        let queued = {
+            let mut state = shared.borrow_mut();
+
+            state.launcher_opening = false;
+            state.launcher = handle;
+            std::mem::take(&mut state.launcher_then)
+        };
+
+        // What was asked of the launcher while it was opening (settings, close, ...).
+        if let Some(handle) = handle {
+            for then in queued {
+                let _ = handle.update(cx, |view, window, cx| then(view, window, cx));
+            }
+        }
+    });
 }
+
+/// Something to do with the launcher once it is open.
+type LauncherThen = Box<dyn FnOnce(&mut LauncherView, &mut Window, &mut Context<LauncherView>)>;
+
+/// Do `then` with the launcher: now when it is open, once it is when it is opening.
+fn with_launcher(cx: &mut App, state: &mut UiState, then: LauncherThen) {
+    if let Some(handle) = state.launcher.as_ref() {
+        let _ = handle.update(cx, |view, window, cx| then(view, window, cx));
+    } else if state.launcher_opening {
+        state.launcher_then.push(then);
+    }
+}
+
+/// The UI state, shared with the tasks that finish opening windows.
+type SharedState = Rc<RefCell<UiState>>;
 
 /// Newest first, de-duplicated, bounded. Memory only: never written to disk.
 fn push_clip(clips: &mut Vec<ClipEntry>, text: String) {
@@ -6090,6 +6136,7 @@ fn capture_clip(clips: &mut Vec<ClipEntry>, item: ClipboardItem) {
 /// settings, on `page` when given.
 fn show_settings(
     cx: &mut App,
+    shared: &SharedState,
     state: &mut UiState,
     requests: &async_channel::Sender<UiRequest>,
     page: Option<PageId>,
@@ -6101,17 +6148,24 @@ fn show_settings(
     });
 
     if !usable {
-        state.launcher = open_launcher(cx, requests.clone(), &mut state.clips);
+        state.launcher = None;
+        open_launcher(cx, shared, state, requests.clone());
     }
 
-    if let Some(handle) = state.launcher.as_ref() {
-        let _ = handle.update(cx, |view, window, cx| view.enter_settings(page, window, cx));
-    }
+    with_launcher(
+        cx,
+        state,
+        Box::new(move |view, window, cx| view.enter_settings(page, window, cx)),
+    );
 }
 
 #[derive(Default)]
 struct UiState {
     launcher: Option<WindowHandle<LauncherView>>,
+    /// The launcher window has been asked for and is not open yet.
+    launcher_opening: bool,
+    /// What to do with the launcher once it is open (see [`with_launcher`]).
+    launcher_then: Vec<LauncherThen>,
     color_editor: Option<WindowHandle<color_editor::ColorEditorView>>,
     /// The snipping overlays (one per monitor), while they are open.
     snip: Vec<WindowHandle<snip::SnipView>>,
@@ -6121,10 +6175,13 @@ struct UiState {
 
 fn handle_message(
     cx: &mut App,
-    state: &mut UiState,
+    shared: &SharedState,
     requests: &async_channel::Sender<UiRequest>,
     message: UiMessage,
 ) {
+    let mut guard = shared.borrow_mut();
+    let state = &mut *guard;
+
     // Forget handles of windows the user already closed (Esc, Enter, window manager).
     if state
         .launcher
@@ -6143,8 +6200,10 @@ fn handle_message(
     }
 
     match message {
-        UiMessage::Launcher(LauncherCommand::Settings) => show_settings(cx, state, requests, None),
-        UiMessage::OpenSettings(page) => show_settings(cx, state, requests, page),
+        UiMessage::Launcher(LauncherCommand::Settings) => {
+            show_settings(cx, shared, state, requests, None)
+        }
+        UiMessage::OpenSettings(page) => show_settings(cx, shared, state, requests, page),
         UiMessage::Launcher(LauncherCommand::ColorPicker) => {
             let settings = Settings::load_or_default();
 
@@ -6154,13 +6213,13 @@ fn handle_message(
                         color_picker::start_pick(cx)
                     }
                     aujar_config::ColorPickerActivation::OpenEditor => {
-                        color_picker::open_editor(cx, state)
+                        color_picker::open_editor(cx, shared, state)
                     }
                 }
             }
         }
         UiMessage::Launcher(LauncherCommand::ColorEditor) | UiMessage::ColorEditor => {
-            color_picker::open_editor(cx, state)
+            color_picker::open_editor(cx, shared, state)
         }
         UiMessage::Launcher(command @ (LauncherCommand::Snip | LauncherCommand::SnipText)) => {
             let open = state
@@ -6173,6 +6232,10 @@ fn handle_message(
                 // The launcher must not be over the screen being snipped.
                 if let Some(handle) = state.launcher.take() {
                     let _ = handle.update(cx, |_, window, _| window.remove_window());
+                } else if state.launcher_opening {
+                    state
+                        .launcher_then
+                        .push(Box::new(|_, window, _| window.remove_window()));
                 }
 
                 let mode = if command == LauncherCommand::SnipText {
@@ -6193,12 +6256,16 @@ fn handle_message(
             }
         }
         UiMessage::SnipReady(shot) => {
-            state.snip = snip::open(cx, shot);
+            let shared = Rc::clone(shared);
+
+            snip::open(cx, shot, move |overlays, _cx| {
+                shared.borrow_mut().snip = overlays;
+            });
         }
         UiMessage::ColorPick => color_picker::start_pick(cx),
-        UiMessage::ColorPicked(color) => color_picker::picked(cx, state, color),
+        UiMessage::ColorPicked(color) => color_picker::picked(cx, shared, state, color),
         UiMessage::Launcher(command) => {
-            let is_open = state.launcher.is_some();
+            let is_open = state.launcher.is_some() || state.launcher_opening;
             debug(&format!(
                 "launcher command: {} (open: {is_open})",
                 match command {
@@ -6215,12 +6282,17 @@ fn handle_message(
             };
 
             match (is_open, want_open) {
-                (false, true) => {
-                    state.launcher = open_launcher(cx, requests.clone(), &mut state.clips)
-                }
+                (false, true) => open_launcher(cx, shared, state, requests.clone()),
                 (true, false) => {
                     if let Some(handle) = state.launcher.take() {
                         let _ = handle.update(cx, |view, window, cx| view.close(window, cx));
+                    } else {
+                        // Still opening: close it as soon as it is there.
+                        with_launcher(
+                            cx,
+                            state,
+                            Box::new(|view, window, cx| view.close(window, cx)),
+                        );
                     }
                 }
                 _ => {}
@@ -6780,10 +6852,10 @@ fn main() {
             }
 
             cx.spawn(async move |cx| {
-                let mut state = UiState::default();
+                let state: SharedState = Rc::default();
 
                 while let Ok(message) = message_rx.recv().await {
-                    cx.update(|cx| handle_message(cx, &mut state, &request_tx, message));
+                    cx.update(|cx| handle_message(cx, &state, &request_tx, message));
                 }
             })
             .detach();

@@ -145,23 +145,32 @@ pub(crate) fn start_pick(cx: &mut App) {
 }
 
 /// A color was picked: copy it in the default format, remember it, show it in the editor.
-pub(crate) fn picked(cx: &mut App, state: &mut crate::UiState, color: Rgb) {
+pub(crate) fn picked(
+    cx: &mut App,
+    shared: &crate::SharedState,
+    state: &mut crate::UiState,
+    color: Rgb,
+) {
     let settings = Settings::load_or_default();
 
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(default_text(
         &settings, color,
     )));
     remember(color);
-    open_editor(cx, state);
+    open_editor(cx, shared, state);
 }
 
 /// Show the editor, replacing one that is open: it reads the history again and comes to front.
-pub(crate) fn open_editor(cx: &mut App, state: &mut crate::UiState) {
+pub(crate) fn open_editor(cx: &mut App, shared: &crate::SharedState, state: &mut crate::UiState) {
     if let Some(handle) = state.color_editor.take() {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
     }
 
-    state.color_editor = crate::color_editor::open_window(cx);
+    let shared = std::rc::Rc::clone(shared);
+
+    crate::color_editor::open_window(cx, move |handle, _cx| {
+        shared.borrow_mut().color_editor = handle;
+    });
 }
 
 #[cfg(test)]

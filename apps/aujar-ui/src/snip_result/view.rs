@@ -627,7 +627,7 @@ impl SnipResult {
             // Drawing on the picture; the space around it moves the window (or, zoomed in,
             // the picture).
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_picture_down))
-            .on_scroll_wheel(cx.listener(Self::on_scroll))
+            .on_scroll(cx.listener(Self::on_scroll))
             .child(
                 canvas(
                     |_, _, _| {},

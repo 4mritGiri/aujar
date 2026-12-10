@@ -200,4 +200,4 @@ opt-level = 1
 
 # GPUI's Linux crate with one patch: fullscreen on a chosen monitor (third_party/README.md).
 [patch.crates-io]
-gpui-pre-linux = { path = "third_party/gpui-pre-linux" }
+gpui_platform_linux = { path = "third_party/gpui_platform_linux" }

@@ -1335,7 +1335,11 @@ impl Render for ColorEditorView {
 }
 
 /// Open the editor, or replace the one that is open (so it shows the current history).
-pub(crate) fn open_window(cx: &mut App) -> Option<WindowHandle<ColorEditorView>> {
+/// Open the editor; `done` gets its handle once GPUI has opened it.
+pub(crate) fn open_window(
+    cx: &mut App,
+    done: impl FnOnce(Option<WindowHandle<ColorEditorView>>, &mut App) + 'static,
+) {
     let settings = Settings::load_or_default();
     let bounds = Bounds::centered(None, size(px(WINDOW_W), px(WINDOW_H)), cx);
 
@@ -1355,15 +1359,16 @@ pub(crate) fn open_window(cx: &mut App) -> Option<WindowHandle<ColorEditorView>>
         ..Default::default()
     };
 
-    cx.open_window(options, |window, cx| {
+    let build = |window: &mut Window, cx: &mut App| {
         let view = cx.new(|cx| ColorEditorView::new(cx));
         let focus_handle = view.read(cx).focus_handle.clone();
 
         window.focus(&focus_handle, cx);
 
         view
-    })
-    .ok()
+    };
+
+    crate::window_open::open_window_then(cx, options, build, done);
 }
 
 #[cfg(test)]
