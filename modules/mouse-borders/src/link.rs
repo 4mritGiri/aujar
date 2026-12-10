@@ -274,11 +274,10 @@ where
         Some("a machine cannot connect to itself; names must be unique".to_owned())
     } else if !shared.config.layout.contains(&peer) {
         Some(format!("`{peer}` is not in this machine's layout"))
-    } else if expected.as_ref().is_some_and(|expected| *expected != peer) {
-        Some(format!(
-            "expected `{}` but reached `{peer}`",
-            expected.as_ref().unwrap()
-        ))
+    } else if let Some(expected) = expected.as_ref()
+        && *expected != peer
+    {
+        Some(format!("expected `{expected}` but reached `{peer}`"))
     } else {
         None
     };

@@ -176,7 +176,7 @@ pub fn hostname_as_machine_name() -> MachineName {
         .take(63)
         .collect();
 
-    MachineName::new(&cleaned).unwrap_or_else(|_| MachineName::new("aujar").expect("valid"))
+    MachineName::new(&cleaned).unwrap_or_else(|_| MachineName::fallback())
 }
 
 fn parse_screen(text: &str) -> Result<Option<Size>> {

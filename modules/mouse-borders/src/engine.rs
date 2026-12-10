@@ -141,11 +141,17 @@ pub(crate) struct Shared {
 
 impl Shared {
     pub fn is_connected(&self, name: &MachineName) -> bool {
-        self.connected.lock().unwrap().contains(name)
+        self.connected
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(name)
     }
 
     fn set_connected(&self, name: &MachineName, connected: bool) {
-        let mut set = self.connected.lock().unwrap();
+        let mut set = self
+            .connected
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
 
         if connected {
             set.insert(name.clone());
@@ -155,15 +161,25 @@ impl Shared {
     }
 
     fn any_connected(&self) -> bool {
-        !self.connected.lock().unwrap().is_empty()
+        !self
+            .connected
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty()
     }
 
     pub fn hello(&self) -> Hello {
-        self.hello.lock().unwrap().clone()
+        self.hello
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     fn set_screen(&self, screen: Size) {
-        self.hello.lock().unwrap().screen = screen;
+        self.hello
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .screen = screen;
     }
 
     pub fn next_connection_id(&self) -> u64 {

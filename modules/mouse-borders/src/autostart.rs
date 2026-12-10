@@ -264,7 +264,9 @@ fn apply(plan: &Plan, ignore_command_failures: bool) -> Result<()> {
     }
 
     for command in &plan.commands {
-        let (program, args) = command.split_first().expect("a command has a program");
+        let Some((program, args)) = command.split_first() else {
+            return Err(Error::Other("an autostart command has no program".into()));
+        };
         let status = Command::new(program)
             .args(args)
             .status()

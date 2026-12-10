@@ -17,6 +17,8 @@ pub const PLANE_ROWS: u8 = 3;
 pub const PLANE_SLOTS: usize = PLANE_COLS as usize * PLANE_ROWS as usize;
 
 const MAX_NAME_LEN: usize = 63;
+/// A valid name (checked by a test) for [`MachineName::fallback`].
+const FALLBACK_NAME: &str = "aujar";
 
 /// A validated machine name: 1 to 63 characters of `A-Z a-z 0-9 . - _`.
 ///
@@ -51,6 +53,11 @@ impl MachineName {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// The name used when nothing better is available (a hostname with no usable characters).
+    pub(crate) fn fallback() -> Self {
+        Self(FALLBACK_NAME.to_owned())
     }
 }
 
@@ -341,6 +348,15 @@ mod tests {
         assert!(MachineName::new("../etc").is_err());
         assert!(MachineName::new("line\nbreak").is_err());
         assert!(MachineName::new("x".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn test_layout_machine_name_fallback_is_valid() {
+        // -- Exec
+        let validated = MachineName::new(FALLBACK_NAME).ok();
+
+        // -- Check
+        assert_eq!(validated, Some(MachineName::fallback()));
     }
 
     #[test]

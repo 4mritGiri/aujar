@@ -498,7 +498,11 @@ impl MouseBordersModule {
 
     /// Access for IPC handlers; `None` until the module has started.
     pub fn handle(&self) -> Option<ServiceHandle> {
-        self.inner.handle.lock().unwrap().clone()
+        self.inner
+            .handle
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 }
 
@@ -514,7 +518,11 @@ impl Module for MouseBordersModule {
         if slot.is_none() {
             let supervisor = Arc::new(Supervisor::spawn(self.inner.profile.clone()));
 
-            *self.inner.handle.lock().unwrap() = Some(supervisor.handle());
+            *self
+                .inner
+                .handle
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(supervisor.handle());
             *slot = Some(supervisor);
         }
 

@@ -150,13 +150,19 @@ pub struct MemoryAudit(Arc<Mutex<Vec<AuditEvent>>>);
 
 impl MemoryAudit {
     pub fn events(&self) -> Vec<AuditEvent> {
-        self.0.lock().unwrap().clone()
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 }
 
 impl AuditSink for MemoryAudit {
     fn record(&self, event: AuditEvent) {
-        self.0.lock().unwrap().push(event);
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(event);
     }
 }
 
@@ -246,21 +252,20 @@ impl FileAudit {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-        if guard.is_none() {
-            *guard = Some(self.open()?);
-        }
+        // Taken out while we work on it: if opening or rotating fails, nothing is held open.
+        let mut current = match guard.take() {
+            Some(open) => open,
+            None => self.open()?,
+        };
 
-        if let Some((_, size)) = guard.as_ref()
-            && *size > 0
-            && *size + line.len() as u64 > self.max_bytes
-        {
+        if current.1 > 0 && current.1 + line.len() as u64 > self.max_bytes {
             // Close, rotate, reopen: never rename a file we still hold open for writing.
-            *guard = None;
+            drop(current);
             self.rotate()?;
-            *guard = Some(self.open()?);
+            current = self.open()?;
         }
 
-        let (file, size) = guard.as_mut().expect("opened above");
+        let (file, size) = guard.insert(current);
 
         file.write_all(line)?;
         file.flush()?;

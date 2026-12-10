@@ -88,16 +88,27 @@ pub struct SinkLog(Arc<Mutex<Vec<SinkEvent>>>);
 
 impl SinkLog {
     pub fn snapshot(&self) -> Vec<SinkEvent> {
-        self.0.lock().unwrap().clone()
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     /// Take and clear the recorded events.
     pub fn take(&self) -> Vec<SinkEvent> {
-        std::mem::take(&mut *self.0.lock().unwrap())
+        std::mem::take(
+            &mut *self
+                .0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
     }
 
     pub fn clear(&self) {
-        self.0.lock().unwrap().clear();
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
     }
 }
 
@@ -113,7 +124,11 @@ impl MemorySink {
     }
 
     fn record(&self, event: SinkEvent) -> Result<()> {
-        self.log.0.lock().unwrap().push(event);
+        self.log
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(event);
 
         Ok(())
     }
@@ -164,7 +179,10 @@ impl MemoryDesktop {
     }
 
     pub fn set_pointer(&self, position: Position) {
-        let mut pointer = self.pointer.lock().unwrap();
+        let mut pointer = self
+            .pointer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
 
         if pointer.is_some() {
             *pointer = Some(position);
@@ -180,7 +198,7 @@ impl Desktop for MemoryDesktop {
     fn pointer(&self) -> Result<Position> {
         self.pointer
             .lock()
-            .unwrap()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .ok_or_else(|| Error::unsupported("pointer tracking", "memory desktop"))
     }
 }
@@ -202,11 +220,17 @@ impl MemoryClipboard {
     }
 
     pub fn set(&self, content: ClipboardContent) {
-        *self.content.lock().unwrap() = Some(content);
+        *self
+            .content
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(content);
     }
 
     pub fn get(&self) -> Option<ClipboardContent> {
-        self.content.lock().unwrap().clone()
+        self.content
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 }
 
@@ -233,14 +257,20 @@ pub struct MemoryLocker(Arc<Mutex<u32>>);
 
 impl MemoryLocker {
     pub fn count(&self) -> u32 {
-        *self.0.lock().unwrap()
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
 #[async_trait]
 impl ScreenLocker for MemoryLocker {
     async fn lock(&self) -> Result<()> {
-        *self.0.lock().unwrap() += 1;
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) += 1;
 
         Ok(())
     }
@@ -285,7 +315,10 @@ impl EdgeHandle {
 
     /// Everything the engine told the watcher so far.
     pub fn controls(&self) -> Vec<EdgeControl> {
-        self.controls.lock().unwrap().clone()
+        self.controls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 }
 
@@ -307,7 +340,7 @@ impl EdgeWatcher for MemoryEdges {
                     None => break,
                 },
                 message = control.recv() => match message {
-                    Some(message) => self.controls.lock().unwrap().push(message),
+                    Some(message) => self.controls.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(message),
                     None => break,
                 },
             }

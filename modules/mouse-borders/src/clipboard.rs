@@ -129,9 +129,14 @@ impl Assembler {
 
             ClipboardPacket::End { id, sha256 } => {
                 self.current(id)?;
-                let Partial {
+                let Some(Partial {
                     kind, total, data, ..
-                } = self.partial.take().expect("checked above");
+                }) = self.partial.take()
+                else {
+                    return Err(Error::Protocol(
+                        "clipboard packet without a matching start".into(),
+                    ));
+                };
 
                 if data.len() as u64 != total {
                     return Err(Error::Protocol("clipboard data is incomplete".into()));

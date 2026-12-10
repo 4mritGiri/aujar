@@ -122,7 +122,11 @@ impl CliClipboard {
             .spawn()
             .map_err(|error| Error::Other(format!("cannot run {program}: {error}")))?;
 
-        let mut stdout = child.stdout.take().expect("piped");
+        // `kill_on_drop` ends the child if we return here.
+        let mut stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| Error::Other(format!("cannot read the output of {program}")))?;
         let mut data = Vec::new();
         let limit = MAX_CLIPBOARD_BYTES + 1;
 
@@ -173,7 +177,10 @@ impl CliClipboard {
             .spawn()
             .map_err(|error| Error::Other(format!("cannot run {program}: {error}")))?;
 
-        let mut stdin = child.stdin.take().expect("piped");
+        let Some(mut stdin) = child.stdin.take() else {
+            let _ = child.start_kill();
+            return Err(Error::Other(format!("cannot write to {program}")));
+        };
 
         timeout(TOOL_TIMEOUT, async {
             stdin.write_all(data).await?;
