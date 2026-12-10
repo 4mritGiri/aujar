@@ -1,7 +1,0 @@
-[package]
-name="powertoys-power-rename"
-version.workspace=true
-edition.workspace=true
-license.workspace=true
-[dependencies]
-powertoys-core={path="../../crates/core"}

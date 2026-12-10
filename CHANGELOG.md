@@ -192,7 +192,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - Rename rejects targets containing path separators, NUL, `.` or `..`.
 
 ### Removed
-- Unreferenced legacy `powertoys-*` crates and apps.
+- Unreferenced legacy crates and apps that were never workspace members: the `powertoys-*` stubs (`crates/{config,core,daemon,ipc,platform}`, `apps/{always_on_top,color_picker,launcher,power_rename,screen_ruler}`) and the early `crates/aujar-ui`, `apps/aujar`, `apps/aujar-daemon` and `apps/aujar-settings` placeholders. `modules/workspace` stays: it is the documented placeholder for the planned workspace manager.
 
 ## [0.1.1]
 - Rename engine with plan/preview, collision detection and two-phase execution.
