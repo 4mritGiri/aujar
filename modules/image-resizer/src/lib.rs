@@ -71,7 +71,7 @@ pub fn resize(
         source,
     })?;
     let (source_width, source_height) = (image.width(), image.height());
-    let (width, height) = target_size(source_width, source_height, options);
+    let (width, height) = target_size(source_width, source_height, options)?;
     let resized = if width == source_width && height == source_height {
         image
     } else {
@@ -88,13 +88,19 @@ pub fn resize(
     })
 }
 
-pub fn target_size(source_width: u32, source_height: u32, options: ResizeOptions) -> (u32, u32) {
-    let options = options.validate().expect("validated resize options");
+/// The size [`resize`] gives a `source_width` × `source_height` image, or why the options are
+/// invalid (no dimension, or a zero one).
+pub fn target_size(
+    source_width: u32,
+    source_height: u32,
+    options: ResizeOptions,
+) -> Result<(u32, u32), ResizeError> {
+    let options = options.validate()?;
     let (max_width, max_height) = match (options.width, options.height) {
         (Some(width), Some(height)) => (width, height),
         (Some(width), None) => (width, u32::MAX),
         (None, Some(height)) => (u32::MAX, height),
-        (None, None) => unreachable!(),
+        (None, None) => return Err(ResizeError::MissingDimensions),
     };
     let scale =
         (max_width as f64 / source_width as f64).min(max_height as f64 / source_height as f64);
@@ -103,10 +109,10 @@ pub fn target_size(source_width: u32, source_height: u32, options: ResizeOptions
     } else {
         scale
     };
-    (
+    Ok((
         (source_width as f64 * scale).round().max(1.0) as u32,
         (source_height as f64 * scale).round().max(1.0) as u32,
-    )
+    ))
 }
 
 fn write(image: DynamicImage, output: &Path) -> Result<(), ResizeError> {
@@ -135,8 +141,9 @@ mod tests {
                     height: Some(100),
                     shrink_only: false
                 }
-            ),
-            (100, 50)
+            )
+            .ok(),
+            Some((100, 50))
         );
     }
 
@@ -151,8 +158,9 @@ mod tests {
                     height: Some(90),
                     shrink_only: false
                 }
-            ),
-            (180, 90)
+            )
+            .ok(),
+            Some((180, 90))
         );
     }
 
@@ -167,8 +175,41 @@ mod tests {
                     height: None,
                     shrink_only: true
                 }
-            ),
-            (100, 50)
+            )
+            .ok(),
+            Some((100, 50))
         );
+    }
+
+    #[test]
+    fn test_target_size_rejects_options_without_a_dimension() {
+        // -- Setup & Fixtures
+        let options = ResizeOptions {
+            width: None,
+            height: None,
+            shrink_only: false,
+        };
+
+        // -- Exec
+        let result = target_size(100, 50, options);
+
+        // -- Check
+        assert!(matches!(result, Err(ResizeError::MissingDimensions)));
+    }
+
+    #[test]
+    fn test_target_size_rejects_a_zero_dimension() {
+        // -- Setup & Fixtures
+        let options = ResizeOptions {
+            width: Some(0),
+            height: Some(10),
+            shrink_only: false,
+        };
+
+        // -- Exec
+        let result = target_size(100, 50, options);
+
+        // -- Check
+        assert!(matches!(result, Err(ResizeError::ZeroDimension)));
     }
 }
