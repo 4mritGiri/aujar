@@ -12,7 +12,7 @@ impl SettingsView {
                 // Make sure the file exists so the editor has something to open.
                 this.mutate(cx, |_| {});
 
-                crate::open_path(&Settings::path());
+                crate::support::files::open_path(&Settings::path());
             }));
 
         vec![

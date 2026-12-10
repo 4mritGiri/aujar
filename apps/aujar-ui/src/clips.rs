@@ -26,7 +26,7 @@ const MAX_FILES: usize = 50;
 
 /// Where the pictures are saved.
 pub fn dir() -> PathBuf {
-    crate::cache_dir().join("clips")
+    crate::support::files::cache_dir().join("clips")
 }
 
 /// Delete every saved picture.

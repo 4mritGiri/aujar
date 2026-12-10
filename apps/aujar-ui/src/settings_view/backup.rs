@@ -1745,7 +1745,7 @@ impl SettingsView {
                 controls.push(
                     self.pill(SharedString::from("bk-folder"), "Open folder", false)
                         .on_click(cx.listener(move |_this, _event, _window, _cx| {
-                            crate::open_path(&folder);
+                            crate::support::files::open_path(&folder);
                         })),
                 );
             }

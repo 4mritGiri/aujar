@@ -2,7 +2,7 @@
 //! of a video, the first slide of a presentation.
 //!
 //! A picture is made once, into Aujar's cache (`<cache>/aujar/thumbs/<hash>.png`, see
-//! `crate::thumb_prefix`), by whatever the computer already has:
+//! `crate::support::files::thumb_prefix`), by whatever the computer already has:
 //!
 //! * PDFs: poppler's `pdftoppm`;
 //! * videos: `ffmpegthumbnailer`, or else `ffmpeg`;
@@ -226,7 +226,7 @@ fn program_exists(program: &str) -> bool {
     if program.contains('/') {
         Path::new(program).is_file()
     } else {
-        crate::on_path(program)
+        crate::support::files::on_path(program)
     }
 }
 
@@ -236,11 +236,14 @@ pub fn available(extension: &str) -> bool {
         return false;
     };
 
-    if extension == "pdf" && crate::on_path("pdftoppm") {
+    if extension == "pdf" && crate::support::files::on_path("pdftoppm") {
         return true;
     }
 
-    if is_video(extension) && (crate::on_path("ffmpegthumbnailer") || crate::on_path("ffmpeg")) {
+    if is_video(extension)
+        && (crate::support::files::on_path("ffmpegthumbnailer")
+            || crate::support::files::on_path("ffmpeg"))
+    {
         return true;
     }
 
@@ -368,7 +371,7 @@ pub fn run_with_timeout(mut command: Command, secs: u64) -> bool {
 
 /// A frame of a video, from `ffmpegthumbnailer` or else `ffmpeg`.
 fn video_frame(path: &Path, out: &Path) -> bool {
-    if crate::on_path("ffmpegthumbnailer") {
+    if crate::support::files::on_path("ffmpegthumbnailer") {
         let mut command = Command::new("ffmpegthumbnailer");
 
         command.arg("-i").arg(path).arg("-o").arg(out).args([
@@ -385,7 +388,7 @@ fn video_frame(path: &Path, out: &Path) -> bool {
         }
     }
 
-    if crate::on_path("ffmpeg") {
+    if crate::support::files::on_path("ffmpeg") {
         // Three seconds in, to skip a black intro; the very first frame for a short clip.
         for seek in ["3", "0"] {
             let mut command = Command::new("ffmpeg");
@@ -437,8 +440,8 @@ fn generate(path: &Path, final_png: &Path) -> bool {
         return false;
     };
 
-    if extension == "pdf" && crate::on_path("pdftoppm") {
-        return crate::generate_pdf_thumb(path);
+    if extension == "pdf" && crate::support::files::on_path("pdftoppm") {
+        return crate::support::files::generate_pdf_thumb(path);
     }
 
     if let Some(parent) = final_png.parent() {
@@ -505,7 +508,7 @@ pub fn finish(path: &Path, made: bool) {
 pub fn make(path: &Path) -> bool {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
-    let final_png = crate::thumb_prefix(path).with_extension("png");
+    let final_png = crate::support::files::thumb_prefix(path).with_extension("png");
 
     if final_png.is_file() {
         return true;

@@ -999,7 +999,7 @@ fn file_stamp() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
 
-    let Some(tm) = crate::local_tm(secs) else {
+    let Some(tm) = crate::support::time::local_tm(secs) else {
         return secs.to_string();
     };
 

@@ -28,6 +28,7 @@ mod quote_card;
 mod settings_view;
 mod snip;
 mod snip_result;
+mod support;
 mod theme;
 mod thumbs;
 mod weather;
@@ -66,8 +67,15 @@ use std::{
         Arc, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime},
 };
+use support::files::{
+    IMAGE_EXTENSIONS, TEXT_EXTENSIONS, describe_files, file_kind, human_size, open_path,
+    pretty_folder, read_text_preview, thumb_prefix,
+};
+use support::text::first_chars;
+use support::time::{Stamp, age_text, copied_text, local_stamp, now_ms, now_secs};
+use support::web::{is_web_url, percent_encode, url_from_query, url_host, web_hit};
 use theme::{Palette, rounded_px};
 
 /// Window height; the card inside is content-sized and the rest is transparent.
@@ -170,67 +178,6 @@ enum UiRequest {
     Thumbnail(PathBuf),
 }
 
-// ---- Web helpers ------------------------------------------------------------------------
-
-fn percent_encode(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-
-    for byte in text.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(byte as char)
-            }
-            b' ' => out.push('+'),
-            other => out.push_str(&format!("%{other:02X}")),
-        }
-    }
-
-    out
-}
-
-/// `github.com/rust-lang`, `https://example.org/x` -> a full URL; anything else -> `None`.
-fn url_from_query(query: &str) -> Option<String> {
-    let query = query.trim();
-
-    if query.contains(char::is_whitespace) || query.len() < 4 {
-        return None;
-    }
-
-    if query.starts_with("http://") || query.starts_with("https://") {
-        return Some(query.to_owned());
-    }
-
-    let host = query.split('/').next()?;
-    let (name, tld) = host.rsplit_once('.')?;
-
-    let looks_like_host = !name.is_empty()
-        && tld.len() >= 2
-        && tld.chars().all(|c| c.is_ascii_alphabetic())
-        && host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
-
-    looks_like_host.then(|| format!("https://{query}"))
-}
-
-fn is_web_url(url: &str) -> bool {
-    url.starts_with("https://") || url.starts_with("http://")
-}
-
-fn web_hit(title: String, subtitle: String, url: String) -> SearchHit {
-    SearchHit {
-        id: format!("url:{url}"),
-        title,
-        subtitle: Some(subtitle),
-        kind: "web".to_owned(),
-        score: 0,
-        icon: None,
-        detail: None,
-        weather: None,
-        quote: None,
-    }
-}
-
 // ---- Preview ----------------------------------------------------------------------------
 
 /// Details shown in the right-hand panel for the selected result.
@@ -259,238 +206,6 @@ fn action_label_for(hit: &SearchHit) -> &'static str {
         "Open NEPSE site"
     } else {
         kind_meta(&hit.kind).1
-    }
-}
-
-fn cache_dir() -> PathBuf {
-    std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
-        .unwrap_or_else(|| PathBuf::from("/tmp"))
-        .join("aujar")
-}
-
-fn modified_secs(path: &Path) -> u64 {
-    fs::metadata(path)
-        .and_then(|meta| meta.modified())
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |elapsed| elapsed.as_secs())
-}
-
-/// Cache file stem for a PDF thumbnail; changes when the file is modified.
-fn thumb_prefix(path: &Path) -> PathBuf {
-    use std::hash::{Hash, Hasher};
-
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-
-    path.hash(&mut hasher);
-    modified_secs(path).hash(&mut hasher);
-
-    cache_dir()
-        .join("thumbs")
-        .join(format!("{:016x}", hasher.finish()))
-}
-
-fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH")
-        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
-        .unwrap_or(false)
-}
-
-/// Render page 1 of a PDF to `<cache>/thumbs/<hash>.png` with poppler's `pdftoppm`.
-/// Returns whether a thumbnail exists afterwards.
-fn generate_pdf_thumb(path: &Path) -> bool {
-    let prefix = thumb_prefix(path);
-    let png = prefix.with_extension("png");
-
-    if png.is_file() {
-        return true;
-    }
-
-    if let Some(parent) = prefix.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-
-    let status = Command::new("pdftoppm")
-        .args([
-            "-png",
-            "-f",
-            "1",
-            "-l",
-            "1",
-            "-singlefile",
-            "-scale-to",
-            "560",
-        ])
-        .arg(path)
-        .arg(&prefix)
-        .status();
-
-    matches!(status, Ok(status) if status.success()) && png.is_file()
-}
-
-fn human_size(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-
-    let mut value = bytes as f64;
-    let mut unit = 0;
-
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-
-    if unit == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
-}
-
-fn age_text(elapsed: Duration) -> String {
-    let seconds = elapsed.as_secs();
-
-    match seconds {
-        0..=59 => "just now".to_owned(),
-        60..=3599 => format!("{} min ago", seconds / 60),
-        3600..=86_399 => format!("{} h ago", seconds / 3600),
-        _ => format!("{} days ago", seconds / 86_400),
-    }
-}
-
-fn first_chars(text: &str, limit: usize) -> String {
-    let mut out: String = text.chars().take(limit).collect();
-
-    if text.chars().count() > limit {
-        out.push('\u{2026}');
-    }
-
-    out
-}
-
-const TEXT_EXTENSIONS: [&str; 24] = [
-    "txt", "md", "rs", "py", "js", "ts", "json", "toml", "yaml", "yml", "sh", "c", "h", "cpp",
-    "css", "html", "csv", "log", "conf", "ini", "xml", "java", "go", "sql",
-];
-const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
-
-/// First lines of a small text file; `None` for binary or unreadable files.
-fn read_text_preview(path: &Path) -> Option<String> {
-    use std::io::Read;
-
-    let mut buffer = Vec::new();
-
-    fs::File::open(path)
-        .ok()?
-        .take(4096)
-        .read_to_end(&mut buffer)
-        .ok()?;
-
-    // A cut multi-byte character at the 4 KiB boundary is fine; NUL bytes mean binary.
-    if buffer.contains(&0) {
-        return None;
-    }
-
-    let text = String::from_utf8_lossy(&buffer);
-    let lines: Vec<String> = text
-        .lines()
-        .take(14)
-        .map(|line| first_chars(line, 70))
-        .collect();
-
-    (!lines.is_empty()).then(|| lines.join("\n"))
-}
-
-/// A short, human description of a file by its extension (Spotlight's "Kind").
-fn file_kind(path: &Path, is_dir: bool) -> String {
-    if is_dir {
-        return "Folder".to_owned();
-    }
-
-    let extension = path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-
-    match extension.as_str() {
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "tif" | "tiff" | "avif" => {
-            format!("{} image", extension.to_uppercase())
-        }
-        "pdf" => "PDF document".to_owned(),
-        "md" | "markdown" => "Markdown document".to_owned(),
-        "txt" | "log" => "Plain text".to_owned(),
-        "doc" | "docx" | "odt" | "rtf" | "" => "Document".to_owned(),
-        "xls" | "xlsx" | "ods" | "csv" => "Spreadsheet".to_owned(),
-        "ppt" | "pptx" | "odp" => "Presentation".to_owned(),
-        "zip" | "tar" | "gz" | "xz" | "bz2" | "zst" | "7z" | "rar" => "Archive".to_owned(),
-        "mp3" | "flac" | "ogg" | "wav" | "m4a" | "opus" => "Audio".to_owned(),
-        "mp4" | "mkv" | "webm" | "mov" | "avi" => "Video".to_owned(),
-        "rs" | "py" | "js" | "ts" | "c" | "h" | "cpp" | "java" | "go" | "sh" | "css" | "html"
-        | "sql" | "toml" | "yaml" | "yml" | "json" | "xml" => {
-            format!("{} source", extension.to_uppercase())
-        }
-        other => format!("{} file", other.to_uppercase()),
-    }
-}
-
-/// `~/Downloads` for `/home/me/Downloads`.
-fn pretty_folder(dir: &Path) -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-
-    pretty_folder_in(dir, home.as_deref())
-}
-
-fn pretty_folder_in(dir: &Path, home: Option<&Path>) -> String {
-    match home.and_then(|home| dir.strip_prefix(home).ok()) {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Some(rest) => format!("~/{}", rest.display()),
-        None => dir.display().to_string(),
-    }
-}
-
-/// `meta:<size>:<modified>` from the daemon: a file's size in bytes and modification time.
-fn parse_file_meta(detail: &str) -> Option<(u64, u64)> {
-    let (size, modified) = detail.strip_prefix("meta:")?.split_once(':')?;
-
-    Some((size.parse().ok()?, modified.parse().ok()?))
-}
-
-/// Word the daemon's file details for the row: "PDF document \u{b7} 57 KB \u{b7} yesterday 9:05 PM
-/// \u{b7} ~/Downloads". Results from a daemon that sends no details stay as they are.
-fn describe_files(hits: &mut [SearchHit]) {
-    let now = now_secs();
-    let now_stamp = local_stamp(now);
-
-    for hit in hits
-        .iter_mut()
-        .filter(|hit| matches!(hit.kind.as_str(), "file" | "folder"))
-    {
-        let Some((size, modified)) = hit.detail.as_deref().and_then(parse_file_meta) else {
-            continue;
-        };
-
-        let is_dir = hit.kind == "folder";
-        let mut parts = vec![file_kind(Path::new(&hit.title), is_dir)];
-
-        if !is_dir {
-            parts.push(human_size(size));
-        }
-
-        if modified > 0 {
-            let age = Duration::from_secs(now.saturating_sub(modified));
-
-            parts.push(copied_text(now_stamp, local_stamp(modified), age));
-        }
-
-        if let Some(folder) = hit.subtitle.take().filter(|folder| !folder.is_empty()) {
-            parts.push(folder);
-        }
-
-        hit.subtitle = Some(parts.join(" \u{b7} "));
-        hit.detail = None;
     }
 }
 
@@ -534,139 +249,6 @@ fn clip_view(clip: &ClipEntry) -> ClipView<'_> {
     } else {
         ClipView::Files(files)
     }
-}
-
-/// Open a file or folder with the desktop's default program.
-pub(crate) fn open_path(path: &Path) {
-    #[cfg(target_os = "macos")]
-    let mut command = Command::new("open");
-
-    #[cfg(target_os = "windows")]
-    let mut command = {
-        let mut command = Command::new("cmd");
-
-        command.args(["/C", "start", ""]);
-        command
-    };
-
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let mut command = Command::new("xdg-open");
-
-    if let Ok(mut child) = command
-        .arg(path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    {
-        // Reaped on a thread so no zombie is left behind.
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-    }
-}
-
-fn now_secs() -> u64 {
-    now_ms() / 1000
-}
-
-/// A moment on the local wall clock, for "Copied 4:19 PM".
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Stamp {
-    year: i32,
-    /// Day of the year, 0 to 365.
-    yday: i32,
-    /// 0 is Sunday.
-    weekday: usize,
-    hour: u32,
-    minute: u32,
-}
-
-/// The C library's broken-down local time for a Unix time.
-pub(crate) fn local_tm(secs: u64) -> Option<libc::tm> {
-    let time = libc::time_t::try_from(secs).ok()?;
-
-    // SAFETY: both functions only read `time` and fill in the `tm` we give them; an all-zero
-    // `tm` is a valid value.
-    unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-
-        #[cfg(unix)]
-        let ok = !libc::localtime_r(&time, &mut tm).is_null();
-        #[cfg(windows)]
-        let ok = libc::localtime_s(&mut tm, &time) == 0;
-
-        ok.then_some(tm)
-    }
-}
-
-/// The local time of a Unix time, or `None` when the C library cannot say.
-fn local_stamp(secs: u64) -> Option<Stamp> {
-    let tm = local_tm(secs)?;
-
-    Some(Stamp {
-        year: tm.tm_year + 1900,
-        yday: tm.tm_yday,
-        weekday: usize::try_from(tm.tm_wday).ok()? % 7,
-        hour: u32::try_from(tm.tm_hour).ok()?,
-        minute: u32::try_from(tm.tm_min).ok()?,
-    })
-}
-
-/// `4:19 PM`.
-fn clock_text(hour: u32, minute: u32) -> String {
-    let hour12 = match hour % 12 {
-        0 => 12,
-        other => other,
-    };
-
-    format!(
-        "{hour12}:{minute:02} {}",
-        if hour < 12 { "AM" } else { "PM" }
-    )
-}
-
-/// When something was copied, as a person says it: `4:19 PM` today, `yesterday 4:19 PM`,
-/// `Mon 4:19 PM` this week, `3 days ago` after that. Falls back to the age when the local
-/// time is unknown.
-fn copied_text(now: Option<Stamp>, then: Option<Stamp>, age: Duration) -> String {
-    const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
-    if age.as_secs() < 60 {
-        return "just now".to_owned();
-    }
-
-    let (Some(now), Some(then)) = (now, then) else {
-        return age_text(age);
-    };
-
-    let clock = clock_text(then.hour, then.minute);
-    let same_year = now.year == then.year;
-
-    if same_year && now.yday == then.yday {
-        clock
-    } else if (same_year && now.yday == then.yday + 1)
-        || (now.year == then.year + 1 && now.yday == 0 && then.yday >= 364)
-    {
-        format!("yesterday {clock}")
-    } else if age.as_secs() < 6 * 86_400 {
-        format!("{} {clock}", WEEKDAYS[then.weekday % 7])
-    } else {
-        age_text(age)
-    }
-}
-
-/// `en.wikipedia.org` from `https://en.wikipedia.org/wiki/X`.
-fn url_host(url: &str) -> Option<String> {
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))?;
-    let host: String = rest
-        .chars()
-        .take_while(|c| !matches!(c, '/' | '?' | '#'))
-        .collect();
-
-    (!host.is_empty()).then_some(host)
 }
 
 fn build_preview(hit: &SearchHit, clips: &[ClipEntry]) -> Preview {
@@ -901,13 +483,6 @@ static BLUR_IGNORE_UNTIL: AtomicU64 = AtomicU64::new(0);
 /// `AUJAR_LOG_FILE=1 AUJAR_DEBUG=1` to keep them in a file.
 fn debug(message: &str) {
     tracing::debug!("{message}");
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 fn ignore_blur_for(duration: Duration) {
@@ -6874,16 +6449,6 @@ fn main() {
 mod tests {
     use super::*;
 
-    fn stamp(year: i32, yday: i32, weekday: usize, hour: u32, minute: u32) -> Option<Stamp> {
-        Some(Stamp {
-            year,
-            yday,
-            weekday,
-            hour,
-            minute,
-        })
-    }
-
     #[test]
     fn background_clipboard_is_off_on_gnome_wayland_only() {
         // X11 is always fine, whatever the desktop.
@@ -6910,72 +6475,6 @@ mod tests {
     }
 
     #[test]
-    fn clock_text_is_twelve_hour() {
-        assert_eq!(clock_text(0, 5), "12:05 AM");
-        assert_eq!(clock_text(9, 30), "9:30 AM");
-        assert_eq!(clock_text(12, 0), "12:00 PM");
-        assert_eq!(clock_text(16, 19), "4:19 PM");
-        assert_eq!(clock_text(23, 59), "11:59 PM");
-    }
-
-    #[test]
-    fn copied_text_reads_like_a_person() {
-        let now = stamp(2026, 300, 2, 17, 0);
-        let age = |minutes: u64| Duration::from_secs(minutes * 60);
-
-        assert_eq!(copied_text(now, now, Duration::from_secs(5)), "just now");
-        assert_eq!(
-            copied_text(now, stamp(2026, 300, 2, 16, 19), age(41)),
-            "4:19 PM"
-        );
-        assert_eq!(
-            copied_text(now, stamp(2026, 299, 1, 21, 5), age(1200)),
-            "yesterday 9:05 PM"
-        );
-        assert_eq!(
-            copied_text(now, stamp(2026, 297, 6, 8, 0), age(60 * 24 * 3)),
-            "Sat 8:00 AM"
-        );
-        assert_eq!(
-            copied_text(now, stamp(2026, 280, 4, 8, 0), age(60 * 24 * 20)),
-            "20 days ago"
-        );
-        // New Year's Eve seen from New Year's Day.
-        assert_eq!(
-            copied_text(
-                stamp(2027, 0, 5, 10, 0),
-                stamp(2026, 364, 4, 23, 30),
-                age(600)
-            ),
-            "yesterday 11:30 PM"
-        );
-        // Without a local clock, the age is the honest answer.
-        assert_eq!(copied_text(None, None, age(5)), "5 min ago");
-    }
-
-    #[test]
-    fn local_stamp_works_for_the_present() {
-        let stamp = local_stamp(now_secs()).expect("the C library knows the local time");
-
-        assert!(stamp.hour < 24 && stamp.minute < 60 && stamp.weekday < 7);
-        assert!((0..366).contains(&stamp.yday));
-    }
-
-    #[test]
-    fn url_hosts_are_extracted() {
-        assert_eq!(
-            url_host("https://en.wikipedia.org/wiki/Mac_OS_X_Tiger").as_deref(),
-            Some("en.wikipedia.org")
-        );
-        assert_eq!(
-            url_host("http://example.com?q=1").as_deref(),
-            Some("example.com")
-        );
-        assert_eq!(url_host("https://"), None);
-        assert_eq!(url_host("ftp://example.com"), None);
-    }
-
-    #[test]
     fn pushing_a_copy_again_moves_it_to_the_top_with_a_new_time() {
         let mut clips = vec![
             ClipEntry {
@@ -6999,63 +6498,6 @@ mod tests {
 
         push_clip(&mut clips, "   ".into());
         assert_eq!(clips.len(), 2);
-    }
-
-    #[test]
-    fn file_details_become_a_readable_subtitle() {
-        assert_eq!(parse_file_meta("meta:1234:99"), Some((1234, 99)));
-        assert_eq!(parse_file_meta("meta:x:99"), None);
-        assert_eq!(parse_file_meta("group:Internet"), None);
-
-        let hit = |kind: &str, title: &str, detail: Option<&str>| SearchHit {
-            id: format!("files:open:/home/u/Downloads/{title}"),
-            title: title.into(),
-            subtitle: Some("~/Downloads".into()),
-            kind: kind.into(),
-            score: 0,
-            icon: None,
-            detail: detail.map(str::to_owned),
-            weather: None,
-            quote: None,
-        };
-
-        let mut hits = vec![
-            hit("file", "invoice.pdf", Some("meta:58368:0")),
-            hit("folder", "Receipts", Some("meta:0:0")),
-            hit("file", "old.txt", None),
-            hit("application", "Firefox", Some("meta:1:1")),
-        ];
-
-        describe_files(&mut hits);
-
-        // No date when the daemon does not know one (0); a folder has no size.
-        assert_eq!(
-            hits[0].subtitle.as_deref(),
-            Some("PDF document \u{b7} 57.0 KB \u{b7} ~/Downloads")
-        );
-        assert_eq!(hits[0].detail, None);
-        assert_eq!(
-            hits[1].subtitle.as_deref(),
-            Some("Folder \u{b7} ~/Downloads")
-        );
-
-        // Without details (an older daemon) or for other kinds, nothing changes.
-        assert_eq!(hits[2].subtitle.as_deref(), Some("~/Downloads"));
-        assert_eq!(hits[3].detail.as_deref(), Some("meta:1:1"));
-
-        // A recent file gets a date in words.
-        let mut recent = vec![hit(
-            "file",
-            "a.png",
-            Some(&format!("meta:2048:{}", now_secs().saturating_sub(30))),
-        )];
-
-        describe_files(&mut recent);
-
-        assert_eq!(
-            recent[0].subtitle.as_deref(),
-            Some("PNG image \u{b7} 2.0 KB \u{b7} just now \u{b7} ~/Downloads")
-        );
     }
 
     #[test]
@@ -7155,19 +6597,6 @@ mod tests {
             assert!(!quick.hint(false).is_empty());
             assert_ne!(quick.hint(false), quick.hint(true));
         }
-    }
-
-    #[test]
-    fn folders_are_shown_with_a_tilde() {
-        let home = Some(Path::new("/home/u"));
-
-        assert_eq!(
-            pretty_folder_in(Path::new("/home/u/Downloads/x"), home),
-            "~/Downloads/x"
-        );
-        assert_eq!(pretty_folder_in(Path::new("/home/u"), home), "~");
-        assert_eq!(pretty_folder_in(Path::new("/mnt/data"), home), "/mnt/data");
-        assert_eq!(pretty_folder_in(Path::new("/home/u/a"), None), "/home/u/a");
     }
 
     #[test]
@@ -7387,27 +6816,6 @@ mod tests {
         ] {
             assert_eq!(chip_label(section), None, "{section:?}");
         }
-    }
-
-    #[test]
-    fn detects_urls() {
-        assert_eq!(
-            url_from_query("github.com/rust-lang").as_deref(),
-            Some("https://github.com/rust-lang")
-        );
-        assert_eq!(
-            url_from_query("https://example.org").as_deref(),
-            Some("https://example.org")
-        );
-        assert_eq!(url_from_query("3.14"), None);
-        assert_eq!(url_from_query("hello world.com"), None);
-        assert_eq!(url_from_query("firefox"), None);
-    }
-
-    #[test]
-    fn encodes_queries() {
-        assert_eq!(percent_encode("rust lifetimes"), "rust+lifetimes");
-        assert_eq!(percent_encode("a&b=c"), "a%26b%3Dc");
     }
 
     #[test]
