@@ -1,14 +1,39 @@
-//! The launcher window: the view itself (`launcher_view`) and the parts of it that live in
-//! their own files, each an `impl LauncherView` block for one concern.
+//! The launcher window. `launcher_view` holds [`LauncherView`]'s state, its lifecycle, searching
+//! and launching; each other file adds one concern as its own `impl LauncherView` block:
+//!
+//! - `query`: editing the search field (selection, words, undo) and drawing it;
+//! - `keys`: keyboard handling in search mode;
+//! - `scope`, `chips`: the quick buttons and keywords, and the chips under the field;
+//! - `results`, `grid`: a row of the results list, and the tile grid;
+//! - `preview`: the preview pane;
+//! - `menu`: the actions menu and the "..." menu;
+//! - `tips`, `clip_list`: the empty state, and clipboard history;
+//! - `drag`: dragging files out, and moving the window;
+//! - `render`: drawing the whole window;
+//! - `quick`, `resize`, `split`, `settings`: quick settings, resizing, the preview divider and
+//!   settings mode.
 
 // region:    --- Modules
 
+mod chips;
+mod clip_list;
+mod drag;
+mod grid;
+mod keys;
 mod launcher_view;
+mod menu;
+mod preview;
+mod query;
 mod quick;
+mod render;
 mod resize;
+mod results;
+mod scope;
 mod settings;
 mod split;
+mod tips;
 
+pub use drag::{DRAG_ACTIVE, DragGhost, begin_window_move};
 pub use launcher_view::*;
 
 // endregion: --- Modules

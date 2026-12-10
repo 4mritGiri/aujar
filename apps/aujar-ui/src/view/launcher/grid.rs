@@ -1,0 +1,272 @@
+//! The tile grid used for the Applications and Files views.
+
+use super::launcher_view::LauncherView;
+use super::scope::Quick;
+use crate::support::files::thumb_prefix;
+use crate::thumbs;
+use aujar_ipc::SearchHit;
+use gpui::{
+    AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, SharedString, div, img,
+    prelude::*, px, rgb, rgba,
+};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::Ordering,
+};
+
+/// Whether a file name is a picture the grid can show as its own thumbnail.
+pub fn is_image_name(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"
+            )
+        })
+}
+
+/// Where each tile of the Files grid sits among the list's children: a "Suggestions" header and
+/// its rows (when there are suggestions), then a "Recents" header and its rows.
+pub fn files_grid_rows(suggested: usize, total: usize) -> Vec<usize> {
+    let mut rows = Vec::with_capacity(total);
+    let mut child = 0;
+
+    if suggested > 0 {
+        child += 1;
+        rows.extend((0..suggested).map(|index| child + index / GRID_COLS));
+        child += suggested.div_ceil(GRID_COLS);
+    }
+
+    if total > suggested {
+        child += 1;
+        rows.extend((0..total - suggested).map(|index| child + index / GRID_COLS));
+    }
+
+    rows
+}
+
+/// Applications per row in the Applications grid.
+pub const GRID_COLS: usize = 5;
+
+/// "View as List" in the "..." menu. The UI process outlives the launcher window, so the choice
+/// lasts until the UI is restarted.
+pub static APPS_AS_LIST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn apps_as_list() -> bool {
+    APPS_AS_LIST.load(Ordering::Relaxed)
+}
+
+impl LauncherView {
+    /// Ask for the pictures of the Files grid's tiles (PDFs, videos, documents) that are not
+    /// cached yet. The pictures are made one at a time and the tiles redraw as they appear.
+    pub fn request_grid_thumbs(&self, hits: &[SearchHit]) {
+        for hit in hits.iter().filter(|hit| hit.kind == "file").take(30) {
+            let Some(path) = hit.id.strip_prefix("files:open:").map(Path::new) else {
+                continue;
+            };
+
+            let extension = thumbs::extension_of(path);
+
+            if thumbs::wanted(&extension)
+                && thumbs::available(&extension)
+                && !thumb_prefix(path).with_extension("png").is_file()
+            {
+                self.request_thumb(path);
+            }
+        }
+    }
+
+    /// Whether `hits` should be drawn as the Applications grid.
+    pub fn is_grid_list(&self, hits: &[SearchHit]) -> bool {
+        self.scoped_quick() == Some(Quick::Applications)
+            && !hits.is_empty()
+            && hits.iter().all(|hit| hit.kind == "application")
+    }
+
+    /// Whether `hits` should be drawn as the Files grid: the Files view with nothing typed and
+    /// no file type chosen (the recent files). Typing or a chip turns it into the detailed list.
+    pub fn is_files_grid(&self, hits: &[SearchHit]) -> bool {
+        self.scope == Some(Quick::Files)
+            && self.file_kind.is_none()
+            && self.query.trim().is_empty()
+            && !apps_as_list()
+            && !hits.is_empty()
+            && hits
+                .iter()
+                .all(|hit| matches!(hit.kind.as_str(), "file" | "folder"))
+    }
+
+    /// Results are drawn as a grid of tiles (Applications, or the recent files), not as a list
+    /// ("View as List" in the "..." menu turns the grids off).
+    pub fn grid_active(&self) -> bool {
+        !apps_as_list() && (self.is_grid_list(&self.results) || self.is_files_grid(&self.results))
+    }
+
+    /// Move the selection across (`+-1`) or down (`+-GRID_COLS`) the tiles, without wrapping.
+    pub fn move_grid_selection(&mut self, step: isize, cx: &mut Context<Self>) {
+        let last = self.results.len() as isize - 1;
+
+        if last >= 0 {
+            self.selected = (self.selected as isize + step).clamp(0, last) as usize;
+            self.confirming = None;
+            self.refresh_preview();
+            self.scroll_to_selected();
+            cx.notify();
+        }
+    }
+
+    /// One application of the grid: its icon above its name.
+    fn render_tile(&self, index: usize, hit: &SearchHit, cx: &mut Context<Self>) -> AnyElement {
+        let pal = self.palette;
+        let selected = index == self.selected;
+        let is_file = matches!(hit.kind.as_str(), "file" | "folder");
+
+        div()
+            .id(SharedString::from(format!("tile-{index}")))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
+            .flex_1()
+            .min_w(px(0.))
+            .px_1()
+            .py_2()
+            .rounded_xl()
+            .cursor_pointer()
+            .when(selected, |this| this.bg(rgb(pal.accent)))
+            .when(!selected, |this| {
+                this.hover(|style| style.bg(rgba(pal.hover)))
+            })
+            .child(self.tile_icon(hit))
+            .child(
+                div()
+                    .w_full()
+                    .text_xs()
+                    .text_center()
+                    // File names get two lines; an application's name fits on one.
+                    .when(is_file, |this| this.line_clamp(2))
+                    .when(!is_file, |this| this.truncate())
+                    .text_color(if selected {
+                        rgb(pal.on_accent)
+                    } else {
+                        rgb(pal.text)
+                    })
+                    .child(hit.title.clone()),
+            )
+            .on_click(cx.listener(move |this, _event, window, cx| {
+                this.selected = index;
+                this.launch_selected(false, window, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                    let at = (f32::from(event.position.x), f32::from(event.position.y));
+
+                    this.open_menu(index, Some(at), cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .into_any_element()
+    }
+
+    /// The picture of a tile: a picture file is its own thumbnail, anything else shows its icon.
+    fn tile_icon(&self, hit: &SearchHit) -> AnyElement {
+        if self.settings.appearance.show_icons && hit.kind == "file" && is_image_name(&hit.title) {
+            if let Some(path) = hit.id.strip_prefix("files:open:") {
+                return img(PathBuf::from(path))
+                    .size(px(52.))
+                    .rounded_md()
+                    .flex_shrink_0()
+                    .into_any_element();
+            }
+        }
+
+        // A PDF, video or document whose picture has been made shows it.
+        let made = Some(hit)
+            .filter(|hit| self.settings.appearance.show_icons && hit.kind == "file")
+            .and_then(|hit| hit.id.strip_prefix("files:open:"))
+            .map(Path::new)
+            .filter(|path| thumbs::wanted(&thumbs::extension_of(path)))
+            .map(|path| thumb_prefix(path).with_extension("png"))
+            .filter(|png| png.is_file());
+
+        if let Some(png) = made {
+            return img(png)
+                .size(px(52.))
+                .rounded_md()
+                .flex_shrink_0()
+                .into_any_element();
+        }
+
+        self.leading(
+            hit,
+            if matches!(hit.kind.as_str(), "file" | "folder") {
+                52.
+            } else {
+                48.
+            },
+        )
+    }
+
+    /// A titled block of tiles, `GRID_COLS` to a row: the results `range` of the list.
+    fn push_grid_section(
+        &self,
+        rows: &mut Vec<AnyElement>,
+        title: &'static str,
+        range: std::ops::Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let pal = self.palette;
+        let start = range.start;
+
+        rows.push(
+            div()
+                .px_5()
+                .pt_3()
+                .pb_1()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(pal.text_faint))
+                .child(title)
+                .into_any_element(),
+        );
+
+        for (row, chunk) in self.results[range].chunks(GRID_COLS).enumerate() {
+            let mut line = div().flex().flex_row().gap_1().px_3();
+
+            for (offset, hit) in chunk.iter().enumerate() {
+                line = line.child(self.render_tile(start + row * GRID_COLS + offset, hit, cx));
+            }
+
+            // Keep the last row's tiles the same width as the others.
+            for _ in chunk.len()..GRID_COLS {
+                line = line.child(div().flex_1().min_w(px(0.)));
+            }
+
+            rows.push(line.into_any_element());
+        }
+    }
+
+    /// The grids: all the applications, or the recent files in "Suggestions" and "Recents".
+    pub fn render_grid(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows: Vec<AnyElement> = Vec::new();
+
+        if self.is_files_grid(&self.results) {
+            let suggested = self.suggested.min(self.results.len());
+
+            if suggested > 0 {
+                self.push_grid_section(&mut rows, "Suggestions", 0..suggested, cx);
+            }
+
+            if self.results.len() > suggested {
+                self.push_grid_section(&mut rows, "Recents", suggested..self.results.len(), cx);
+            }
+        } else {
+            self.push_grid_section(&mut rows, "Applications", 0..self.results.len(), cx);
+        }
+
+        rows
+    }
+}

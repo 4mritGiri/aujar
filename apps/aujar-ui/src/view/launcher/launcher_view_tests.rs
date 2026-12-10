@@ -1,5 +1,13 @@
 use super::*;
 use crate::assets;
+use crate::view::launcher::chips::{
+    APP_GROUPS, FILE_KINDS, app_group, chip_label, cycle_index, group_icon, is_listing_query,
+    scope_keeps, scoped_query,
+};
+use crate::view::launcher::grid::{files_grid_rows, is_image_name};
+use crate::view::launcher::query::ghost_text;
+use crate::view::launcher::scope::Quick;
+use crate::view::launcher::tips::TIPS;
 
 #[test]
 fn every_chip_and_token_icon_is_built_in_and_the_types_differ() {

@@ -1,0 +1,353 @@
+//! One row of the results list: its icon, text, shortcut hint and actions.
+
+use super::drag::{DragGhost, DraggedFile, begin_external_drag};
+use super::launcher_view::LauncherView;
+use super::preview::action_label_for;
+use crate::model::{
+    definition_parts, icon_for_kind, is_card, is_dangerous, is_inert, kind_meta, price_direction,
+    tile_color,
+};
+use crate::theme::rounded_px;
+use aujar_ipc::SearchHit;
+use gpui::{
+    AnyElement, Context, ExternalDragPayload, FileDragPaths, FontWeight, MouseButton,
+    MouseDownEvent, SharedString, div, img, prelude::*, px, rgb, rgba, svg,
+};
+use std::path::PathBuf;
+
+impl LauncherView {
+    /// A stroke icon from the embedded set, tinted `color`.
+    pub fn glyph(&self, path: &'static str, size: f32, color: u32) -> impl IntoElement {
+        svg()
+            .path(path)
+            .size(px(size))
+            .flex_shrink_0()
+            .text_color(rgb(color))
+    }
+
+    /// The icon tile of a result: the application's own icon when there is one, otherwise a
+    /// colored rounded square with a glyph for its kind.
+    pub fn leading(&self, hit: &SearchHit, tile: f32) -> AnyElement {
+        if self.settings.appearance.show_icons {
+            if let Some(icon) = hit.icon.as_deref() {
+                return img(PathBuf::from(icon))
+                    .size(px(tile))
+                    .flex_shrink_0()
+                    .into_any_element();
+            }
+        }
+
+        // An application without an icon file: its initial on a stable color.
+        if hit.kind == "application" {
+            const PALETTE: [u32; 6] = [0x5e5ce6, 0x30a46c, 0xe5732d, 0xd6409f, 0x2f8fd8, 0x8e6bd8];
+
+            let initial = hit
+                .title
+                .chars()
+                .find(|c| c.is_alphanumeric())
+                .map(|c| c.to_uppercase().to_string())
+                .unwrap_or_else(|| "?".to_owned());
+            let sum: usize = hit.title.bytes().map(usize::from).sum();
+
+            return div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(tile))
+                .flex_shrink_0()
+                .rounded_lg()
+                .bg(rgb(PALETTE[sum % PALETTE.len()]))
+                .text_color(rgb(0xffffff))
+                .text_lg()
+                .child(initial)
+                .into_any_element();
+        }
+
+        let color = tile_color(&hit.kind, &hit.id, self.settings.appearance.accent.rgb());
+
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(tile))
+            .flex_shrink_0()
+            .rounded_lg()
+            .bg(rgb(color))
+            .child(self.glyph(icon_for_kind(&hit.kind, &hit.id), tile * 0.55, 0xffffff))
+            .into_any_element()
+    }
+
+    pub fn keycap(&self, label: &str) -> impl IntoElement {
+        div()
+            .px_1()
+            .rounded_md()
+            .border_1()
+            .border_color(rgba(self.palette.keycap_border))
+            .bg(rgba(self.palette.subtle))
+            .text_xs()
+            .text_color(rgb(self.palette.text_dim))
+            .child(label.to_owned())
+    }
+
+    pub fn render_row(&self, index: usize, hit: &SearchHit, cx: &mut Context<Self>) -> AnyElement {
+        let pal = self.palette;
+        let selected = index == self.selected;
+        let dangerous = is_dangerous(&hit.id);
+        let confirming = self.confirming.as_deref() == Some(hit.id.as_str());
+        let inert = is_inert(&hit.kind);
+        let card = is_card(&hit.kind);
+
+        let title_color = if selected {
+            rgb(pal.on_accent)
+        } else if inert {
+            rgb(pal.text_dim)
+        } else {
+            rgb(pal.text)
+        };
+        let sub_color = if selected {
+            rgba(pal.on_accent_dim)
+        } else {
+            rgb(pal.text_dim)
+        };
+
+        let base = div()
+            .id(SharedString::from(format!("row-{index}")))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .mx_2()
+            .px_3()
+            .rounded_xl()
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _event, window, cx| {
+                this.selected = index;
+                this.launch_selected(false, window, cx);
+            }))
+            // Right-click: the actions menu at the pointer.
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                    let at = (f32::from(event.position.x), f32::from(event.position.y));
+
+                    this.open_menu(index, Some(at), cx);
+                    cx.stop_propagation();
+                }),
+            );
+
+        // Files and folders can be dragged out of the window into other applications.
+        let base = match hit.id.strip_prefix("files:open:") {
+            Some(path) if hit.kind == "file" || hit.kind == "folder" => {
+                let dragged = DraggedFile {
+                    path: PathBuf::from(path),
+                    is_dir: hit.kind == "folder",
+                    title: hit.title.clone(),
+                };
+                let accent = pal.accent;
+
+                base.on_drag(dragged, move |dragged, _offset, _window, cx| {
+                    let title = dragged.title.clone();
+
+                    cx.new(|_| DragGhost { title, accent })
+                })
+                .external_drag_payload::<DraggedFile>(|dragged, _window, _cx| {
+                    begin_external_drag();
+
+                    Some(ExternalDragPayload::Files(FileDragPaths::new([(
+                        dragged.path.clone(),
+                        dragged.is_dir,
+                    )])))
+                })
+            }
+            _ => base,
+        };
+
+        let base = if selected {
+            base.bg(rgb(if dangerous { pal.danger } else { pal.accent }))
+        } else {
+            base.hover(|style| style.bg(rgba(pal.hover)))
+        };
+
+        let (kind_label, _) = kind_meta(&hit.kind);
+        let action_label = action_label_for(hit);
+
+        let trailing = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .flex_shrink_0()
+            .text_xs()
+            .text_color(sub_color)
+            .child(if selected {
+                if confirming {
+                    "Enter again"
+                } else {
+                    action_label
+                }
+            } else {
+                kind_label
+            })
+            .when(selected && !inert, |this| {
+                this.child(self.glyph(
+                    "icons/enter.svg",
+                    14.,
+                    if selected {
+                        pal.on_accent
+                    } else {
+                        pal.text_dim
+                    },
+                ))
+            });
+
+        if hit.kind == "calculation" {
+            // The answer is the star, like Spotlight's calculator.
+            return base
+                .py_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(sub_color)
+                                .child(hit.subtitle.clone().unwrap_or_else(|| "Answer".to_owned())),
+                        )
+                        .child(
+                            div()
+                                .text_3xl()
+                                .text_color(title_color)
+                                .child(hit.title.clone()),
+                        ),
+                )
+                .child(trailing)
+                .into_any_element();
+        }
+
+        if card {
+            // Weather, quotes, scores and definitions: a larger row with the key facts.
+            let first_definition = (hit.kind == "definition")
+                .then(|| {
+                    hit.detail
+                        .as_deref()
+                        .map(|detail| definition_parts(detail).0)
+                })
+                .flatten()
+                .filter(|text| !text.is_empty());
+
+            let subtitle_color = match (
+                hit.kind.as_str(),
+                hit.subtitle.as_deref().and_then(price_direction),
+            ) {
+                ("stock", Some(up)) if !selected => {
+                    rgb(if up { pal.positive } else { pal.negative })
+                }
+                _ => sub_color,
+            };
+
+            return base
+                .py_3()
+                .child(self.leading(hit, 44.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .overflow_hidden()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_xl()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(title_color)
+                                .truncate()
+                                .child(hit.title.clone()),
+                        )
+                        .when_some(hit.subtitle.clone(), |this, subtitle| {
+                            this.child(
+                                div()
+                                    .text_sm()
+                                    .text_color(subtitle_color)
+                                    .truncate()
+                                    .child(subtitle),
+                            )
+                        })
+                        .when_some(first_definition, |this, text| {
+                            this.child(
+                                div()
+                                    .text_sm()
+                                    .text_color(sub_color)
+                                    .line_clamp(2)
+                                    .child(text),
+                            )
+                        }),
+                )
+                .child(trailing)
+                .into_any_element();
+        }
+
+        let subtitle = if confirming {
+            Some("Press Enter again to confirm".to_owned())
+        } else {
+            hit.subtitle.clone()
+        };
+
+        // Clipboard rows get a visible copy button, like Spotlight's.
+        let copy_button = (hit.kind == "clip").then(|| {
+            rounded_px(div(), 14.)
+                .id(SharedString::from(format!("clip-copy-{index}")))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(28.))
+                .flex_shrink_0()
+                .bg(rgba(if selected { 0xffffff33 } else { pal.pill }))
+                .hover(|style| style.bg(rgba(pal.hover)))
+                .child(self.glyph(
+                    "icons/clipboard.svg",
+                    14.,
+                    if selected {
+                        pal.on_accent
+                    } else {
+                        pal.text_dim
+                    },
+                ))
+                .on_click(cx.listener(move |this, _event, window, cx| {
+                    cx.stop_propagation();
+                    this.selected = index;
+                    this.launch_selected(false, window, cx);
+                }))
+        });
+
+        base.py_2()
+            .child(self.leading(hit, 32.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .text_base()
+                            .text_color(title_color)
+                            .truncate()
+                            .child(hit.title.clone()),
+                    )
+                    .when_some(subtitle, |this, subtitle| {
+                        this.child(
+                            div()
+                                .text_xs()
+                                .text_color(sub_color)
+                                .truncate()
+                                .child(subtitle),
+                        )
+                    }),
+            )
+            .child(trailing)
+            .when_some(copy_button, |this, button| this.child(button))
+            .into_any_element()
+    }
+}
