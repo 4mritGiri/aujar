@@ -2,10 +2,10 @@
 //! it is finished, then kept as a [`Mark`]; moving a zoomed picture around; and the layer that
 //! paints drafts, the OCR line boxes and the mark hovered in the layers list over the picture.
 
-use super::SnipResult;
 use super::layout::{Fit, stage_bounds};
 use super::panel::Tab;
 use super::view::to_u32;
+use super::window::SnipResult;
 use crate::markup::{self, Area, Edits, Mark, Point, Tool};
 use aujar_text_extractor::redact::CoverStyle;
 use gpui::{

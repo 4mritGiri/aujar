@@ -3,7 +3,7 @@
 //! Clean Indentation. Recognition runs on this computer.
 
 use super::view::{BORDER, Style, button, icon};
-use super::{SnipResult, Tone};
+use super::window::{SnipResult, Tone};
 use crate::markup::Area;
 use crate::snip::copy_with_tool;
 use aujar_text_extractor::layout::{Reading, clean_indentation};

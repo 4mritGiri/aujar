@@ -5,7 +5,7 @@
 use super::layout::{BAR_H, RAIL_W, TITLE_H, window_size};
 use super::panel::Tab;
 use super::text_panel::MONO;
-use super::{SnipResult, Tone};
+use super::window::{SnipResult, Tone};
 use crate::markup::{COLORS, Rgb, Tool};
 use gpui::{
     Bounds, BoxShadow, Context, CursorStyle, ElementId, Hsla, IntoElement, MouseButton,

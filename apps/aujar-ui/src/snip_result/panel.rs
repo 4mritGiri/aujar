@@ -2,9 +2,9 @@
 //! behind the picture, with padding, corner roundness and shadow) and Layers (each mark, to
 //! turn off or delete, and the crop).
 
-use super::SnipResult;
 use super::layout::PANEL_W;
 use super::view::{BORDER, DIM, PANEL_BG, Style, TEXT, button, icon, to_u32};
+use super::window::SnipResult;
 use crate::markup::{BACKDROPS, Backdrop, MAX_PADDING, MAX_ROUNDNESS};
 use gpui::{
     Context, CursorStyle, FontWeight, IntoElement, MouseButton, MouseDownEvent, Pixels,
