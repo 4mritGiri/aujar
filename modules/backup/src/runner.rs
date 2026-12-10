@@ -604,8 +604,15 @@ fn dump_to(
         // One short line; the pipe buffer takes it without waiting for the reader.
         let _ = writeln!(stdin, "{value}");
     }
-    let mut stdout = dump.stdout.take().expect("stdout is piped");
-    let dump_stderr = drain(dump.stderr.take().expect("stderr is piped"));
+    let (Some(mut stdout), Some(stderr)) = (dump.stdout.take(), dump.stderr.take()) else {
+        let _ = dump.kill();
+        let _ = dump.wait();
+        return Err(BackupError::Config(format!(
+            "cannot read the output of {}",
+            plan.program
+        )));
+    };
+    let dump_stderr = drain(stderr);
 
     let copied = io::copy(&mut stdout, &mut out);
     if copied.is_err() {

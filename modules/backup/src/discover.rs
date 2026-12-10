@@ -612,8 +612,14 @@ fn capture(plan: &Plan, secret: Option<(&'static str, String)>) -> Result<String
     if let (Some(mut stdin), Some((_, value))) = (child.stdin.take(), &secret) {
         let _ = writeln!(stdin, "{value}");
     }
-    let stdout = child.stdout.take().expect("stdout is piped");
-    let stderr = child.stderr.take().expect("stderr is piped");
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(BackupError::Config(format!(
+            "cannot read the output of {}",
+            plan.program
+        )));
+    };
     let out = thread::spawn(move || read_all(stdout));
     let err = thread::spawn(move || read_all(stderr));
 
@@ -706,9 +712,7 @@ pub fn list_databases(job: &Job) -> Result<Vec<String>, BackupError> {
 
     match job.kind {
         Kind::Postgres => {
-            let mut last = None;
-            // `postgres` is the usual maintenance database; `template1` always exists.
-            for maintenance in ["postgres", "template1"] {
+            let plan_for = |maintenance: &str| {
                 let mut args: Vec<String> = ["--no-password", "-X", "-A", "-t"]
                     .map(str::to_owned)
                     .to_vec();
@@ -721,13 +725,15 @@ pub fn list_databases(job: &Job) -> Result<Vec<String>, BackupError> {
                     "-c".to_owned(),
                     PG_LIST_SQL.to_owned(),
                 ]);
-                let plan = wrap(job, "psql", args, secret_file.clone(), "txt", false)?;
-                match capture(&plan, secret.clone()) {
-                    Ok(text) => return Ok(lines(&text, &[])),
-                    Err(error) => last = Some(error),
-                }
-            }
-            Err(last.expect("two attempts were made"))
+                wrap(job, "psql", args, secret_file.clone(), "txt", false)
+            };
+            // `postgres` is the usual maintenance database; `template1` always exists. If both
+            // fail, the second error is the one reported.
+            let text = match capture(&plan_for("postgres")?, secret.clone()) {
+                Ok(text) => text,
+                Err(_) => capture(&plan_for("template1")?, secret)?,
+            };
+            Ok(lines(&text, &[]))
         }
         Kind::Mysql => {
             let mut args: Vec<String> = ["-N", "-B"].map(str::to_owned).to_vec();
@@ -998,5 +1004,63 @@ mod tests {
         assert!(!SCRIPT.contains("\\'"));
         assert!(SCRIPT.contains("pg_lsclusters"));
         assert!(SCRIPT.ends_with("exit 0\n"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_discover_list_databases_falls_back_to_template1() -> TestResult<()> {
+        // -- Setup & Fixtures
+        // `postgres` is missing on this server; `template1` answers.
+        let job = job_with_fake_psql(
+            "fallback",
+            r#"case " $* " in *" -d postgres "*) echo "no database postgres" >&2; exit 2;; esac
+printf 'app\nshop\n'"#,
+        )?;
+
+        // -- Exec
+        let databases = list_databases(&job)?;
+
+        // -- Check
+        assert_eq!(databases, ["app", "shop"]);
+
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_discover_list_databases_reports_the_last_failure() -> TestResult<()> {
+        // -- Setup & Fixtures
+        let job = job_with_fake_psql("both-fail", r#"echo "cannot reach $*" >&2; exit 2"#)?;
+
+        // -- Exec
+        let error = list_databases(&job)
+            .err()
+            .ok_or("both maintenance databases fail")?;
+
+        // -- Check
+        assert!(error.to_string().contains("template1"), "{error}");
+
+        Ok(())
+    }
+
+    // -- Test Support
+
+    type TestResult<T> = core::result::Result<T, Box<dyn std::error::Error>>;
+
+    /// A Postgres job whose `psql` is a shell script running `body`.
+    #[cfg(unix)]
+    fn job_with_fake_psql(name: &str, body: &str) -> TestResult<Job> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir =
+            std::env::temp_dir().join(format!("aujar-backup-psql-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let psql = dir.join("psql");
+        std::fs::write(&psql, format!("#!/bin/sh\n{body}\n"))?;
+        std::fs::set_permissions(&psql, std::fs::Permissions::from_mode(0o755))?;
+
+        let mut job = Job::new(format!("list-{name}"), Kind::Postgres);
+        job.bin_dir = Some(dir);
+        Ok(job)
     }
 }

@@ -6612,10 +6612,17 @@ fn spawn_bridge(
     requests: async_channel::Receiver<UiRequest>,
 ) {
     std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_current_thread()
+        let runtime = match tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .expect("failed to build tokio runtime");
+        {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                // The thread ends either way; log it rather than panic.
+                tracing::error!("cannot start the daemon connection: {error}");
+                return;
+            }
+        };
 
         runtime.block_on(async move {
             tokio::spawn(serve_requests(socket.clone(), tx.clone(), requests));

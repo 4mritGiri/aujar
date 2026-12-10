@@ -104,33 +104,38 @@ pub struct Cover {
     pub height: u32,
 }
 
+/// Shapes of secrets that are hidden wherever they appear as a whole word.
+const SECRET_PATTERNS: [&str; 9] = [
+    // Email address.
+    r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$",
+    // AWS access key id.
+    r"^(AKIA|ASIA|AGPA|AIDA|AROA)[A-Z0-9]{12,}$",
+    // Stripe keys.
+    r"^(sk|pk|rk)_(live|test)_[A-Za-z0-9]{6,}$",
+    // GitHub tokens.
+    r"^(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})$",
+    // Slack tokens.
+    r"^xox[abprs]-[A-Za-z0-9-]{10,}$",
+    // GitLab personal access token.
+    r"^glpat-[A-Za-z0-9_-]{16,}$",
+    // Google API key.
+    r"^AIza[0-9A-Za-z_-]{30,}$",
+    // JSON Web Token.
+    r"^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$",
+    // Private key block marker.
+    r"^-----BEGIN$",
+];
+
+/// [`SECRET_PATTERNS`], compiled once. They are constants and a test checks that every one
+/// compiles, so none is ever skipped here.
 fn patterns() -> &'static [Regex] {
     static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
 
     PATTERNS.get_or_init(|| {
-        [
-            // Email address.
-            r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$",
-            // AWS access key id.
-            r"^(AKIA|ASIA|AGPA|AIDA|AROA)[A-Z0-9]{12,}$",
-            // Stripe keys.
-            r"^(sk|pk|rk)_(live|test)_[A-Za-z0-9]{6,}$",
-            // GitHub tokens.
-            r"^(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})$",
-            // Slack tokens.
-            r"^xox[abprs]-[A-Za-z0-9-]{10,}$",
-            // GitLab personal access token.
-            r"^glpat-[A-Za-z0-9_-]{16,}$",
-            // Google API key.
-            r"^AIza[0-9A-Za-z_-]{30,}$",
-            // JSON Web Token.
-            r"^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$",
-            // Private key block marker.
-            r"^-----BEGIN$",
-        ]
-        .iter()
-        .map(|pattern| Regex::new(pattern).expect("valid redaction pattern"))
-        .collect()
+        SECRET_PATTERNS
+            .iter()
+            .filter_map(|pattern| Regex::new(pattern).ok())
+            .collect()
     })
 }
 
@@ -347,6 +352,17 @@ mod tests {
             line: (1, 1, line),
             text: text.to_owned(),
         }
+    }
+
+    #[test]
+    fn test_redact_patterns_all_compile() {
+        // -- Exec & Check
+        for pattern in SECRET_PATTERNS {
+            assert!(Regex::new(pattern).is_ok(), "invalid pattern {pattern}");
+        }
+
+        // -- Check
+        assert_eq!(patterns().len(), SECRET_PATTERNS.len());
     }
 
     #[test]
