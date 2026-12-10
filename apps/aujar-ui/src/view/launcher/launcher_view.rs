@@ -1,5 +1,5 @@
 //! The launcher: a Spotlight-style search window with PowerToys-style
-//! plugins, and settings shown inside it (Ctrl+, — see `launcher_settings.rs`).
+//! plugins, and settings shown inside it (Ctrl+, — see `settings.rs`).
 //!
 //! Design: the UI holds **no search logic**. A background thread (tokio) talks to the
 //! daemon over IPC; the GPUI thread only renders state and forwards keystrokes.

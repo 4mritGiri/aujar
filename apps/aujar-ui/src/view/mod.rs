@@ -2,8 +2,8 @@
 
 // region:    --- Modules
 
-mod launcher_view;
+mod launcher;
 
-pub use launcher_view::*;
+pub use launcher::*;
 
 // endregion: --- Modules

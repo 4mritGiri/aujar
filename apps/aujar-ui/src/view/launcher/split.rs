@@ -7,7 +7,7 @@
 //!
 //! Both are saved at once (`appearance.preview_width`, `appearance.preview_side`) and kept for
 //! the next launcher. The rules live in `aujar_settings_model::SplitDrag`; the pointer is
-//! followed by the launcher's shared drag tracker (see `launcher_resize`).
+//! followed by the launcher's shared drag tracker (see `resize`).
 
 use crate::view::LauncherView;
 use aujar_config::{Appearance, PreviewSide};

@@ -1,5 +1,5 @@
 //! Aujar launcher UI (GPUI): a Spotlight-style search window with PowerToys-style plugins, and
-//! settings shown inside it. The launcher itself is `view::launcher_view`; startup and the
+//! settings shown inside it. The launcher itself is `view::launcher`; startup and the
 //! windows' lifecycle are in `app`; the daemon connection is in `bridge`.
 
 // region:    --- Modules
@@ -12,10 +12,6 @@ mod color_editor;
 mod color_picker;
 mod ime;
 mod keyword;
-mod launcher_quick;
-mod launcher_resize;
-mod launcher_settings;
-mod launcher_split;
 mod lookahead;
 mod markup;
 mod model;
