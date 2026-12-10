@@ -34,7 +34,7 @@ fn ask(request: NexDeskRequest) -> Result<NexDeskResponse, String> {
     runtime.block_on(async {
         let answer = tokio::time::timeout(
             Duration::from_secs(2),
-            aujar_ipc::send(crate::socket_path(), Request::NexDesk(request)),
+            aujar_ipc::send(crate::bridge::socket_path(), Request::NexDesk(request)),
         )
         .await;
 

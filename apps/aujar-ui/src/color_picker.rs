@@ -5,7 +5,7 @@
 //! picture of the screen. A picked color is copied in the default format, added to the history
 //! and shown in the editor.
 
-use crate::{UI_SENDER, UiMessage};
+use crate::bridge::{UI_SENDER, UiMessage};
 use aujar_color::Rgb;
 use aujar_config::Settings;
 use gpui::App;
@@ -120,7 +120,10 @@ pub(crate) fn start_pick(cx: &mut App) {
                 runtime.block_on(async {
                     tokio::time::timeout(
                         PICK_TIMEOUT,
-                        aujar_ipc::send(crate::socket_path(), aujar_ipc::Request::PickColor),
+                        aujar_ipc::send(
+                            crate::bridge::socket_path(),
+                            aujar_ipc::Request::PickColor,
+                        ),
                     )
                     .await
                     .map_err(|_| "timed out waiting for a color".to_owned())?

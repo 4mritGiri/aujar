@@ -154,7 +154,7 @@ fn ask(request: AwakeRequest) -> Result<AwakeStatus, String> {
     runtime.block_on(async {
         let answer = tokio::time::timeout(
             Duration::from_secs(2),
-            aujar_ipc::send(crate::socket_path(), Request::Awake(request)),
+            aujar_ipc::send(crate::bridge::socket_path(), Request::Awake(request)),
         )
         .await;
 

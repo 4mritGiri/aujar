@@ -14,14 +14,14 @@ impl SettingsView {
             .pill("color-pick-screen".into(), "Pick from screen", true)
             .on_click(cx.listener(|this, _event, _window, _cx| {
                 if this.settings.color_picker.enabled {
-                    crate::color_picker::send_to_ui(crate::UiMessage::ColorPick);
+                    crate::color_picker::send_to_ui(crate::bridge::UiMessage::ColorPick);
                 }
             }));
         let editor = self
             .pill("color-open-editor".into(), "Open editor", false)
             .on_click(cx.listener(|this, _event, _window, _cx| {
                 if this.settings.color_picker.enabled {
-                    crate::color_picker::send_to_ui(crate::UiMessage::ColorEditor);
+                    crate::color_picker::send_to_ui(crate::bridge::UiMessage::ColorEditor);
                 }
             }));
         let clear_history = self

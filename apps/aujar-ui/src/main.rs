@@ -11,6 +11,7 @@
 //! keys, compose) work in the search field; see `ime.rs`.
 
 mod assets;
+mod bridge;
 mod clips;
 mod color_editor;
 mod color_picker;
@@ -34,13 +35,10 @@ mod thumbs;
 mod weather;
 mod window_open;
 
-use anyhow::{Result, bail};
 use aujar_config::{History, LauncherPosition, PreviewSide, Settings};
-use aujar_ipc::{
-    Event, ExecuteRequest, LauncherCommand, Request, Response, SearchHit, SearchRequest, send,
-    subscribe,
-};
+use aujar_ipc::{LauncherCommand, SearchHit};
 use aujar_settings_model::PageId;
+use bridge::{UI_SENDER, UiMessage, UiRequest, socket_path, spawn_bridge, spawn_clipboard_watcher};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, AnyView, App, Bounds, ClipboardEntry, ClipboardItem,
     Context, ElementInputHandler, Entity, ExternalDragPayload, FileDragPaths, FocusHandle,
@@ -61,17 +59,13 @@ use std::{
     cell::RefCell,
     fs,
     path::{Path, PathBuf},
-    process::Command,
     rc::Rc,
-    sync::{
-        Arc, OnceLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::{Duration, Instant, SystemTime},
 };
 use support::files::{
-    IMAGE_EXTENSIONS, TEXT_EXTENSIONS, describe_files, file_kind, human_size, open_path,
-    pretty_folder, read_text_preview, thumb_prefix,
+    IMAGE_EXTENSIONS, TEXT_EXTENSIONS, file_kind, human_size, open_path, pretty_folder,
+    read_text_preview, thumb_prefix,
 };
 use support::text::first_chars;
 use support::time::{Stamp, age_text, copied_text, local_stamp, now_ms, now_secs};
@@ -80,15 +74,8 @@ use theme::{Palette, rounded_px};
 
 /// Window height; the card inside is content-sized and the rest is transparent.
 const WINDOW_H: f32 = 640.0;
-/// Wait before sending a search, so a burst of keystrokes becomes one request.
-const SEARCH_DEBOUNCE: Duration = Duration::from_millis(30);
-/// Wait before asking again about a lookup that is still loading.
-const POLL_DELAY: Duration = Duration::from_millis(450);
 /// Re-asks per search (about 20 s), after which the placeholder stays.
 const MAX_POLLS: u32 = 44;
-/// Wait before previewing a selected suggestion, so moving quickly through the list only
-/// looks up where you stop.
-const LOOKAHEAD_DEBOUNCE: Duration = Duration::from_millis(160);
 /// Suggestion previews kept (one per query).
 const LOOKAHEAD_CAPACITY: usize = 24;
 /// How long the launcher takes to fade in and out (milliseconds), and how far it rises while
@@ -116,66 +103,6 @@ const CARD_SHORT_H: f32 = 150.0;
 /// clips it before the window fits its content.
 fn opening_height(settings: &Settings) -> f32 {
     (ROW_H + ROW_GAP + settings.appearance.height as f32).max(WINDOW_H)
-}
-
-/// Bridge thread -> UI thread.
-enum UiMessage {
-    Launcher(LauncherCommand),
-    Results {
-        query: String,
-        results: Vec<SearchHit>,
-        /// 0 for a fresh search; counts the re-asks made while a lookup is loading.
-        attempt: u32,
-    },
-    Failed(String),
-    /// The answer to a `Lookahead` request.
-    Lookahead {
-        query: String,
-        results: Vec<SearchHit>,
-        attempt: u32,
-    },
-    /// A `Lookahead` request was superseded or failed before it was answered.
-    LookaheadDropped(String),
-    /// Show settings in the launcher, on a page when given (opens the launcher if needed).
-    OpenSettings(Option<PageId>),
-    /// New text on the system clipboard (from the watcher thread).
-    Clipboard(String),
-    /// "Clear history" in the clipboard view.
-    ClearClips,
-    /// "Remove from History" on one clipboard entry (by its text).
-    RemoveClip(String),
-    /// Recently used files (file history) for the empty launcher.
-    RecentFiles(Vec<SearchHit>),
-    /// A thumbnail (PDF page, video frame, ...) was made; redraw the preview and the tiles.
-    ThumbReady,
-    /// Start picking a color from the screen with the desktop's own picker.
-    ColorPick,
-    /// A color was picked: copy it, remember it and show it in the editor.
-    ColorPicked(aujar_color::Rgb),
-    /// Open the color editor.
-    ColorEditor,
-    /// Aujar Snip has the picture of the screen: open the overlay.
-    SnipReady(snip::Shot),
-}
-
-/// UI thread -> bridge thread.
-enum UiRequest {
-    /// `attempt` > 0 is a re-ask for a lookup that was still loading: it waits a moment first.
-    Search {
-        query: String,
-        attempt: u32,
-    },
-    Execute(String),
-    /// Search a selected suggestion's query in the background, for its preview. `attempt`
-    /// works as for `Search`.
-    Lookahead {
-        query: String,
-        attempt: u32,
-    },
-    /// Ask the daemon for the file history (`kind:recent`).
-    Recents,
-    /// Make the picture for a PDF, video or document in the thumbnail cache.
-    Thumbnail(PathBuf),
 }
 
 // ---- Preview ----------------------------------------------------------------------------
@@ -471,7 +398,6 @@ impl Render for DragGhost {
 static DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Bumped each time the launcher opens, so a stale auto-close timer leaves a newer window alone.
 static LAUNCHER_GENERATION: AtomicU64 = AtomicU64::new(0);
-static UI_SENDER: OnceLock<async_channel::Sender<UiMessage>> = OnceLock::new();
 /// True while a launcher window exists (the clipboard watcher pauses then: `wl-paste` can steal
 /// focus on GNOME/Wayland, which made the launcher close itself right after opening).
 static LAUNCHER_ALIVE: AtomicBool = AtomicBool::new(false);
@@ -5976,378 +5902,6 @@ fn handle_message(
     }
 }
 
-// ---- Daemon bridge ----------------------------------------------------------------------
-
-fn socket_path() -> PathBuf {
-    if let Some(socket) = std::env::var_os("AUJAR_SOCKET") {
-        return PathBuf::from(socket);
-    }
-
-    // The daemon's named pipe (see `aujar-daemon`'s Windows transport).
-    if cfg!(windows) {
-        return PathBuf::from(r"\\.\pipe\aujar");
-    }
-
-    match std::env::var_os("XDG_RUNTIME_DIR") {
-        Some(dir) => PathBuf::from(dir).join("aujar.sock"),
-        None => PathBuf::from("/tmp/aujar.sock"),
-    }
-}
-
-async fn search(socket: &Path, query: &str) -> Result<Vec<SearchHit>> {
-    let request = Request::Search(SearchRequest {
-        query: query.to_owned(),
-        // The UI caps each section itself; ask for enough to fill all of them. The Applications
-        // grid lists everything installed.
-        limit: Some(if query.trim().eq_ignore_ascii_case("kind:app") {
-            150
-        } else {
-            40
-        }),
-    });
-
-    match send(socket, request).await? {
-        Response::Search(response) => {
-            let mut results = response.results;
-
-            describe_files(&mut results);
-
-            Ok(results)
-        }
-        Response::Error(message) => bail!(message),
-        other => bail!("unexpected response: {other:?}"),
-    }
-}
-
-async fn execute(socket: &Path, id: &str) -> Result<()> {
-    let request = Request::Execute(ExecuteRequest { id: id.to_owned() });
-
-    match send(socket, request).await? {
-        Response::Executed(done) => {
-            tracing::info!("launched {}", done.title);
-            Ok(())
-        }
-        Response::Error(message) => bail!(message),
-        other => bail!("unexpected response: {other:?}"),
-    }
-}
-
-/// Handles search/execute requests from the UI, one fresh connection each.
-async fn serve_requests(
-    socket: PathBuf,
-    tx: async_channel::Sender<UiMessage>,
-    requests: async_channel::Receiver<UiRequest>,
-) {
-    let _ = UI_SENDER.set(tx.clone());
-    let latest = Arc::new(AtomicU64::new(0));
-    let latest_lookahead = Arc::new(AtomicU64::new(0));
-
-    while let Ok(request) = requests.recv().await {
-        match request {
-            UiRequest::Search { query, attempt } => {
-                // Searches run concurrently and only the newest one reports back: a slow
-                // query (cold file index, a lookup) must not hold up the keystrokes after it.
-                let id = latest.fetch_add(1, Ordering::SeqCst) + 1;
-                let latest = Arc::clone(&latest);
-                let socket = socket.clone();
-                let tx = tx.clone();
-
-                tokio::spawn(async move {
-                    // Typing fast supersedes this search before it is sent (debounce); a
-                    // re-ask for a loading lookup waits a little longer.
-                    let wait = if attempt == 0 {
-                        SEARCH_DEBOUNCE
-                    } else {
-                        POLL_DELAY
-                    };
-
-                    tokio::time::sleep(wait).await;
-
-                    if latest.load(Ordering::SeqCst) != id {
-                        return;
-                    }
-
-                    let message = match search(&socket, &query).await {
-                        Ok(results) => UiMessage::Results {
-                            query,
-                            results,
-                            attempt,
-                        },
-                        Err(error) => UiMessage::Failed(format!("{error:#}")),
-                    };
-
-                    if latest.load(Ordering::SeqCst) == id {
-                        let _ = tx.send(message).await;
-                    }
-                });
-            }
-            UiRequest::Lookahead { query, attempt } => {
-                // Only where the selection stops is looked up; a re-ask for a loading lookup
-                // always goes through.
-                let id = latest_lookahead.fetch_add(1, Ordering::SeqCst) + 1;
-                let latest = Arc::clone(&latest_lookahead);
-                let socket = socket.clone();
-                let tx = tx.clone();
-
-                tokio::spawn(async move {
-                    let wait = if attempt == 0 {
-                        LOOKAHEAD_DEBOUNCE
-                    } else {
-                        POLL_DELAY
-                    };
-
-                    tokio::time::sleep(wait).await;
-
-                    let message = if attempt == 0 && latest.load(Ordering::SeqCst) != id {
-                        UiMessage::LookaheadDropped(query)
-                    } else {
-                        match search(&socket, &query).await {
-                            Ok(results) => UiMessage::Lookahead {
-                                query,
-                                results,
-                                attempt,
-                            },
-                            // Settles as "nothing to preview": no retry loop on errors.
-                            Err(error) => {
-                                tracing::debug!(%error, "suggestion preview failed");
-                                UiMessage::Lookahead {
-                                    query,
-                                    results: Vec::new(),
-                                    attempt,
-                                }
-                            }
-                        }
-                    };
-
-                    let _ = tx.send(message).await;
-                });
-            }
-            UiRequest::Execute(id) => {
-                if let Err(error) = execute(&socket, &id).await {
-                    tracing::warn!("launch failed: {error:#}");
-                }
-            }
-            UiRequest::Recents => {
-                // File history: what the desktop says you opened recently, newest first.
-                if let Ok(mut results) = search(&socket, "kind:recent").await {
-                    results.retain(|hit| hit.kind == "file" || hit.kind == "folder");
-
-                    if tx.send(UiMessage::RecentFiles(results)).await.is_err() {
-                        break;
-                    }
-                }
-            }
-            UiRequest::Thumbnail(path) => {
-                let tx = tx.clone();
-
-                // pdftoppm, ffmpeg and the like take a moment; keep them off the async runtime's
-                // threads. `thumbs::make` makes one picture at a time.
-                tokio::task::spawn_blocking(move || {
-                    let made = thumbs::make(&path);
-
-                    thumbs::finish(&path, made);
-
-                    if made {
-                        let _ = tx.send_blocking(UiMessage::ThumbReady);
-                    }
-                });
-            }
-        }
-    }
-}
-
-/// One subscription to the daemon's event stream.
-async fn run_session(socket: &Path, tx: &async_channel::Sender<UiMessage>) -> Result<()> {
-    let mut stream = subscribe(socket).await?;
-
-    tracing::info!("subscribed to the daemon");
-
-    while let Some(event) = stream.recv().await? {
-        match event {
-            Event::Launcher(command) => {
-                if tx.send(UiMessage::Launcher(command)).await.is_err() {
-                    return Ok(());
-                }
-            }
-            Event::Shutdown => break,
-        }
-    }
-
-    Ok(())
-}
-
-/// Talks to the daemon on its own thread; reconnects if the daemon restarts.
-fn spawn_bridge(
-    socket: PathBuf,
-    tx: async_channel::Sender<UiMessage>,
-    requests: async_channel::Receiver<UiRequest>,
-) {
-    std::thread::spawn(move || {
-        let runtime = match tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                // The thread ends either way; log it rather than panic.
-                tracing::error!("cannot start the daemon connection: {error}");
-                return;
-            }
-        };
-
-        runtime.block_on(async move {
-            tokio::spawn(serve_requests(socket.clone(), tx.clone(), requests));
-
-            // A daemon that is down would otherwise be reported every second: say each
-            // distinct failure once, and keep the repeats at debug level.
-            let mut last_error = String::new();
-
-            loop {
-                match run_session(&socket, &tx).await {
-                    Ok(()) => {
-                        last_error.clear();
-
-                        tracing::info!("the daemon closed the event stream (reconnecting)");
-                    }
-                    Err(error) => {
-                        let text = format!("{error:#}");
-
-                        if text == last_error {
-                            tracing::debug!("daemon still unavailable: {text}");
-                        } else {
-                            tracing::warn!(
-                                "daemon connection failed: {text} (retrying every second)"
-                            );
-
-                            last_error = text;
-                        }
-                    }
-                }
-
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
-        });
-    });
-}
-
-/// Whether polling the clipboard from the background is safe in this session.
-///
-/// X11 (`xclip`) is. On Wayland, `wl-paste` needs the compositor's data-control protocol. GNOME's
-/// compositor (Mutter) does not offer it, so `wl-paste` falls back to mapping a tiny window just to
-/// get focus and read the clipboard. Polling that every 1.5 s is what made the whole screen flash,
-/// an "Unknown app" appear and vanish in the dash, typed characters go missing and right-click
-/// menus close at once. It never fails either, so the "give up after 10 failures" logic below
-/// cannot save us. Skip the watcher there; `open_launcher` still captures the clipboard each
-/// time the launcher opens.
-fn background_clipboard_is_safe(
-    wayland: bool,
-    current_desktop: Option<&str>,
-    session_desktop: Option<&str>,
-) -> bool {
-    if !wayland {
-        return true;
-    }
-
-    let is_gnome = |value: Option<&str>| {
-        value.is_some_and(|value| value.to_ascii_lowercase().contains("gnome"))
-    };
-
-    !(is_gnome(current_desktop) || is_gnome(session_desktop))
-}
-
-/// Polls the system clipboard for the history (X11 via `xclip`, Wayland via `wl-paste`).
-/// GNOME's Wayland session does not allow background clipboard reads, so there the watcher
-/// does not run at all and history only gets what is on the clipboard when the launcher opens.
-fn spawn_clipboard_watcher(tx: async_channel::Sender<UiMessage>) {
-    // The watcher reads the clipboard with `wl-paste` / `xclip`; elsewhere the history still
-    // gains what is on the clipboard each time the launcher opens.
-    if !cfg!(target_os = "linux") {
-        return;
-    }
-
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
-    let current_desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
-    let session_desktop = std::env::var("XDG_SESSION_DESKTOP").ok();
-
-    if !background_clipboard_is_safe(
-        wayland,
-        current_desktop.as_deref(),
-        session_desktop.as_deref(),
-    ) {
-        debug("clipboard watcher off: GNOME Wayland cannot read the clipboard in the background");
-        return;
-    }
-
-    std::thread::spawn(move || {
-        let (program, args): (&str, &[&str]) = if wayland {
-            ("wl-paste", &["--no-newline", "--type", "text"])
-        } else {
-            ("xclip", &["-selection", "clipboard", "-o"])
-        };
-
-        let mut enabled = false;
-        let mut settings_stamp: Option<SystemTime> = None;
-        let mut failures = 0u32;
-        let mut ticks = 0u32;
-        let mut last = String::new();
-
-        loop {
-            std::thread::sleep(Duration::from_millis(1500));
-
-            // The setting can change while we run; look at the file every few seconds, and
-            // only parse it when it actually changed.
-            if ticks % 4 == 0 {
-                let stamp = fs::metadata(Settings::path())
-                    .and_then(|meta| meta.modified())
-                    .ok();
-
-                if stamp != settings_stamp || ticks == 0 {
-                    settings_stamp = stamp;
-                    enabled = Settings::load_or_default().plugins.clipboard;
-                }
-            }
-
-            ticks = ticks.wrapping_add(1);
-
-            // Never poll while the launcher is open: `wl-paste` can take focus for a moment on
-            // GNOME/Wayland, which closed the launcher. (open_launcher captures the clipboard
-            // itself.)
-            if !enabled || LAUNCHER_ALIVE.load(Ordering::SeqCst) {
-                continue;
-            }
-
-            match Command::new(program).args(args).output() {
-                Ok(output) if output.status.success() => {
-                    failures = 0;
-
-                    // Skip huge copies (a file's contents, an image as text): not history material.
-                    if output.stdout.len() <= 64 * 1024 {
-                        if let Ok(text) = String::from_utf8(output.stdout) {
-                            if text != last {
-                                last = text.clone();
-
-                                if tx.send_blocking(UiMessage::Clipboard(text)).is_err() {
-                                    return;
-                                }
-                            }
-                        }
-                    }
-                }
-                // An empty clipboard is an error exit for wl-paste, not a broken tool.
-                Ok(output)
-                    if String::from_utf8_lossy(&output.stderr).contains("Nothing is copied") => {}
-                _ => {
-                    failures += 1;
-
-                    if failures >= 10 {
-                        return;
-                    }
-                }
-            }
-        }
-    });
-}
-
 /// Only one UI per user session. A second one (say, the installed service plus a dev build)
 /// would also subscribe to the daemon, so every shortcut press opened two launchers that
 /// fought over focus and closed each other.
@@ -6448,31 +6002,6 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn background_clipboard_is_off_on_gnome_wayland_only() {
-        // X11 is always fine, whatever the desktop.
-        assert!(background_clipboard_is_safe(false, Some("GNOME"), None));
-        assert!(background_clipboard_is_safe(false, None, None));
-
-        // GNOME on Wayland (Ubuntu says "ubuntu:GNOME") must not be polled.
-        assert!(!background_clipboard_is_safe(true, Some("GNOME"), None));
-        assert!(!background_clipboard_is_safe(
-            true,
-            Some("ubuntu:GNOME"),
-            None
-        ));
-        assert!(!background_clipboard_is_safe(true, None, Some("gnome")));
-
-        // wlroots and KDE support data-control, so the watcher works there.
-        assert!(background_clipboard_is_safe(
-            true,
-            Some("KDE"),
-            Some("plasma")
-        ));
-        assert!(background_clipboard_is_safe(true, Some("sway"), None));
-        assert!(background_clipboard_is_safe(true, None, None));
-    }
 
     #[test]
     fn pushing_a_copy_again_moves_it_to_the_top_with_a_new_time() {

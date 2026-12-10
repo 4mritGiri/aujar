@@ -25,7 +25,7 @@
 //!
 //! The screen picture lives in memory only; its file is deleted as soon as it is read.
 
-use crate::{UiMessage, color_picker::send_to_ui};
+use crate::{bridge::UiMessage, color_picker::send_to_ui};
 use aujar_ipc::{ScreenMonitor, ScreenWindow};
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, DisplayId, Entity, FocusHandle,
@@ -630,7 +630,10 @@ fn capture() -> Result<CaptureResult, String> {
     let answer = runtime.block_on(async {
         tokio::time::timeout(
             CAPTURE_TIMEOUT,
-            aujar_ipc::send(crate::socket_path(), aujar_ipc::Request::CaptureScreen),
+            aujar_ipc::send(
+                crate::bridge::socket_path(),
+                aujar_ipc::Request::CaptureScreen,
+            ),
         )
         .await
     });

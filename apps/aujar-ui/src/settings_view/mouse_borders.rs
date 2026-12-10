@@ -88,7 +88,7 @@ fn fetch_status() -> Result<MouseBordersStatus, String> {
         let request = Request::MouseBorders(MouseBordersRequest::Status);
         let answer = tokio::time::timeout(
             Duration::from_secs(2),
-            aujar_ipc::send(crate::socket_path(), request),
+            aujar_ipc::send(crate::bridge::socket_path(), request),
         )
         .await;
 
@@ -120,7 +120,7 @@ fn reload_daemon() {
 
         let _ = tokio::time::timeout(
             Duration::from_secs(2),
-            aujar_ipc::send(crate::socket_path(), request),
+            aujar_ipc::send(crate::bridge::socket_path(), request),
         )
         .await;
     });

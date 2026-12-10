@@ -4,7 +4,7 @@
 //! to copy) and Shades (lighter and darker versions of the color).
 
 use crate::{
-    UiMessage,
+    bridge::UiMessage,
     color_picker::{default_text_with_alpha, load_history, remember, save_history, send_to_ui},
     theme::{Palette, rounded_px},
 };
