@@ -150,8 +150,8 @@ pub(crate) fn start_pick(cx: &mut App) {
 /// A color was picked: copy it in the default format, remember it, show it in the editor.
 pub(crate) fn picked(
     cx: &mut App,
-    shared: &crate::SharedState,
-    state: &mut crate::UiState,
+    shared: &crate::app::SharedState,
+    state: &mut crate::app::UiState,
     color: Rgb,
 ) {
     let settings = Settings::load_or_default();
@@ -164,7 +164,11 @@ pub(crate) fn picked(
 }
 
 /// Show the editor, replacing one that is open: it reads the history again and comes to front.
-pub(crate) fn open_editor(cx: &mut App, shared: &crate::SharedState, state: &mut crate::UiState) {
+pub(crate) fn open_editor(
+    cx: &mut App,
+    shared: &crate::app::SharedState,
+    state: &mut crate::app::UiState,
+) {
     if let Some(handle) = state.color_editor.take() {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
     }

@@ -1,0 +1,605 @@
+//! The app: startup, and the windows' lifecycle. Messages from the background threads (see
+//! `bridge`) arrive here on the UI thread and open, update or close the launcher, settings, the
+//! color editor and the snipping overlays.
+
+use std::{
+    cell::RefCell,
+    fs,
+    path::PathBuf,
+    rc::Rc,
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
+
+use aujar_config::{LauncherPosition, Settings};
+use aujar_ipc::LauncherCommand;
+use aujar_settings_model::PageId;
+use gpui::{
+    App, AppContext, Bounds, Context, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowHandle, WindowOptions, point, px, size,
+};
+use gpui_platform::application;
+
+use crate::bridge::{UiMessage, UiRequest, socket_path, spawn_bridge, spawn_clipboard_watcher};
+use crate::clips::{ClipEntry, capture_clip, forget_clip, push_clip};
+use crate::model::has_loading;
+use crate::support::time::now_ms;
+use crate::{
+    BLUR_IGNORE_UNTIL, DRAG_ACTIVE, LAUNCHER_ALIVE, LAUNCHER_GENERATION, LauncherView, MAX_POLLS,
+    can_place_windows, debug, opening_height,
+};
+use crate::{assets, clips, color_editor, color_picker, lookahead, snip, snip_result, window_open};
+
+/// Start the UI: one instance per session, the background threads, then the GPUI app that
+/// turns their messages into windows.
+pub fn run() {
+    // Logs go to stderr, and to a file with AUJAR_LOG_FILE=1 (this program is usually started
+    // from the desktop and has no terminal). GPUI's own messages arrive through the same path.
+    aujar_log::init("aujar-ui");
+
+    let Some(_instance) = ensure_single_instance() else {
+        eprintln!("aujar-ui: already running (stop it first: systemctl --user stop aujar-ui)");
+
+        // EX_TEMPFAIL, not 0: with `Restart=always` a clean exit would respawn this process
+        // every two seconds for as long as the other instance lives. The unit lists 75 in
+        // `RestartPreventExitStatus=`.
+        std::process::exit(75);
+    };
+
+    let (message_tx, message_rx) = async_channel::unbounded::<UiMessage>();
+    let (request_tx, request_rx) = async_channel::unbounded::<UiRequest>();
+
+    // The history lives in memory only, so pictures saved by an earlier run belong to nobody.
+    clips::clear_saved();
+
+    spawn_clipboard_watcher(message_tx.clone());
+    spawn_bridge(socket_path(), message_tx, request_rx);
+
+    // Closing the launcher window (Esc / Enter) must not end the process: the UI has to
+    // stay alive to receive the next toggle. By default GPUI quits with the last window.
+    application()
+        .with_assets(assets::Assets)
+        .with_quit_mode(gpui::QuitMode::Explicit)
+        .run(move |cx: &mut App| {
+            // Development builds: open the snip window on a picture, to work on it without
+            // taking a screenshot each time.
+            #[cfg(debug_assertions)]
+            if let Some(picture) =
+                std::env::var_os("AUJAR_DEV_SNIP_RESULT").and_then(|path| image::open(path).ok())
+            {
+                snip_result::open(cx, picture.to_rgba8());
+            }
+
+            cx.spawn(async move |cx| {
+                let state: SharedState = Rc::default();
+
+                while let Ok(message) = message_rx.recv().await {
+                    cx.update(|cx| handle_message(cx, &state, &request_tx, message));
+                }
+            })
+            .detach();
+        });
+}
+
+/// Where the launcher window goes, from the Appearance settings.
+fn launcher_bounds(settings: &Settings, cx: &App) -> Bounds<gpui::Pixels> {
+    let window_h = opening_height(settings);
+    let launcher_size = size(px(settings.appearance.width as f32), px(window_h));
+    let centered = Bounds::centered(None, launcher_size, cx);
+
+    if !can_place_windows() {
+        return centered;
+    }
+
+    match settings.appearance.launcher_position {
+        LauncherPosition::Center => centered,
+        // Horizontally centered in the upper part of the screen, like Spotlight. Only the
+        // top of the (tall, transparent) window is painted.
+        LauncherPosition::Top => match cx.primary_display() {
+            Some(display) => {
+                let area = display.bounds();
+                let (left, top) = (f32::from(area.origin.x), f32::from(area.origin.y));
+                let (screen_w, screen_h) =
+                    (f32::from(area.size.width), f32::from(area.size.height));
+                let x = left + (screen_w - settings.appearance.width as f32) / 2.0;
+                let y = top + (screen_h * 0.16).min((screen_h - window_h).max(0.0));
+
+                Bounds::new(point(px(x), px(y)), launcher_size)
+            }
+            None => centered,
+        },
+        LauncherPosition::Remember => match settings.appearance.launcher_origin {
+            Some((x, y)) => Bounds::new(point(px(x as f32), px(y as f32)), launcher_size),
+            None => centered,
+        },
+    }
+}
+
+pub fn background_for(settings: &Settings) -> WindowBackgroundAppearance {
+    if settings.appearance.blur {
+        WindowBackgroundAppearance::Blurred
+    } else {
+        WindowBackgroundAppearance::Transparent
+    }
+}
+
+/// Open the launcher. GPUI opens windows on the next turn of the loop: until then
+/// `state.launcher_opening` is set and [`with_launcher`] queues what should happen to it.
+fn open_launcher(
+    cx: &mut App,
+    shared: &SharedState,
+    state: &mut UiState,
+    requests: async_channel::Sender<UiRequest>,
+) {
+    if state.launcher_opening {
+        return;
+    }
+
+    let clips = &mut state.clips;
+
+    // Re-read the settings every time, so changes apply on the next open.
+    let settings = Settings::load_or_default();
+    let bounds = launcher_bounds(&settings, cx);
+
+    // Best effort: whatever is on the clipboard now joins the history (on GNOME/Wayland the
+    // background watcher cannot see the clipboard, so this is how entries get captured).
+    if settings.plugins.clipboard {
+        if let Some(item) = cx.read_from_clipboard() {
+            capture_clip(clips, item);
+        }
+    }
+
+    let close_on_blur = settings.appearance.close_on_blur;
+    let track_position =
+        can_place_windows() && settings.appearance.launcher_position == LauncherPosition::Remember;
+    let snapshot = clips.clone();
+
+    // A new window: forget any earlier drag, and invalidate its auto-close timer.
+    DRAG_ACTIVE.store(false, Ordering::SeqCst);
+    LAUNCHER_GENERATION.fetch_add(1, Ordering::SeqCst);
+    LAUNCHER_ALIVE.store(true, Ordering::SeqCst);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: None,
+        window_background: background_for(&settings),
+        // Match packaging/desktop/aujar.desktop so GNOME groups this surface under Aujar
+        // instead of showing an unassociated "Unknown app" dash entry.
+        app_id: Some("aujar".into()),
+        ..Default::default()
+    };
+
+    state.launcher_opening = true;
+
+    let shared = Rc::clone(shared);
+    let build = move |window: &mut Window, cx: &mut App| {
+        let view = cx.new(|cx| LauncherView::new(requests, settings, snapshot, cx));
+        let focus_handle = view.read(cx).focus_handle.clone();
+
+        // Without focus, key events never reach the view.
+        window.focus(&focus_handle, cx);
+
+        view.update(cx, |_view, cx| {
+            cx.on_release(|_this, _cx| LAUNCHER_ALIVE.store(false, Ordering::SeqCst))
+                .detach();
+        });
+
+        // Note where the window sits, so a drag can be remembered (X11 only).
+        if track_position {
+            view.update(cx, |_view, cx| {
+                cx.observe_window_bounds(window, |this, window, _cx| {
+                    let origin = window.bounds().origin;
+                    let origin = (
+                        f32::from(origin.x).round() as i32,
+                        f32::from(origin.y).round() as i32,
+                    );
+
+                    this.first_origin.get_or_insert(origin);
+                    this.last_origin = Some(origin);
+                })
+                .detach();
+            });
+        }
+
+        // Click-away closes the launcher. The grace period ignores the focus churn that
+        // compositors (especially Wayland) produce while a new window is being mapped.
+        if close_on_blur {
+            let opened = Instant::now();
+            view.update(cx, |_view, cx| {
+                cx.observe_window_activation(window, move |this, window, cx| {
+                    if window.is_window_active() {
+                        return;
+                    }
+
+                    if DRAG_ACTIVE.load(Ordering::SeqCst) {
+                        return;
+                    }
+
+                    debug("window lost focus");
+
+                    let now = now_ms();
+                    let startup_grace = Duration::from_millis(500).saturating_sub(opened.elapsed());
+                    let move_grace = Duration::from_millis(
+                        BLUR_IGNORE_UNTIL.load(Ordering::SeqCst).saturating_sub(now),
+                    );
+                    let grace = startup_grace.max(move_grace);
+                    if !grace.is_zero() {
+                        debug("  delaying close during startup or compositor move");
+                        // Check again after the grace period. Ignore expected compositor focus
+                        // churn, but never reactivate the launcher over the app the user chose.
+                        let handle = window.window_handle();
+                        let generation = LAUNCHER_GENERATION.load(Ordering::SeqCst);
+                        cx.spawn(async move |_view, cx| {
+                            cx.background_executor().timer(grace).await;
+                            let _ = cx.update(|cx| {
+                                handle.update(cx, |_, window, _| {
+                                    if generation == LAUNCHER_GENERATION.load(Ordering::SeqCst)
+                                        && !window.is_window_active()
+                                        && !DRAG_ACTIVE.load(Ordering::SeqCst)
+                                    {
+                                        window.remove_window();
+                                    }
+                                })
+                            });
+                        })
+                        .detach();
+                        return;
+                    }
+
+                    debug("  closing: click-away");
+                    this.close(window, cx);
+                })
+                .detach();
+            });
+        }
+
+        view
+    };
+
+    window_open::open_window_then(cx, options, build, move |handle, cx| {
+        let queued = {
+            let mut state = shared.borrow_mut();
+
+            state.launcher_opening = false;
+            state.launcher = handle;
+            std::mem::take(&mut state.launcher_then)
+        };
+
+        // What was asked of the launcher while it was opening (settings, close, ...).
+        if let Some(handle) = handle {
+            for then in queued {
+                let _ = handle.update(cx, |view, window, cx| then(view, window, cx));
+            }
+        }
+    });
+}
+
+/// Something to do with the launcher once it is open.
+type LauncherThen = Box<dyn FnOnce(&mut LauncherView, &mut Window, &mut Context<LauncherView>)>;
+
+/// Do `then` with the launcher: now when it is open, once it is when it is opening.
+fn with_launcher(cx: &mut App, state: &mut UiState, then: LauncherThen) {
+    if let Some(handle) = state.launcher.as_ref() {
+        let _ = handle.update(cx, |view, window, cx| then(view, window, cx));
+    } else if state.launcher_opening {
+        state.launcher_then.push(then);
+    }
+}
+
+/// The UI state, shared with the tasks that finish opening windows.
+pub type SharedState = Rc<RefCell<UiState>>;
+
+/// Settings live in the launcher: open it if needed (or if it is fading out), then switch it to
+/// settings, on `page` when given.
+fn show_settings(
+    cx: &mut App,
+    shared: &SharedState,
+    state: &mut UiState,
+    requests: &async_channel::Sender<UiRequest>,
+    page: Option<PageId>,
+) {
+    let usable = state.launcher.as_ref().is_some_and(|handle| {
+        handle
+            .update(cx, |view, _, _| !view.closing)
+            .unwrap_or(false)
+    });
+
+    if !usable {
+        state.launcher = None;
+        open_launcher(cx, shared, state, requests.clone());
+    }
+
+    with_launcher(
+        cx,
+        state,
+        Box::new(move |view, window, cx| view.enter_settings(page, window, cx)),
+    );
+}
+
+#[derive(Default)]
+pub struct UiState {
+    launcher: Option<WindowHandle<LauncherView>>,
+    /// The launcher window has been asked for and is not open yet.
+    launcher_opening: bool,
+    /// What to do with the launcher once it is open (see [`with_launcher`]).
+    launcher_then: Vec<LauncherThen>,
+    pub color_editor: Option<WindowHandle<color_editor::ColorEditorView>>,
+    /// The snipping overlays (one per monitor), while they are open.
+    snip: Vec<WindowHandle<snip::SnipView>>,
+    /// Clipboard history, newest first (memory only).
+    clips: Vec<ClipEntry>,
+}
+
+fn handle_message(
+    cx: &mut App,
+    shared: &SharedState,
+    requests: &async_channel::Sender<UiRequest>,
+    message: UiMessage,
+) {
+    let mut guard = shared.borrow_mut();
+    let state = &mut *guard;
+
+    // Forget handles of windows the user already closed (Esc, Enter, window manager).
+    if state
+        .launcher
+        .as_ref()
+        .is_some_and(|handle| handle.update(cx, |_, _, _| ()).is_err())
+    {
+        state.launcher = None;
+    }
+
+    if state
+        .color_editor
+        .as_ref()
+        .is_some_and(|handle| handle.update(cx, |_, _, _| ()).is_err())
+    {
+        state.color_editor = None;
+    }
+
+    match message {
+        UiMessage::Launcher(LauncherCommand::Settings) => {
+            show_settings(cx, shared, state, requests, None)
+        }
+        UiMessage::OpenSettings(page) => show_settings(cx, shared, state, requests, page),
+        UiMessage::Launcher(LauncherCommand::ColorPicker) => {
+            let settings = Settings::load_or_default();
+
+            if settings.color_picker.enabled {
+                match settings.color_picker.activation_behavior {
+                    aujar_config::ColorPickerActivation::PickColorFirst => {
+                        color_picker::start_pick(cx)
+                    }
+                    aujar_config::ColorPickerActivation::OpenEditor => {
+                        color_picker::open_editor(cx, shared, state)
+                    }
+                }
+            }
+        }
+        UiMessage::Launcher(LauncherCommand::ColorEditor) | UiMessage::ColorEditor => {
+            color_picker::open_editor(cx, shared, state)
+        }
+        UiMessage::Launcher(command @ (LauncherCommand::Snip | LauncherCommand::SnipText)) => {
+            let open = state
+                .snip
+                .iter()
+                .any(|handle| handle.update(cx, |_, _, _| ()).is_ok());
+
+            // A second press while the overlay is up does nothing.
+            if !open {
+                // The launcher must not be over the screen being snipped.
+                if let Some(handle) = state.launcher.take() {
+                    let _ = handle.update(cx, |_, window, _| window.remove_window());
+                } else if state.launcher_opening {
+                    state
+                        .launcher_then
+                        .push(Box::new(|_, window, _| window.remove_window()));
+                }
+
+                let mode = if command == LauncherCommand::SnipText {
+                    snip::Mode::Text
+                } else {
+                    snip::Mode::Picture
+                };
+
+                if aujar_config::Settings::load_or_default()
+                    .snip
+                    .uses_overlay()
+                {
+                    snip::start(cx, mode);
+                } else {
+                    // The desktop's own selection (GNOME by default): its tools show at once.
+                    snip::start_desktop(cx, mode);
+                }
+            }
+        }
+        UiMessage::SnipReady(shot) => {
+            let shared = Rc::clone(shared);
+
+            snip::open(cx, shot, move |overlays, _cx| {
+                shared.borrow_mut().snip = overlays;
+            });
+        }
+        UiMessage::ColorPick => color_picker::start_pick(cx),
+        UiMessage::ColorPicked(color) => color_picker::picked(cx, shared, state, color),
+        UiMessage::Launcher(command) => {
+            let is_open = state.launcher.is_some() || state.launcher_opening;
+            debug(&format!(
+                "launcher command: {} (open: {is_open})",
+                match command {
+                    LauncherCommand::Show => "show",
+                    LauncherCommand::Hide => "hide",
+                    _ => "toggle",
+                }
+            ));
+
+            let want_open = match command {
+                LauncherCommand::Show => true,
+                LauncherCommand::Hide => false,
+                _ => !is_open,
+            };
+
+            match (is_open, want_open) {
+                (false, true) => open_launcher(cx, shared, state, requests.clone()),
+                (true, false) => {
+                    if let Some(handle) = state.launcher.take() {
+                        let _ = handle.update(cx, |view, window, cx| view.close(window, cx));
+                    } else {
+                        // Still opening: close it as soon as it is there.
+                        with_launcher(
+                            cx,
+                            state,
+                            Box::new(|view, window, cx| view.close(window, cx)),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        UiMessage::Results {
+            query,
+            results,
+            attempt,
+        } => {
+            if let Some(handle) = state.launcher.as_ref() {
+                let _ = handle.update(cx, |view, _, cx| {
+                    // Ignore answers for a query the user has already edited.
+                    // Settings mode shows no results: a search still in flight is dropped.
+                    if view.search_text() == query && !view.settings_mode() {
+                        view.set_results(results);
+
+                        // A lookup (definition, weather, ...) is still being fetched: ask
+                        // again shortly; the daemon answers from its cache once it is done.
+                        if has_loading(&view.results) && attempt < MAX_POLLS {
+                            let _ = view.requests.try_send(UiRequest::Search {
+                                query,
+                                attempt: attempt + 1,
+                            });
+                        }
+
+                        cx.notify();
+                    }
+                });
+            }
+        }
+        UiMessage::Lookahead {
+            query,
+            results,
+            attempt,
+        } => {
+            if let Some(handle) = state.launcher.as_ref() {
+                let _ = handle.update(cx, |view, _, cx| {
+                    let outcome = view.lookahead.finish(&query, &results);
+
+                    if outcome == lookahead::Outcome::AskAgain && attempt < MAX_POLLS {
+                        let _ = view.requests.try_send(UiRequest::Lookahead {
+                            query,
+                            attempt: attempt + 1,
+                        });
+                    }
+
+                    cx.notify();
+                });
+            }
+        }
+        UiMessage::LookaheadDropped(query) => {
+            if let Some(handle) = state.launcher.as_ref() {
+                let _ = handle.update(cx, |view, _, cx| {
+                    view.lookahead.forget(&query);
+                    // Still selected: ask again.
+                    view.look_ahead();
+                    cx.notify();
+                });
+            }
+        }
+        UiMessage::Clipboard(text) => push_clip(&mut state.clips, text),
+        UiMessage::ClearClips => {
+            state.clips.iter().for_each(forget_clip);
+            state.clips.clear();
+        }
+        UiMessage::RemoveClip(text) => state.clips.retain(|clip| {
+            let keep = clip.text != text;
+
+            if !keep {
+                forget_clip(clip);
+            }
+
+            keep
+        }),
+        UiMessage::RecentFiles(files) => {
+            if let Some(handle) = state.launcher.as_ref() {
+                let _ = handle.update(cx, |view, _, cx| {
+                    view.recent_files = files;
+
+                    // Only the empty launcher shows file history.
+                    if view.query.trim().is_empty() {
+                        view.build_empty_state();
+                        cx.notify();
+                    }
+                });
+            }
+        }
+        UiMessage::ThumbReady => {
+            if let Some(handle) = state.launcher.as_ref() {
+                let _ = handle.update(cx, |view, _, cx| {
+                    view.refresh_preview();
+                    cx.notify();
+                });
+            }
+        }
+        UiMessage::Failed(message) => {
+            if let Some(handle) = state.launcher.as_ref() {
+                let _ = handle.update(cx, |view, _, cx| {
+                    view.status = Some(message);
+                    cx.notify();
+                });
+            }
+        }
+    }
+}
+
+/// Only one UI per user session. A second one (say, the installed service plus a dev build)
+/// would also subscribe to the daemon, so every shortcut press opened two launchers that
+/// fought over focus and closed each other.
+#[cfg(not(unix))]
+fn ensure_single_instance() -> Option<()> {
+    // TODO(windows, macos-only builds without unix sockets): a named mutex. Two UIs would both
+    // react to a shortcut, which is annoying but harmless.
+    Some(())
+}
+
+#[cfg(unix)]
+fn ensure_single_instance() -> Option<std::os::unix::net::UnixListener> {
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+
+    // One UI per daemon. A UI started against another daemon (AUJAR_SOCKET, as `just dev`
+    // does) must not be refused because the installed UI is running, so the lock is named
+    // after the socket in that case. Without AUJAR_SOCKET nothing changes.
+    let name = match std::env::var_os("AUJAR_SOCKET") {
+        Some(socket) if !socket.is_empty() => {
+            use std::hash::{Hash, Hasher};
+
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            socket.hash(&mut hasher);
+
+            format!("aujar-ui-{:016x}.lock", hasher.finish())
+        }
+        _ => "aujar-ui.lock".to_owned(),
+    };
+    let path = dir.join(name);
+
+    match UnixListener::bind(&path) {
+        Ok(listener) => Some(listener),
+        Err(_) => {
+            // Taken: a live instance answers; a stale file left by a crash does not.
+            if UnixStream::connect(&path).is_ok() {
+                return None;
+            }
+
+            let _ = fs::remove_file(&path);
+            UnixListener::bind(&path).ok()
+        }
+    }
+}

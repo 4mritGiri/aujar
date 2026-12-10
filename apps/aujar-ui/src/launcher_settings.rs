@@ -13,7 +13,7 @@
 //! connects them to the launcher: key routing, the chips, the footer and the window size.
 
 use crate::settings_view::{SettingsChanged, SettingsView};
-use crate::{LauncherView, MAX_QUERY_CHARS, background_for};
+use crate::{LauncherView, MAX_QUERY_CHARS, app::background_for};
 use aujar_settings_model::{
     BackAction, EscapeAction, Group, ModelError, NavigatorConfig, PageId, PanelLayout,
 };

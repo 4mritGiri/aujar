@@ -1352,7 +1352,7 @@ pub(crate) fn open_window(
             traffic_light_position: None,
         }),
         window_decorations: Some(WindowDecorations::Client),
-        window_background: crate::background_for(&settings),
+        window_background: crate::app::background_for(&settings),
         window_min_size: Some(size(px(WINDOW_W), px(WINDOW_H))),
         is_resizable: false,
         app_id: Some("aujar".into()),
