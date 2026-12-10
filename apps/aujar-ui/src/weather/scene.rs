@@ -77,7 +77,7 @@ pub(crate) struct Scene {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Layer {
     /// Glow, stars, clouds and fog (behind the weather card, when what falls is simulated over
-    /// the whole launcher by `weather_physics`).
+    /// the whole launcher by `physics`).
     Sky,
     /// Everything (when the weather stays inside the card).
     Both,

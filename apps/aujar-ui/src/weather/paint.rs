@@ -2,7 +2,7 @@
 //! for droplets, flakes and beads, filled paths for clouds and for gathered water and snow.
 //! One canvas per frame is far cheaper than an element per drop, and allows slanted rain.
 
-use crate::weather_scene::{self, Layer, Mark, Scene};
+use super::scene::{self, Layer, Mark, Scene};
 use gpui::{
     AnyElement, Bounds, FillOptions, FillRule, PathBuilder, PathStyle, Pixels, Window, canvas,
     fill, linear_color_stop, linear_gradient, point, prelude::*, px, rgba, size,
@@ -177,7 +177,7 @@ pub(crate) fn scene_canvas(
                 size: (f32::from(bounds.size.width), f32::from(bounds.size.height)),
                 ..scene
             };
-            let marks = weather_scene::marks(&scene, t, collected, layer);
+            let marks = scene::marks(&scene, t, collected, layer);
 
             paint(&marks, bounds, strength, window);
         },

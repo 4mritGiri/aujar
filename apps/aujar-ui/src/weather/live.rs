@@ -1,4 +1,4 @@
-//! Runs the weather simulation ([`crate::weather_physics`]) in the launcher: one canvas that,
+//! Runs the weather simulation ([`super::physics`]) in the launcher: one canvas that,
 //! every frame, steps the world by the time that really passed, feeds it the window's motion
 //! (so moving the window sloshes the water and slumps the snow), paints it, and asks for the
 //! next frame.
@@ -7,8 +7,8 @@
 //! their windows are, so there the weather still falls, gathers and flows, but moving the
 //! window does not reach it.
 
-use crate::weather_paint;
-use crate::weather_physics::{Motion, World};
+use super::paint;
+use super::physics::{Motion, World};
 use aujar_weather::{Intensity, Sky};
 use gpui::{AnyElement, canvas, prelude::*};
 use std::cell::RefCell;
@@ -76,7 +76,7 @@ pub(crate) fn live_canvas(live: SharedWeather, strength: f32) -> AnyElement {
             live.advance(Instant::now(), origin, size);
 
             if let Some(world) = live.world.as_ref() {
-                weather_paint::paint(&world.marks(), bounds, strength, window);
+                paint::paint(&world.marks(), bounds, strength, window);
             }
 
             window.request_animation_frame();

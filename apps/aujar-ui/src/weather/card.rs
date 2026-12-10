@@ -7,12 +7,12 @@
 //! - feels like, humidity and wind; then the quick settings (°C / °F).
 //!
 //! Behind it all, a sky for the current weather and time of day, animated unless animations
-//! are off in Appearance (see `weather_scene`).
+//! are off in Appearance (see `scene`).
 
+use super::live::live_canvas;
+use super::paint::scene_canvas;
+use super::scene::{self, LOOP_SECS, Layer, STILL_T, Scene};
 use crate::LauncherView;
-use crate::weather_live::live_canvas;
-use crate::weather_paint::scene_canvas;
-use crate::weather_scene::{self, LOOP_SECS, Layer, STILL_T, Scene};
 use aujar_weather::{Sky, Units, WeatherCard};
 use gpui::{
     Animation, AnimationExt, AnyElement, FontWeight, Transformation, div, linear_color_stop,
@@ -210,7 +210,7 @@ impl LauncherView {
     /// The gradient and, over it, the sky of the current loop position (and, with weather
     /// effects off, the rain or snow too).
     fn weather_sky(&self, card: &WeatherCard) -> AnyElement {
-        let backdrop = weather_scene::backdrop(card.sky, card.is_day);
+        let backdrop = scene::backdrop(card.sky, card.is_day);
         let scene = scene_of(card);
         // With weather effects on, what falls is drawn over the whole launcher instead.
         let layer = if self.weather_effects_on() {
@@ -249,7 +249,7 @@ impl LauncherView {
     }
 
     /// Rain, snow and lightning across the launcher card while a weather result is selected
-    /// (Appearance → Weather effects), simulated with real physics ([`crate::weather_physics`]):
+    /// (Appearance → Weather effects), simulated with real physics ([`super::physics`]):
     /// drops land on the rows and splash, water and snow gather along the bottom for as long as
     /// the launcher is open and slosh when the window moves, beads run down the glass. The
     /// layer takes no clicks.
@@ -305,7 +305,7 @@ impl LauncherView {
 
         let card = self.shown_weather()?;
 
-        if !weather_scene::has_weather(card.sky) {
+        if !scene::has_weather(card.sky) {
             return None;
         }
 
@@ -504,7 +504,7 @@ impl LauncherView {
 
 /// How much rain or snow has gathered since `since`.
 fn gathered(since: Instant, intensity: aujar_weather::Intensity) -> f32 {
-    weather_scene::collected(since.elapsed().as_secs_f32(), intensity)
+    scene::collected(since.elapsed().as_secs_f32(), intensity)
 }
 
 #[cfg(test)]

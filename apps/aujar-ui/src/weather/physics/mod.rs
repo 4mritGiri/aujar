@@ -1,6 +1,6 @@
 //! Weather with real physics, over the launcher while a rainy or snowy result is shown.
 //!
-//! Unlike the looping sky ([`crate::weather_scene`]), this is a simulation stepped every frame:
+//! Unlike the looping sky ([`super::scene`]), this is a simulation stepped every frame:
 //!
 //! - rain and snow fall under gravity against air drag, so each reaches its own terminal
 //!   speed (near drops fast, far ones slower, flakes slowest) and is carried by a gusting
@@ -26,7 +26,7 @@ mod water;
 
 pub(crate) use motion::Motion;
 
-use crate::weather_scene::{self, LOOP_SECS, Mark, Scene};
+use super::scene::{self, LOOP_SECS, Mark, Scene};
 use aujar_weather::{Intensity, Sky};
 use glass::{Glass, TRAIL_SECS};
 use rng::Rng;
@@ -758,7 +758,7 @@ impl World {
             };
             let t = (self.time / LOOP_SECS as f32).fract();
 
-            weather_scene::lightning(&scene, t, &mut out);
+            scene::lightning(&scene, t, &mut out);
         }
 
         out

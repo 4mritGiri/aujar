@@ -30,11 +30,7 @@ mod snip;
 mod snip_result;
 mod theme;
 mod thumbs;
-mod weather_card;
-mod weather_live;
-mod weather_paint;
-mod weather_physics;
-mod weather_scene;
+mod weather;
 mod window_open;
 
 use anyhow::{Result, bail};
@@ -1403,8 +1399,8 @@ struct LauncherView {
     keyword: Option<keyword::Token>,
     /// The weather shown now and when it appeared (rain and snow gather from then).
     weather_since: Option<(String, Instant)>,
-    /// The weather simulation running over the card (see `weather_live`).
-    live_weather: weather_live::SharedWeather,
+    /// The weather simulation running over the card (see `weather`).
+    live_weather: weather::SharedWeather,
     /// The divider between the results and the preview pane is being dragged.
     split: Option<aujar_settings_model::SplitDrag>,
     /// A quick setting changed and the results are fetched again shortly.
