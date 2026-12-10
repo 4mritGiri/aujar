@@ -1,5 +1,7 @@
 //! End-to-end tests: real engines talking over loopback TCP with the real encrypted
 //! protocol, driven through in-memory input, clipboard and screen backends.
+// Helpers outside `#[test]` functions may unwrap too: here a panic is a failed test.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{collections::BTreeMap, time::Duration};
 

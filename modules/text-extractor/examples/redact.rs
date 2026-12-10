@@ -2,7 +2,9 @@
 
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
-    let (input, output) = (args.next().expect("input"), args.next().expect("output"));
+    let (Some(input), Some(output)) = (args.next(), args.next()) else {
+        anyhow::bail!("usage: redact <input image> <output image>");
+    };
     let picture = image::open(&input)?.to_rgba8();
     let (covered, count) = aujar_text_extractor::redact_image(
         &picture,

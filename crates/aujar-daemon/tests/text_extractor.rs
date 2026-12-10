@@ -2,6 +2,8 @@
 //! desktop's area selection (`slurp` and `grim`, as on Sway) and for Tesseract. Nothing touches
 //! the real screen. One test per binary: it changes the process environment.
 #![cfg(target_os = "linux")]
+// Helpers outside `#[test]` functions may unwrap too: here a panic is a failed test.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{os::unix::fs::PermissionsExt, path::Path, time::Duration};
 

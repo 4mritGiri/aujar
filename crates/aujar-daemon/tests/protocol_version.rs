@@ -1,6 +1,8 @@
 //! Protocol versioning over the real socket: the `Version` request, and clients that speak a
 //! version this daemon does not.
 #![cfg(unix)]
+// Helpers outside `#[test]` functions may unwrap too: here a panic is a failed test.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::time::Duration;
 

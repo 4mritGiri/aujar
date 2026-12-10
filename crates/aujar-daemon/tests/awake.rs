@@ -3,6 +3,8 @@
 //! directory, not in your home).
 // These test the Unix socket daemon (`run_with`); Windows has its own named-pipe transport.
 #![cfg(unix)]
+// Helpers outside `#[test]` functions may unwrap too: here a panic is a failed test.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{
     path::{Path, PathBuf},

@@ -1,4 +1,6 @@
 //! The supervisor: settings and key file in, engine lifecycle and status out.
+// Helpers outside `#[test]` functions may unwrap too: here a panic is a failed test.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
