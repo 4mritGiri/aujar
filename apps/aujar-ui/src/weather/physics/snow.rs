@@ -7,10 +7,10 @@
 //! top, which falls back. Snow is never created or lost by sliding; thrown powder carries its
 //! share with it.
 
-use super::GRAVITY;
 use super::columns::{CELL, Columns};
-use super::effective_gravity;
 use super::rng::Rng;
+use super::world::GRAVITY;
+use super::world::effective_gravity;
 
 /// The steepest slope snow holds (rise over run; 1.0 is 45°).
 const REPOSE: f32 = 1.0;

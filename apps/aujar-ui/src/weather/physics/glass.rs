@@ -6,8 +6,8 @@
 //! and joins the water at the bottom. A jolt of the window adds to the weight, so a shake
 //! sets beads running sideways too.
 
-use super::GRAVITY;
 use super::rng::Rng;
+use super::world::GRAVITY;
 
 /// The most beads on the glass; past that, new spray makes existing beads grow.
 const MAX_BEADS: usize = 140;

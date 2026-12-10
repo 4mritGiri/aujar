@@ -7,7 +7,7 @@
 //! settles level. Waves travel at the speed shallow water really has, `√(g·depth)`.
 
 use super::columns::{CELL, Columns};
-use super::effective_gravity;
+use super::world::effective_gravity;
 
 /// Velocity lost per second (the water's own friction), so sloshing dies down in seconds.
 const DAMPING: f32 = 0.9;
