@@ -1,6 +1,9 @@
-//! The intraday chart: a price series placed on a 0..1 × 0..1 plane, with hour labels.
+//! The intraday chart: a price series placed on a 0..1 × 0..1 plane, with hour labels, and
+//! what to show for the point under the pointer.
 
+use crate::calendar;
 use crate::error::MarketError;
+use crate::format;
 use serde::{Deserialize, Serialize};
 
 /// Most points a chart keeps (the UI draws a line through each).
@@ -55,6 +58,21 @@ impl ChartConfig {
             utc_offset: utc_offset_seconds,
         })
     }
+
+    /// Most points (or candles) kept.
+    pub(crate) fn max_points(&self) -> usize {
+        self.max_points
+    }
+
+    /// Most labels under the plot.
+    pub(crate) fn max_labels(&self) -> usize {
+        self.max_labels
+    }
+
+    /// The exchange's offset from UTC, in seconds.
+    pub(crate) fn utc_offset(&self) -> i64 {
+        self.utc_offset
+    }
 }
 
 fn invalid(field: &'static str, reason: String) -> MarketError {
@@ -83,6 +101,12 @@ pub struct Chart {
     /// The previous close, drawn as a reference line.
     baseline: Option<f64>,
     labels: Vec<AxisLabel>,
+    /// Unix seconds of each point, for the hover text. Older daemons omit it.
+    #[serde(default)]
+    times: Vec<i64>,
+    /// The exchange's offset from UTC, so hover times are local. Older daemons omit it.
+    #[serde(default)]
+    utc_offset: i64,
 }
 
 impl Chart {
@@ -142,6 +166,8 @@ impl Chart {
             high,
             baseline,
             labels: labels(start, end, config),
+            times: usable.iter().map(|(time, _)| *time).collect(),
+            utc_offset: config.utc_offset,
         })
     }
 
@@ -219,6 +245,62 @@ impl Chart {
 
         out
     }
+
+    /// The point nearest to `x` (0..1 across the plot): its index.
+    pub fn nearest(&self, x: f32) -> Option<usize> {
+        let after = self.xs.partition_point(|point| *point < x);
+        let before = after.checked_sub(1);
+
+        match (before, (after < self.xs.len()).then_some(after)) {
+            (Some(before), Some(after)) => {
+                if x - self.xs[before] <= self.xs[after] - x {
+                    Some(before)
+                } else {
+                    Some(after)
+                }
+            }
+            (before, after) => before.or(after),
+        }
+    }
+
+    /// Point `index` as `(x, y)` fractions of the plot.
+    pub fn point(&self, index: usize) -> Option<(f32, f32)> {
+        Some((*self.xs.get(index)?, self.y_of(*self.values.get(index)?)))
+    }
+
+    /// The price of point `index`.
+    pub fn value(&self, index: usize) -> Option<f64> {
+        self.values.get(index).copied()
+    }
+
+    /// When point `index` was, in the exchange's time: `13:45` for a day's chart, `12 Oct`
+    /// for a longer one. `None` when the daemon sent no times.
+    pub fn time_text(&self, index: usize) -> Option<String> {
+        let time = *self.times.get(index)?;
+        let local = time + self.utc_offset;
+        let span = self.times.last()? - self.times.first()?;
+
+        Some(if span <= HOURLY_UP_TO {
+            let minutes = local.rem_euclid(DAY) / 60;
+
+            format!("{:02}:{:02}", minutes / 60, minutes % 60)
+        } else {
+            let (_, month, day) = calendar::civil(local.div_euclid(DAY));
+
+            format!("{day} {}", calendar::month_name(month))
+        })
+    }
+
+    /// The line over the plot for point `index`: `13:45 · 2,621.29`, or the price alone
+    /// when the time is not known.
+    pub fn hover_text(&self, index: usize) -> Option<String> {
+        let price = format::price(self.value(index)?);
+
+        Some(match self.time_text(index) {
+            Some(time) => format!("{time} \u{b7} {price}"),
+            None => price,
+        })
+    }
 }
 
 /// At most `max` points, keeping the first and the last.
@@ -263,7 +345,7 @@ fn labels(start: i64, end: i64, config: &ChartConfig) -> Vec<AxisLabel> {
             let text = if unit == HOUR {
                 format!("{}", local.rem_euclid(DAY) / HOUR)
             } else {
-                day_of_month(local.div_euclid(DAY)).to_string()
+                calendar::civil(local.div_euclid(DAY)).2.to_string()
             };
 
             AxisLabel { at, text }
@@ -271,129 +353,10 @@ fn labels(start: i64, end: i64, config: &ChartConfig) -> Vec<AxisLabel> {
         .collect()
 }
 
-/// Day of the month for days since 1970-01-01 (civil-from-days).
-fn day_of_month(days: i64) -> u32 {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-
-    (doy - (153 * mp + 2) / 5 + 1) as u32
-}
+// region:    --- Tests
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+#[path = "chart_tests.rs"]
+mod tests;
 
-    /// 2026-10-12 09:30 New York (UTC-4) in unix seconds.
-    const OPEN: i64 = 1_791_811_800;
-    const CLOSE: i64 = OPEN + 6 * HOUR + 1800;
-    const NEW_YORK: i64 = -4 * HOUR;
-
-    fn config() -> Result<ChartConfig, MarketError> {
-        ChartConfig::new(200, 8, NEW_YORK)
-    }
-
-    fn series(count: i64, every: i64) -> Vec<(i64, f64)> {
-        (0..count)
-            .map(|i| (OPEN + i * every, 100.0 + (i % 7) as f64))
-            .collect()
-    }
-
-    #[test]
-    fn config_is_validated() {
-        assert!(ChartConfig::new(1, 8, 0).is_err());
-        assert!(ChartConfig::new(200, 13, 0).is_err());
-        assert!(ChartConfig::new(200, 8, 15 * HOUR).is_err());
-    }
-
-    #[test]
-    fn needs_two_usable_points() -> Result<(), MarketError> {
-        let config = config()?;
-
-        assert_eq!(
-            Chart::build(&[(OPEN, 1.0), (OPEN + 60, f64::NAN)], None, None, &config),
-            Err(MarketError::TooFewPoints(1))
-        );
-
-        Ok(())
-    }
-
-    #[test]
-    fn a_session_leaves_room_for_the_rest_of_the_day() -> Result<(), MarketError> {
-        let points = series(13, 15 * 60); // the first three hours
-        let chart = Chart::build(&points, Some((OPEN, CLOSE)), Some(99.0), &config()?)?;
-        let last = chart.points().last().map(|(x, _)| x).unwrap_or(1.0);
-
-        assert!(last < 0.5, "{last}");
-        assert_eq!(chart.low(), 99.0);
-        assert_eq!(chart.y_of(chart.high()), 0.0);
-        assert_eq!(chart.y_of(chart.low()), 1.0);
-
-        Ok(())
-    }
-
-    #[test]
-    fn hour_labels_are_local_time() -> Result<(), MarketError> {
-        let points = series(27, 15 * 60);
-        let chart = Chart::build(&points, Some((OPEN, CLOSE)), None, &config()?)?;
-        let texts: Vec<&str> = chart
-            .labels()
-            .iter()
-            .map(|label| label.text.as_str())
-            .collect();
-
-        assert_eq!(texts, ["10", "11", "12", "13", "14", "15", "16"]);
-        assert!(
-            chart
-                .labels()
-                .iter()
-                .all(|label| (0.0..=1.0).contains(&label.at))
-        );
-
-        Ok(())
-    }
-
-    #[test]
-    fn long_series_are_thinned() -> Result<(), MarketError> {
-        let small = ChartConfig::new(50, 3, 0)?;
-        let chart = Chart::build(&series(400, 60), None, None, &small)?;
-
-        assert_eq!(chart.len(), 50);
-        assert!(chart.labels().len() <= 3);
-
-        Ok(())
-    }
-
-    #[test]
-    fn flat_series_still_have_a_range() -> Result<(), MarketError> {
-        let chart = Chart::build(&[(OPEN, 5.0), (OPEN + 60, 5.0)], None, None, &config()?)?;
-
-        assert!(chart.high() > chart.low());
-
-        Ok(())
-    }
-
-    #[test]
-    fn the_line_draws_in() -> Result<(), MarketError> {
-        let chart = Chart::build(&series(10, 60), None, None, &config()?)?;
-
-        assert!(chart.revealed(0.0).len() <= 1);
-        assert_eq!(chart.revealed(1.0).len(), chart.len());
-
-        let half = chart.revealed(0.5);
-
-        assert!(half.last().is_some_and(|(x, _)| (*x - 0.5).abs() < 1e-4));
-
-        Ok(())
-    }
-
-    #[test]
-    fn days_of_the_month() {
-        // 2026-10-12 is 20738 days after 1970-01-01.
-        assert_eq!(day_of_month(20_738), 12);
-        assert_eq!(day_of_month(0), 1);
-    }
-}
+// endregion: --- Tests

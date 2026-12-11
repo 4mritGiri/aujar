@@ -264,6 +264,7 @@ impl LauncherView {
 
     pub fn refresh_preview(&mut self) {
         self.preview_scroll.set_offset(point(px(0.), px(0.)));
+        self.quote_hover = None;
         self.look_ahead();
 
         self.preview = if self.settings.appearance.show_preview {

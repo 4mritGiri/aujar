@@ -161,6 +161,8 @@ pub struct LauncherView {
     pub scroll: ScrollHandle,
     /// Scroll position of the preview pane (reset whenever the selection changes).
     pub preview_scroll: ScrollHandle,
+    /// Where the pointer is across the quote chart (0..1), while it is over it.
+    pub quote_hover: Option<f32>,
     pub selected: usize,
     pub status: Option<String>,
     /// A hint (not an error), shown dimmed.
@@ -254,6 +256,7 @@ impl LauncherView {
             row_index: Vec::new(),
             scroll: ScrollHandle::new(),
             preview_scroll: ScrollHandle::new(),
+            quote_hover: None,
             selected: 0,
             status: None,
             notice: None,

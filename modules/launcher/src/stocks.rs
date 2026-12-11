@@ -259,6 +259,7 @@ fn card_for(quote: &Quote, now: i64) -> QuoteCard {
         day_low: quote.day_low,
         stats,
         chart,
+        candles: None,
         source: Some(SourceLink {
             label: "See more on Yahoo Finance".to_owned(),
         }),

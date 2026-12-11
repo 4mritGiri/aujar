@@ -153,6 +153,7 @@ mod tests {
                 day_low: None,
                 stats: Vec::new(),
                 chart: None,
+                candles: None,
                 source: None,
                 as_of: None,
             })),

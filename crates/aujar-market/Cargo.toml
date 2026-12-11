@@ -16,3 +16,7 @@ workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+# Already in the workspace; only the tests use it, to check older daemons' cards still load.
+serde_json.workspace = true

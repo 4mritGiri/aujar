@@ -2,19 +2,22 @@
 //!
 //! - the symbol, name and today's high and low on the left; the market state, the price, large,
 //!   and the change in green or red on the right;
-//! - today's chart: an area under a line that draws itself in, a dashed line at the previous
-//!   close, the high and low on the right and the hours underneath;
+//! - the plot ([`crate::quote_plot`]): today's line with a dashed previous close, or daily
+//!   candles for a NEPSE company, drawing itself in, with the high and low on the right and
+//!   the hours or months underneath; the pointer over it shows that point's time and price
+//!   (or the candle's date, open, high, low and close);
 //! - a two-column grid of figures (open, volume, 52-week range, P/E, ...);
 //! - "See more on ...", which opens the result like Enter.
 //!
 //! The numbers and chart geometry come from `aujar_market`; this module only draws them.
 
+use crate::quote_plot::{Ink, Plot, plot_canvas, with_alpha};
 use crate::theme::Palette;
 use crate::view::LauncherView;
-use aujar_market::{Chart, QuoteCard, Stat, format};
+use aujar_market::{QuoteCard, Stat, format};
 use gpui::{
-    Animation, AnimationExt, AnyElement, Bounds, Context, FontWeight, MouseButton, PathBuilder,
-    Pixels, canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba,
+    Animation, AnimationExt, AnyElement, Context, FontWeight, MouseButton, div, prelude::*, px,
+    rgb, rgba,
 };
 use std::time::Duration;
 
@@ -26,98 +29,12 @@ const SCALE_W: f32 = 58.0;
 const PANE_PADDING: f32 = 32.0;
 /// How long the line takes to draw itself in.
 const DRAW_IN: Duration = Duration::from_millis(700);
-/// Line width and the dash of the previous-close line.
-const LINE_W: f32 = 1.6;
-const DASH: f32 = 3.0;
-
-/// `0xRRGGBB` with an alpha byte.
-fn with_alpha(color: u32, alpha: u8) -> u32 {
-    (color << 8) | alpha as u32
-}
+/// Width of a label under the plot (centred on its place).
+const LABEL_W: f32 = 48.0;
 
 /// Ease out, so the line slows down as it reaches now.
 fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
-}
-
-/// Paint the chart in `bounds`, revealed up to `progress` (0..1).
-fn paint_chart(
-    chart: &Chart,
-    bounds: Bounds<Pixels>,
-    progress: f32,
-    line: u32,
-    guide: u32,
-    window: &mut gpui::Window,
-) {
-    let (left, top) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
-    let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    let at = |(x, y): (f32, f32)| point(px(left + x * width), px(top + y * height));
-    let shown = chart.revealed(progress);
-
-    if let Some(baseline) = chart.baseline() {
-        let y = chart.y_of(baseline);
-        let mut dashed = PathBuilder::stroke(px(1.)).dash_array(&[px(DASH), px(DASH)]);
-
-        dashed.move_to(at((0.0, y)));
-        dashed.line_to(at((1.0, y)));
-
-        if let Ok(path) = dashed.build() {
-            window.paint_path(path, rgba(guide));
-        }
-    }
-
-    let (Some(first), Some(last)) = (shown.first().copied(), shown.last().copied()) else {
-        return;
-    };
-
-    if shown.len() < 2 {
-        return;
-    }
-
-    // The area under the line, fading downwards.
-    let mut area = PathBuilder::fill();
-
-    area.move_to(at((first.0, 1.0)));
-
-    for point in &shown {
-        area.line_to(at(*point));
-    }
-
-    area.line_to(at((last.0, 1.0)));
-    area.close();
-
-    if let Ok(path) = area.build() {
-        window.paint_path(
-            path,
-            linear_gradient(
-                180.,
-                linear_color_stop(rgba(with_alpha(line, 0x48)), 0.),
-                linear_color_stop(rgba(with_alpha(line, 0x00)), 1.),
-            ),
-        );
-    }
-
-    let mut stroke = PathBuilder::stroke(px(LINE_W));
-
-    stroke.move_to(at(first));
-
-    for point in shown.iter().skip(1) {
-        stroke.line_to(at(*point));
-    }
-
-    if let Ok(path) = stroke.build() {
-        window.paint_path(path, rgb(line));
-    }
-}
-
-/// The plot as an element, revealed up to `progress`.
-fn chart_canvas(chart: Chart, progress: f32, line: u32, guide: u32) -> AnyElement {
-    canvas(
-        |_bounds, _window, _cx| {},
-        move |bounds, (), window, _cx| paint_chart(&chart, bounds, progress, line, guide, window),
-    )
-    .size_full()
-    .into_any_element()
 }
 
 /// Figures in rows of two.
@@ -147,11 +64,7 @@ impl LauncherView {
                     .p_4()
                     .text_color(rgb(pal.text))
                     .child(self.quote_header(card))
-                    .children(
-                        card.chart
-                            .as_ref()
-                            .map(|chart| self.quote_chart(card, chart)),
-                    )
+                    .children(Plot::of(card).map(|plot| self.quote_chart(card, plot, cx)))
                     .child(self.quote_stats(card))
                     .children(
                         card.source
@@ -246,26 +159,65 @@ impl LauncherView {
             .into_any_element()
     }
 
-    /// The plot with the high and low on its right and the hours under it.
-    fn quote_chart(&self, card: &QuoteCard, chart: &Chart) -> AnyElement {
+    /// The plot with the high and low on its right, the hours (or months) under it, and the
+    /// hovered point's text over it.
+    fn quote_chart(&self, card: &QuoteCard, plot: Plot, cx: &mut Context<Self>) -> AnyElement {
         let pal = self.palette;
-        let line = self.trend_color(card);
-        let guide = with_alpha(pal.text_faint, 0x88);
+        let ink = Ink {
+            line: self.trend_color(card),
+            rising: pal.positive,
+            falling: pal.negative,
+            guide: with_alpha(pal.text_faint, 0x88),
+            cross: with_alpha(pal.text_faint, 0x40),
+        };
         let plot_w = (self.preview_width() - PANE_PADDING - SCALE_W).max(1.0);
         let animate = self.settings.appearance.animations;
-        let owned = chart.clone();
-        let plot = div().relative().w(px(plot_w)).h(px(CHART_H));
-        let plot = if animate {
-            plot.with_animation(
-                gpui::ElementId::Name(format!("quote-chart-{}", card.symbol).into()),
+        let hover = self.quote_hover;
+        let view = cx.entity().downgrade();
+        let tip = hover
+            .and_then(|x| plot.nearest(x))
+            .and_then(|index| Some((plot.hover_lines(index), plot.x_of(index)?)))
+            .filter(|(lines, _)| !lines.is_empty());
+        let high = format::price(plot.high());
+        let low = format::price(plot.low());
+        let labels = plot.labels().to_vec();
+        let id = format!("quote-chart-{}-{}", card.symbol, plot.kind());
+        let area = div().relative().w(px(plot_w)).h(px(CHART_H));
+        let area = if animate {
+            area.with_animation(
+                gpui::ElementId::Name(id.into()),
                 Animation::new(DRAW_IN),
-                move |plot, t| plot.child(chart_canvas(owned.clone(), ease_out(t), line, guide)),
+                move |area, t| {
+                    area.child(plot_canvas(
+                        plot.clone(),
+                        ease_out(t),
+                        hover,
+                        ink,
+                        view.clone(),
+                    ))
+                },
             )
             .into_any_element()
         } else {
-            plot.child(chart_canvas(owned, 1.0, line, guide))
+            area.child(plot_canvas(plot, 1.0, hover, ink, view))
                 .into_any_element()
         };
+
+        // The hovered point's text, in the top corner away from the point.
+        let area = div().relative().child(area).children(tip.map(|(lines, x)| {
+            let tip = div()
+                .absolute()
+                .top_0()
+                .px_1p5()
+                .py(px(1.))
+                .rounded_sm()
+                .bg(rgba(pal.menu))
+                .text_xs()
+                .text_color(rgb(pal.text))
+                .children(lines);
+
+            if x > 0.5 { tip.left_0() } else { tip.right_0() }
+        }));
 
         let scale = div()
             .flex()
@@ -276,24 +228,24 @@ impl LauncherView {
             .h(px(CHART_H))
             .text_xs()
             .text_color(rgb(pal.text_faint))
-            .child(format::price(chart.high()))
-            .child(format::price(chart.low()));
+            .child(high)
+            .child(low);
 
-        let hours = div()
+        let ticks = div()
             .relative()
             .w(px(plot_w))
             .h(px(14.))
             .text_xs()
             .text_color(rgb(pal.text_faint))
-            .children(chart.labels().iter().map(|label| {
+            .children(labels.into_iter().map(|label| {
                 div()
                     .absolute()
                     .top_0()
-                    .left(px(label.at * plot_w - 8.0))
-                    .w(px(16.))
+                    .left(px(label.at * plot_w - LABEL_W / 2.0))
+                    .w(px(LABEL_W))
                     .flex()
                     .justify_center()
-                    .child(label.text.clone())
+                    .child(label.text)
             }));
 
         div()
@@ -305,8 +257,8 @@ impl LauncherView {
             .border_b_1()
             .pb_2()
             .border_color(rgba(pal.divider))
-            .child(div().flex().flex_row().pt_2().child(plot).child(scale))
-            .child(hours)
+            .child(div().flex().flex_row().pt_2().child(area).child(scale))
+            .child(ticks)
             .into_any_element()
     }
 
@@ -391,11 +343,6 @@ impl LauncherView {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn alpha_is_appended() {
-        assert_eq!(with_alpha(0x1f9d63, 0x48), 0x1f9d6348);
-    }
 
     #[test]
     fn easing_starts_fast_and_ends_at_one() {

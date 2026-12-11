@@ -1,5 +1,6 @@
 //! The quote card the launcher shows for one stock or index.
 
+use crate::candles::Candles;
 use crate::chart::Chart;
 use crate::format;
 use serde::{Deserialize, Serialize};
@@ -93,6 +94,10 @@ pub struct QuoteCard {
     pub stats: Vec<Stat>,
     /// Today's prices, when the source has them.
     pub chart: Option<Chart>,
+    /// Daily candles (open, high, low, close), when the source has them. Older daemons omit
+    /// it.
+    #[serde(default)]
+    pub candles: Option<Candles>,
     /// Where Enter goes.
     pub source: Option<SourceLink>,
     /// When the prices are from, as the source gave it (`2026-12-07`, `2026-12-07T14:32:05`);
@@ -151,6 +156,7 @@ mod tests {
             day_low: None,
             stats: Vec::new(),
             chart: None,
+            candles: None,
             source: None,
             as_of: Some("2026-12-07T14:32:05.123".into()),
         }

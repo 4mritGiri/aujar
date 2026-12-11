@@ -1,7 +1,8 @@
 //! NEPSE (Nepal Stock Exchange) lookups: `nepse nabil`, `nabil nepse`, `nepse nic asia` (any
 //! part of a symbol or company name), `nepse` (the index), `nepse gainers`, `nepse losers`,
 //! `nepse open`, `nepse sectors`, `nepse holidays`, `nepse depth nabil`, `nepse news nabil`.
-//! An exact symbol also shows company details (sector, EPS, P/E, ...).
+//! An exact symbol also shows company details (sector, EPS, P/E, ...) and about six months of
+//! daily candles (open, high, low, close).
 //!
 //! Data comes from the Fintech Nepal warehouse API (`warehouse.fintechnepal.com.np`), which
 //! needs an API key: set `AUJAR_NEPSE_KEY`, or put the key alone in
@@ -16,6 +17,7 @@
 //! Prices are for information only.
 
 mod alerts;
+mod candles;
 
 pub use alerts::spawn_watcher as spawn_alert_watcher;
 
@@ -24,7 +26,7 @@ use crate::{
     stocks::{compact, price_text},
     web::{self, Lookup, WebCache},
 };
-use aujar_market::{Chart, ChartConfig, MarketState, QuoteCard, SourceLink, Stat};
+use aujar_market::{Candles, Chart, ChartConfig, MarketState, QuoteCard, SourceLink, Stat};
 use serde_json::{Map, Value};
 use std::{
     fs,
@@ -660,6 +662,7 @@ fn company_card(quote: &Quote, extra: &[String]) -> QuoteCard {
         day_low: quote.low,
         stats,
         chart: None,
+        candles: None,
         source: Some(SourceLink {
             label: SOURCE_LABEL.to_owned(),
         }),
@@ -876,6 +879,7 @@ fn parse_index(value: &Value) -> Result<Page, String> {
         day_low: number_of(record, &["low", "lowvalue", "daylow"]),
         stats,
         chart: None,
+        candles: None,
         source: Some(SourceLink {
             label: SOURCE_LABEL.to_owned(),
         }),
@@ -1136,14 +1140,16 @@ fn civil_date(days: i64) -> String {
 }
 
 /// Today's date in Nepal (UTC+5:45).
-fn today_npt() -> String {
-    let seconds = SystemTime::now()
+/// Unix seconds now (0 if the clock is before 1970).
+fn unix_now() -> i64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs() as i64)
         .unwrap_or(0)
-        + (5 * 3600 + 45 * 60);
+}
 
-    civil_date(seconds.div_euclid(86_400))
+fn today_npt() -> String {
+    civil_date((unix_now() + NPT_OFFSET).div_euclid(86_400))
 }
 
 fn parse_sectors(value: &Value) -> Result<Page, String> {
@@ -1959,6 +1965,7 @@ pub struct NepseProvider {
     table: WebCache<Vec<Quote>>,
     pages: WebCache<Page>,
     details: WebCache<Vec<String>>,
+    candles: WebCache<Candles>,
 }
 
 impl NepseProvider {
@@ -1967,6 +1974,7 @@ impl NepseProvider {
             table: WebCache::new(),
             pages: WebCache::new(),
             details: WebCache::new(),
+            candles: WebCache::new(),
         }
     }
 }
@@ -2030,8 +2038,9 @@ impl Provider for NepseProvider {
                         let mut waiting_for = None;
 
                         for (index, (quote, score)) in hits.iter().enumerate() {
+                            let exact = index == 0 && *score == 1850;
                             // Details only for an exact symbol, and only for the top hit.
-                            let extra = if index == 0 && *score == 1850 {
+                            let extra = if exact {
                                 let symbol = quote.symbol.clone();
                                 let fetch_symbol = symbol.clone();
 
@@ -2051,12 +2060,34 @@ impl Provider for NepseProvider {
                                 Vec::new()
                             };
 
+                            // Candles likewise; they are a bonus too.
+                            let candles = if exact {
+                                let fetch_symbol = quote.symbol.clone();
+
+                                match self.candles.get(&quote.symbol, DETAILS_TTL, move || {
+                                    candles::fetch(&fetch_symbol, unix_now())
+                                }) {
+                                    Lookup::Ready(candles) => Some(candles),
+                                    Lookup::Loading => {
+                                        waiting_for.get_or_insert_with(|| quote.symbol.clone());
+                                        None
+                                    }
+                                    Lookup::Failed(reason) => {
+                                        tracing::debug!(%reason, "no NEPSE candles");
+                                        None
+                                    }
+                                }
+                            } else {
+                                None
+                            };
+
                             let mut result = quote_result(quote, *score, &extra);
 
                             if index == 0
                                 && let Some(card) = result.quote.as_mut()
                             {
                                 card.state = state_of(self.market_status());
+                                card.candles = candles;
                             }
 
                             results.push(result);
@@ -3125,6 +3156,7 @@ mod tests {
                 day_low: None,
                 stats: Vec::new(),
                 chart: None,
+                candles: None,
                 source: None,
                 as_of: None,
             })),
