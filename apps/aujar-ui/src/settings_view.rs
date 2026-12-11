@@ -42,6 +42,8 @@ enum EditTarget {
     BackupField(backup::Field),
     /// A default every new Backup job starts with.
     BackupDefault(backup::Setup),
+    /// The `[snip] watermark` footer template.
+    Watermark,
 }
 
 #[derive(Debug, Clone)]
@@ -621,6 +623,21 @@ impl SettingsView {
                             editing.error = Some(error);
                         }
                     }
+                }
+            }
+            EditTarget::Watermark => {
+                let text = edit.text.trim().to_owned();
+
+                if text.chars().count() > aujar_config::Snip::WATERMARK_MAX {
+                    if let Some(editing) = self.editing.as_mut() {
+                        editing.error = Some(format!(
+                            "Up to {} characters.",
+                            aujar_config::Snip::WATERMARK_MAX
+                        ));
+                    }
+                } else {
+                    self.editing = None;
+                    self.mutate(cx, move |settings| settings.snip.watermark = text.clone());
                 }
             }
             EditTarget::NepseKey => match save_nepse_key(edit.text.trim()) {

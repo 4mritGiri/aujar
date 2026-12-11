@@ -8,7 +8,7 @@ use aujar_text_extractor::{Backend, ocr, permission};
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb, rgba};
 use std::path::PathBuf;
 
-use super::SettingsView;
+use super::{EditTarget, SettingsView};
 
 #[derive(Default)]
 pub(super) struct State {
@@ -134,7 +134,40 @@ impl SettingsView {
             }))
         });
 
-        vec![
+        let watermark = self.settings.snip.watermark.clone();
+        let mut watermark_controls = div().flex().flex_row().gap_2().child(
+            self.pill(
+                SharedString::from("snip-watermark-set"),
+                if watermark.is_empty() {
+                    "Set"
+                } else {
+                    "Change"
+                },
+                false,
+            )
+            .on_click(cx.listener(move |this, _event, _window, cx| {
+                let current = this.settings.snip.watermark.clone();
+
+                this.start_edit(EditTarget::Watermark, current, cx);
+            })),
+        );
+
+        if !watermark.is_empty() {
+            watermark_controls = watermark_controls.child(
+                self.pill(SharedString::from("snip-watermark-off"), "Remove", false)
+                    .on_click(cx.listener(|this, _event, _window, cx| {
+                        this.mutate(cx, |settings| settings.snip.watermark.clear());
+                    })),
+            );
+        }
+
+        let watermark_hint = if watermark.is_empty() {
+            "Off. A footer under every saved or copied snip, such as CONFIDENTIAL · {user}@{machine} · {time}".to_owned()
+        } else {
+            watermark
+        };
+
+        let mut rows = vec![
             self.row(
                 "Selection",
                 "aujar: Aujar's overlay (Redact, Pin, QR, Color, Window). desktop: your desktop's own screenshot tool, then copy. auto: desktop on GNOME, Aujar elsewhere",
@@ -153,6 +186,22 @@ impl SettingsView {
                 "Write your user and computer name into saved and copied PNGs, for tracing leaks. Off: only Aujar's version and the time",
                 snip.audit_metadata
             ),
+            self.row("Watermark", &watermark_hint, watermark_controls),
+        ];
+
+        if self
+            .editing
+            .as_ref()
+            .is_some_and(|edit| edit.target == EditTarget::Watermark)
+        {
+            rows.extend(self.editor_row(
+                "Footer text, then Enter. {user}, {machine}, {time} and {date} are filled in. Empty turns it off.",
+                false,
+                cx,
+            ));
+        }
+
+        rows.push(
             stepper_row!(
                 self,
                 cx,
@@ -163,7 +212,9 @@ impl SettingsView {
                 " min",
                 snip.clear_clipboard_minutes
             ),
-        ]
+        );
+
+        rows
     }
 
     fn toggle_language(&mut self, code: String, cx: &mut Context<Self>) {

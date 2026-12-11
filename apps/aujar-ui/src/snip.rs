@@ -1069,14 +1069,25 @@ pub(crate) fn save_png_as(picture: &RgbaImage, name: &str) -> Result<PathBuf, St
     Ok(path)
 }
 
-/// A PNG with what made it and when (and, with `[snip] audit_metadata`, who and where).
+/// A PNG with what made it and when (and, with `[snip] audit_metadata`, who and where), and the
+/// `[snip] watermark` footer when one is set.
 pub(crate) fn png(picture: &RgbaImage) -> Result<Vec<u8>, String> {
-    let audit = aujar_config::Settings::load_or_default()
-        .snip
-        .audit_metadata;
+    let snip = aujar_config::Settings::load_or_default().snip;
+    let marked;
+    let picture = if snip.watermark.is_empty() {
+        picture
+    } else {
+        let text = aujar_screen::export::watermark_text(&snip.watermark);
 
-    aujar_screen::export::png_with_text(picture, &aujar_screen::export::metadata(audit))
-        .map_err(|error| format!("Could not make the PNG: {error:#}"))
+        marked = crate::watermark::with_footer(picture, &text);
+        &marked
+    };
+
+    aujar_screen::export::png_with_text(
+        picture,
+        &aujar_screen::export::metadata(snip.audit_metadata),
+    )
+    .map_err(|error| format!("Could not make the PNG: {error:#}"))
 }
 
 /// Whether the clipboard still holds what Aujar put there.

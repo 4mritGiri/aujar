@@ -957,7 +957,7 @@ pub(crate) fn text_extent(text: &str, size: f32) -> (Vec<f32>, f32) {
     (widths, scaled.height() + scaled.line_gap())
 }
 
-fn draw_text(picture: &mut RgbaImage, at: Point, text: &str, color: Rgb, size: f32) {
+pub(crate) fn draw_text(picture: &mut RgbaImage, at: Point, text: &str, color: Rgb, size: f32) {
     let Some(font) = font() else {
         return;
     };

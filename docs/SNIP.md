@@ -161,11 +161,20 @@ folder = ""                    # where Ctrl+S saves; empty: ~/Pictures/Screensho
 text_extractor = true          # `aujar text` uses Aujar's overlay when the UI runs (and overlay picks it)
 redact_style = "solid"         # or "pixelate"
 audit_metadata = false         # add user and computer name to PNGs (for tracing leaks)
+watermark = ""                 # visible footer text; empty: none (see below)
 clear_clipboard_minutes = 0    # remove a copied snip/text after N minutes; 0 keeps it
 ```
 
 Every PNG Aujar writes (Save, and the copied picture) carries `Software` (Aujar's version) and
 `Creation Time` (UTC) text fields; with `audit_metadata` also `Author` (user) and `Aujar Machine`.
+
+`watermark` adds a visible footer under every saved and copied picture (Save, Copy, Pin's copy,
+and the result window): a dark strip the width of the picture with one line of text, cut short
+with "…" when the picture is too narrow. `{user}`, `{machine}`, `{time}` (`2026-12-11 07:40 UTC`)
+and `{date}` are filled in, for example `CONFIDENTIAL · {user}@{machine} · {time}`. It is one
+line of up to 120 characters. Unlike the metadata, anyone looking at the picture sees it, and
+cropping it off is easy: it discourages sharing rather than preventing it.
+
 The same settings are under Settings > Text Extractor > Aujar Snip.
 
 The capture backend is `[text_extractor] backend` (`auto` picks from the session).

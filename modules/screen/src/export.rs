@@ -1,7 +1,8 @@
 //! Snips as PNG files, with text chunks saying what made them and when, and (when the
 //! organisation wants it, `[snip] audit_metadata`) by whom and on which machine, for tracing a
 //! picture that leaked. The audit fields are off by default: a shared picture would otherwise
-//! carry the user's name and computer name.
+//! carry the user's name and computer name. Also the text of the visible footer
+//! (`[snip] watermark`).
 
 use anyhow::{Context, Result};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -76,6 +77,34 @@ pub fn metadata(audit: bool) -> Vec<(String, String)> {
     chunks
 }
 
+/// The footer text for `[snip] watermark` on a snip taken now: `{user}`, `{machine}`, `{time}`
+/// (`2026-12-11 07:40 UTC`) and `{date}` filled in. Unlike the audit metadata, this is what
+/// the organisation chose to show, so the user and machine names are filled in when asked for.
+pub fn watermark_text(template: &str) -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+
+    fill_watermark(
+        template,
+        user_name().as_deref(),
+        machine_name().as_deref(),
+        now,
+    )
+}
+
+fn fill_watermark(template: &str, user: Option<&str>, machine: Option<&str>, secs: u64) -> String {
+    let stamp = utc_timestamp(secs);
+    let date = &stamp[..10];
+    let time = format!("{date} {} UTC", &stamp[11..16]);
+
+    template
+        .replace("{user}", user.unwrap_or("unknown user"))
+        .replace("{machine}", machine.unwrap_or("unknown machine"))
+        .replace("{time}", &time)
+        .replace("{date}", date)
+}
+
 /// Encode `picture` as a PNG with `chunks` (keyword, text) as tEXt chunks.
 pub fn png_with_text(picture: &image::RgbaImage, chunks: &[(String, String)]) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -121,6 +150,30 @@ mod tests {
 
         let audited = metadata(true);
         assert!(audited.len() >= plain.len());
+    }
+
+    #[test]
+    fn the_watermark_fills_in_who_where_and_when() {
+        let text = fill_watermark(
+            "CONFIDENTIAL · {user}@{machine} · {time} ({date})",
+            Some("asha"),
+            Some("desk-7"),
+            1_795_846_504,
+        );
+
+        assert_eq!(
+            text,
+            "CONFIDENTIAL · asha@desk-7 · 2026-11-28 06:15 UTC (2026-11-28)"
+        );
+    }
+
+    #[test]
+    fn the_watermark_says_so_when_a_name_is_unknown() {
+        assert_eq!(
+            fill_watermark("{user} on {machine}", None, None, 0),
+            "unknown user on unknown machine"
+        );
+        assert_eq!(fill_watermark("plain", None, None, 0), "plain");
     }
 
     #[test]

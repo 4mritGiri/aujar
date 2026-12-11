@@ -38,7 +38,8 @@ See [SNIP](SNIP.md) and [TEXT_EXTRACTOR](TEXT_EXTRACTOR.md).
   - [x] Mixed-DPI: monitors' rectangles in the picture travel with `CaptureScreen`
   - [x] Windows daemon: event stream, launcher broadcast, `CaptureScreen`, single instance
   - [x] CI: screen stack tested and daemon/CLI checked on macOS and Windows; UI built there
-  - [ ] Run on real Windows and macOS machines; make the UI build green there
+  - [x] UI builds and its tests pass on macOS and Windows (CI)
+  - [ ] Run on real Windows and macOS machines
   - [x] Native OCR: Windows.Media.Ocr, Apple Vision, with word boxes (Tesseract stays the
         fallback and the Linux engine)
   - [x] Global hotkeys on Windows (`RegisterHotKey`) and macOS (event tap); the launcher, Snip
@@ -49,7 +50,8 @@ See [SNIP](SNIP.md) and [TEXT_EXTRACTOR](TEXT_EXTRACTOR.md).
   - [x] Color tool (copies in the configured format, CMYK included), retake after 3/5/10 s
   - [x] QR codes (links, Wi-Fi, text); more PII (phone, SSN, internal IP); solid or pixelate
   - [x] Pin to screen; PNG metadata with optional audit fields; clipboard cleared after N minutes
-  - [ ] Barcodes besides QR; visible watermark footer
+  - [x] Visible watermark footer (`[snip] watermark`, with `{user}`, `{machine}`, `{time}`)
+  - [ ] Barcodes besides QR
 - **P2 Annotation Studio:** vector layers (arrow, box, text, steps, marker, blur/redact, zoom),
   undo/redo, history strip
 - **P3 Screen intelligence:** table to CSV, code formatter, scrolling capture

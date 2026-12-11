@@ -650,6 +650,9 @@ pub struct Snip {
     /// Add who took a snip and on which machine to the PNG's metadata (for tracing leaks).
     /// Off by default: shared pictures would otherwise carry your user and computer names.
     pub audit_metadata: bool,
+    /// A visible footer on every saved or copied snip, such as `CONFIDENTIAL · {user}@{machine}
+    /// · {time}`. Empty: no footer. See [`Snip::WATERMARK_MAX`].
+    pub watermark: String,
     /// Clear what a snip put on the clipboard after this many minutes, if it is still there.
     /// 0 keeps it.
     pub clear_clipboard_minutes: u32,
@@ -673,12 +676,16 @@ impl Default for Snip {
             text_extractor: true,
             redact_style: "solid".to_owned(),
             audit_metadata: false,
+            watermark: String::new(),
             clear_clipboard_minutes: 0,
         }
     }
 }
 
 impl Snip {
+    /// The longest watermark template, in characters.
+    pub const WATERMARK_MAX: usize = 120;
+
     /// Whether Snip opens Aujar's overlay rather than the desktop's own screenshot selection.
     ///
     /// GNOME paints black behind see-through full-screen windows, so Aujar's overlay must freeze
@@ -954,6 +961,16 @@ impl Settings {
         });
         self.weather.places.truncate(Weather::MAX_PLACES);
         self.snip.clear_clipboard_minutes = self.snip.clear_clipboard_minutes.min(240);
+        // One line of text: the footer has room for nothing else.
+        self.snip.watermark = self
+            .snip
+            .watermark
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(Snip::WATERMARK_MAX)
+            .collect::<String>()
+            .trim()
+            .to_owned();
         // Migrate the original default before the shortcut was switched to Super+Shift+C.
         if self
             .color_picker
@@ -1108,6 +1125,23 @@ mod tests {
         assert_eq!(settings.appearance.height, 900);
         assert_eq!(settings.appearance.preview_width, 220);
         assert_eq!(settings.appearance.max_results, 12);
+    }
+
+    #[test]
+    fn the_watermark_is_one_bounded_line() {
+        let mut settings = Settings::default();
+        settings.snip.watermark = "  CONFIDENTIAL\n{user}\t ".to_owned();
+
+        assert_eq!(settings.sanitized().snip.watermark, "CONFIDENTIAL{user}");
+
+        let mut settings = Settings::default();
+        settings.snip.watermark = "x".repeat(500);
+
+        assert_eq!(
+            settings.sanitized().snip.watermark.chars().count(),
+            Snip::WATERMARK_MAX
+        );
+        assert!(Settings::default().snip.watermark.is_empty());
     }
 
     #[test]

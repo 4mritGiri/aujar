@@ -24,6 +24,7 @@ mod support;
 mod theme;
 mod thumbs;
 mod view;
+mod watermark;
 mod weather;
 mod window_open;
 
