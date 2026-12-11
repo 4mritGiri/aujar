@@ -1,6 +1,6 @@
 //! The engine: one task owning all mutable state.
 //!
-//! Local input, peer messages, commands and timers all arrive as [`Event`]s on one channel
+//! Local input, peer messages, commands and timers all arrive as `Event`s on one channel
 //! and are handled one at a time, so the router, the injector and the peer table need no
 //! locks. Network and device I/O live in their own tasks and only talk to the actor through
 //! events.

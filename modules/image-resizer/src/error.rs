@@ -9,7 +9,7 @@ pub enum ResizeError {
     MissingDimensions,
     #[error("image dimensions must be greater than zero")]
     ZeroDimension,
-    #[error("cannot determine an output image format from `{0}")]
+    #[error("cannot determine an output image format from `{0}`")]
     UnknownOutputFormat(PathBuf),
     #[error("failed to read image `{path}`: {source}")]
     Read {

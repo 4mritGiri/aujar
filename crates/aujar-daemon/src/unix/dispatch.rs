@@ -15,7 +15,6 @@ use super::{
     spawn::spawn_detached,
 };
 
-/// A frozen picture of the screen for the snipping overlay.
 /// Text Extractor: the request's options over the saved settings.
 async fn extract_text(request: aujar_ipc::ExtractTextRequest) -> Response {
     let settings = aujar_config::Settings::load_or_default().text_extractor;

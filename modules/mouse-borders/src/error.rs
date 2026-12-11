@@ -39,7 +39,7 @@ pub enum Error {
 }
 
 impl Error {
-    /// The cause alone, without the "<feature> is not available:" prefix, for wrapping an
+    /// The cause alone, without the "`<feature>` is not available:" prefix, for wrapping an
     /// error in a new message without repeating itself.
     pub fn reason(&self) -> String {
         match self {
