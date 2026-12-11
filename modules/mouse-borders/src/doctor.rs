@@ -323,6 +323,7 @@ fn platform(_settings: &MouseBorders) -> Vec<Check> {
 }
 
 #[cfg(windows)]
+#[allow(unsafe_code)]
 fn platform(_settings: &MouseBorders) -> Vec<Check> {
     use windows_sys::Win32::UI::Shell::IsUserAnAdmin;
 

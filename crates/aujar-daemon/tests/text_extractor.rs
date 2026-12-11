@@ -16,6 +16,7 @@ fn script(dir: &Path, name: &str, body: &str) {
 }
 
 #[tokio::test]
+#[allow(unsafe_code)]
 async fn extracts_text_and_reports_a_cancelled_selection() {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");

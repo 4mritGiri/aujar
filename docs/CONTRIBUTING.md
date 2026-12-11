@@ -82,4 +82,6 @@ These follow the rust10x conventions, adapted where noted.
 
 A small crate whose `lib.rs` is a few dozen lines can stay as it is.
 
-`unsafe_code` is not denied workspace-wide until macOS and Windows CI can check the FFI code.
+`unsafe` is denied workspace-wide. FFI modules opt in with a file-level `#![allow(unsafe_code)]`
+(anything else on the one function that needs it), and every `unsafe` block starts with a
+`// SAFETY:` comment saying why it is sound; clippy enforces both.

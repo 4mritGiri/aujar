@@ -26,6 +26,7 @@ pub struct Stamp {
 }
 
 /// The C library's broken-down local time for a Unix time.
+#[allow(unsafe_code)]
 pub fn local_tm(secs: u64) -> Option<libc::tm> {
     let time = libc::time_t::try_from(secs).ok()?;
 

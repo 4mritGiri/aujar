@@ -40,12 +40,13 @@ async fn wait_for_state(socket: &PathBuf, wanted: &str) -> MouseBordersStatus {
 }
 
 #[tokio::test]
+#[allow(unsafe_code)]
 async fn the_service_is_controlled_over_ipc() {
     let dir = tempfile::tempdir().unwrap();
     let config_home = dir.path().join("config");
     std::fs::create_dir_all(config_home.join("aujar")).unwrap();
 
-    // This test binary has a single test, so changing the environment cannot race.
+    // SAFETY: this test binary has a single test, so changing the environment cannot race.
     unsafe { std::env::set_var("XDG_CONFIG_HOME", &config_home) };
 
     let socket = dir.path().join("aujar.sock");

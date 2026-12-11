@@ -13,6 +13,7 @@ use aujar_ipc::{Request, Response, SearchRequest, send};
 use std::{path::PathBuf, time::Duration};
 
 #[test]
+#[allow(unsafe_code)]
 fn a_definition_is_answered_from_the_fixtures_without_the_network() {
     let root = std::env::temp_dir().join(format!("aujar-offline-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);

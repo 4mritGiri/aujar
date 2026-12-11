@@ -15,6 +15,7 @@ fn the_screenshot_permission_is_for_the_app_id_the_daemon_registers() {
 }
 
 #[tokio::test]
+#[allow(unsafe_code)]
 async fn captures_the_screen_into_a_private_file() {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");

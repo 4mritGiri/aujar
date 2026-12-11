@@ -3,6 +3,9 @@
 //! The capturing thread is made per-monitor DPI aware (v2), so every coordinate Windows gives is
 //! in physical pixels; logical sizes come from each monitor's effective DPI (96 is 100 %).
 
+// Win32 and GDI FFI. Every `unsafe` block carries a `SAFETY:` comment.
+#![allow(unsafe_code)]
+
 use crate::{Monitor, Screen, windows::WindowRect};
 use anyhow::{Result, bail};
 use std::{ffi::c_void, mem::size_of};
@@ -75,6 +78,7 @@ unsafe extern "system" fn collect_monitor(
 ) -> BOOL {
     // SAFETY: `data` is the `Vec<Physical>` passed by `physical_monitors`.
     let out = unsafe { &mut *(data as *mut Vec<Physical>) };
+    // SAFETY: an all-zero MONITORINFO is valid; `cbSize` is set next, before it is used.
     let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
     info.cbSize = size_of::<MONITORINFO>() as u32;
 

@@ -1,6 +1,9 @@
 //! Apple Vision (`VNRecognizeTextRequest`): accurate recognition with language correction, and a
 //! box for every word (`boundingBoxForRange`).
 
+// Apple Vision (Objective-C) FFI. Every `unsafe` block carries a `SAFETY:` comment.
+#![allow(unsafe_code)]
+
 use crate::ocr::Word;
 use anyhow::{Context, Result, bail};
 use objc2::{AnyThread, rc::Retained};

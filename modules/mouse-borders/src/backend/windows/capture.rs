@@ -9,6 +9,9 @@
 //! privileged as the window receiving it, so input aimed at an elevated window needs an
 //! elevated Aujar. Ctrl+Alt+Del and the secure desktop are never visible.
 
+// Win32 low-level hook FFI. Every `unsafe` block carries a `SAFETY:` comment.
+#![allow(unsafe_code)]
+
 use std::{
     ptr,
     sync::{

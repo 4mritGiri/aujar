@@ -1,5 +1,8 @@
 //! What the Windows clipboard tells the shared clipboard.
 
+// Win32 clipboard FFI. Every `unsafe` block carries a `SAFETY:` comment.
+#![allow(unsafe_code)]
+
 use windows_sys::Win32::System::DataExchange::{
     GetClipboardSequenceNumber, IsClipboardFormatAvailable, RegisterClipboardFormatW,
 };

@@ -5,6 +5,9 @@
 //! Accessibility). Without it macOS refuses the tap; the reason is reported and the system's
 //! prompt is shown once.
 
+// Carbon hot-key FFI. Every `unsafe` block carries a `SAFETY:` comment.
+#![allow(unsafe_code)]
+
 use crate::{HotkeyEvent, ShortcutSpec, Trigger};
 use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes, kCFRunLoopDefaultMode};
 use core_graphics::event::{

@@ -5,6 +5,9 @@
 //! Both calls answer through completion handlers on a background queue, so this waits on a
 //! channel (with a timeout) and needs no run loop.
 
+// ScreenCaptureKit (Objective-C) FFI. Every `unsafe` block carries a `SAFETY:` comment.
+#![allow(unsafe_code)]
+
 use anyhow::{Context, Result, anyhow};
 use block2::RcBlock;
 use objc2::{AnyThread, rc::Retained};

@@ -8,10 +8,11 @@ use std::time::Duration;
 use aujar_ipc::{NexDeskRequest, NexDeskResponse, Request, Response, send};
 
 #[tokio::test]
+#[allow(unsafe_code)]
 async fn nexdesk_is_registered_and_reports_a_missing_install() {
     let dir = tempfile::tempdir().unwrap();
 
-    // This test binary has a single test, so changing the environment cannot race.
+    // SAFETY: this test binary has a single test, so changing the environment cannot race.
     unsafe { std::env::set_var("AUJAR_NEXDESK_BIN", dir.path().join("no-such-nexdesk")) };
 
     let socket = dir.path().join("aujar.sock");

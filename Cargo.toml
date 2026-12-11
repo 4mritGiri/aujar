@@ -78,12 +78,20 @@ rust-version = "1.85"
 license = "Apache-2.0"
 repository = "https://github.com/4mritGiri/aujar"
 
-# Every member opts in with `[lints] workspace = true`. Code must not panic on `unwrap` or
-# `expect`: return an error, or make the impossible case unrepresentable. Tests may (see
-# clippy.toml).
+# Every member opts in with `[lints] workspace = true`.
+#
+# Only FFI code (and tests that set environment variables) may use `unsafe`: FFI modules allow
+# it with a file-level `#![allow(unsafe_code)]`, anything else on the one function that needs
+# it. Every `unsafe` block starts with a `// SAFETY:` comment saying why it is sound.
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+# Code must not panic on `unwrap` or `expect`: return an error, or make the impossible case
+# unrepresentable. Tests may (see clippy.toml).
 [workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
+undocumented_unsafe_blocks = "deny"
 
 [workspace.dependencies]
 anyhow = "1"

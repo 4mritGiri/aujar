@@ -1,5 +1,8 @@
 //! Screen geometry, pointer position and screen locking on Windows.
 
+// Win32 desktop FFI. Every `unsafe` block carries a `SAFETY:` comment.
+#![allow(unsafe_code)]
+
 use async_trait::async_trait;
 use aujar_core::{Position, Size};
 use windows_sys::Win32::{

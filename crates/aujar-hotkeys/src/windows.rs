@@ -2,6 +2,9 @@
 //! No window and no permission are needed. Windows refuses a combination another program (or
 //! Windows itself, such as Win+Shift+S) already registered; that shortcut is reported as failed.
 
+// Win32 hot-key FFI. Every `unsafe` block carries a `SAFETY:` comment.
+#![allow(unsafe_code)]
+
 use crate::{HotkeyEvent, ShortcutSpec, Trigger};
 use tokio::sync::mpsc::UnboundedSender;
 use windows_sys::Win32::UI::{
@@ -81,6 +84,7 @@ pub(crate) fn start(shortcuts: Vec<(ShortcutSpec, Trigger)>, tx: UnboundedSender
             let mut message: MSG = unsafe { std::mem::zeroed() };
 
             // GetMessageW returns 0 for WM_QUIT and -1 on error.
+            // SAFETY: `message` is a valid MSG to fill; a null window reads this thread's queue.
             while unsafe { GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) } > 0 {
                 if message.message != WM_HOTKEY {
                     continue;

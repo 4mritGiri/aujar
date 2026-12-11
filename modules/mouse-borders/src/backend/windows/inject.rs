@@ -3,6 +3,9 @@
 //! Injected events carry the "injected" flag, which our own hooks recognise and ignore, so
 //! injection never feeds back into capture.
 
+// Win32 `SendInput` FFI. Every `unsafe` block carries a `SAFETY:` comment.
+#![allow(unsafe_code)]
+
 use std::mem::size_of;
 
 use aujar_core::Position;

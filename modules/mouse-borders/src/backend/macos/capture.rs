@@ -8,6 +8,9 @@
 //! Needs *Input Monitoring* and *Accessibility* permission. macOS also stops delivering
 //! keystrokes to taps while a password field has "secure input" focus: those never cross.
 
+// Quartz event tap FFI. Every `unsafe` block carries a `SAFETY:` comment.
+#![allow(unsafe_code)]
+
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     thread::JoinHandle,

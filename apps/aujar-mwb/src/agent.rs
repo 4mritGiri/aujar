@@ -37,6 +37,7 @@ fn init_logging(background: bool) {
 }
 
 #[cfg(windows)]
+#[allow(unsafe_code)]
 fn detach_console() {
     // SAFETY: a plain Win32 call; failure (no console) is fine.
     unsafe {

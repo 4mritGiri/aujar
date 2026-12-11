@@ -4,6 +4,9 @@
 //! needs *Accessibility*. Both are granted per application in System Settings → Privacy &
 //! Security, and macOS only asks the first time something requests access.
 
+// macOS privacy permission FFI. Every `unsafe` block carries a `SAFETY:` comment.
+#![allow(unsafe_code)]
+
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> bool;

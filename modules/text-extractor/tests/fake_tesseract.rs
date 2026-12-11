@@ -23,6 +23,7 @@ printf 'Hello exam-\nple   \n\n\n%s\n\f' "$4"
 "#;
 
 #[test]
+#[allow(unsafe_code)]
 fn extracts_text_from_a_picture_file() {
     let dir = tempfile::tempdir().unwrap();
     let fake = dir.path().join("tesseract");

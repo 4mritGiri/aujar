@@ -7,6 +7,9 @@
 //! Pictures come from ScreenCaptureKit on macOS 14+ ([`crate::sck`]) and from the deprecated
 //! `CGDisplayCreateImage` on older versions.
 
+// CoreGraphics FFI. Every `unsafe` block carries a `SAFETY:` comment.
+#![allow(unsafe_code)]
+
 use crate::{Monitor, Screen, windows::WindowRect};
 use anyhow::{Result, bail};
 use core_foundation::{
