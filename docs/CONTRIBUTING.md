@@ -78,13 +78,8 @@ These follow the rust10x conventions, adapted where noted.
 - A view that needs a re-render after layout asks for the next frame
   (`window.on_next_frame(...)`); a notify while drawing does not schedule one.
 
-### Not yet following the layout
+### Exceptions
 
-The rules above apply to new code and to files being reworked. A small crate whose `lib.rs` is
-a few dozen lines can stay as it is. These larger files still hold code in `mod.rs`, to be
-moved once macOS and Windows CI can build and test them:
-
-- `crates/aujar-daemon/src/unix/mod.rs`;
-- `modules/mouse-borders/src/backend/{mod.rs, linux/mod.rs, macos/mod.rs, windows/mod.rs}`.
+A small crate whose `lib.rs` is a few dozen lines can stay as it is.
 
 `unsafe_code` is not denied workspace-wide until macOS and Windows CI can check the FFI code.
