@@ -84,7 +84,7 @@ The rules above apply to new code and to files being reworked. A small crate who
 a few dozen lines can stay as it is. These larger files still hold code in `lib.rs`, `main.rs`
 or `mod.rs`:
 
-- `apps/aujar-launcher/src/main.rs` (the `aujar` CLI), `apps/aujar-mwb/src/main.rs`;
+- `apps/aujar-mwb/src/main.rs`;
 - `crates/aujar-mwb-cli`, `aujar-core`, `aujar-log` and `aujar-hotkeys` (`lib.rs`);
 - `modules/text-extractor`, `awake`, `launcher` and `image-resizer` (`lib.rs`);
 - `crates/aujar-daemon/src/unix/mod.rs` and

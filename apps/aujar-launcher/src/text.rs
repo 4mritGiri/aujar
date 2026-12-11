@@ -227,7 +227,7 @@ async fn extract(args: ExtractArgs, socket: PathBuf) -> Result<()> {
     println!("{text}");
 
     if !args.no_copy {
-        match crate::copy_to_clipboard(&text) {
+        match crate::clipboard::copy_to_clipboard(&text) {
             Ok(()) if headless() => notify("Text copied", &preview(&text, 120)),
             Ok(()) => eprintln!("Copied to the clipboard."),
             Err(error) => {
