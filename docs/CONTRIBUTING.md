@@ -81,12 +81,10 @@ These follow the rust10x conventions, adapted where noted.
 ### Not yet following the layout
 
 The rules above apply to new code and to files being reworked. A small crate whose `lib.rs` is
-a few dozen lines can stay as it is. These larger files still hold code in `lib.rs`, `main.rs`
-or `mod.rs`:
+a few dozen lines can stay as it is. These larger files still hold code in `mod.rs`, to be
+moved once macOS and Windows CI can build and test them:
 
-- `modules/text-extractor`, `awake`, `launcher` and `image-resizer` (`lib.rs`);
-- `crates/aujar-daemon/src/unix/mod.rs` and
-  `modules/mouse-borders/src/backend/{mod.rs, linux/mod.rs, macos/mod.rs, windows/mod.rs}`,
-  to be moved once macOS and Windows CI can build and test them.
+- `crates/aujar-daemon/src/unix/mod.rs`;
+- `modules/mouse-borders/src/backend/{mod.rs, linux/mod.rs, macos/mod.rs, windows/mod.rs}`.
 
 `unsafe_code` is not denied workspace-wide until macOS and Windows CI can check the FFI code.
