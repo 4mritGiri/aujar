@@ -28,7 +28,7 @@ use crate::view::{
     BLUR_IGNORE_UNTIL, DRAG_ACTIVE, LAUNCHER_ALIVE, LAUNCHER_GENERATION, LauncherView, MAX_POLLS,
     can_place_windows, debug, opening_height,
 };
-use crate::{assets, clips, color_editor, color_picker, lookahead, snip, snip_result, window_open};
+use crate::{assets, clips, color_editor, color_picker, lookahead, snip, window_open};
 
 /// Start the UI: one instance per session, the background threads, then the GPUI app that
 /// turns their messages into windows.
@@ -67,7 +67,7 @@ pub fn run() {
             if let Some(picture) =
                 std::env::var_os("AUJAR_DEV_SNIP_RESULT").and_then(|path| image::open(path).ok())
             {
-                snip_result::open(cx, picture.to_rgba8());
+                crate::snip_result::open(cx, picture.to_rgba8());
             }
 
             cx.spawn(async move |cx| {
