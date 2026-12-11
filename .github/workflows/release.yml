@@ -31,7 +31,14 @@ jobs:
       - name: Install packaging tools
         run: cargo install cargo-deb cargo-generate-rpm --locked
 
-      - run: cargo build --release --locked -p aujar-launcher-app
+      - name: Install windowing/GPU headers (aujar-ui)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libvulkan-dev libfontconfig-dev
+
+      # The packages ship the launcher UI too.
+      - run: cargo build --release --locked -p aujar-launcher-app -p aujar-ui
 
       - name: Build packages
         run: |
