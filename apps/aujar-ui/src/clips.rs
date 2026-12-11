@@ -175,9 +175,8 @@ pub fn clip_files(text: &str) -> Vec<PathBuf> {
 
     for line in lines {
         let path = match line.strip_prefix("file://") {
-            Some(rest) => PathBuf::from(percent_decode(rest)),
-            None if line.starts_with('/') => PathBuf::from(line),
-            None => return Vec::new(),
+            Some(rest) => PathBuf::from(file_url_path(&percent_decode(rest))),
+            None => PathBuf::from(line),
         };
 
         if !path.is_absolute() || !path.exists() {
@@ -188,6 +187,18 @@ pub fn clip_files(text: &str) -> Vec<PathBuf> {
     }
 
     paths
+}
+
+/// The path part of a `file://` address. On Windows `file:///C:/x` names `C:/x`, not `/C:/x`.
+fn file_url_path(rest: &str) -> &str {
+    #[cfg(windows)]
+    if let Some(drive) = rest.strip_prefix('/') {
+        if drive.as_bytes().get(1) == Some(&b':') {
+            return drive;
+        }
+    }
+
+    rest
 }
 
 /// Newest first, de-duplicated, bounded. Memory only: never written to disk.
@@ -360,6 +371,14 @@ mod tests {
         assert!(clip_files("file://remotehost/some/file").is_empty());
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn file_addresses_name_their_path() {
+        assert_eq!(file_url_path("/home/me/a.txt"), "/home/me/a.txt");
+
+        #[cfg(windows)]
+        assert_eq!(file_url_path("/C:/Users/me/a.txt"), "C:/Users/me/a.txt");
     }
 
     #[test]

@@ -4,8 +4,6 @@
 
 use std::{
     cell::RefCell,
-    fs,
-    path::PathBuf,
     rc::Rc,
     sync::atomic::Ordering,
     time::{Duration, Instant},
@@ -568,7 +566,11 @@ fn ensure_single_instance() -> Option<()> {
 
 #[cfg(unix)]
 fn ensure_single_instance() -> Option<std::os::unix::net::UnixListener> {
-    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::{
+        fs,
+        os::unix::net::{UnixListener, UnixStream},
+        path::PathBuf,
+    };
 
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
