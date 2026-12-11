@@ -1,6 +1,6 @@
 name: UI
 
-# Enabled once apps/aujar-ui exists (see docs/adr/0002-ui-framework-gpui.md).
+# The GPUI launcher UI on Linux (see docs/adr/0002-ui-framework-gpui.md).
 on:
   workflow_dispatch:
   pull_request:
@@ -11,11 +11,11 @@ permissions:
 
 jobs:
   build:
-    if: ${{ hashFiles('apps/aujar-ui/Cargo.toml') != '' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with: { toolchain: stable }
       - name: Install windowing/GPU headers
         run: |
           sudo apt-get update
