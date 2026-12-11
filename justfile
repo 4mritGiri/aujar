@@ -19,14 +19,14 @@ test-mouse-borders:
     cargo test -p aujar-config -p aujar-mouse-borders -p aujar-mwb-cli -p aujar-mwb
 
 # CI checks the workspace builds on the minimum supported Rust (see rust-version in Cargo.toml).
-# Needs that toolchain once: `rustup toolchain install 1.85 --profile minimal`.
+# Needs that toolchain once: `rustup toolchain install 1.85.1 --profile minimal`.
 msrv:
     #!/usr/bin/env bash
     set -euo pipefail
-    if rustup toolchain list | grep -q '^1\.85'; then
-        cargo +1.85 check --workspace --exclude aujar-ui
+    if rustup toolchain list | grep -q '^1\.85\.1'; then
+        cargo +1.85.1 check --workspace --exclude aujar-ui
     else
-        echo "skipping MSRV check: run 'rustup toolchain install 1.85 --profile minimal' to enable it"
+        echo "skipping MSRV check: run 'rustup toolchain install 1.85.1 --profile minimal' to enable it"
     fi
 
 _audit-if-installed:

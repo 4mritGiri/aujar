@@ -12,7 +12,7 @@ just ci                         # everything CI runs; run it before opening a PR
 just dev                        # daemon + UI, rebuilt on every save
 ```
 
-Requires Rust 1.85+ (edition 2024). [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) covers the editor
+Requires Rust 1.85.1+ (edition 2024). [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) covers the editor
 setup (Zed config is in `.zed/`), running a development copy next to an installed one,
 debugging, logs and a map of the repository.
 

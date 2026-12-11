@@ -78,7 +78,7 @@ the current target's machine-readable feature support report.
 
 | Area | Status | Notes |
 |---|---|---|
-| CI: fmt, clippy, tests (Ubuntu / Fedora / Arch), MSRV 1.85, `cargo-deny` | ✅ configured | See `.github/workflows/ci.yml` |
+| CI: fmt, clippy, tests (Ubuntu / Fedora / Arch), MSRV 1.85.1, `cargo-deny` | ✅ configured | See `.github/workflows/ci.yml` |
 | Release tarball + checksums on tag | ✅ configured | `.github/workflows/release.yml` |
 | systemd user unit, `.desktop` entry | ✅ | `packaging/` |
 | `.deb`, `.rpm`, tarball, Arch PKGBUILD | ✅ configured (CI builds them; unverified until the first run) | See [PACKAGING](PACKAGING.md) |

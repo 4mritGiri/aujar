@@ -7,7 +7,7 @@ macOS, and Linux.
 
 [![CI](https://github.com/4mritGiri/aujar/actions/workflows/ci.yml/badge.svg)](https://github.com/4mritGiri/aujar/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-![MSRV](https://img.shields.io/badge/rust-1.85%2B-orange.svg)
+![MSRV](https://img.shields.io/badge/rust-1.85.1%2B-orange.svg)
 
 > **Status: early development (v0.1.x).** The platform foundation, batch rename, and portable
 > image resize engine are functional. See the [feature matrix](docs/FEATURE_MATRIX.md) for

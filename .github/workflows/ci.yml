@@ -82,12 +82,10 @@ jobs:
           if-no-files-found: ignore
 
   # The GPUI launcher/snip UI on macOS and Windows (GPUI's build scripts need the native
-  # toolchains, so this cannot be checked from Linux). Never built there before P0 of the screen
-  # suite: allowed to fail until it is green, so it reports without blocking.
+  # toolchains, so this cannot be checked from Linux).
   ui-cross-platform:
     name: aujar-ui (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -105,7 +103,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with: { toolchain: "1.85" }
+        with: { toolchain: "1.85.1" }
       - run: cargo check --workspace --exclude aujar-ui
 
   deny:

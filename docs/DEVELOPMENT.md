@@ -20,7 +20,7 @@ installs what is missing. Useful flags:
 (also install runtime helpers such as `wmctrl`, `wl-clipboard`, `ffmpegthumbnailer`). It supports
 apt, dnf and pacman. Anything else: it prints what to install by hand.
 
-Requirements: Rust 1.85+ (edition 2024, pinned to `stable` by `rust-toolchain.toml`) with
+Requirements: Rust 1.85.1+ (edition 2024, pinned to `stable` by `rust-toolchain.toml`) with
 `rustfmt` and `clippy`.
 
 ## Opening the project in Zed
@@ -122,7 +122,7 @@ add code there; they are planned for removal.
 | `cargo aujar-ui` / `cargo mwb <args>` | run the UI (debug build) / the Mouse Borders agent |
 | `cargo lint` / `cargo lint-ui` / `cargo test-all` | the clippy and test gates as cargo aliases (`.cargo/config.toml`) |
 | `just clean-ra` / `just target-size` / `just timings` | delete only rust-analyzer's build dir / show disk use per profile / write a build timing report |
-| `just ci` | everything CI runs: the check above, the MSRV build (Rust 1.85, if installed), `cargo deny` (if installed) and the Mouse Borders crates; run before opening a PR |
+| `just ci` | everything CI runs: the check above, the MSRV build (Rust 1.85.1, if installed), `cargo deny` (if installed) and the Mouse Borders crates; run before opening a PR |
 | `just dev` | daemon + UI on a private socket, rebuilt and restarted on every save ([details](#the-daily-loop)) |
 | `just dev-daemon` / `just dev-isolated` | daemon only / with its own settings and state |
 | `just watch` / `just watch-test <crate>` | re-run `cargo check` / one crate's tests on every save |
