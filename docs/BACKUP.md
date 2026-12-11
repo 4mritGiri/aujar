@@ -35,6 +35,7 @@ aujar backup add prod-db --kind postgres --host localhost --user backup_user --d
 aujar backup run prod-db            # a real run, to check it works
 aujar backup schedule install       # writes the cron line
 aujar backup backups prod-db        # what exists
+aujar backup status                 # is every job protected?
 aujar backup verify ~/aujar-backups/prod-db/prod-db_*.dump.gpg
 ```
 
@@ -131,6 +132,35 @@ container = "shop-db-1"                      # dump runs inside this Docker cont
 user = "postgres"
 ```
 
+## Is everything protected? (`aujar backup status`)
+
+```text
+OK       prod-db        newest 5 h ago (792.5 MiB)
+         schedule: 0 2 * * *
+         last run: 5 h ago, ok
+FAILING  shop           newest 3 d ago (47.4 MiB)
+         schedule: 0 3 * * *
+         last run: 2 h ago, FAILED: pg_dumpall failed (exit 1): connection refused
+```
+
+Each job gets one verdict:
+
+| Verdict | Meaning |
+|---|---|
+| `OK` | Scheduled, and the newest backup is no older than the schedule allows. |
+| `STALE` | Scheduled, but a run was missed (the newest backup is older than the longest gap between runs, plus an hour). |
+| `FAILING` | The last run failed, and nothing has succeeded since. |
+| `NEVER` | No backup exists. |
+| `MANUAL` | Has backups but no schedule: nothing keeps them coming. |
+
+`status` also says when cron does not match the jobs, and exits non-zero unless every job is
+`OK` and cron is up to date, so it can feed a monitor. The Settings page shows the same verdict
+at the start of each job's line, and a warning when any job is not protected.
+
+Every run (from cron, the CLI, the Settings page or the launcher) is recorded in the run
+journal `<state dir>/backup-runs.log` (mode 600): start time, job, `ok`/`fail`, size, seconds,
+and the file or the error. It keeps its newest lines when it grows past 256 KiB.
+
 ## Encryption
 
 * `--gpg-passphrase-file FILE`: symmetric AES-256. Simple; the passphrase must be kept safely
@@ -161,9 +191,18 @@ Put `MAILTO=you@example.com` at the top of your crontab if you want an e-mail wh
 (a failed run exits non-zero and writes `FAIL ...` to the log). On Windows, cron does not exist:
 create a Task Scheduler task that runs `aujar backup run --all`.
 
-If the computer is off at the scheduled time, cron does not catch up. For laptops, schedule a
-time when it is usually on, or run `aujar backup run --all` from a systemd user timer with
-`Persistent=true`.
+**Missed runs are caught up.** `schedule install` also writes an hourly line,
+`17 * * * * aujar backup run --due`. It runs every scheduled job whose newest backup is older
+than its schedule allows (plus an hour), so a laptop that was off or asleep at 02:00 backs up
+within the hour after it wakes. A job whose last run failed is tried again after three hours
+(sooner for jobs that run more often), not every hour, so a broken job does not keep loading
+its server. Jobs without a schedule are never run by the catch-up. When nothing is due it
+prints nothing.
+
+**A job never runs twice at once.** A run holds `.aujar-backup.lock` in the job's folder; a
+second run of the same job (the scheduled one, the catch-up, or *Back up now*) is skipped with
+`SKIP` in the log instead of dumping the database again. A lock left by a process that no
+longer exists, or older than a day, is taken over.
 
 ## Security notes
 

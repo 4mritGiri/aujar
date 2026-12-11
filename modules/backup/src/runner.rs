@@ -457,10 +457,40 @@ fn start_gpg(job: &Job, output: &Path) -> Result<Child, BackupError> {
         .map_err(|e| spawn_error("gpg", e))
 }
 
-/// Run one job now. Nothing is ever kept from a failed run, and old backups are only removed
-/// after a new one succeeded.
+/// Run one job now and record the result in the run journal. Nothing is ever kept from a
+/// failed run, and old backups are only removed after a new one succeeded. A job that is
+/// already running is skipped ([`BackupError::Busy`], not recorded as a failure).
 pub fn run_job(job: &Job) -> Result<Report, BackupError> {
-    run_job_at(job, now_secs())
+    let started = now_secs();
+    let clock = std::time::Instant::now();
+    let result = run_job_at(job, started);
+
+    if matches!(result, Err(BackupError::Busy { .. })) {
+        return result;
+    }
+
+    let run = crate::journal::Run {
+        at: started,
+        job: job.name.clone(),
+        ok: result.is_ok(),
+        bytes: result.as_ref().map_or(0, |report| report.bytes),
+        seconds: clock.elapsed().as_secs(),
+        message: match &result {
+            Ok(report) => report.file.display().to_string(),
+            Err(error) => error.to_string(),
+        },
+    };
+    let recorded = crate::journal::record(&run);
+
+    match (result, recorded) {
+        (Ok(mut report), Err(error)) => {
+            report
+                .warnings
+                .push(format!("not recorded in the run journal: {error}"));
+            Ok(report)
+        }
+        (result, _) => result,
+    }
 }
 
 pub fn run_job_at(job: &Job, now: u64) -> Result<Report, BackupError> {
@@ -476,6 +506,8 @@ pub fn run_job_at(job: &Job, now: u64) -> Result<Report, BackupError> {
     let dest = job.dest_dir();
     private_dir(&dest)
         .map_err(|e| BackupError::io(format!("cannot create {}", dest.display()), e))?;
+    // Held until this function returns: one run of a job at a time.
+    let _lock = crate::lock::JobLock::take(&dest, &job.name, now)?;
 
     let encrypted = job.is_encrypted();
     let mut file_name = format!("{}_{}.{}", job.name, stamp(now), plan.extension);

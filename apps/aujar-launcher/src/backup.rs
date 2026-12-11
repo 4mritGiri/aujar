@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
-use aujar_backup::{Config, Job, Kind, cron};
+use aujar_backup::{Config, Job, Kind, cron, health, journal};
 use clap::{Args, Subcommand, ValueEnum};
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -163,17 +163,26 @@ pub enum BackupAction {
     /// Run a job now (this is also what cron runs).
     Run {
         /// Job name.
-        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        #[arg(required_unless_present_any = ["all", "due"], conflicts_with_all = ["all", "due"])]
         name: Option<String>,
 
         /// Run every job.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "due")]
         all: bool,
+
+        /// Run only scheduled jobs that missed their time (cron runs this every hour). A job
+        /// whose last run failed is tried again after a pause, not every hour.
+        #[arg(long)]
+        due: bool,
 
         /// Show what would run, without running it.
         #[arg(long)]
         dry_run: bool,
     },
+
+    /// Is every job protected? Newest backup, last run and a verdict per job (OK, STALE,
+    /// FAILING, NEVER, MANUAL), and whether cron is up to date. Exits non-zero when not.
+    Status,
 
     /// List the backups a job has made.
     Backups { name: String },
@@ -202,7 +211,13 @@ pub fn run(action: BackupAction) -> Result<()> {
             Ok(())
         }
         BackupAction::List => list(),
-        BackupAction::Run { name, all, dry_run } => run_jobs(name, all, dry_run),
+        BackupAction::Run {
+            name,
+            all,
+            due,
+            dry_run,
+        } => run_jobs(name, all, due, dry_run),
+        BackupAction::Status => status(),
         BackupAction::Backups { name } => backups(&name),
         BackupAction::Verify { file } => {
             for line in aujar_backup::verify_file(&file)? {
@@ -309,7 +324,7 @@ fn list() -> Result<()> {
     Ok(())
 }
 
-fn run_jobs(name: Option<String>, all: bool, dry_run: bool) -> Result<()> {
+fn run_jobs(name: Option<String>, all: bool, due: bool, dry_run: bool) -> Result<()> {
     let config = Config::load()?;
     let jobs: Vec<&Job> =
         match (&name, all) {
@@ -321,6 +336,24 @@ fn run_jobs(name: Option<String>, all: bool, dry_run: bool) -> Result<()> {
     if jobs.is_empty() {
         bail!("no backup jobs are configured (see `aujar backup add --help`)");
     }
+
+    let jobs = if due {
+        let runs = journal::read();
+        let now = aujar_backup::now_secs();
+        let due: Vec<&Job> = jobs
+            .into_iter()
+            .filter(|job| health::check(job, &runs, now).due)
+            .collect();
+
+        // Silent when nothing is due: this runs every hour and its output goes to the log.
+        if due.is_empty() {
+            return Ok(());
+        }
+
+        due
+    } else {
+        jobs
+    };
 
     let mut failed = Vec::new();
     for job in jobs {
@@ -353,6 +386,9 @@ fn run_jobs(name: Option<String>, all: bool, dry_run: bool) -> Result<()> {
                     eprintln!("[{stamp}] WARN {}: {warning}", report.job);
                 }
             }
+            Err(error @ aujar_backup::BackupError::Busy { .. }) => {
+                eprintln!("[{stamp}] SKIP {}: {error}", job.name);
+            }
             Err(error) => {
                 eprintln!("[{stamp}] FAIL {}: {error}", job.name);
                 failed.push(job.name.clone());
@@ -367,6 +403,96 @@ fn run_jobs(name: Option<String>, all: bool, dry_run: bool) -> Result<()> {
             "{} backup job(s) failed: {}",
             failed.len(),
             failed.join(", ")
+        )
+    }
+}
+
+/// One line per job with its verdict, then whether cron matches the jobs.
+fn status() -> Result<()> {
+    let config = Config::load()?;
+
+    if config.jobs.is_empty() {
+        bail!("no backup jobs are configured (see `aujar backup add --help`)");
+    }
+
+    let runs = journal::read();
+    let now = aujar_backup::now_secs();
+    let mut unprotected = 0;
+
+    for job in &config.jobs {
+        let report = health::check(job, &runs, now);
+        let newest = report.newest.as_ref().map_or_else(
+            || "no backup yet".to_owned(),
+            |file| {
+                format!(
+                    "newest {} ago ({})",
+                    health::age_text(now.saturating_sub(file.taken_at)),
+                    aujar_backup::human_bytes(file.bytes)
+                )
+            },
+        );
+
+        if !report.health.is_ok() {
+            unprotected += 1;
+        }
+
+        println!("{:<8} {}  {newest}", report.health.label(), job.name);
+        println!(
+            "         schedule: {}{}",
+            job.schedule.as_deref().unwrap_or("none (manual)"),
+            if report.due { "   (due now)" } else { "" }
+        );
+
+        if let Some(run) = &report.last_run {
+            println!(
+                "         last run: {} ago, {}{}",
+                health::age_text(now.saturating_sub(run.at)),
+                if run.ok { "ok" } else { "FAILED: " },
+                if run.ok {
+                    String::new()
+                } else {
+                    run.message.clone()
+                }
+            );
+        }
+    }
+
+    let wanted = cron::render_block(
+        &config.jobs,
+        &std::env::current_exe()?,
+        &aujar_backup::log_path(),
+    );
+    let cron_ok = match cron::installed_block() {
+        Ok(installed) => {
+            let installed = installed.unwrap_or_default();
+
+            if installed.trim() == wanted.trim() {
+                true
+            } else {
+                println!(
+                    "\ncron is out of date: run `aujar backup schedule install` to apply the schedules."
+                );
+                false
+            }
+        }
+        Err(error) => {
+            println!("\ncould not read the crontab: {error}");
+            false
+        }
+    };
+
+    if unprotected == 0 && cron_ok {
+        println!("\nAll {} job(s) are protected.", config.jobs.len());
+        Ok(())
+    } else {
+        bail!(
+            "{unprotected} of {} job(s) are not protected{}",
+            config.jobs.len(),
+            if cron_ok {
+                ""
+            } else {
+                ", and cron is out of date"
+            }
         )
     }
 }

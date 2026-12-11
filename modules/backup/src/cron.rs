@@ -113,9 +113,14 @@ fn cron_escape(command: &str) -> String {
     command.replace('%', "\\%")
 }
 
-/// The managed block for every job that has a schedule (empty when none has).
+/// Minute past each hour of the catch-up line: away from `:00`, where most schedules sit.
+pub const CATCH_UP_MINUTE: u32 = 17;
+
+/// The managed block for every job that has a schedule (empty when none has), plus an hourly
+/// catch-up (`backup run --due`) that runs any scheduled job that missed its time, for
+/// example because the computer was off or asleep.
 pub fn render_block(jobs: &[Job], exe: &Path, log: &Path) -> String {
-    let lines: Vec<String> = jobs
+    let mut lines: Vec<String> = jobs
         .iter()
         .filter_map(|job| {
             let schedule = normalize_schedule(job.schedule.as_deref()?).ok()?;
@@ -130,10 +135,21 @@ pub fn render_block(jobs: &[Job], exe: &Path, log: &Path) -> String {
         .collect();
 
     if lines.is_empty() {
-        String::new()
-    } else {
-        format!("{BEGIN}\n{}\n{END}\n", lines.join("\n"))
+        return String::new();
     }
+
+    let catch_up = format!(
+        "{} backup run --due >> {} 2>&1",
+        shell_quote(&exe.display().to_string()),
+        shell_quote(&log.display().to_string()),
+    );
+
+    lines.push(format!(
+        "{CATCH_UP_MINUTE} * * * * {}",
+        cron_escape(&catch_up)
+    ));
+
+    format!("{BEGIN}\n{}\n{END}\n", lines.join("\n"))
 }
 
 /// `crontab` without the managed block. Fails (changing nothing) if the markers are damaged.
@@ -398,6 +414,12 @@ mod tests {
             )
         );
         assert!(!block.contains("run b"));
+        // The hourly catch-up for missed runs, once.
+        assert!(block.contains(
+            "17 * * * * '/opt/my tools/aujar' backup run --due >> '/home/u/100\\%/log' 2>&1"
+        ));
+        assert_eq!(block.matches("--due").count(), 1);
+        // Nothing scheduled: no block at all, not even the catch-up.
         assert!(render_block(&[job("b", None)], Path::new("/x"), Path::new("/y")).is_empty());
     }
 

@@ -35,6 +35,9 @@ pub enum BackupError {
 
     #[error("scheduler: {0}")]
     Schedule(String),
+
+    #[error("`{job}` is already running (process {holder}); this run was skipped")]
+    Busy { job: String, holder: String },
 }
 
 impl BackupError {

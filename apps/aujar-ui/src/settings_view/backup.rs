@@ -18,7 +18,8 @@ use std::{collections::HashMap, path::PathBuf, process::Command, time::Duration}
 use aujar_backup::{
     BackupFile, Config, Job, Kind, Server, cron,
     discover::{self, Cluster, Discovery, Target},
-    human_bytes, iso,
+    health::{self, Health, JobHealth},
+    human_bytes, iso, journal,
 };
 use gpui::{AnyElement, Context, Div, SharedString, Stateful, div, prelude::*, px, rgb};
 
@@ -302,11 +303,12 @@ fn pick_folder(start: &std::path::Path) -> Result<Option<PathBuf>, String> {
     Err("No folder dialog is installed (zenity or kdialog). Use \"Type path\" instead.".to_owned())
 }
 
-/// The newest backup of a job and how many there are.
+/// The newest backup of a job, how many there are, and whether the job is protected.
 #[derive(Clone)]
 struct Latest {
     count: usize,
     newest: Option<BackupFile>,
+    health: JobHealth,
 }
 
 /// Whether cron runs what the jobs ask for.
@@ -406,6 +408,9 @@ fn cron_state(config: &Config) -> CronState {
 fn load_snapshot() -> Snapshot {
     let config = Config::load().map_err(|error| error.to_string());
 
+    let runs = journal::read();
+    let now = aujar_backup::now_secs();
+
     let (latest, cron) = match &config {
         Ok(config) => (
             config
@@ -413,12 +418,14 @@ fn load_snapshot() -> Snapshot {
                 .iter()
                 .map(|job| {
                     let files = aujar_backup::list_backups(job);
+                    let newest = files.first().cloned();
 
                     (
                         job.name.clone(),
                         Latest {
                             count: files.len(),
-                            newest: files.first().cloned(),
+                            health: health::assess(job, newest.clone(), &runs, now),
+                            newest,
                         },
                     )
                 })
@@ -532,6 +539,31 @@ fn retention_text(job: &Job) -> String {
         (None, Some(days)) => format!("keep {days} days"),
         (None, None) => "keep all".to_owned(),
     }
+}
+
+/// `FAILING (2 h ago: pg_dumpall failed ...)`, `STALE`, ...: what the verdict means for this
+/// job, in a few words. Long errors are cut short; the run journal has them whole.
+fn health_text(latest: Option<&Latest>, now: u64) -> Option<String> {
+    let report = &latest?.health;
+    let detail = match report.health {
+        Health::Ok => return None,
+        Health::Failing => report.last_run.as_ref().map(|run| {
+            let message: String = run.message.chars().take(140).collect();
+
+            format!(
+                "last run {} ago failed: {message}",
+                health::age_text(now.saturating_sub(run.at))
+            )
+        }),
+        Health::Stale => Some("missed its scheduled run".to_owned()),
+        Health::Never => Some("no backup exists".to_owned()),
+        Health::Manual => Some("not scheduled, nothing runs on its own".to_owned()),
+    };
+
+    Some(match detail {
+        Some(detail) => format!("{} ({detail})", report.health.label()),
+        None => report.health.label().to_owned(),
+    })
 }
 
 fn latest_text(latest: Option<&Latest>) -> String {
@@ -1658,6 +1690,27 @@ impl SettingsView {
             ));
         }
 
+        let now = aujar_backup::now_secs();
+        let unprotected = snapshot.map_or(0, |snapshot| {
+            snapshot
+                .latest
+                .values()
+                .filter(|latest| !latest.health.health.is_ok())
+                .count()
+        });
+
+        if unprotected > 0 {
+            rows.push(self.message(
+                &format!(
+                    "{unprotected} of {} job(s) are not protected. Give each a schedule \
+                     (Settings \u{2192} Schedule, or a default under Setup), then Apply under \
+                     Automatic backups. Missed runs are caught up within the hour.",
+                    config.jobs.len()
+                ),
+                true,
+            ));
+        }
+
         for job in &config.jobs {
             let name = job.name.clone();
             let latest = snapshot.and_then(|snapshot| snapshot.latest.get(&job.name));
@@ -1671,8 +1724,11 @@ impl SettingsView {
                 ""
             };
 
+            let verdict = health_text(latest, now)
+                .map(|text| format!("{text} \u{b7} "))
+                .unwrap_or_default();
             let hint = format!(
-                "{} \u{b7} {schedule} \u{b7} {}{encrypted} \u{b7} {}",
+                "{verdict}{} \u{b7} {schedule} \u{b7} {}{encrypted} \u{b7} {}",
                 source_text(job),
                 retention_text(job),
                 latest_text(latest)
