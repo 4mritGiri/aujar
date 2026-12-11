@@ -85,7 +85,7 @@ a few dozen lines can stay as it is. These larger files still hold code in `lib.
 or `mod.rs`:
 
 - `apps/aujar-mwb/src/main.rs`;
-- `crates/aujar-mwb-cli`, `aujar-core`, `aujar-log` and `aujar-hotkeys` (`lib.rs`);
+- `crates/aujar-core`, `aujar-log` and `aujar-hotkeys` (`lib.rs`);
 - `modules/text-extractor`, `awake`, `launcher` and `image-resizer` (`lib.rs`);
 - `crates/aujar-daemon/src/unix/mod.rs` and
   `modules/mouse-borders/src/backend/{mod.rs, linux/mod.rs, macos/mod.rs, windows/mod.rs}`,
