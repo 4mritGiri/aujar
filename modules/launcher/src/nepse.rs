@@ -1,8 +1,9 @@
 //! NEPSE (Nepal Stock Exchange) lookups: `nepse nabil`, `nabil nepse`, `nepse nic asia` (any
-//! part of a symbol or company name), `nepse` (the index), `nepse gainers`, `nepse losers`,
-//! `nepse open`, `nepse sectors`, `nepse holidays`, `nepse depth nabil`, `nepse news nabil`.
-//! An exact symbol also shows company details (sector, EPS, P/E, ...) and about six months of
-//! daily candles (open, high, low, close).
+//! part of a symbol or company name), `nepse` (the NEPSE Index, then every other index and
+//! sub-index), `nepse gainers`, `nepse losers`, `nepse open`, `nepse sectors`,
+//! `nepse holidays`, `nepse depth nabil`, `nepse news nabil`. An exact symbol also shows
+//! company details (sector, EPS, P/E, ...) and a year of daily candles (open, high, low,
+//! close).
 //!
 //! Data comes from the Fintech Nepal warehouse API (`warehouse.fintechnepal.com.np`), which
 //! needs an API key: set `AUJAR_NEPSE_KEY`, or put the key alone in
@@ -18,6 +19,7 @@
 
 mod alerts;
 mod candles;
+mod indices;
 
 pub use alerts::spawn_watcher as spawn_alert_watcher;
 
@@ -745,152 +747,10 @@ struct Page {
     card: Option<Box<QuoteCard>>,
 }
 
+/// The NEPSE Index's page, reading its fields by their names (see [`indices`] for why the
+/// names are not always right, and how today's graph settles it).
 fn parse_index(value: &Value) -> Result<Page, String> {
-    let rows = records(value);
-
-    // The answer may list several indices; prefer the main one.
-    let record = rows
-        .iter()
-        .find(|row| {
-            row.values()
-                .filter_map(text)
-                .any(|name| norm(&name) == "nepse" || norm(&name) == "nepseindex")
-        })
-        .copied()
-        .or_else(|| rows.first().copied())
-        .ok_or_else(|| "the NEPSE service sent an unexpected answer".to_owned())?;
-
-    // `close` is the latest value; `currentValue` can lag behind it.
-    let current = number_of(
-        record,
-        &[
-            "close",
-            "closeprice",
-            "currentvalue",
-            "indexvalue",
-            "currentindex",
-            "index",
-            "value",
-            "lastvalue",
-        ],
-    )
-    .ok_or_else(|| "the NEPSE service sent no index value".to_owned())?;
-
-    // The sign comes from the previous close: the API's own `change` is an absolute amount.
-    let previous = number_of(record, &["previousclose", "previousdayclose"]);
-
-    let moved = match previous.filter(|previous| *previous != 0.0) {
-        Some(previous) => {
-            let delta = current - previous;
-
-            Some((delta, delta / previous * 100.0))
-        }
-        None => match (
-            number_of(record, &["change", "pointchange", "indexchange"]),
-            number_of(
-                record,
-                &[
-                    "percentagechange",
-                    "perchange",
-                    "percentchange",
-                    "changepercent",
-                ],
-            ),
-        ) {
-            (Some(delta), Some(percent)) => Some((delta, percent)),
-            (Some(delta), None) => {
-                let base = current - delta;
-
-                Some((
-                    delta,
-                    if base != 0.0 {
-                        delta / base * 100.0
-                    } else {
-                        0.0
-                    },
-                ))
-            }
-            (None, Some(percent)) => Some((percent, percent)),
-            (None, None) => None,
-        },
-    };
-
-    let subtitle = moved
-        .map(|(delta, percent)| arrow_text(delta, percent))
-        .unwrap_or_else(|| "Nepal Stock Exchange".to_owned());
-
-    let mut lines = Vec::new();
-    let mut row = |label: &str, value: Option<String>| {
-        if let Some(value) = value {
-            lines.push(format!("{label}|{value}"));
-        }
-    };
-
-    row("Previous close", previous.map(price_text));
-    row(
-        "Day range",
-        number_of(record, &["low", "lowvalue", "daylow"])
-            .zip(number_of(record, &["high", "highvalue", "dayhigh"]))
-            .map(|(low, high)| format!("{} \u{2013} {}", price_text(low), price_text(high))),
-    );
-    row(
-        "52-week range",
-        number_of(record, &["fiftytwoweeklow"])
-            .zip(number_of(record, &["fiftytwoweekhigh"]))
-            .map(|(low, high)| format!("{} \u{2013} {}", price_text(low), price_text(high))),
-    );
-    row(
-        "Turnover",
-        number_of(record, &["turnover", "totalturnover"]).map(|v| format!("Rs {}", compact(v))),
-    );
-    row(
-        "Volume",
-        number_of(record, &["volume", "totalvolume"]).map(compact),
-    );
-
-    let mut stats = Vec::new();
-
-    for line in &lines {
-        if let Some((label, value)) = line.split_once('|') {
-            stats.push(Stat::new(label, value));
-        }
-    }
-
-    let as_of = field(
-        record,
-        &[
-            "asofdate",
-            "businessdate",
-            "lastupdateddatetime",
-            "generatedtime",
-        ],
-    )
-    .and_then(text);
-    let card = QuoteCard {
-        as_of,
-        symbol: "NEPSE".to_owned(),
-        name: Some("NEPSE Index".to_owned()),
-        exchange: Some("NEPSE".to_owned()),
-        currency: None,
-        price: current,
-        change: moved,
-        state: MarketState::Unknown,
-        day_high: number_of(record, &["high", "highvalue", "dayhigh"]),
-        day_low: number_of(record, &["low", "lowvalue", "daylow"]),
-        stats,
-        chart: None,
-        candles: None,
-        source: Some(SourceLink {
-            label: SOURCE_LABEL.to_owned(),
-        }),
-    };
-
-    Ok(Page {
-        card: Some(Box::new(card)),
-        title: format!("NEPSE Index  {}", price_text(current)),
-        subtitle,
-        lines,
-    })
+    indices::main_page(value, None)
 }
 
 fn parse_open(value: &Value) -> Result<Page, String> {
@@ -1964,6 +1824,8 @@ fn fetch_table() -> Result<Vec<Quote>, String> {
 pub struct NepseProvider {
     table: WebCache<Vec<Quote>>,
     pages: WebCache<Page>,
+    /// Every index for `nepse`, the NEPSE Index first.
+    indices: WebCache<Vec<Page>>,
     details: WebCache<Vec<String>>,
     candles: WebCache<Candles>,
 }
@@ -1973,6 +1835,7 @@ impl NepseProvider {
         Self {
             table: WebCache::new(),
             pages: WebCache::new(),
+            indices: WebCache::new(),
             details: WebCache::new(),
             candles: WebCache::new(),
         }
@@ -1980,6 +1843,64 @@ impl NepseProvider {
 }
 
 impl NepseProvider {
+    /// `nepse`: the NEPSE Index with today's graph, then every other index and sub-index.
+    fn index_results(&self) -> Vec<SearchResult> {
+        let key = PageKind::Index.key();
+        let lookup = self.indices.get(key, TTL, || {
+            let index = fetch_json(PageKind::Index.path())?;
+            // Both are bonuses: without the graph the fields are read by their names, without
+            // the sub-indices only the headline indices are listed.
+            let graph = fetch_json(INDEX_GRAPH).ok();
+            let subindices = fetch_json(PageKind::Sectors.path()).ok();
+            let latest = graph
+                .as_ref()
+                .map(parse_graph)
+                .and_then(|points| points.into_iter().max_by_key(|(time, _)| *time))
+                .map(|(_, value)| value);
+            let mut pages = indices::pages(&index, subindices.as_ref(), latest)?;
+
+            if let (Some(main), Some(graph)) = (pages.first_mut(), graph.as_ref()) {
+                attach_index_chart(main, graph);
+            }
+
+            Ok(pages)
+        });
+
+        match lookup {
+            Lookup::Loading => vec![web::loading_result(key, "the NEPSE index")],
+            Lookup::Failed(reason) => vec![web::failure_result(key, "the NEPSE index", &reason)],
+            Lookup::Ready(pages) => {
+                let state = state_of(self.market_status());
+
+                pages
+                    .iter()
+                    .enumerate()
+                    .map(|(rank, page)| {
+                        let id = match rank {
+                            0 => "nepse:index".to_owned(),
+                            _ => format!(
+                                "nepse:index:{}",
+                                indices::slug(page.card.as_ref().map_or("", |card| &card.symbol))
+                            ),
+                        };
+                        let mut result = page_result(id, page);
+
+                        // The NEPSE Index on top, the others in name order under it.
+                        if rank > 0 {
+                            result.score = 1840u32.saturating_sub(rank as u32).max(1700);
+                        }
+
+                        if let Some(card) = result.quote.as_mut() {
+                            card.state = state;
+                        }
+
+                        result
+                    })
+                    .collect()
+            }
+        }
+    }
+
     /// The market status page, from the cache (fetched in the background when stale).
     fn market_status(&self) -> Lookup<Page> {
         self.pages.get(PageKind::Open.key(), TTL, || {
@@ -2108,6 +2029,7 @@ impl Provider for NepseProvider {
                     }
                 }
             }
+            Intent::Page(PageKind::Index) => self.index_results(),
             Intent::Page(kind) => {
                 let what = match kind {
                     PageKind::Index => "the NEPSE index",
@@ -2119,15 +2041,7 @@ impl Provider for NepseProvider {
                 };
 
                 let lookup = self.pages.get(kind.key(), TTL, move || {
-                    let mut page = parse_page(kind, &fetch_json(kind.path())?, &today_npt())?;
-
-                    if kind == PageKind::Index
-                        && let Ok(graph) = fetch_json(INDEX_GRAPH)
-                    {
-                        attach_index_chart(&mut page, &graph);
-                    }
-
-                    Ok(page)
+                    parse_page(kind, &fetch_json(kind.path())?, &today_npt())
                 });
 
                 match lookup {
@@ -2228,6 +2142,23 @@ impl Provider for NepseProvider {
 
         if let Some(text) = target.strip_prefix("unalert:") {
             return Some(resolve_alert(false, text));
+        }
+
+        // `nepse:index:banking-subindex`: indices have no page of their own: the home page.
+        if let Some(slug) = target.strip_prefix("index:") {
+            let valid = !slug.is_empty()
+                && slug.len() <= 60
+                && slug.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+
+            return Some(if valid {
+                Ok(LaunchSpec {
+                    title: "NEPSE".to_owned(),
+                    program: "xdg-open".to_owned(),
+                    args: vec![format!("{SITE}/")],
+                })
+            } else {
+                Err("not a NEPSE index".to_owned())
+            });
         }
 
         let (symbol, security_id) = match target.split_once(':') {
@@ -2661,7 +2592,13 @@ mod tests {
     fn resolves_safely_and_never_to_other_sites() {
         let provider = NepseProvider::new();
 
-        for id in ["nepse:NABIL", "nepse:index", "nepse:gainers", "nepse:open"] {
+        for id in [
+            "nepse:NABIL",
+            "nepse:index",
+            "nepse:index:banking-subindex",
+            "nepse:gainers",
+            "nepse:open",
+        ] {
             let spec = provider.resolve(id).unwrap().unwrap();
 
             assert_eq!(spec.args, vec!["https://nepalstock.com.np/"], "{id}");
@@ -2670,6 +2607,8 @@ mod tests {
         assert!(provider.resolve("nepse:NABIL:../../evil").unwrap().is_err());
         assert!(provider.resolve("nepse:NABIL:12a").unwrap().is_err());
         assert!(provider.resolve("nepse:../x").unwrap().is_err());
+        assert!(provider.resolve("nepse:index:../x").unwrap().is_err());
+        assert!(provider.resolve("nepse:index:").unwrap().is_err());
         assert!(provider.resolve("stock:AAPL").is_none());
     }
 

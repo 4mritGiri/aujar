@@ -161,8 +161,16 @@ pub struct LauncherView {
     pub scroll: ScrollHandle,
     /// Scroll position of the preview pane (reset whenever the selection changes).
     pub preview_scroll: ScrollHandle,
-    /// Where the pointer is across the quote chart (0..1), while it is over it.
-    pub quote_hover: Option<f32>,
+    /// Where the pointer is over the quote chart (0..1 across and down), while it is over it.
+    pub quote_hover: Option<(f32, f32)>,
+    /// The quote chart's zoomed or panned view, with the plot it belongs to
+    /// ([`crate::quote_plot::Nav::key`]); `None` is the opening view.
+    pub quote_view: Option<(String, crate::quote_zoom::View)>,
+    /// A drag across the quote chart under way.
+    pub quote_drag: Option<crate::quote_zoom::Drag>,
+    /// The preview pane fills the card: the results list is hidden (the arrow keys still move
+    /// through it).
+    pub preview_full: bool,
     pub selected: usize,
     pub status: Option<String>,
     /// A hint (not an error), shown dimmed.
@@ -257,6 +265,9 @@ impl LauncherView {
             scroll: ScrollHandle::new(),
             preview_scroll: ScrollHandle::new(),
             quote_hover: None,
+            quote_view: None,
+            quote_drag: None,
+            preview_full: false,
             selected: 0,
             status: None,
             notice: None,

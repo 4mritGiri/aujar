@@ -5,6 +5,7 @@ use crate::calendar;
 use crate::error::MarketError;
 use crate::format;
 use serde::{Deserialize, Serialize};
+use std::ops::Range;
 
 /// Most points a chart keeps (the UI draws a line through each).
 const MAX_POINTS: usize = 1000;
@@ -261,6 +262,31 @@ impl Chart {
             }
             (before, after) => before.or(after),
         }
+    }
+
+    /// Points `range` (cut to the points there are) as a chart of their own, for zooming in:
+    /// spread across the width, the scale fitting them, without the previous-close line
+    /// (it would squash a close-up). Needs the point times, which older daemons omit.
+    pub fn window(&self, range: Range<usize>, max_labels: usize) -> Result<Self, MarketError> {
+        if self.times.len() != self.values.len() {
+            return Err(MarketError::TooFewPoints(0));
+        }
+
+        let end = range.end.min(self.times.len());
+        let start = range.start.min(end);
+        let points: Vec<(i64, f64)> = self.times[start..end]
+            .iter()
+            .copied()
+            .zip(self.values[start..end].iter().copied())
+            .collect();
+        let config = ChartConfig::new(points.len().max(2), max_labels, self.utc_offset)?;
+
+        Self::build(&points, None, None, &config)
+    }
+
+    /// The price at height `y` (0 at the top, 1 at the bottom), for the crosshair.
+    pub fn value_at(&self, y: f32) -> f64 {
+        self.high - f64::from(y.clamp(0.0, 1.0)) * (self.high - self.low)
     }
 
     /// Point `index` as `(x, y)` fractions of the plot.

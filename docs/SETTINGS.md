@@ -122,6 +122,10 @@ Point at the pane and click the ⇄ button in its bottom corner to move it to th
 list. Both are saved at once (`appearance.preview_width`, `appearance.preview_side`), and the
 Appearance page has a Preview Width slider and a Preview side choice for the same values.
 
+The ⤢ button above it makes the pane fill the whole card, for example to give a stock chart
+room: the results list is hidden (the arrow keys still move through it), and the same button
+brings it back. This lasts while Aujar runs and is not saved.
+
 The rules behind the panel (pages, groups, filtering, badges, Esc and Backspace) live in the
 `aujar-settings-model` crate and are unit-tested without a window.
 

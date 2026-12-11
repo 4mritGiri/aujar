@@ -18,6 +18,7 @@ mod model;
 mod pin;
 mod quote_card;
 mod quote_plot;
+mod quote_zoom;
 mod settings_view;
 mod snip;
 mod snip_result;

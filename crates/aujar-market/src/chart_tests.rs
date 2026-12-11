@@ -152,3 +152,22 @@ fn charts_from_older_daemons_still_hover() -> Result<(), MarketError> {
 
     Ok(())
 }
+
+#[test]
+fn a_window_zooms_in_on_some_points() -> Result<(), MarketError> {
+    let chart = Chart::build(&series(60, 300), None, Some(50.0), &config()?)?;
+    let close_up = chart.window(30..60, 4)?;
+
+    assert_eq!(close_up.len(), 30);
+    assert_eq!(close_up.value(0), chart.value(30));
+    // Spread across the width, without the previous close squashing it.
+    assert_eq!(close_up.point(0).map(|(x, _)| x), Some(0.0));
+    assert_eq!(close_up.baseline(), None);
+    assert_eq!(chart.window(59..60, 4), Err(MarketError::TooFewPoints(1)));
+
+    // The crosshair's price at a height.
+    assert_eq!(chart.value_at(0.0), chart.high());
+    assert_eq!(chart.value_at(1.0), chart.low());
+
+    Ok(())
+}

@@ -139,3 +139,40 @@ fn months_are_labelled_where_they_begin() -> Result<(), MarketError> {
 
     Ok(())
 }
+
+#[test]
+fn a_window_zooms_in_on_some_candles() -> Result<(), MarketError> {
+    let all = Candles::build(&days(120), &config()?)?;
+    let last_month = all.window(98..120, 6)?;
+
+    assert_eq!(last_month.len(), 22);
+    assert_eq!(last_month.get(0), all.get(98));
+    // The scale fits the window only: the earlier, lower candles are gone.
+    assert!(last_month.low() > all.low());
+    // A few weeks open at most one month: the labels are days.
+    assert!(
+        last_month
+            .labels()
+            .iter()
+            .all(|label| label.text.contains(' ')),
+        "{:?}",
+        last_month.labels()
+    );
+    // Cut to the candles there are; fewer than two cannot be drawn.
+    assert_eq!(all.window(110..500, 6)?.len(), 10);
+    assert_eq!(all.window(119..120, 6), Err(MarketError::TooFewPoints(1)));
+
+    Ok(())
+}
+
+#[test]
+fn the_crosshair_reads_a_price_off_the_scale() -> Result<(), MarketError> {
+    let candles = Candles::build(&days(10), &config()?)?;
+
+    assert_eq!(candles.price_at(0.0), candles.high());
+    assert_eq!(candles.price_at(1.0), candles.low());
+    assert_eq!(candles.price_at(2.0), candles.low());
+    assert!((candles.y_of(candles.price_at(0.25)) - 0.25).abs() < 1e-4);
+
+    Ok(())
+}

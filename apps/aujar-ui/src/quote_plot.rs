@@ -1,17 +1,24 @@
 //! The quote card's plot: today's line (stocks, the NEPSE index) or daily candles (a NEPSE
 //! company), drawn with paths, and what the pointer is over.
 //!
-//! Moving the pointer over the plot marks the nearest point (a guide line and a dot) or the
-//! candle under it (a faint band); [`Plot::hover_lines`] say what it is. The pointer's place
-//! is kept in [`LauncherView::quote_hover`] so it survives the redraws the draw-in animation
-//! causes.
+//! Moving the pointer over the plot draws a crosshair: the nearest point (a guide line and a
+//! dot) or the candle under it (a faint band), and a level line at the pointer's height;
+//! [`Plot::hover_lines`] say what it is. The pointer's place is kept in
+//! [`LauncherView::quote_hover`] so it survives the redraws the draw-in animation causes.
+//!
+//! The wheel zooms around the pointer, dragging or scrolling sideways pans, and a double-click
+//! goes back to the opening view ([`crate::quote_zoom`]); the view is kept in
+//! [`LauncherView::quote_view`].
 
+use crate::quote_zoom::{Drag, View};
 use crate::view::LauncherView;
 use aujar_market::{AxisLabel, Candles, Chart, QuoteCard};
 use gpui::{
-    AnyElement, Bounds, DispatchPhase, MouseMoveEvent, PathBuilder, Pixels, WeakEntity, canvas,
-    linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba,
+    AnyElement, Bounds, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    PathBuilder, Pixels, ScrollEvent, WeakEntity, canvas, linear_color_stop, linear_gradient,
+    point, prelude::*, px, rgb, rgba,
 };
+use std::ops::Range;
 
 /// Line width and the dash of the previous-close line.
 const LINE_W: f32 = 1.6;
@@ -21,6 +28,12 @@ const BODY: f32 = 0.7;
 /// The dot on the hovered point.
 const DOT_RADIUS: f32 = 3.5;
 const DOT_SIDES: usize = 16;
+/// Labels under a zoomed-in plot.
+const AXIS_LABELS: usize = 6;
+/// A mouse wheel's line, in pixels.
+const WHEEL_LINE: f32 = 20.0;
+/// How far (pixels) the pointer moves up or down before the level line is redrawn.
+const LEVEL_STEP: f32 = 1.5;
 
 /// `0xRRGGBB` with an alpha byte.
 pub(crate) fn with_alpha(color: u32, alpha: u8) -> u32 {
@@ -79,6 +92,47 @@ impl Plot {
         match self {
             Self::Line(chart) => chart.nearest(x),
             Self::Candles(candles) => candles.nearest(x),
+        }
+    }
+
+    /// Points or candles in the plot.
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Line(chart) => chart.len(),
+            Self::Candles(candles) => candles.len(),
+        }
+    }
+
+    pub(crate) fn is_candles(&self) -> bool {
+        matches!(self, Self::Candles(_))
+    }
+
+    /// Items `range` as a plot of their own, for a zoomed-in view. The whole range is the plot
+    /// itself; `None` when it cannot be cut (a line from an older daemon has no times).
+    pub(crate) fn window(&self, range: Range<usize>) -> Option<Self> {
+        if range == (0..self.len()) {
+            return Some(self.clone());
+        }
+
+        match self {
+            Self::Line(chart) => chart.window(range, AXIS_LABELS).ok().map(Self::Line),
+            Self::Candles(candles) => candles.window(range, AXIS_LABELS).ok().map(Self::Candles),
+        }
+    }
+
+    /// The price at height `y` (0 at the top, 1 at the bottom).
+    pub(crate) fn value_at(&self, y: f32) -> f64 {
+        match self {
+            Self::Line(chart) => chart.value_at(y),
+            Self::Candles(candles) => candles.price_at(y),
+        }
+    }
+
+    /// When item `index` was, for the time axis: `13:45`, or a candle's `12 Oct 2026`.
+    pub(crate) fn axis_text(&self, index: usize) -> Option<String> {
+        match self {
+            Self::Line(chart) => chart.time_text(index),
+            Self::Candles(candles) => candles.date_text(index),
         }
     }
 
@@ -146,6 +200,14 @@ impl Frame {
     fn at(&self, (x, y): (f32, f32)) -> gpui::Point<Pixels> {
         point(px(self.x(x)), px(self.y(y)))
     }
+
+    /// A window position as 0..1 fractions across and down the plot.
+    fn fraction(&self, at: gpui::Point<Pixels>) -> (f32, f32) {
+        (
+            ((f32::from(at.x) - self.left) / self.width.max(1.0)).clamp(0.0, 1.0),
+            ((f32::from(at.y) - self.top) / self.height.max(1.0)).clamp(0.0, 1.0),
+        )
+    }
 }
 
 /// Add an axis-aligned rectangle (pixels) to a fill path.
@@ -165,6 +227,18 @@ fn paint_guide(frame: Frame, x: f32, color: u32, window: &mut gpui::Window) {
     guide.line_to(frame.at((x, 1.0)));
 
     if let Ok(path) = guide.build() {
+        window.paint_path(path, rgba(color));
+    }
+}
+
+/// The crosshair's level: a dashed line across the plot at height `y` (0..1).
+fn paint_level(frame: Frame, y: f32, color: u32, window: &mut gpui::Window) {
+    let mut level = PathBuilder::stroke(px(1.)).dash_array(&[px(DASH), px(DASH)]);
+
+    level.move_to(frame.at((0.0, y)));
+    level.line_to(frame.at((1.0, y)));
+
+    if let Ok(path) = level.build() {
         window.paint_path(path, rgba(color));
     }
 }
@@ -344,17 +418,40 @@ fn paint_candles(
     }
 }
 
-/// The plot as an element, revealed up to `progress`. `hover` is the pointer's place across
-/// it (0..1) when over it; moving over or off the plot updates the view's
-/// [`LauncherView::quote_hover`].
+/// Which view of which card the plot shows, so its handlers can change it.
+#[derive(Debug, Clone)]
+pub(crate) struct Nav {
+    /// The card and plot kind the view belongs to.
+    pub key: String,
+    /// Items in the whole series.
+    pub total: usize,
+    /// The view drawn.
+    pub view: View,
+}
+
+impl LauncherView {
+    /// The view of the plot under `key`, or `fallback` when it has not been zoomed or panned.
+    pub(crate) fn plot_view(&self, key: &str, fallback: View) -> View {
+        self.quote_view
+            .as_ref()
+            .filter(|(owner, _)| owner == key)
+            .map_or(fallback, |(_, view)| *view)
+    }
+}
+
+/// The plot as an element, revealed up to `progress`. `hover` is the pointer's place over it
+/// (0..1 across and down) when over it. Moving over or off the plot updates the view's
+/// [`LauncherView::quote_hover`]; the wheel, a drag and a double-click change its
+/// [`LauncherView::quote_view`].
 pub(crate) fn plot_canvas(
     plot: Plot,
     progress: f32,
-    hover: Option<f32>,
+    hover: Option<(f32, f32)>,
     ink: Ink,
+    nav: Nav,
     view: WeakEntity<LauncherView>,
 ) -> AnyElement {
-    let hovered = hover.and_then(|x| plot.nearest(x));
+    let hovered = hover.and_then(|(x, _)| plot.nearest(x));
 
     canvas(
         |_bounds, _window, _cx| {},
@@ -368,28 +465,155 @@ pub(crate) fn plot_canvas(
                 }
             }
 
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
-                if phase != DispatchPhase::Bubble {
-                    return;
-                }
+            if let Some((_, y)) = hover {
+                paint_level(frame, y, ink.cross, window);
+            }
 
-                let next = bounds.contains(&event.position).then(|| {
-                    ((f32::from(event.position.x) - frame.left) / frame.width.max(1.0))
-                        .clamp(0.0, 1.0)
-                });
-
-                // Redraw only when the marked point changes (or the pointer leaves).
-                if next.and_then(|x| plot.nearest(x)) != hovered {
-                    let _ = view.update(cx, |this, cx| {
-                        this.quote_hover = next;
-                        cx.notify();
-                    });
-                }
-            });
+            listen(
+                plot.clone(),
+                bounds,
+                frame,
+                hover,
+                nav.clone(),
+                view.clone(),
+                window,
+            );
         },
     )
     .size_full()
     .into_any_element()
+}
+
+/// The plot's pointer, wheel and button handlers for this frame.
+fn listen(
+    plot: Plot,
+    bounds: Bounds<Pixels>,
+    frame: Frame,
+    hover: Option<(f32, f32)>,
+    nav: Nav,
+    view: WeakEntity<LauncherView>,
+    window: &mut gpui::Window,
+) {
+    let hovered = hover.and_then(|(x, _)| plot.nearest(x));
+
+    {
+        let (nav, view) = (nav.clone(), view.clone());
+
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+
+            let next = bounds
+                .contains(&event.position)
+                .then(|| frame.fraction(event.position));
+            let dragging = event.pressed_button == Some(MouseButton::Left);
+
+            let _ = view.update(cx, |this, cx| {
+                // A drag pans: right shows earlier items, as if pulling the plot.
+                if let Some(drag) = this.quote_drag.as_ref().filter(|drag| drag.key == nav.key) {
+                    if !dragging {
+                        this.quote_drag = None;
+                    } else {
+                        let moved = f32::from(event.position.x) - drag.x;
+                        let items = -moved / frame.width.max(1.0) * drag.from.len;
+                        let panned = drag.from.pan(items, nav.total);
+
+                        if panned.range(nav.total) != nav.view.range(nav.total) {
+                            this.quote_view = Some((nav.key.clone(), panned));
+                            cx.notify();
+                        }
+                    }
+                }
+
+                // Redraw only when the marked item changes, the pointer moves up or down a
+                // little, or it leaves.
+                let level_moved = match (next, hover) {
+                    (Some((_, y)), Some((_, before))) => {
+                        (y - before).abs() * frame.height >= LEVEL_STEP
+                    }
+                    (None, None) => false,
+                    _ => true,
+                };
+
+                if level_moved || next.and_then(|(x, _)| plot.nearest(x)) != hovered {
+                    this.quote_hover = next;
+                    cx.notify();
+                }
+            });
+        });
+    }
+
+    {
+        let (nav, view) = (nav.clone(), view.clone());
+
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, _window, cx| {
+            if phase != DispatchPhase::Bubble
+                || event.button != MouseButton::Left
+                || !bounds.contains(&event.position)
+            {
+                return;
+            }
+
+            cx.stop_propagation();
+
+            let _ = view.update(cx, |this, cx| {
+                if event.click_count >= 2 {
+                    // Back to the opening view.
+                    this.quote_view = None;
+                    this.quote_drag = None;
+                } else {
+                    this.quote_drag = Some(Drag {
+                        key: nav.key.clone(),
+                        x: f32::from(event.position.x),
+                        from: this.plot_view(&nav.key, nav.view),
+                    });
+                }
+
+                cx.notify();
+            });
+        });
+    }
+
+    {
+        let view = view.clone();
+
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, cx| {
+            if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+                return;
+            }
+
+            let _ = view.update(cx, |this, _cx| this.quote_drag = None);
+        });
+    }
+
+    window.on_mouse_event(move |event: &ScrollEvent, phase, _window, cx| {
+        if phase != DispatchPhase::Bubble || !bounds.contains(&event.position) {
+            return;
+        }
+
+        // The wheel belongs to the plot here, not to the pane around it.
+        cx.stop_propagation();
+
+        let delta = event.delta.pixel_delta(px(WHEEL_LINE));
+        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+        let (anchor, _) = frame.fraction(event.position);
+
+        let _ = view.update(cx, |this, cx| {
+            // Several wheel events can arrive before the next frame: build on the latest.
+            let current = this.plot_view(&nav.key, nav.view);
+            let next = if dx.abs() > dy.abs() {
+                current.pan(-dx / frame.width.max(1.0) * current.len, nav.total)
+            } else {
+                current.zoom(dy, anchor, nav.total)
+            };
+
+            if next != current {
+                this.quote_view = Some((nav.key.clone(), next));
+                cx.notify();
+            }
+        });
+    });
 }
 
 // region:    --- Tests

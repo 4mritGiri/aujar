@@ -3,7 +3,9 @@
 //! - drag the divider to make the pane wider or narrower (the list keeps room for itself);
 //! - double-click it to put back the default width;
 //! - the swap button in the pane's corner (or Appearance → Preview side) moves the pane to the
-//!   other side of the list.
+//!   other side of the list;
+//! - the full-width button above it lets the pane fill the card (a chart gets the room); the
+//!   list is hidden, the arrow keys still move through it, and the button brings it back.
 //!
 //! Both are saved at once (`appearance.preview_width`, `appearance.preview_side`) and kept for
 //! the next launcher. The rules live in `aujar_settings_model::SplitDrag`; the pointer is
@@ -31,6 +33,11 @@ fn split_limits() -> Result<SplitLimits, ModelError> {
 impl LauncherView {
     /// The preview pane's width as drawn in the current card.
     pub(crate) fn preview_width(&self) -> f32 {
+        if self.preview_full {
+            // The card's width, inside its border.
+            return (self.window_w - 2.0).max(1.0);
+        }
+
         let wanted = self.settings.appearance.preview_width;
 
         match split_limits() {
@@ -152,6 +159,61 @@ impl LauncherView {
     /// The round button in the pane's outer bottom corner that moves the pane across (the top
     /// holds the pane's headline figures). It shows while the pointer is over the pane (group
     /// `preview-pane`).
+    /// The round button that lets the pane fill the card, or brings the list back. Always
+    /// faintly there (so it can be found), clear on hover; in the pane's outer bottom corner,
+    /// above the swap button.
+    pub(crate) fn render_full_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let pal = self.palette;
+        let (icon, tip, bottom) = if self.preview_full {
+            ("icons/minimize.svg", "Show the results list again", 8.)
+        } else {
+            (
+                "icons/maximize.svg",
+                "Full-width preview",
+                8. + SWAP_BUTTON + 6.,
+            )
+        };
+        let button = div()
+            .id("preview-full")
+            .absolute()
+            .bottom(px(bottom))
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(SWAP_BUTTON))
+            .rounded_full()
+            .cursor_pointer()
+            .bg(rgba(pal.menu))
+            .border_1()
+            .border_color(rgba(pal.border))
+            .opacity(0.55)
+            .group_hover("preview-pane", |style| style.opacity(1.0))
+            .hover(|style| style.bg(rgba(pal.hover)))
+            .tooltip(self.hover_tip(tip))
+            .child(
+                gpui::svg()
+                    .path(icon)
+                    .size(px(14.))
+                    .text_color(rgb(pal.text_dim)),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _event, _window, cx| {
+                    cx.stop_propagation();
+                    this.preview_full = !this.preview_full;
+                    // The chart's crosshair was measured for the old width.
+                    this.quote_hover = None;
+                    cx.notify();
+                }),
+            );
+
+        match self.preview_side() {
+            PreviewSide::Right => button.right(px(8.)),
+            PreviewSide::Left => button.left(px(8.)),
+        }
+        .into_any_element()
+    }
+
     pub(crate) fn render_swap_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let pal = self.palette;
         let tip = match self.preview_side() {

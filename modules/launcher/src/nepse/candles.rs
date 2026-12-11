@@ -11,10 +11,11 @@ use serde_json::Value;
 
 /// The warehouse's OHLC history (not under `/api/nepse`, which needs the key).
 const OHLC: &str = "https://warehouse.fintechnepal.com.np/api/trading/ohlc/history/";
-/// How far back to ask: about six months of trading days.
-const DAYS_BACK: i64 = 183;
-/// Most candles drawn: more would be thinner than a pixel or two in the preview pane.
-const MAX_CANDLES: usize = 120;
+/// How far back to ask: a year, so the card can zoom out to 1Y (it opens on the last six
+/// months).
+const DAYS_BACK: i64 = 366;
+/// Most candles kept: a year of NEPSE trading days (about 240) with room to spare.
+const MAX_CANDLES: usize = 270;
 const DAY: i64 = 24 * 3600;
 
 /// The candles of a UDF answer. Rows with a missing or unreadable price are skipped; an
@@ -112,12 +113,12 @@ mod tests {
     }
 
     #[test]
-    fn asks_for_about_six_months_of_daily_bars() {
+    fn asks_for_a_year_of_daily_bars() {
         assert_eq!(
             url("NABIL", 1_800_000_000),
             format!(
                 "{OHLC}?symbol=NABIL&resolution=D&from={}&to=1800000000",
-                1_800_000_000 - 183 * DAY
+                1_800_000_000 - 366 * DAY
             )
         );
         // Whatever is typed is encoded, never spliced into the query.

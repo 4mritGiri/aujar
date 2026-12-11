@@ -6,6 +6,7 @@ use crate::chart::{AxisLabel, ChartConfig};
 use crate::error::MarketError;
 use crate::format;
 use serde::{Deserialize, Serialize};
+use std::ops::Range;
 
 const DAY: i64 = 24 * 3600;
 
@@ -196,6 +197,25 @@ impl Candles {
         Some((slot as usize).min(last))
     }
 
+    /// Candles `range` (oldest first, cut to the candles there are) as a plot of their own,
+    /// for zooming in: the scale fits them and the labels are redone. `max_labels` is as in
+    /// [`ChartConfig::new`].
+    pub fn window(&self, range: Range<usize>, max_labels: usize) -> Result<Self, MarketError> {
+        let end = range.end.min(self.candles.len());
+        let slice = self
+            .candles
+            .get(range.start.min(end)..end)
+            .unwrap_or_default();
+        let config = ChartConfig::new(slice.len().max(2), max_labels, self.utc_offset)?;
+
+        Self::build(slice, &config)
+    }
+
+    /// The price at height `y` (0 at the top, 1 at the bottom), for the crosshair.
+    pub fn price_at(&self, y: f32) -> f64 {
+        self.high - f64::from(y.clamp(0.0, 1.0)) * (self.high - self.low)
+    }
+
     /// `12 Oct 2026`: the local date of candle `index`.
     pub fn date_text(&self, index: usize) -> Option<String> {
         let candle = self.candles.get(index)?;
@@ -265,6 +285,27 @@ fn month_labels(candles: &[Candle], config: &ChartConfig) -> Vec<AxisLabel> {
         }
 
         previous = Some((year, month));
+    }
+
+    // A few weeks open at most one month: label days instead (`12 Oct`), evenly spread.
+    if starts.len() < 2 {
+        let stride = candles.len().div_ceil(config.max_labels()).max(1);
+
+        return candles
+            .iter()
+            .enumerate()
+            .skip(stride / 2)
+            .step_by(stride)
+            .map(|(index, candle)| {
+                let (_, month, day) =
+                    calendar::civil((candle.time + config.utc_offset()).div_euclid(DAY));
+
+                AxisLabel {
+                    at: (index as f32 + 0.5) * slot,
+                    text: format!("{day} {}", calendar::month_name(month)),
+                }
+            })
+            .collect();
     }
 
     let stride = starts.len().div_ceil(config.max_labels()).max(1);

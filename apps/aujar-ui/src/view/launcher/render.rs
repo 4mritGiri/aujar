@@ -76,8 +76,13 @@ impl Render for LauncherView {
 
         let show_footer = self.settings.appearance.show_footer;
         let preview = if grid { None } else { self.render_preview(cx) };
+        // A full-width pane hides the list (and so the divider).
+        let full_preview = self.preview_full && preview.is_some();
         // The pane goes left or right of the list, with the draggable divider between them.
-        let divider = preview.as_ref().map(|_| self.render_split_divider(cx));
+        let divider = preview
+            .as_ref()
+            .filter(|_| !full_preview)
+            .map(|_| self.render_split_divider(cx));
         let (preview_before, divider_before, preview_after, divider_after) =
             match self.preview_side() {
                 PreviewSide::Left => (preview, divider, None, None),
@@ -277,20 +282,22 @@ impl Render for LauncherView {
                             this.child(preview)
                                 .when_some(divider_before, |this, divider| this.child(divider))
                         })
-                        .child(
-                            div()
-                                .id("results")
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .min_h(px(0.))
-                                .overflow_y_scroll()
-                                .track_scroll(&self.scroll)
-                                .pt_1()
-                                .pb_2()
-                                .children(rows),
-                        )
+                        .when(!full_preview, |this| {
+                            this.child(
+                                div()
+                                    .id("results")
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .min_h(px(0.))
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.scroll)
+                                    .pt_1()
+                                    .pb_2()
+                                    .children(rows),
+                            )
+                        })
                         .when_some(preview_after, |this, preview| {
                             this.when_some(divider_after, |this, divider| this.child(divider))
                                 .child(preview)

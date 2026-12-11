@@ -4,14 +4,17 @@
 //!   and the change in green or red on the right;
 //! - the plot ([`crate::quote_plot`]): today's line with a dashed previous close, or daily
 //!   candles for a NEPSE company, drawing itself in, with the high and low on the right and
-//!   the hours or months underneath; the pointer over it shows that point's time and price
-//!   (or the candle's date, open, high, low and close);
+//!   the hours or months underneath; the pointer over it draws a crosshair with the price at
+//!   its height on the scale and the time (or date) on the axis, and shows that point's price
+//!   (or the candle's open, high, low and close). The wheel zooms, dragging pans, a
+//!   double-click resets, and candles have 1M / 3M / 6M / 1Y buttons ([`crate::quote_zoom`]);
 //! - a two-column grid of figures (open, volume, 52-week range, P/E, ...);
 //! - "See more on ...", which opens the result like Enter.
 //!
 //! The numbers and chart geometry come from `aujar_market`; this module only draws them.
 
-use crate::quote_plot::{Ink, Plot, plot_canvas, with_alpha};
+use crate::quote_plot::{Ink, Nav, Plot, plot_canvas, with_alpha};
+use crate::quote_zoom::{Span, default_view};
 use crate::theme::Palette;
 use crate::view::LauncherView;
 use aujar_market::{QuoteCard, Stat, format};
@@ -31,6 +34,9 @@ const PANE_PADDING: f32 = 32.0;
 const DRAW_IN: Duration = Duration::from_millis(700);
 /// Width of a label under the plot (centred on its place).
 const LABEL_W: f32 = 48.0;
+/// The crosshair's labels: the date under the plot, and the price's height on the scale.
+const CROSS_DATE_W: f32 = 84.0;
+const CROSS_PRICE_H: f32 = 16.0;
 
 /// Ease out, so the line slows down as it reaches now.
 fn ease_out(t: f32) -> f32 {
@@ -159,8 +165,8 @@ impl LauncherView {
             .into_any_element()
     }
 
-    /// The plot with the high and low on its right, the hours (or months) under it, and the
-    /// hovered point's text over it.
+    /// The plot with the high and low on its right, the hours (or months) under it, the
+    /// crosshair's price and time on those, and the hovered point's text over it.
     fn quote_chart(&self, card: &QuoteCard, plot: Plot, cx: &mut Context<Self>) -> AnyElement {
         let pal = self.palette;
         let ink = Ink {
@@ -168,21 +174,41 @@ impl LauncherView {
             rising: pal.positive,
             falling: pal.negative,
             guide: with_alpha(pal.text_faint, 0x88),
-            cross: with_alpha(pal.text_faint, 0x40),
+            cross: with_alpha(pal.text_faint, 0x60),
         };
         let plot_w = (self.preview_width() - PANE_PADDING - SCALE_W).max(1.0);
         let animate = self.settings.appearance.animations;
         let hover = self.quote_hover;
         let view = cx.entity().downgrade();
-        let tip = hover
-            .and_then(|x| plot.nearest(x))
+
+        // The stretch on screen: zoomed or panned, else what the card opens on.
+        let key = format!("{}-{}", card.symbol, plot.kind());
+        let total = plot.len();
+        let candles = plot.is_candles();
+        let shown = self.plot_view(&key, default_view(candles, total));
+        let plot = plot.window(shown.range(total)).unwrap_or(plot);
+        let nav = Nav {
+            key: key.clone(),
+            total,
+            view: shown,
+        };
+
+        let hovered = hover.and_then(|(x, _)| plot.nearest(x));
+        let tip = hovered
             .and_then(|index| Some((plot.hover_lines(index), plot.x_of(index)?)))
             .filter(|(lines, _)| !lines.is_empty());
+        let cross_date =
+            hovered.and_then(|index| Some((plot.axis_text(index)?, plot.x_of(index)?)));
+        let cross_price = hover.map(|(_, y)| (format::price(plot.value_at(y)), y));
         let high = format::price(plot.high());
         let low = format::price(plot.low());
         let labels = plot.labels().to_vec();
-        let id = format!("quote-chart-{}-{}", card.symbol, plot.kind());
-        let area = div().relative().w(px(plot_w)).h(px(CHART_H));
+        let id = format!("quote-chart-{key}");
+        let area = div()
+            .relative()
+            .w(px(plot_w))
+            .h(px(CHART_H))
+            .cursor_crosshair();
         let area = if animate {
             area.with_animation(
                 gpui::ElementId::Name(id.into()),
@@ -193,13 +219,14 @@ impl LauncherView {
                         ease_out(t),
                         hover,
                         ink,
+                        nav.clone(),
                         view.clone(),
                     ))
                 },
             )
             .into_any_element()
         } else {
-            area.child(plot_canvas(plot, 1.0, hover, ink, view))
+            area.child(plot_canvas(plot, 1.0, hover, ink, nav, view))
                 .into_any_element()
         };
 
@@ -219,7 +246,22 @@ impl LauncherView {
             if x > 0.5 { tip.left_0() } else { tip.right_0() }
         }));
 
+        // A label on an axis, over whatever is there (TradingView style).
+        let marker = |text: String| {
+            div()
+                .absolute()
+                .flex()
+                .justify_center()
+                .px_1()
+                .rounded_sm()
+                .bg(rgb(pal.text_dim))
+                .text_color(rgb(pal.text_dim ^ 0xffffff))
+                .text_xs()
+                .child(text)
+        };
+
         let scale = div()
+            .relative()
             .flex()
             .flex_col()
             .justify_between()
@@ -229,7 +271,15 @@ impl LauncherView {
             .text_xs()
             .text_color(rgb(pal.text_faint))
             .child(high)
-            .child(low);
+            .child(low)
+            .children(cross_price.map(|(price, y)| {
+                marker(price)
+                    .right_0()
+                    .h(px(CROSS_PRICE_H))
+                    .top(px(
+                        (y * CHART_H - CROSS_PRICE_H / 2.0).clamp(0.0, CHART_H - CROSS_PRICE_H)
+                    ))
+            }));
 
         let ticks = div()
             .relative()
@@ -246,6 +296,13 @@ impl LauncherView {
                     .flex()
                     .justify_center()
                     .child(label.text)
+            }))
+            .children(cross_date.map(|(text, x)| {
+                marker(text)
+                    .top_0()
+                    .w(px(CROSS_DATE_W))
+                    .left(px((x * plot_w - CROSS_DATE_W / 2.0)
+                        .clamp(0.0, (plot_w - CROSS_DATE_W).max(0.0))))
             }));
 
         div()
@@ -259,6 +316,72 @@ impl LauncherView {
             .border_color(rgba(pal.divider))
             .child(div().flex().flex_row().pt_2().child(area).child(scale))
             .child(ticks)
+            .child(self.quote_chart_controls(&key, candles, total, shown, cx))
+            .into_any_element()
+    }
+
+    /// Under the plot: how to zoom, and for candles the 1M / 3M / 6M / 1Y spans.
+    fn quote_chart_controls(
+        &self,
+        key: &str,
+        candles: bool,
+        total: usize,
+        shown: crate::quote_zoom::View,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let pal = self.palette;
+        let current = Span::of(shown, total);
+        let spans = candles.then(|| {
+            div()
+                .flex()
+                .flex_row()
+                .gap_1()
+                .children(Span::ALL.into_iter().map(|span| {
+                    let selected = current == Some(span);
+                    let key = key.to_owned();
+
+                    div()
+                        .id(gpui::ElementId::Name(
+                            format!("quote-span-{}", span.label()).into(),
+                        ))
+                        .px_1p5()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .text_xs()
+                        .when(selected, |this| {
+                            this.bg(rgba(pal.accent_soft))
+                                .text_color(rgb(pal.accent_fg))
+                        })
+                        .when(!selected, |this| {
+                            this.text_color(rgb(pal.text_dim))
+                                .hover(|style| style.bg(rgba(pal.hover)))
+                        })
+                        .child(span.label())
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _event, _window, cx| {
+                                cx.stop_propagation();
+                                this.quote_view = Some((key.clone(), span.view(total)));
+                                cx.notify();
+                            }),
+                        )
+                }))
+        });
+
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(pal.text_faint))
+                    .truncate()
+                    .child("Scroll to zoom \u{b7} drag to move \u{b7} double-click to reset"),
+            )
+            .children(spans)
             .into_any_element()
     }
 

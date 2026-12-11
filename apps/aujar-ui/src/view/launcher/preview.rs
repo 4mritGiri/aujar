@@ -265,6 +265,7 @@ impl LauncherView {
     pub fn refresh_preview(&mut self) {
         self.preview_scroll.set_offset(point(px(0.), px(0.)));
         self.quote_hover = None;
+        self.quote_drag = None;
         self.look_ahead();
 
         self.preview = if self.settings.appearance.show_preview {
@@ -764,7 +765,11 @@ impl LauncherView {
             .min_h(px(0.))
             .flex_shrink_0()
             .child(pane)
-            .child(self.render_swap_button(cx))
+            // Full width, there is no list to swap sides with.
+            .when(!self.preview_full, |this| {
+                this.child(self.render_swap_button(cx))
+            })
+            .child(self.render_full_button(cx))
             .children(self.render_scroll_hint(cx))
             .into_any_element()
     }
