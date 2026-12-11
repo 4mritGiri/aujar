@@ -144,7 +144,7 @@ jobs:
           sudo apt-get install -y build-essential pkg-config clang libclang-dev cmake \
             libpipewire-0.3-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libx11-dev libx11-xcb-dev libxcb1-dev libxi-dev libfontconfig1-dev \
-            libvulkan-dev libssl-dev libzstd-dev
+            libvulkan-dev libssl-dev libzstd-dev libasound2-dev
 
       - name: Build and package the pinned NexDesk
         working-directory: integrations/nexdesk
