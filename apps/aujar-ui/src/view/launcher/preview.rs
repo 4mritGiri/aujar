@@ -855,19 +855,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_preview_has_more_below_when_it_overflows_and_is_at_the_top() {
+    fn more_below_when_the_pane_overflows_and_is_at_the_top() {
         assert!(has_more_below(0.0, 120.0));
         assert!(has_more_below(0.0, -120.0));
     }
 
     #[test]
-    fn test_preview_has_more_below_not_when_it_fits() {
+    fn nothing_below_when_the_pane_fits() {
         assert!(!has_more_below(0.0, 0.0));
         assert!(!has_more_below(0.0, 0.4));
     }
 
     #[test]
-    fn test_preview_has_more_below_not_once_scrolled_to_the_end() {
+    fn nothing_below_once_scrolled_to_the_end() {
         assert!(has_more_below(-60.0, 120.0));
         assert!(!has_more_below(-120.0, 120.0));
         assert!(!has_more_below(-119.8, -120.0));
