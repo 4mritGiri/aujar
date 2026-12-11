@@ -150,9 +150,9 @@ pub(crate) fn collected(seconds: f32, intensity: Intensity) -> f32 {
     (seconds * intensity.scale() / COLLECT_SECS).min(1.0)
 }
 
-/// A repeatable pseudo-random number in 0..1 for item `index` and property `salt`.
-fn noise(index: u32, salt: u32) -> f32 {
-    let mut x = index.wrapping_mul(0x9E37_79B1) ^ salt.wrapping_mul(0x85EB_CA77);
+/// A repeatable pseudo-random number in 0..1 for item `index` and `property`.
+fn noise(index: u32, property: u32) -> f32 {
+    let mut x = index.wrapping_mul(0x9E37_79B1) ^ property.wrapping_mul(0x85EB_CA77);
 
     x ^= x >> 15;
     x = x.wrapping_mul(0x2C1B_3C6D);
@@ -162,8 +162,8 @@ fn noise(index: u32, salt: u32) -> f32 {
 }
 
 /// Whole cycles per loop, between `min` and `max`, for item `index`.
-fn cycles(index: u32, salt: u32, min: u32, max: u32) -> f32 {
-    (min + (noise(index, salt) * (max - min + 1) as f32) as u32).min(max) as f32
+fn cycles(index: u32, property: u32, min: u32, max: u32) -> f32 {
+    (min + (noise(index, property) * (max - min + 1) as f32) as u32).min(max) as f32
 }
 
 /// `value` wrapped into 0..1.
