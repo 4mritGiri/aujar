@@ -396,6 +396,8 @@ mod tests {
         let Ok(packaged) = std::fs::read_to_string(packaged) else {
             return;
         };
+        // A Windows checkout may turn the file's line endings into CRLF.
+        let packaged = packaged.replace("\r\n", "\n");
 
         let embedded: String = SETUP_SCRIPT
             .lines()

@@ -395,15 +395,9 @@ mod tests {
                 .contents
                 .contains("/Users/me/Library/Logs/aujar-mwb.log")
         );
-        assert_eq!(
-            plan.commands[0],
-            [
-                "launchctl",
-                "bootstrap",
-                "gui/501",
-                "/Users/me/Library/LaunchAgents/com.aujar.mwb.plist"
-            ]
-        );
+        // The path's separators follow the host the test runs on, so compare it as a path.
+        assert_eq!(plan.commands[0][..3], ["launchctl", "bootstrap", "gui/501"]);
+        assert_eq!(Path::new(&plan.commands[0][3]), plist.path);
     }
 
     #[test]

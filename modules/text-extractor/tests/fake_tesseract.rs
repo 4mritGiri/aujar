@@ -1,8 +1,9 @@
 //! The whole file path (picture → Tesseract → tidy) against a stand-in `tesseract` script.
-//! One test per binary: it sets `AUJAR_TESSERACT_BIN` for the process.
+//! One test per binary: it sets `AUJAR_TESSERACT_BIN` for the process. The engine is pinned to
+//! Tesseract so the native engine (Vision on macOS) does not answer instead.
 #![cfg(unix)]
 
-use aujar_text_extractor::{Options, extract_from_file};
+use aujar_text_extractor::{Engine, Options, extract_from_file};
 use std::os::unix::fs::PermissionsExt;
 
 /// Answers `--list-langs`, checks it is called as `stdin stdout -l <langs> --psm <n>` with a PNG
@@ -40,6 +41,7 @@ fn extracts_text_from_a_picture_file() {
         &picture,
         &Options {
             languages: vec!["eng+nep".into()],
+            engine: Engine::Tesseract,
             ..Options::default()
         },
     )
@@ -52,6 +54,7 @@ fn extracts_text_from_a_picture_file() {
         &picture,
         &Options {
             single_line: true,
+            engine: Engine::Tesseract,
             ..Options::default()
         },
     )
@@ -64,6 +67,7 @@ fn extracts_text_from_a_picture_file() {
         &picture,
         &Options {
             languages: vec!["deu".into()],
+            engine: Engine::Tesseract,
             ..Options::default()
         },
     )
