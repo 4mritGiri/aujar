@@ -28,7 +28,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-MIN_RUST_MINOR=85 # rust-version = "1.85" in Cargo.toml (edition 2024)
+MIN_RUST_MINOR=85 # rust-version = "1.85.1" in Cargo.toml (edition 2024); the patch level is not checked
 
 YES=0
 DRY_RUN=0
