@@ -98,6 +98,9 @@ pub struct Job {
     /// Also delete backups older than this many days (the newest is always kept).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_days: Option<u32>,
+    /// Continuous: never delete a backup of this job. Overrides `keep_last` and `keep_days`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_forever: bool,
 
     /// Encrypt with GnuPG using the passphrase in this file (mode 600)...
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -131,6 +134,7 @@ impl Job {
             dest: None,
             keep_last: None,
             keep_days: None,
+            keep_forever: false,
             gpg_passphrase_file: None,
             gpg_recipient: None,
             schedule: None,
@@ -151,9 +155,11 @@ impl Job {
         self.gpg_passphrase_file.is_some() || self.gpg_recipient.is_some()
     }
 
-    /// `(keep_last, keep_days)` with the default applied.
+    /// `(keep_last, keep_days)` with the default applied; `(None, None)` keeps everything.
     pub fn retention(&self) -> (Option<usize>, Option<u32>) {
-        if self.keep_last.is_none() && self.keep_days.is_none() {
+        if self.keep_forever {
+            (None, None)
+        } else if self.keep_last.is_none() && self.keep_days.is_none() {
             (Some(DEFAULT_KEEP_LAST), None)
         } else {
             (self.keep_last, self.keep_days)
@@ -345,6 +351,12 @@ pub struct Defaults {
     pub schedule: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_last: Option<usize>,
+    /// Delete backups older than this many days.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_days: Option<u32>,
+    /// Continuous: new jobs never delete backups.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_forever: bool,
 }
 
 impl Defaults {
@@ -365,6 +377,9 @@ impl Defaults {
         }
         if self.keep_last == Some(0) {
             return bad("keep_last must be 1 or more");
+        }
+        if self.keep_days == Some(0) {
+            return bad("keep_days must be 1 or more");
         }
         if let Some(schedule) = &self.schedule {
             if crate::cron::normalize_schedule(schedule).is_err() {
@@ -503,8 +518,10 @@ impl Config {
         if job.schedule.is_none() {
             job.schedule.clone_from(&defaults.schedule);
         }
-        if job.keep_last.is_none() && job.keep_days.is_none() {
+        if job.keep_last.is_none() && job.keep_days.is_none() && !job.keep_forever {
             job.keep_last = defaults.keep_last;
+            job.keep_days = defaults.keep_days;
+            job.keep_forever = defaults.keep_forever;
         }
     }
 

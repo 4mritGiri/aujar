@@ -27,6 +27,7 @@ pub mod health;
 pub mod journal;
 mod lock;
 mod period;
+pub mod retention;
 mod runner;
 mod util;
 

@@ -20,6 +20,7 @@ use aujar_backup::{
     discover::{self, Cluster, Discovery, Target},
     health::{self, Health, JobHealth},
     human_bytes, iso, journal,
+    retention::{self, Retention},
 };
 use gpui::{AnyElement, Context, Div, SharedString, Stateful, div, prelude::*, px, rgb};
 
@@ -128,6 +129,10 @@ impl Field {
             return value;
         }
 
+        if job.keep_forever && matches!(self, Self::KeepLast | Self::KeepDays) {
+            return "no limit (continuous)".to_owned();
+        }
+
         match self {
             Self::Database => "all databases".to_owned(),
             Self::Dest => job.dest_dir().display().to_string(),
@@ -180,6 +185,7 @@ impl Field {
                 }
             }
             Self::KeepLast => {
+                job.keep_forever = false;
                 job.keep_last = match &value {
                     None => None,
                     Some(text) => Some(
@@ -191,6 +197,7 @@ impl Field {
                 }
             }
             Self::KeepDays => {
+                job.keep_forever = false;
                 job.keep_days = match &value {
                     None => None,
                     Some(text) => Some(
@@ -256,7 +263,9 @@ impl Setup {
             Self::Schedule => {
                 "A cron expression such as 0 2 * * *, @daily, or `daily 02:00`. Empty means new jobs are not scheduled."
             }
-            Self::Keep => "How many of the newest backups to keep for each new job (empty: 14).",
+            Self::Keep => {
+                "What new jobs keep: continuous, 7d, 30d, 4w, 1y, or newest 14. Empty: the newest 14."
+            }
         }
     }
 }
@@ -533,11 +542,23 @@ fn source_text(job: &Job) -> String {
 }
 
 fn retention_text(job: &Job) -> String {
-    match job.retention() {
-        (Some(last), Some(days)) => format!("keep {last}, {days} days"),
-        (Some(last), None) => format!("keep {last}"),
-        (None, Some(days)) => format!("keep {days} days"),
-        (None, None) => "keep all".to_owned(),
+    match Retention::of(job) {
+        Retention::Forever => "keep all (continuous)".to_owned(),
+        rule => format!("keep {}", rule.label()),
+    }
+}
+
+/// `Newest 14 now. At 800 MB a backup: about 10.8 GiB (14 copies).`
+fn retention_hint(job: &Job, newest: Option<&BackupFile>) -> String {
+    let now = format!("{} now.", Retention::of(job).label());
+    let estimate = newest.and_then(|file| {
+        retention::disk_estimate(job, file.bytes)
+            .map(|estimate| format!(" At {} a backup: {estimate}.", human_bytes(file.bytes)))
+    });
+
+    match estimate {
+        Some(estimate) => format!("{now}{estimate} The newest backup is never deleted."),
+        None => format!("{now} The newest backup is never deleted."),
     }
 }
 
@@ -818,9 +839,13 @@ impl SettingsView {
                             Field::Schedule.set(&mut probe, &text)?;
                             config.defaults.schedule = probe.schedule;
                         }
+                        Setup::Keep if text.is_empty() => {
+                            config.defaults.keep_last = None;
+                            config.defaults.keep_days = None;
+                            config.defaults.keep_forever = false;
+                        }
                         Setup::Keep => {
-                            Field::KeepLast.set(&mut probe, &text)?;
-                            config.defaults.keep_last = probe.keep_last;
+                            Retention::parse(&text)?.apply_to_defaults(&mut config.defaults);
                         }
                     }
 
@@ -1363,18 +1388,16 @@ impl SettingsView {
             rows.extend(self.editor_row(Setup::Schedule.hint(), false, cx));
         }
 
-        let keep_text = defaults.keep_last.map_or_else(
-            || format!("default ({})", aujar_backup::DEFAULT_KEEP_LAST),
-            |n| n.to_string(),
+        let keep_rule = Retention::of_defaults(defaults);
+        let keep_text = keep_rule.map_or_else(
+            || format!("default ({})", retention::DEFAULT.label()),
+            Retention::label,
         );
-        let keep_edit = defaults
-            .keep_last
-            .map(|n| n.to_string())
-            .unwrap_or_default();
+        let keep_edit = keep_rule.map(Retention::label).unwrap_or_default();
 
         rows.push(
             self.row(
-                "Keep newest for new jobs",
+                "Retention for new jobs",
                 "Older backups are removed after a new one succeeds.",
                 div()
                     .flex()
@@ -1398,6 +1421,19 @@ impl SettingsView {
         if editing == Some(EditTarget::BackupDefault(Setup::Keep)) {
             rows.extend(self.editor_row(Setup::Keep.hint(), false, cx));
         }
+
+        rows.push(self.row(
+            "Quick choices",
+            "One click sets what new jobs keep. Jobs you already have keep their own setting.",
+            self.retention_pills("bk-def-ret", keep_rule, cx, |rule, config| {
+                rule.apply_to_defaults(&mut config.defaults);
+
+                Ok(format!(
+                    "New jobs will keep: {}. Existing jobs are unchanged.",
+                    rule.label()
+                ))
+            }),
+        ));
 
         self.section("Setup", rows)
     }
@@ -1816,11 +1852,75 @@ impl SettingsView {
         self.section("Backup jobs", rows)
     }
 
+    /// Continuous, 7 days, ... 1 year as one-click choices; `current` is highlighted. Clicking
+    /// one hands it to `change` to put into backup.toml.
+    fn retention_pills(
+        &self,
+        id: &str,
+        current: Option<Retention>,
+        cx: &mut Context<Self>,
+        change: impl Fn(Retention, &mut Config) -> Result<String, String> + Clone + 'static,
+    ) -> AnyElement {
+        let pills = Retention::presets()
+            .into_iter()
+            .map(|rule| {
+                let change = change.clone();
+
+                self.pill(
+                    SharedString::from(format!("{id}-{}", rule.label())),
+                    &rule.label(),
+                    current == Some(rule),
+                )
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    let change = change.clone();
+
+                    this.change_backup_config(cx, move |config| change(rule, config));
+                }))
+            })
+            .collect();
+
+        self.choices(pills)
+    }
+
     fn backup_job_section(&self, job: &Job, cx: &mut Context<Self>) -> AnyElement {
         let editing = self.editing.as_ref().map(|edit| edit.target.clone());
         let mut rows: Vec<AnyElement> = Vec::new();
 
         rows.push(self.row("What it runs", &source_text(job), div()));
+
+        let newest = self
+            .backup
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.latest.get(&job.name))
+            .and_then(|latest| latest.newest.as_ref());
+        let name = job.name.clone();
+
+        rows.push(self.row(
+            "Retention",
+            &retention_hint(job, newest),
+            self.retention_pills(
+                &format!("bk-ret-{}", job.name),
+                Some(Retention::of(job)),
+                cx,
+                move |rule, config| {
+                    let job = config
+                        .jobs
+                        .iter_mut()
+                        .find(|job| job.name == name)
+                        .ok_or("That job no longer exists.")?;
+
+                    rule.apply(job);
+                    job.validate().map_err(|error| error.to_string())?;
+
+                    Ok(format!(
+                        "{} keeps: {}. Older backups go after the next successful run.",
+                        job.name,
+                        rule.label()
+                    ))
+                },
+            ),
+        ));
 
         for field in Field::for_job(job) {
             let current = field.get(job);
@@ -2081,7 +2181,16 @@ mod tests {
         job.port = Some(5433);
 
         assert_eq!(source_text(&job), "PostgreSQL \"app\" on root@h :5433");
-        assert_eq!(retention_text(&job), "keep 14");
+        assert_eq!(retention_text(&job), "keep newest 14");
+
+        Retention::Forever.apply(&mut job);
+        assert_eq!(retention_text(&job), "keep all (continuous)");
+        assert_eq!(Field::KeepLast.shown(&job), "no limit (continuous)");
+
+        Field::KeepDays.set(&mut job, "30").unwrap();
+        assert!(!job.keep_forever);
+        assert_eq!(retention_text(&job), "keep 30 days");
+        assert!(retention_hint(&job, None).starts_with("30 days now."));
         assert_eq!(latest_text(None), "no backup yet");
     }
 }

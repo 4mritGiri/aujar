@@ -8,7 +8,10 @@
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
-use aujar_backup::{Config, Job, Kind, cron, health, journal};
+use aujar_backup::{
+    Config, Job, Kind, cron, health, journal,
+    retention::{self, Retention},
+};
 use clap::{Args, Subcommand, ValueEnum};
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -95,6 +98,10 @@ pub struct AddArgs {
     /// Also delete backups older than N days (the newest is always kept).
     #[arg(long)]
     keep_days: Option<u32>,
+
+    /// Continuous: never delete this job's backups.
+    #[arg(long, conflicts_with_all = ["keep_last", "keep_days"])]
+    keep_forever: bool,
 
     /// Encrypt with GnuPG using the passphrase in this file (chmod 600).
     #[arg(long, conflicts_with = "gpg_recipient")]
@@ -187,6 +194,22 @@ pub enum BackupAction {
     /// List the backups a job has made.
     Backups { name: String },
 
+    /// Set how long backups are kept: `continuous` (never delete), `7d`, `30d`, `4w`, `1y`,
+    /// or `newest 14`. Takes effect at the job's next successful run.
+    Keep {
+        /// Job name.
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        name: Option<String>,
+
+        /// Every job.
+        #[arg(long)]
+        all: bool,
+
+        /// The rule, e.g. `30d` or `continuous`.
+        #[arg(long = "for", value_name = "RULE")]
+        rule: String,
+    },
+
     /// Check a backup file: checksum and, where possible, that it can be read.
     Verify { file: PathBuf },
 
@@ -219,6 +242,7 @@ pub fn run(action: BackupAction) -> Result<()> {
         } => run_jobs(name, all, due, dry_run),
         BackupAction::Status => status(),
         BackupAction::Backups { name } => backups(&name),
+        BackupAction::Keep { name, all, rule } => keep(name, all, &rule),
         BackupAction::Verify { file } => {
             for line in aujar_backup::verify_file(&file)? {
                 println!("ok: {line}");
@@ -254,6 +278,7 @@ fn add(args: AddArgs) -> Result<()> {
     job.dest = args.dest;
     job.keep_last = args.keep_last;
     job.keep_days = args.keep_days;
+    job.keep_forever = args.keep_forever;
     job.gpg_passphrase_file = args.gpg_passphrase_file;
     job.gpg_recipient = args.gpg_recipient;
     job.schedule = schedule;
@@ -307,18 +332,20 @@ fn list() -> Result<()> {
                 db.as_ref().map(|d| format!("/{d}")).unwrap_or_default()
             ),
         };
-        let (keep_last, keep_days) = job.retention();
-        let mut keep = Vec::new();
-        keep.extend(keep_last.map(|n| format!("last {n}")));
-        keep.extend(keep_days.map(|d| format!("{d} days")));
+        let rule = Retention::of(job);
+        let estimate = aujar_backup::list_backups(job)
+            .first()
+            .and_then(|newest| retention::disk_estimate(job, newest.bytes))
+            .map(|text| format!(" ({text})"))
+            .unwrap_or_default();
 
         println!("{}  [{}]  {source}", job.name, job.kind.as_str());
         println!("    to:       {}", job.dest_dir().display());
         println!(
-            "    schedule: {}   encrypted: {}   keep: {}",
+            "    schedule: {}   encrypted: {}   keep: {}{estimate}",
             job.schedule.as_deref().unwrap_or("(manual)"),
             if job.is_encrypted() { "yes" } else { "no" },
-            keep.join(" + ")
+            rule.label()
         );
     }
     Ok(())
@@ -495,6 +522,45 @@ fn status() -> Result<()> {
             }
         )
     }
+}
+
+fn keep(name: Option<String>, all: bool, rule: &str) -> Result<()> {
+    let rule = Retention::parse(rule).map_err(|reason| anyhow::anyhow!(reason))?;
+    let mut config = Config::load()?;
+    let names: Vec<String> = match (name, all) {
+        (Some(name), false) => {
+            if config.job(&name).is_none() {
+                bail!("no job named `{name}` (see `aujar backup list`)");
+            }
+            vec![name]
+        }
+        _ => config.jobs.iter().map(|job| job.name.clone()).collect(),
+    };
+
+    if names.is_empty() {
+        bail!("no backup jobs are configured (see `aujar backup add --help`)");
+    }
+
+    for job in config
+        .jobs
+        .iter_mut()
+        .filter(|job| names.contains(&job.name))
+    {
+        rule.apply(job);
+        job.validate()?;
+    }
+
+    config.save()?;
+
+    for name in &names {
+        println!("{name}: keep {}", rule.label());
+    }
+
+    if rule != Retention::Forever {
+        println!("Older backups are removed after each job's next successful run.");
+    }
+
+    Ok(())
 }
 
 fn backups(name: &str) -> Result<()> {

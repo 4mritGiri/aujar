@@ -173,9 +173,27 @@ Restore: `gpg -d NAME.dump.gpg > NAME.dump`, then `pg_restore -d newdb NAME.dump
 
 ## Retention
 
-`--keep-last N` keeps the newest N backups (default 14 when nothing is set) and `--keep-days D`
-removes older ones. Both can be combined. Old backups are removed only **after** a new backup
-succeeded, the newest is never removed, and only files named exactly like Aujar's are touched.
+How long a job keeps its backups. Pick one of the ready-made choices on the job's Settings
+(*Retention*: **Continuous**, **7 days**, **14 days**, **30 days**, **90 days**, **180 days**,
+**1 year**) or from the command line:
+
+```sh
+aujar backup keep --all --for 30d          # every job keeps 30 days
+aujar backup keep prod-db --for continuous # keep everything, never delete
+aujar backup keep prod-db --for newest 14  # the newest 14, whatever their age
+```
+
+`--for` accepts `continuous` (or `forever`), `7d` / `7 days`, `4w`, `1y`, and `newest N` (or a
+bare number). The page and `aujar backup list` show what the choice costs on disk at the job's
+current backup size and schedule, for example `about 23.4 GiB (30 copies)`, or `grows about
+23.4 GiB a month` for continuous; continuous really does grow without limit, so watch the disk.
+
+When adding a job: `--keep-last N` keeps the newest N (default 14 when nothing is set),
+`--keep-days D` removes older ones (both can be combined), `--keep-forever` keeps everything.
+*Setup → Retention for new jobs* (or `[defaults]`) sets what new jobs start with.
+
+Old backups are removed only **after** a new backup succeeded, the newest is never removed, and
+only files named exactly like Aujar's are touched.
 
 ## Scheduling
 
@@ -233,7 +251,7 @@ database = "mydb"            # omit for every database
 password_file = "~/.pg_backup_pass"
 dest = "~/aujar-backups/prod-db"
 keep_last = 14
-keep_days = 60
+keep_days = 60               # or keep_forever = true (continuous: never delete)
 gpg_passphrase_file = "~/.backup_gpg_pass"
 schedule = "0 2 * * *"
 ```
