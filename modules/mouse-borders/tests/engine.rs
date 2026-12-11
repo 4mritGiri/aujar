@@ -3,6 +3,9 @@
 // Helpers outside `#[test]` functions may unwrap too: here a panic is a failed test.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
+use common::free_port;
 use std::{collections::BTreeMap, time::Duration};
 
 use async_trait::async_trait;
@@ -40,14 +43,6 @@ struct Node {
     locker: MemoryLocker,
     audit: std::path::PathBuf,
     dir: tempfile::TempDir,
-}
-
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 fn name(value: &str) -> MachineName {

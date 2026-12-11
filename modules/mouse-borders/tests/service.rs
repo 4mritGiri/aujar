@@ -2,6 +2,9 @@
 // Helpers outside `#[test]` functions may unwrap too: here a panic is a failed test.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
+use common::free_port;
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use aujar_config::{Machine, MouseBorders, Settings};
@@ -19,14 +22,6 @@ use aujar_runtime::{Module, ModuleContext};
 struct Fixture {
     dir: tempfile::TempDir,
     profile: Profile,
-}
-
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 fn fixture(denied: &[Capability]) -> Fixture {
