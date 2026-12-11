@@ -137,21 +137,21 @@ pub fn search_dirs() -> Vec<PathBuf> {
 }
 
 fn is_executable(path: &Path) -> bool {
-    let Ok(meta) = fs::metadata(path) else {
-        return false;
-    };
-    if !meta.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
+    fs::metadata(path).is_ok_and(|meta| meta.is_file() && can_execute(&meta))
+}
+
+/// Whether a file's permissions let someone run it (any of the execute bits).
+#[cfg(unix)]
+fn can_execute(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    meta.permissions().mode() & 0o111 != 0
+}
+
+/// Elsewhere any file may be run; `which` looks for the `.exe` name itself.
+#[cfg(not(unix))]
+fn can_execute(_meta: &fs::Metadata) -> bool {
+    true
 }
 
 /// Absolute path of a tool, searched in [`search_dirs`].
@@ -180,6 +180,36 @@ pub fn is_safe_token(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn only_files_with_an_execute_bit_are_executable() -> std::io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        // -- Setup & Fixtures
+        let dir = std::env::temp_dir().join(format!("aujar-backup-exec-{}", std::process::id()));
+        fs::create_dir_all(&dir)?;
+        let tool = dir.join("tool");
+        let text = dir.join("notes.txt");
+        fs::write(&tool, "#!/bin/sh\n")?;
+        fs::write(&text, "plain\n")?;
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755))?;
+        fs::set_permissions(&text, fs::Permissions::from_mode(0o644))?;
+
+        // -- Exec
+        let results = [
+            is_executable(&tool),
+            is_executable(&text),
+            is_executable(&dir),
+            is_executable(&dir.join("missing")),
+        ];
+        fs::remove_dir_all(&dir)?;
+
+        // -- Check
+        assert_eq!(results, [true, false, false, false]);
+
+        Ok(())
+    }
 
     #[test]
     fn stamp_round_trips() {

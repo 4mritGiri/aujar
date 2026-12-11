@@ -120,7 +120,9 @@ mod tests {
             assert!(cfg!(unix))
         };
         #[cfg(windows)]
-        assert!(cfg!(windows));
+        const {
+            assert!(cfg!(windows))
+        };
     }
 }
 

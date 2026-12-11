@@ -1045,6 +1045,7 @@ printf 'app\nshop\n'"#,
 
     // -- Test Support
 
+    #[cfg(unix)]
     type TestResult<T> = core::result::Result<T, Box<dyn std::error::Error>>;
 
     /// A Postgres job whose `psql` is a shell script running `body`.

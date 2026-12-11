@@ -9,7 +9,10 @@
 //! On macOS and Windows the operating system asks for permissions itself, so nothing here
 //! applies and [`needs_setup`] is always false.
 
-use std::{fmt, io, process::Command};
+use std::{fmt, process::Command};
+
+#[cfg(any(target_os = "linux", test))]
+use std::io;
 
 /// The script that runs as root. It validates its one argument, the user name.
 pub const SETUP_SCRIPT: &str = include_str!("../data/linux-setup.sh");
@@ -60,6 +63,7 @@ impl fmt::Display for SetupError {
 impl std::error::Error for SetupError {}
 
 /// True when an attempt to open a device failed in a way setting up can fix.
+#[cfg(any(target_os = "linux", test))]
 fn fixable(result: &io::Result<()>) -> bool {
     matches!(
         result,
