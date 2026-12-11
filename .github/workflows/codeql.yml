@@ -30,17 +30,9 @@ jobs:
         uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.language == 'rust' && 'manual' || 'none' }}
+          # CodeQL reads Rust without building it: `none` is the only build mode it supports.
+          build-mode: none
           queries: security-extended
-
-      - name: Install Rust
-        if: matrix.language == 'rust'
-        uses: dtolnay/rust-toolchain@stable
-
-      # Building explicitly gives CodeQL complete Rust dependency and generated-code context.
-      - name: Build Rust workspace
-        if: matrix.language == 'rust'
-        run: cargo check --workspace --exclude aujar-ui
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
