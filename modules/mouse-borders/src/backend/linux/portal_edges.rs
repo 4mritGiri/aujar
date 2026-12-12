@@ -11,7 +11,9 @@
 //! edges that lead to a connected machine, so every other edge keeps behaving like a plain
 //! screen edge, and they stay clear of the corners.
 //!
-//! The portal asks the user once per session whether Aujar may do this.
+//! The portal asks the user once per session whether Aujar may do this. If that question is
+//! dismissed or refused, nothing is asked again until the user reconnects
+//! ([`EdgeControl::Retry`]: `Ctrl+Alt+R` or `aujar mwb reconnect`), so the desktop never nags.
 
 use std::{os::unix::net::UnixStream, time::Duration};
 
@@ -47,8 +49,25 @@ impl EdgeWatcher for PortalEdges {
         events: mpsc::Sender<EdgeEvent>,
         control: mpsc::UnboundedReceiver<EdgeControl>,
     ) {
-        if let Err(reason) = watch(&events, control).await {
-            let _ = events.send(EdgeEvent::Unavailable(reason)).await;
+        let mut control = control;
+
+        loop {
+            let Err(reason) = watch(&events, &mut control).await else {
+                return;
+            };
+
+            if events.send(EdgeEvent::Unavailable(reason)).await.is_err() {
+                return;
+            }
+
+            // Wait to be asked again; the edges to watch come again after `Ready`.
+            loop {
+                match control.recv().await {
+                    None => return,
+                    Some(EdgeControl::Retry) => break,
+                    Some(EdgeControl::Watch(_)) => {}
+                }
+            }
         }
     }
 }
@@ -391,7 +410,7 @@ async fn eis_task(stream: UnixStream) {
 
 async fn watch(
     events: &mpsc::Sender<EdgeEvent>,
-    mut control: mpsc::UnboundedReceiver<EdgeControl>,
+    control: &mut mpsc::UnboundedReceiver<EdgeControl>,
 ) -> Result<(), String> {
     let capture = InputCapture::new()
         .await
@@ -481,6 +500,8 @@ async fn watch(
                 }
             }
             Some(message) = control.recv() => match message {
+                // Already watching: nothing to ask again.
+                EdgeControl::Retry => {}
                 EdgeControl::Watch(edges) => {
                     match portal.watch_edges(edges).await {
                         Ok(Some(note)) => {

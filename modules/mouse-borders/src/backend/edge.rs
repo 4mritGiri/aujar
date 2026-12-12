@@ -32,6 +32,9 @@ pub enum EdgeEvent {
 pub enum EdgeControl {
     /// These are the edges that lead to a connected machine: report only those.
     Watch(Vec<crate::layout::Edge>),
+    /// Watching was unavailable (the desktop said no, or the question was dismissed): ask
+    /// again. Sent when the user asks to reconnect.
+    Retry,
 }
 
 /// Tells the engine when the pointer runs into a screen edge, for desktops where the engine

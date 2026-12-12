@@ -985,6 +985,27 @@ async fn an_unavailable_edge_source_is_explained_in_the_status() {
     })
     .await;
 
+    // Reconnecting asks the desktop again, and a second refusal replaces the first.
+    alpha.handle.request(Command::Reconnect).await.unwrap();
+    eventually("asked again", || {
+        edges.controls().contains(&EdgeControl::Retry)
+    })
+    .await;
+
+    edges.send(EdgeEvent::Unavailable("dismissed again".into()));
+    eventually("new reason shown", || {
+        alpha
+            .handle
+            .status()
+            .edge_switching_unavailable
+            .is_some_and(|reason| {
+                reason.contains("dismissed again")
+                    && !reason.contains("the portal said no")
+                    && reason.contains("Ctrl+Alt+R")
+            })
+    })
+    .await;
+
     alpha.handle.stop().await;
 }
 

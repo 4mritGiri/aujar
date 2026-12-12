@@ -47,6 +47,12 @@ use crate::{
 };
 
 /// Input from the user in the last minute counts as "working" for keep-awake purposes.
+/// Joins the session's own reason for no edge switching and the portal's.
+const PORTAL_TOO: &str = ". The desktop's input-capture portal does not help either: ";
+/// How to get the portal asked again, after it said no.
+const ASK_AGAIN: &str =
+    ". Press Ctrl+Alt+R (or run `aujar mwb reconnect`) to ask the desktop again";
+
 const ACTIVE_WINDOW: Duration = Duration::from_secs(60);
 
 /// At most one idle-timer nudge from peers per this interval.
@@ -415,6 +421,8 @@ impl Engine {
             edge_control,
             edge_watch_ready: false,
             watched_edges: Vec::new(),
+            edge_base_reason: None,
+            portal_refused: false,
             controlled_by: None,
             broadcast_from: None,
             broadcasting: false,
@@ -617,6 +625,11 @@ struct Actor {
     edge_watch_ready: bool,
     /// The edges the desktop was last asked to report.
     watched_edges: Vec<Edge>,
+    /// Why edge switching does not work without the portal (Wayland), kept while the portal
+    /// refuses, so each refusal is told once.
+    edge_base_reason: Option<String>,
+    /// The portal said no (or the question was dismissed) and has not said yes since.
+    portal_refused: bool,
     /// The machine whose keyboard and mouse currently drive this one.
     controlled_by: Option<MachineName>,
     /// A peer in multi-machine input mode whose input we apply.
@@ -1202,6 +1215,7 @@ impl Actor {
         match event {
             EdgeEvent::Ready => {
                 self.edge_watch_ready = true;
+                self.portal_refused = false;
                 self.status.edge_switching_unavailable = None;
                 self.watched_edges.clear();
                 self.log(
@@ -1211,16 +1225,20 @@ impl Actor {
             }
             EdgeEvent::Unavailable(reason) => {
                 self.edge_watch_ready = false;
-                self.status.edge_switching_unavailable = Some(
-                    match self.status.edge_switching_unavailable.take() {
-                        Some(before) => format!(
-                            "{before}. The desktop's input-capture portal does not help either: {reason}"
-                        ),
-                        None => reason.clone(),
-                    },
-                );
+
+                // The session's own reason (Wayland) is kept; after a retry the portal's new
+                // reason replaces its earlier one instead of being added to it.
+                if !self.portal_refused {
+                    self.edge_base_reason = self.status.edge_switching_unavailable.take();
+                }
+
+                self.portal_refused = true;
+                self.status.edge_switching_unavailable = Some(match &self.edge_base_reason {
+                    Some(base) => format!("{base}{PORTAL_TOO}{reason}{ASK_AGAIN}"),
+                    None => format!("{reason}{ASK_AGAIN}"),
+                });
                 self.log(format!(
-                    "screen edges are not reported by the desktop: {reason}. Keyboard shortcuts still work."
+                    "screen edges are not reported by the desktop: {reason}. Keyboard shortcuts still work; reconnecting asks again."
                 ));
                 self.publish();
             }
@@ -1419,6 +1437,13 @@ impl Actor {
                 }
 
                 self.shared.reconnect.notify_waiters();
+
+                // Screen edges that the desktop would not report: ask it again.
+                if !self.edge_watch_ready
+                    && let Some(control) = &self.edge_control
+                {
+                    let _ = control.send(EdgeControl::Retry);
+                }
 
                 Ok("reconnecting".into())
             }

@@ -318,6 +318,9 @@ and the desktop tells Aujar when the pointer runs into one. On Wayland:
 * Without the portal (an older desktop, a refused question, or `edge_portal = false` in the
   `[mouse_borders]` section of `settings.toml`), switching at screen edges is reported as
   unavailable in `aujar mwb status`, with the reason, and the shortcuts are the way to switch.
+* **Dismissed the desktop's question, or it never appeared?** Press `Ctrl+Alt+R` (or run
+  `aujar mwb reconnect`) and the desktop asks again. Nothing asks again by itself, so a refusal
+  never turns into nagging.
   Coming back from a machine you control with the mouse works either way, because the machine
   you sit at follows the pointer itself.
 * The screen size cannot be queried: set `screen = "1920x1080"` (the DRM outputs are used as a
