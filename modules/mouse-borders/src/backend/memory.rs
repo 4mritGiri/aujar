@@ -165,6 +165,7 @@ impl InputSink for MemorySink {
 pub struct MemoryDesktop {
     size: Size,
     pointer: Arc<Mutex<Option<Position>>>,
+    links: Arc<Mutex<Vec<String>>>,
 }
 
 impl MemoryDesktop {
@@ -175,7 +176,16 @@ impl MemoryDesktop {
             pointer: Arc::new(Mutex::new(
                 tracks_pointer.then_some(Position { x: 0, y: 0 }),
             )),
+            links: Arc::default(),
         }
+    }
+
+    /// The links "opened" so far (none really is).
+    pub fn opened_links(&self) -> Vec<String> {
+        self.links
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     pub fn set_pointer(&self, position: Position) {
@@ -200,6 +210,15 @@ impl Desktop for MemoryDesktop {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .ok_or_else(|| Error::unsupported("pointer tracking", "memory desktop"))
+    }
+
+    fn open_link(&self, link: &str) -> Result<()> {
+        self.links
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(link.to_owned());
+
+        Ok(())
     }
 }
 

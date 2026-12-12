@@ -23,6 +23,11 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(2);
 /// Marker set by KeePassXC, Bitwarden and others on copied secrets.
 const PASSWORD_HINT: &str = "x-kde-passwordManagerHint";
 
+/// Copied files, as every file manager offers and accepts them.
+const URI_LIST: &str = "text/uri-list";
+/// Copied files, GNOME Files' own form (`copy` or `cut`, then the URIs).
+const GNOME_FILES: &str = "x-special/gnome-copied-files";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
     WlClipboard,
@@ -31,6 +36,8 @@ pub enum Tool {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Pick {
+    /// Copied files (`text/uri-list` or GNOME's own list).
+    Files(&'static str),
     Png,
     Text(&'static str),
 }
@@ -42,6 +49,19 @@ fn pick_type(types: &[&str]) -> Option<Pick> {
         return None;
     }
 
+    let has = |wanted: &str| types.iter().any(|t| t.eq_ignore_ascii_case(wanted));
+
+    if has(GNOME_FILES) {
+        Some(Pick::Files(GNOME_FILES))
+    } else if has(URI_LIST) {
+        Some(Pick::Files(URI_LIST))
+    } else {
+        pick_content_type(types)
+    }
+}
+
+/// Like `pick_type`, for what is not copied files (an image or text).
+fn pick_content_type(types: &[&str]) -> Option<Pick> {
     let has = |wanted: &str| types.iter().any(|t| t.eq_ignore_ascii_case(wanted));
 
     if has("image/png") {
@@ -196,6 +216,22 @@ impl CliClipboard {
     }
 }
 
+impl CliClipboard {
+    /// The clipboard's content in `mime`.
+    async fn fetch(&self, mime: &str) -> Result<Vec<u8>> {
+        match self.tool {
+            Tool::WlClipboard => {
+                self.run("wl-paste", &["--no-newline", "--type", mime])
+                    .await
+            }
+            Tool::Xclip => {
+                self.run("xclip", &["-selection", "clipboard", "-t", mime, "-o"])
+                    .await
+            }
+        }
+    }
+}
+
 #[async_trait]
 impl Clipboard for CliClipboard {
     fn polls_in_background(&self) -> bool {
@@ -206,25 +242,31 @@ impl Clipboard for CliClipboard {
         let types = self.types().await.unwrap_or_default();
         let refs: Vec<&str> = types.iter().map(String::as_str).collect();
 
-        let Some(pick) = pick_type(&refs) else {
+        let Some(mut pick) = pick_type(&refs) else {
             return Ok(None);
         };
 
+        if let Pick::Files(mime) = pick {
+            let data = self.fetch(mime).await?;
+            let paths = crate::uri_list::parse(&String::from_utf8_lossy(&data));
+
+            if !paths.is_empty() && crate::uri_list::all_absolute(&paths) {
+                return Ok(Some(ClipboardContent::Files(paths)));
+            }
+
+            // Links to elsewhere (a browser's), not local files: share what else is there.
+            match pick_content_type(&refs) {
+                Some(other) => pick = other,
+                None => return Ok(None),
+            }
+        }
+
         let (mime, png) = match &pick {
             Pick::Png => ("image/png", true),
-            Pick::Text(mime) => (*mime, false),
+            Pick::Text(mime) | Pick::Files(mime) => (*mime, false),
         };
 
-        let data = match self.tool {
-            Tool::WlClipboard => {
-                self.run("wl-paste", &["--no-newline", "--type", mime])
-                    .await?
-            }
-            Tool::Xclip => {
-                self.run("xclip", &["-selection", "clipboard", "-t", mime, "-o"])
-                    .await?
-            }
-        };
+        let data = self.fetch(mime).await?;
 
         if data.is_empty() {
             return Ok(None);
@@ -238,18 +280,22 @@ impl Clipboard for CliClipboard {
     }
 
     async fn write(&self, content: &ClipboardContent) -> Result<()> {
+        let list;
         let (mime, data): (&str, &[u8]) = match content {
             ClipboardContent::Text(text) => ("text/plain;charset=utf-8", text.as_bytes()),
             ClipboardContent::Png(bytes) => ("image/png", bytes),
+            ClipboardContent::Files(paths) => {
+                list = crate::uri_list::render(paths);
+                (URI_LIST, list.as_bytes())
+            }
         };
 
         match self.tool {
             Tool::WlClipboard => self.feed("wl-copy", &["--type", mime], data).await,
             Tool::Xclip => {
-                let target = if mime == "image/png" {
-                    "image/png"
-                } else {
-                    "UTF8_STRING"
+                let target = match mime {
+                    "image/png" | URI_LIST => mime,
+                    _ => "UTF8_STRING",
                 };
 
                 self.feed(
@@ -308,6 +354,28 @@ mod tests {
     fn ignores_unsupported_formats() {
         assert_eq!(pick_type(&["text/html", "application/x-custom"]), None);
         assert_eq!(pick_type(&[]), None);
+
+        // Copied files win over the file names as text, GNOME's own list first.
+        assert_eq!(
+            pick_type(&[
+                "UTF8_STRING",
+                "text/uri-list",
+                "x-special/gnome-copied-files"
+            ]),
+            Some(Pick::Files("x-special/gnome-copied-files"))
+        );
+        assert_eq!(
+            pick_type(&["text/plain", "text/uri-list"]),
+            Some(Pick::Files("text/uri-list"))
+        );
+        assert_eq!(
+            pick_content_type(&["text/plain", "text/uri-list"]),
+            Some(Pick::Text("text/plain"))
+        );
+        assert_eq!(
+            pick_type(&["text/uri-list", "x-kde-passwordManagerHint"]),
+            None
+        );
     }
 
     #[test]

@@ -93,6 +93,25 @@ pub enum AuditEvent {
     KeyChanged {
         how: String,
     },
+    /// Copied files and folders started on their way to a peer.
+    PasteSent {
+        peer: String,
+        files: u64,
+        bytes: u64,
+    },
+    /// Copied files and folders from a peer arrived (`complete`) or partly arrived.
+    PasteReceived {
+        peer: String,
+        folder: String,
+        files: u64,
+        complete: bool,
+    },
+    /// A peer asked this machine to open a web link. Only the host is kept.
+    LinkOpened {
+        peer: String,
+        host: String,
+        allowed: bool,
+    },
 }
 
 /// One line of the log.

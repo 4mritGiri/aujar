@@ -10,10 +10,12 @@ use crate::{
 
 const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 
-fn payload(content: &ClipboardContent) -> (ClipboardKind, &[u8]) {
+/// The bytes sent as clipboard data; `None` for copied files, which travel as files.
+fn payload(content: &ClipboardContent) -> Option<(ClipboardKind, &[u8])> {
     match content {
-        ClipboardContent::Text(text) => (ClipboardKind::Text, text.as_bytes()),
-        ClipboardContent::Png(bytes) => (ClipboardKind::Png, bytes),
+        ClipboardContent::Text(text) => Some((ClipboardKind::Text, text.as_bytes())),
+        ClipboardContent::Png(bytes) => Some((ClipboardKind::Png, bytes)),
+        ClipboardContent::Files(_) => None,
     }
 }
 
@@ -22,23 +24,37 @@ pub fn describe(content: &ClipboardContent) -> (&'static str, u64) {
     match content {
         ClipboardContent::Text(text) => ("text", text.len() as u64),
         ClipboardContent::Png(bytes) => ("image", bytes.len() as u64),
+        ClipboardContent::Files(paths) => ("files", paths.len() as u64),
     }
 }
 
 /// Hash that identifies a clipboard value, used to avoid echoing it back and forth.
 pub fn fingerprint(content: &ClipboardContent) -> [u8; 32] {
-    let (kind, bytes) = payload(content);
     let mut hasher = Sha256::new();
 
-    hasher.update([kind as u8]);
-    hasher.update(bytes);
+    match payload(content) {
+        Some((kind, bytes)) => {
+            hasher.update([kind as u8]);
+            hasher.update(bytes);
+        }
+        None => {
+            // Not a `ClipboardKind`: copied files never collide with text of the same list.
+            hasher.update([0xF1]);
+
+            if let ClipboardContent::Files(paths) = content {
+                hasher.update(crate::uri_list::render(paths).as_bytes());
+            }
+        }
+    }
 
     hasher.finalize().into()
 }
 
 /// `Begin`, the chunks, then `End` with the checksum.
 pub fn packets(id: u64, content: &ClipboardContent) -> Result<Vec<ClipboardPacket>> {
-    let (kind, bytes) = payload(content);
+    let (kind, bytes) = payload(content).ok_or_else(|| {
+        Error::Other("copied files are sent as files, not as clipboard data".into())
+    })?;
 
     if bytes.len() as u64 > MAX_CLIPBOARD_BYTES {
         return Err(Error::Other(format!(

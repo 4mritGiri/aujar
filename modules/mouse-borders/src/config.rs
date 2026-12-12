@@ -39,6 +39,8 @@ pub struct EngineConfig {
     pub receive_dir: PathBuf,
     pub block_screensaver: bool,
     pub allow_remote_lock: bool,
+    /// Open web links a connected machine sends.
+    pub open_links: bool,
     pub hotkeys: HotkeyBindings,
     pub screen_override: Option<Size>,
     /// Where to write the audit log; `None` switches auditing off.
@@ -146,6 +148,7 @@ impl EngineConfig {
             receive_dir: receive_dir(&settings.receive_dir)?,
             block_screensaver: settings.block_screensaver,
             allow_remote_lock: settings.allow_remote_lock,
+            open_links: settings.open_links,
             hotkeys: HotkeyBindings::from_settings(&settings.hotkeys)?,
             screen_override: parse_screen(&settings.screen)?,
             audit_log: settings.audit_log.then(crate::audit::user_log_path),

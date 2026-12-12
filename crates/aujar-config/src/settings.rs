@@ -529,6 +529,8 @@ pub struct MouseBordersHotkeys {
     pub lock_machines: String,
     pub reconnect: String,
     pub multi_machine_input: String,
+    /// Open the web link on the clipboard on the other machine. Empty switches it off.
+    pub open_link: String,
 }
 
 impl Default for MouseBordersHotkeys {
@@ -539,6 +541,7 @@ impl Default for MouseBordersHotkeys {
             lock_machines: "l".to_owned(),
             reconnect: "r".to_owned(),
             multi_machine_input: "m".to_owned(),
+            open_link: "o".to_owned(),
         }
     }
 }
@@ -582,6 +585,8 @@ pub struct MouseBorders {
     pub block_screensaver: bool,
     /// Let a connected machine lock this one (`Ctrl+Alt+L` on any of them).
     pub allow_remote_lock: bool,
+    /// Let a connected machine open web links in this machine's browser (`Ctrl+Alt+O`).
+    pub open_links: bool,
     /// Screen size override, `WIDTHxHEIGHT`, when it cannot be detected (Wayland).
     pub screen: String,
     /// Keep an audit log of connections, control hand-offs, file transfers and key changes.
@@ -615,6 +620,7 @@ impl Default for MouseBorders {
             receive_dir: String::new(),
             block_screensaver: true,
             allow_remote_lock: true,
+            open_links: true,
             screen: String::new(),
             audit_log: true,
             hotkeys: MouseBordersHotkeys::default(),

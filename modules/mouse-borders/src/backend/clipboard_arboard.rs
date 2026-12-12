@@ -81,6 +81,10 @@ impl Clipboard for ArboardClipboard {
                         })
                         .map_err(clipboard_error)
                 }
+                ClipboardContent::Files(_) => Err(Error::unsupported(
+                    "pasting copied files",
+                    "not available on this system yet",
+                )),
             }
         })
         .await

@@ -17,7 +17,7 @@ use crate::{
 };
 
 /// Bumped on incompatible changes. Peers with different versions refuse each other.
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 
 /// Largest encoded message. Must fit one Noise transport frame (64 KiB minus the tag).
 pub const MAX_MESSAGE_BYTES: usize = 60 * 1024;
@@ -33,6 +33,10 @@ pub const MAX_CLIPBOARD_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Longest text accepted for names and reasons carried in messages.
 pub const MAX_TEXT_LEN: usize = 256;
+
+/// Most bytes of item names and empty-folder paths announced by one paste batch, so the
+/// announcement fits one message.
+pub const MAX_BATCH_LIST_BYTES: usize = 40 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hello {
@@ -99,12 +103,48 @@ pub enum ClipboardPacket {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FileMessage {
-    Offer { id: u64, name: String, size: u64 },
-    Accept { id: u64 },
-    Reject { id: u64, reason: String },
-    Chunk { id: u64, offset: u64, data: Vec<u8> },
-    Done { id: u64, sha256: [u8; 32] },
-    Abort { id: u64, reason: String },
+    Offer {
+        id: u64,
+        name: String,
+        size: u64,
+    },
+    Accept {
+        id: u64,
+    },
+    Reject {
+        id: u64,
+        reason: String,
+    },
+    Chunk {
+        id: u64,
+        offset: u64,
+        data: Vec<u8>,
+    },
+    Done {
+        id: u64,
+        sha256: [u8; 32],
+    },
+    Abort {
+        id: u64,
+        reason: String,
+    },
+    /// Copied files and folders follow as `OfferPath`s: `roots` are the copied items'
+    /// names, `empty_dirs` the folders with nothing in them (`/`-separated, relative).
+    BatchBegin {
+        batch: u64,
+        roots: Vec<String>,
+        empty_dirs: Vec<String>,
+        files: u32,
+        bytes: u64,
+    },
+    /// A file of paste `batch`, at the relative `/`-separated `path`. Accepted without
+    /// asking when the batch is known.
+    OfferPath {
+        id: u64,
+        batch: u64,
+        path: String,
+        size: u64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,6 +178,12 @@ pub enum Message {
     Bye {
         reason: String,
     },
+    /// Open this web link (http or https) in the default browser.
+    OpenLink {
+        url: String,
+    },
+    /// Controller to target: send the link on your clipboard back as `OpenLink`.
+    SendCopiedLink,
 }
 
 impl Message {
@@ -161,6 +207,29 @@ impl Message {
             Self::File(FileMessage::Chunk { data, .. })
             | Self::Clipboard(ClipboardPacket::Chunk { data, .. }) => data.len() <= CHUNK_BYTES,
             Self::Clipboard(ClipboardPacket::Begin { total, .. }) => *total <= MAX_CLIPBOARD_BYTES,
+            Self::File(FileMessage::OfferPath { path, size, .. }) => {
+                path.len() <= crate::paste::MAX_PATH_BYTES && *size <= MAX_FILE_BYTES
+            }
+            Self::File(FileMessage::BatchBegin {
+                roots,
+                empty_dirs,
+                files,
+                bytes,
+                ..
+            }) => {
+                let listed: usize = roots.iter().chain(empty_dirs).map(String::len).sum();
+
+                roots.len() <= crate::paste::MAX_ROOTS
+                    && empty_dirs.len() <= crate::paste::MAX_EMPTY_DIRS
+                    && roots
+                        .iter()
+                        .chain(empty_dirs)
+                        .all(|path| path.len() <= crate::paste::MAX_PATH_BYTES)
+                    && listed <= MAX_BATCH_LIST_BYTES
+                    && *files as usize <= crate::paste::MAX_BATCH_FILES
+                    && *bytes <= crate::paste::MAX_BATCH_BYTES
+            }
+            Self::OpenLink { url } => url.len() <= crate::links::MAX_LINK_LEN,
             _ => true,
         };
 
@@ -346,6 +415,69 @@ mod tests {
         bytes[at + 1] = b' ';
 
         assert!(decode(&bytes).is_err());
+    }
+
+    #[test]
+    fn paste_and_link_messages_round_trip_within_limits() {
+        let batch = |roots: Vec<String>, files| {
+            Message::File(FileMessage::BatchBegin {
+                batch: 9,
+                roots,
+                empty_dirs: vec!["photos/empty".into()],
+                files,
+                bytes: 1234,
+            })
+        };
+
+        round_trip(batch(vec!["photos".into(), "notes.txt".into()], 3));
+        round_trip(Message::File(FileMessage::OfferPath {
+            id: 4,
+            batch: 9,
+            path: "photos/2024/a.jpg".into(),
+            size: 99,
+        }));
+        round_trip(Message::OpenLink {
+            url: "https://example.com/a?b=c".into(),
+        });
+        round_trip(Message::SendCopiedLink);
+
+        assert!(
+            batch(vec!["a".into()], crate::paste::MAX_BATCH_FILES as u32 + 1)
+                .validate()
+                .is_err()
+        );
+        assert!(
+            batch(vec!["r".into(); crate::paste::MAX_ROOTS + 1], 1)
+                .validate()
+                .is_err()
+        );
+        assert!(
+            Message::OpenLink {
+                url: "x".repeat(crate::links::MAX_LINK_LEN + 1)
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            Message::File(FileMessage::OfferPath {
+                id: 1,
+                batch: 1,
+                path: "p".repeat(crate::paste::MAX_PATH_BYTES + 1),
+                size: 1,
+            })
+            .validate()
+            .is_err()
+        );
+
+        // The largest announcement the limits allow still fits one message.
+        let widest = Message::File(FileMessage::BatchBegin {
+            batch: u64::MAX,
+            roots: vec!["r".repeat(255); 64],
+            empty_dirs: vec!["d".repeat((MAX_BATCH_LIST_BYTES - 64 * 255) / 200); 200],
+            files: u32::MAX,
+            bytes: u64::MAX,
+        });
+        assert!(encode(&widest).is_ok());
     }
 
     #[test]

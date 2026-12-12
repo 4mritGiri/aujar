@@ -124,6 +124,22 @@ impl Receiver {
         size: u64,
         now: Instant,
     ) -> Result<()> {
+        let dir = self.dir.clone();
+
+        self.offer_into(peer, id, &dir, name, size, now).await
+    }
+
+    /// Like [`Receiver::offer`], into `dir` (a pasted batch's folder, which the caller made
+    /// and checked) instead of the receive folder.
+    pub async fn offer_into(
+        &mut self,
+        peer: &MachineName,
+        id: u64,
+        dir: &Path,
+        name: &str,
+        size: u64,
+        now: Instant,
+    ) -> Result<()> {
         if size > self.max_bytes {
             return Err(Error::Transfer(format!(
                 "{size} bytes is over the {} byte limit",
@@ -142,14 +158,14 @@ impl Receiver {
         let name = sanitize_file_name(name)?;
 
         tokio::task::spawn_blocking({
-            let dir = self.dir.clone();
+            let dir = dir.to_owned();
 
             move || fsutil::create_private_dir_all(&dir)
         })
         .await
         .map_err(|error| Error::Other(error.to_string()))??;
 
-        let (final_path, part, file) = self.claim(&name).await?;
+        let (final_path, part, file) = Self::claim(dir, &name).await?;
 
         self.incoming.insert(
             (peer.clone(), id),
@@ -168,7 +184,7 @@ impl Receiver {
     }
 
     /// Find an unused name and create its `.part` file exclusively.
-    async fn claim(&self, name: &str) -> Result<(PathBuf, PathBuf, File)> {
+    async fn claim(dir: &Path, name: &str) -> Result<(PathBuf, PathBuf, File)> {
         let path = Path::new(name);
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(name);
         let extension = path.extension().and_then(|e| e.to_str());
@@ -179,8 +195,8 @@ impl Receiver {
                 (n, Some(ext)) => format!("{stem} ({n}).{ext}"),
                 (n, None) => format!("{stem} ({n})"),
             };
-            let final_path = self.dir.join(&candidate);
-            let part = self.dir.join(format!("{candidate}.part"));
+            let final_path = dir.join(&candidate);
+            let part = dir.join(format!("{candidate}.part"));
 
             if tokio::fs::try_exists(&final_path).await? {
                 continue;

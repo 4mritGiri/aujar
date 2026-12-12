@@ -87,6 +87,8 @@ pub enum HotkeyAction {
     LockAll,
     Reconnect,
     ToggleMultiMachineInput,
+    /// Open the copied web link on the other machine.
+    OpenLink,
     /// Jump to the machine in this slot.
     Switch(u8),
 }
@@ -149,6 +151,21 @@ impl HotkeyBindings {
             })?;
 
             bind(code, action, label)?;
+        }
+
+        // Added later than the others: an empty value switches it off, and a letter some
+        // existing configuration already uses for something else is left to that.
+        let mut chars = settings.open_link.chars();
+
+        if let (Some(c), None) = (chars.next(), chars.next())
+            && let Some(code) = char_code(c)
+        {
+            bindings.entry(code).or_insert(HotkeyAction::OpenLink);
+        } else if !settings.open_link.is_empty() {
+            return Err(Error::Config(format!(
+                "hotkey `open_link` must be a single letter or digit, not `{}`",
+                settings.open_link
+            )));
         }
 
         Ok(Self { bindings })
@@ -271,6 +288,36 @@ mod tests {
         assert!(HotkeyBindings::from_settings(&long).is_err());
         assert!(HotkeyBindings::from_settings(&empty).is_err());
         assert!(HotkeyBindings::from_settings(&same).is_err());
+    }
+
+    #[test]
+    fn open_link_is_ctrl_alt_o_and_never_breaks_an_existing_configuration() {
+        let code = char_code('o').expect("o");
+        let keys = HotkeyBindings::from_settings(&MouseBordersHotkeys::default()).expect("keys");
+
+        assert_eq!(keys.lookup(code, ctrl_alt()), Some(HotkeyAction::OpenLink));
+
+        // Switched off.
+        let off = MouseBordersHotkeys {
+            open_link: String::new(),
+            ..MouseBordersHotkeys::default()
+        };
+        let keys = HotkeyBindings::from_settings(&off).expect("keys");
+        assert_eq!(keys.lookup(code, ctrl_alt()), None);
+
+        // A letter already taken keeps its old meaning.
+        let taken = MouseBordersHotkeys {
+            reconnect: "o".into(),
+            ..MouseBordersHotkeys::default()
+        };
+        let keys = HotkeyBindings::from_settings(&taken).expect("keys");
+        assert_eq!(keys.lookup(code, ctrl_alt()), Some(HotkeyAction::Reconnect));
+
+        let bad = MouseBordersHotkeys {
+            open_link: "oo".into(),
+            ..MouseBordersHotkeys::default()
+        };
+        assert!(HotkeyBindings::from_settings(&bad).is_err());
     }
 
     #[test]

@@ -127,7 +127,9 @@ works the same as `aujar mwb …` below. The agent keeps its settings in the sam
 | Control up to 4 machines | ✅ | Any machine can be the one whose keyboard and mouse you use |
 | Move across screen edges | ✅ X11 · ⚠️ Wayland | Wayland cannot report the pointer position: use the shortcuts there ([details](#wayland)) |
 | Shared clipboard (text, images) | ✅ | Follows you when you cross over; needs `wl-clipboard` or `xclip`. On GNOME Wayland it is read only when control moves (reading it in the background makes the screen flash), so a copy made on the controlled machine arrives when you come back |
-| File transfer, 100 MB limit | ✅ CLI | `aujar mwb send laptop file…`. Drag-and-drop and paste-a-file are 📅 |
+| File transfer, 100 MB limit | ✅ | `aujar mwb send laptop file…`, or copy and paste ([below](#copying-files-and-folders)). Drag-and-drop is 📅 |
+| Copy files and folders, paste on another machine | ✅ Linux | Copy in the file manager, move to the other machine, `Ctrl+V` ([below](#copying-files-and-folders)) |
+| Open a copied link on the other machine | ✅ | `Ctrl+Alt+O` ([below](#opening-a-copied-link-elsewhere)) |
 | Service mode (login screen, elevated windows) | ✅ | A least-privilege system service ([below](#service-mode)) |
 | Multi-machine input mode | ✅ | `Ctrl+Alt+M` |
 | Device layout: row, 2×2 or free board | ✅ | Settings (drag machines on a 4 × 3 board) or `matrix` and `slot` in the config |
@@ -139,7 +141,7 @@ works the same as `aujar mwb …` below. The agent keeps its settings in the sam
 | Move mouse relatively | ✅ | `move_relatively = true` |
 | Security key | ✅ | Generated, never typed ([Security](#security)) |
 | Same subnet only | ✅ | On by default |
-| Shortcuts | ✅ | `Ctrl+Alt+` `1`–`4` jump, `E` easy mouse, `L` lock all, `R` reconnect, `M` multi-input |
+| Shortcuts | ✅ | `Ctrl+Alt+` `1`–`4` jump, `E` easy mouse, `L` lock all, `R` reconnect, `M` multi-input, `O` open copied link |
 | Screen saver control | ✅ | Machines stay awake while any of them is in use |
 
 ## Shortcuts
@@ -153,10 +155,41 @@ All use `Ctrl+Alt`. Letters are physical key positions (QWERTY), so they work on
 | `Ctrl+Alt+L` | Lock every connected machine |
 | `Ctrl+Alt+R` | Drop all connections and reconnect |
 | `Ctrl+Alt+M` | Multi-machine input: your input goes to every machine at once. Press again to stop |
+| `Ctrl+Alt+O` | Open the copied web link on the other machine ([below](#opening-a-copied-link-elsewhere)) |
 
 Change the letters under `[mouse_borders.hotkeys]`. `switch_keys = "function_keys"` uses `F1`–`F4`
 instead, but Linux reserves `Ctrl+Alt+F1`–`F7` for virtual terminals, so the desktop switches
 away when you press them on the machine you are sitting at.
+
+### Copying files and folders
+
+Copy files or folders in the file manager (`Ctrl+C`), move to another machine (across the edge or
+with `Ctrl+Alt+<number>`), and press `Ctrl+V` in a file manager there. When control moves, the
+copied items travel over the encrypted connection to a new folder,
+`~/Downloads/Aujar/Clipboard from <machine> <date> <time>`, and once all of them have arrived the
+other machine's clipboard holds them, so pasting copies them where you want. The status log says
+when they are ready (and the folder keeps them if you never paste).
+
+* Folders keep their structure, empty folders included. Symbolic links and special files are left
+  out (the log says so), and so are files over the size limit (`max_file_mb`).
+* At most 2,000 files, 1 GB and 64 copied items at a time.
+* The same copy is sent once per machine; copy again to send it again.
+* It needs **Share the clipboard** and **Receive files** on both machines, and `wl-clipboard`
+  (Wayland) or `xclip` (X11). Copying from a file manager that offers its copy only as text is
+  shared as text. On Windows and macOS copied files are not sent yet.
+
+### Opening a copied link elsewhere
+
+Copy a web link and press `Ctrl+Alt+O`:
+
+* **Working on this machine:** the link opens in the browser of the machine you last controlled
+  (or the first connected one), and the keyboard and mouse go there with it.
+* **Controlling another machine:** the link copied *there* opens here, and control comes back.
+
+Only `http` and `https` links are sent or opened, checked on both machines. Turn off
+**Open links from other machines** (`open_links = false`) to refuse them; `hotkeys.open_link = ""`
+removes the shortcut. Browser tabs and windows themselves cannot move between machines; this is
+the way to carry a page across.
 
 **Always a way home:** `Ctrl+Alt+<your machine's slot>` takes the keyboard and mouse back, and
 if the machine you are controlling disconnects, input returns to you immediately.
@@ -290,9 +323,14 @@ contents, keystrokes, file contents or the key. It is private to your user, rota
 * **Clipboard.** Shared only with the machine you are crossing to, never broadcast. Content the
   source application marks as a password-manager secret is never read. `share_clipboard = false`
   turns it off.
-* **Audit trail.** Connections, refusals, hand-offs, transfers, locks and key changes are logged
+* **Audit trail.** Connections, refusals, hand-offs, transfers, pastes, opened links, locks and key changes are logged
   ([above](#checking-your-setup-and-the-audit-log)).
 * **Remote lock** can be refused with `allow_remote_lock = false`.
+* **Pasted files.** Every path is checked again on arrival (no `..`, no absolute paths, no control
+  characters, bounded depth) and lands in a fresh folder of its own, through the same safe receiver
+  as other files. Symbolic links are never followed when sending.
+* **Links.** Only `http`/`https` links are opened, and only from paired machines; the audit log
+  keeps the host, not the address. `open_links = false` refuses them.
 * **Local control channel.** The agent's command line talks to it over a socket in your runtime
   directory (mode `0600`, other users refused) or a per-user Windows named pipe that refuses
   remote clients.
@@ -380,7 +418,7 @@ to work for that user. Logs: `journalctl -u aujar-mouse-borders`.
   L-shaped arrangement can land the pointer off-screen unless `move_relatively` is on.
 * Edge switching and `hide_mouse_at_edge` need X11. The virtual-terminal shortcuts are not
   forwarded.
-* No drag-and-drop or paste-a-file transfer yet. Two machines are neighbours only when they share a
+* No drag-and-drop yet; copy and paste files instead. Two machines are neighbours only when they share a
   row or a column of the layout board (a machine placed diagonally has no edge towards the other).
 * This was developed against in-memory and loopback tests plus two real daemons on one host. The
   evdev, uinput and X11 code paths could not be exercised on physical hardware in CI: expect
@@ -398,6 +436,7 @@ everything that touches the desktop is behind a trait:
 | `protocol`, `secure` | Versioned binary messages; the Noise channel |
 | `engine`, `link` | One actor owning all state; connections with two lanes (input first, files after) |
 | `transfer`, `clipboard` | Safe file receive and clipboard reassembly |
+| `paste`, `uri_list`, `links` | Copied files as a batch (plan, path checks, completion); the copied-files list; web links |
 | `service` | Watches settings and key, runs or restarts the engine, is the runtime `Module` |
 | `backend` | Traits and in-memory backends for tests; `backend::linux` (evdev, uinput, X11), `backend::windows` (hooks, `SendInput`), `backend::macos` (event tap, Quartz) |
 | `keymap`, `input` | One table of physical keys (USB HID, Linux, Windows, macOS codes) and the neutral button type |

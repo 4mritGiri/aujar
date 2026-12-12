@@ -20,6 +20,11 @@ pub trait Desktop: Send + Sync {
             "this session does not allow it",
         ))
     }
+
+    /// Open a web link (already checked by `links::web_link`) in the default browser.
+    fn open_link(&self, link: &str) -> Result<()> {
+        crate::links::open(link)
+    }
 }
 
 #[async_trait]

@@ -9,6 +9,9 @@ use crate::error::Result;
 pub enum ClipboardContent {
     Text(String),
     Png(Vec<u8>),
+    /// Files and folders copied in a file manager (absolute local paths). Travels as a file
+    /// transfer, not as clipboard data (see `paste`).
+    Files(Vec<std::path::PathBuf>),
 }
 
 #[async_trait]

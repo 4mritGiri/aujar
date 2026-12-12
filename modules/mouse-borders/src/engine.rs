@@ -46,6 +46,11 @@ use crate::{
     transfer::{Outgoing, Receiver},
 };
 
+#[path = "engine_links.rs"]
+mod link_flow;
+#[path = "engine_paste.rs"]
+mod paste_flow;
+
 /// Input from the user in the last minute counts as "working" for keep-awake purposes.
 /// Joins the session's own reason for no edge switching and the portal's.
 const PORTAL_TOO: &str = ". The desktop's input-capture portal does not help either: ";
@@ -131,6 +136,17 @@ pub(crate) enum Event {
         reply: oneshot::Sender<Result<String>>,
     },
     Note(String),
+    /// Copied files to send to `to` were walked (off the engine).
+    PastePlanned {
+        to: MachineName,
+        plan: Result<crate::paste::Plan>,
+    },
+    /// A file finished streaming to `to`.
+    FileSent {
+        to: MachineName,
+        id: u64,
+        outcome: std::result::Result<(), String>,
+    },
     Tick,
 }
 
@@ -432,6 +448,10 @@ impl Engine {
             status_tx,
             outgoing: BTreeMap::new(),
             assemblers: BTreeMap::new(),
+            pasting: BTreeMap::new(),
+            batches: crate::paste::Batches::default(),
+            paste_files: BTreeMap::new(),
+            last_remote: None,
             local_clip: None,
             applied_clip: None,
             sent_clip: BTreeMap::new(),
@@ -644,6 +664,14 @@ struct Actor {
     outgoing: BTreeMap<(MachineName, u64), Outgoing>,
     assemblers: BTreeMap<MachineName, Assembler>,
     files: Receiver,
+    /// Copied files being sent, per peer.
+    pasting: BTreeMap<MachineName, paste_flow::Sending>,
+    /// Copied files being received.
+    batches: crate::paste::Batches,
+    /// Incoming files that belong to a paste: their batch.
+    paste_files: BTreeMap<(MachineName, u64), u64>,
+    /// The machine the keyboard and mouse last went to (where `Ctrl+Alt+O` sends links).
+    last_remote: Option<MachineName>,
     local_clip: Option<ClipboardContent>,
     /// Fingerprint of the last clipboard value we wrote on a peer's behalf.
     applied_clip: Option<[u8; 32]>,
@@ -756,6 +784,8 @@ impl Actor {
                 self.publish();
             }
             Event::Note(note) => self.log(note),
+            Event::PastePlanned { to, plan } => self.on_paste_planned(to, plan),
+            Event::FileSent { to, id, outcome } => self.on_file_sent(to, id, outcome),
             Event::Tick => self.on_tick().await,
         }
 
@@ -1051,6 +1081,7 @@ impl Actor {
                     relative: self.cfg.move_relatively,
                 },
             );
+            self.last_remote = Some(transfer.to.clone());
 
             if transfer.from == local {
                 self.refresh_local_clip().await;
@@ -1373,6 +1404,7 @@ impl Actor {
 
                 self.on_command(Command::MultiMachineInput(on)).await
             }
+            HotkeyAction::OpenLink => self.open_link_elsewhere().await,
             HotkeyAction::Switch(number) => {
                 match self.cfg.layout.machine_for_shortcut(number).cloned() {
                     Some(machine) => self.switch_to(Some(machine)).await,
@@ -1647,6 +1679,7 @@ impl Actor {
         self.assemblers.remove(name);
         self.sent_clip.remove(name);
         self.outgoing.retain(|(peer, _), _| peer != name);
+        self.forget_paste_peer(name);
 
         if let Some(transfer) = self.router.peer_down(name, Instant::now()) {
             let _ = self.perform_transfer(transfer).await;
@@ -1727,6 +1760,8 @@ impl Actor {
                     ));
                 }
             }
+            Message::OpenLink { url } => self.on_open_link(from, url).await,
+            Message::SendCopiedLink => self.on_send_copied_link(from).await,
             Message::Bye { reason } => self.log(format!("{from} said goodbye: {reason}")),
             Message::Hello(_) | Message::Heartbeat => {}
         }
@@ -1880,6 +1915,11 @@ impl Actor {
             return;
         }
 
+        if let ClipboardContent::Files(paths) = content {
+            self.start_paste(to, paths, fingerprint);
+            return;
+        }
+
         match clipboard::packets(random_id(), &content) {
             Ok(packets) => {
                 let lane = peer.link.bulk.clone();
@@ -1995,8 +2035,8 @@ impl Actor {
                 let events = self.events.clone();
 
                 tokio::spawn(async move {
-                    let note = match file.stream(id, &lane).await {
-                        Ok(()) => format!("sent `{}` to {from}", file.name),
+                    let outcome = match file.stream(id, &lane).await {
+                        Ok(()) => Ok(()),
                         Err(error) => {
                             let _ = lane
                                 .send(Message::File(FileMessage::Abort {
@@ -2005,11 +2045,17 @@ impl Actor {
                                 }))
                                 .await;
 
-                            format!("could not send `{}` to {from}: {error}", file.name)
+                            Err(error.to_string())
                         }
                     };
 
-                    let _ = events.send(Event::Note(note)).await;
+                    let _ = events
+                        .send(Event::FileSent {
+                            to: from,
+                            id,
+                            outcome,
+                        })
+                        .await;
                 });
             }
 
@@ -2017,6 +2063,8 @@ impl Actor {
                 if let Some(file) = self.outgoing.remove(&(from.clone(), id)) {
                     self.log(format!("{from} refused `{}`: {reason}", file.name));
                 }
+
+                self.paste_file_settled(&from, id);
             }
 
             FileMessage::Chunk { id, offset, data } => {
@@ -2029,6 +2077,7 @@ impl Actor {
                         }),
                     );
                     self.log(format!("transfer from {from} failed: {error}"));
+                    self.paste_file_done(&from, id, false).await;
                 }
             }
 
@@ -2044,7 +2093,10 @@ impl Actor {
                             .unwrap_or_default(),
                         bytes,
                     });
-                    self.log(format!("received {} from {from}", path.display()));
+
+                    if !self.paste_file_done(&from, id, true).await {
+                        self.log(format!("received {} from {from}", path.display()));
+                    }
                 }
                 Err(error) => {
                     self.send(
@@ -2055,16 +2107,45 @@ impl Actor {
                         }),
                     );
                     self.log(format!("transfer from {from} failed: {error}"));
+                    self.paste_file_done(&from, id, false).await;
                 }
             },
 
             FileMessage::Abort { id, reason } => {
                 self.files.abort(&from, id).await;
+                self.paste_file_done(&from, id, false).await;
 
                 if self.outgoing.remove(&(from.clone(), id)).is_some() {
                     self.log(format!("{from} cancelled a transfer: {reason}"));
                 }
+
+                self.paste_file_settled(&from, id);
             }
+
+            FileMessage::BatchBegin {
+                batch,
+                roots,
+                empty_dirs,
+                files,
+                bytes,
+            } => {
+                let announced = paste_flow::Announced {
+                    batch,
+                    roots,
+                    empty_dirs,
+                    files,
+                    bytes,
+                };
+
+                self.on_batch_begin(from, announced).await;
+            }
+
+            FileMessage::OfferPath {
+                id,
+                batch,
+                path,
+                size,
+            } => self.on_offer_path(from, id, batch, path, size).await,
         }
     }
 
@@ -2099,7 +2180,10 @@ impl Actor {
                 }),
             );
             self.log(format!("transfer from {peer} timed out"));
+            self.paste_file_done(&peer, id, false).await;
         }
+
+        self.expire_pastes(now);
 
         if now >= self.next_keep_awake {
             self.next_keep_awake = now + self.cfg.timing.keep_awake;

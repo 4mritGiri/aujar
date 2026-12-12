@@ -681,11 +681,12 @@ impl SettingsView {
             self.section(
                 "Sharing",
                 vec![
-                    toggle_row!(self, cx, "mb-clipboard", "Share the clipboard", "Text and images follow you to the machine you switch to.", mouse_borders.share_clipboard),
-                    toggle_row!(self, cx, "mb-files", "Receive files", "Accept files sent from your machines (aujar mwb send).", mouse_borders.transfer_files),
+                    toggle_row!(self, cx, "mb-clipboard", "Share the clipboard", "Text, images and copied files follow you to the machine you switch to.", mouse_borders.share_clipboard),
+                    toggle_row!(self, cx, "mb-files", "Receive files", "Accept files from your machines: copied files and folders, and aujar mwb send.", mouse_borders.transfer_files),
                     stepper_row!(self, cx, "mb-filesize", "Largest file", "Files above this size are refused (100 MB at most).", 10, " MB", mouse_borders.max_file_mb),
                     toggle_row!(self, cx, "mb-awake", "Keep machines awake", "No screen saver or auto-lock on any machine while you are working.", mouse_borders.block_screensaver),
                     toggle_row!(self, cx, "mb-lock", "Allow remote lock", "Let your other machines lock this one (Ctrl+Alt+L).", mouse_borders.allow_remote_lock),
+                    toggle_row!(self, cx, "mb-links", "Open links from other machines", "Ctrl+Alt+O on another machine opens its copied web link here.", mouse_borders.open_links),
                 ],
             ),
             self.section(
@@ -1306,12 +1307,21 @@ impl SettingsView {
         let hotkeys = &self.settings.mouse_borders.hotkeys;
         let key = |value: &str| value.to_uppercase();
 
-        format!(
+        let mut help = format!(
             "Ctrl+Alt+{} easy mouse \u{b7} {} lock all \u{b7} {} reconnect \u{b7} {} multi-machine input",
             key(&hotkeys.toggle_easy_mouse),
             key(&hotkeys.lock_machines),
             key(&hotkeys.reconnect),
             key(&hotkeys.multi_machine_input),
-        )
+        );
+
+        if !hotkeys.open_link.is_empty() {
+            help.push_str(&format!(
+                " \u{b7} {} open copied link",
+                key(&hotkeys.open_link)
+            ));
+        }
+
+        help
     }
 }

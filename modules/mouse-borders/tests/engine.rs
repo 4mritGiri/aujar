@@ -1694,3 +1694,168 @@ async fn auditing_can_be_switched_off() {
         node.handle.stop().await;
     }
 }
+
+#[tokio::test]
+async fn copied_files_and_folders_paste_on_the_machine_you_enter() {
+    let key = SecurityKey::generate().unwrap();
+    let ports = ports(&["alpha", "beta"]);
+    let alpha = start("alpha", &["alpha", "beta"], &ports, &key, true, |_| {}).await;
+    let beta = start("beta", &["alpha", "beta"], &ports, &key, true, |_| {}).await;
+    connected(&[&alpha, &beta], 1).await;
+
+    // A folder with more files than are offered at once, an empty folder and a loose file.
+    let project = alpha.dir.path().join("project");
+    std::fs::create_dir_all(project.join("src").join("deep")).unwrap();
+    std::fs::create_dir_all(project.join("empty")).unwrap();
+    let big: Vec<u8> = (0..150_000u32).map(|i| (i * 13 % 251) as u8).collect();
+    std::fs::write(project.join("src").join("big.bin"), &big).unwrap();
+
+    for n in 0..6 {
+        std::fs::write(
+            project.join("src").join("deep").join(format!("{n}.txt")),
+            format!("file {n}"),
+        )
+        .unwrap();
+    }
+
+    let notes = alpha.dir.path().join("notes.txt");
+    std::fs::write(&notes, b"hello").unwrap();
+
+    alpha.clipboard.set(ClipboardContent::Files(vec![
+        project.clone(),
+        notes.clone(),
+    ]));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(beta.clipboard.get(), None, "nothing moves before you cross");
+
+    push_right(&alpha, 500);
+
+    eventually("the copied files on beta's clipboard", || {
+        matches!(beta.clipboard.get(), Some(ClipboardContent::Files(_)))
+    })
+    .await;
+
+    let Some(ClipboardContent::Files(roots)) = beta.clipboard.get() else {
+        unreachable!()
+    };
+    let received = beta.dir.path().join("received");
+
+    assert_eq!(roots.len(), 2);
+    assert!(roots.iter().all(|root| root.starts_with(&received)));
+    assert!(
+        roots[0]
+            .parent()
+            .and_then(|dir| dir.file_name())
+            .is_some_and(|dir| dir.to_string_lossy().starts_with("Clipboard from alpha "))
+    );
+    assert_eq!(roots[0].file_name().unwrap(), "project");
+    assert_eq!(roots[1].file_name().unwrap(), "notes.txt");
+    assert_eq!(
+        std::fs::read(roots[0].join("src").join("big.bin")).unwrap(),
+        big
+    );
+    assert_eq!(
+        std::fs::read_to_string(roots[0].join("src").join("deep").join("5.txt")).unwrap(),
+        "file 5"
+    );
+    assert!(roots[0].join("empty").is_dir());
+    assert_eq!(std::fs::read(&roots[1]).unwrap(), b"hello");
+
+    // Not sent back to alpha, whose clipboard keeps its own files.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        alpha.clipboard.get(),
+        Some(ClipboardContent::Files(vec![project, notes]))
+    );
+    assert!(audited(&alpha, "paste_sent", |record| record["files"] == 8));
+    assert!(audited(
+        &beta,
+        "paste_received",
+        |record| record["complete"] == true
+    ));
+
+    for node in [alpha, beta] {
+        node.handle.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn ctrl_alt_o_opens_the_copied_link_on_the_other_machine_and_back() {
+    let key = SecurityKey::generate().unwrap();
+    let ports = ports(&["alpha", "beta"]);
+    let alpha = start("alpha", &["alpha", "beta"], &ports, &key, true, |_| {}).await;
+    let beta = start("beta", &["alpha", "beta"], &ports, &key, true, |_| {}).await;
+    connected(&[&alpha, &beta], 1).await;
+
+    // Working on alpha: its copied link opens on beta, and control follows it there.
+    alpha.clipboard.set(ClipboardContent::Text(
+        "  https://example.com/page?q=1 \n".into(),
+    ));
+    press_shortcut(&alpha, 'o');
+
+    eventually("the link to open on beta", || {
+        beta.desktop.opened_links() == ["https://example.com/page?q=1"]
+    })
+    .await;
+    eventually("beta to be controlled", || {
+        beta.handle.status().controlled_by.as_deref() == Some("alpha")
+    })
+    .await;
+    assert!(alpha.desktop.opened_links().is_empty());
+
+    // Controlling beta: the link copied there opens on alpha, and control comes home.
+    beta.clipboard.set(ClipboardContent::Text(
+        "https://www.rust-lang.org/learn".into(),
+    ));
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    press_shortcut(&alpha, 'o');
+
+    eventually("the link to open on alpha", || {
+        alpha.desktop.opened_links() == ["https://www.rust-lang.org/learn"]
+    })
+    .await;
+    eventually("control back on alpha", || !alpha.source.is_grabbed()).await;
+    assert!(audited(&beta, "link_opened", |record| {
+        record["host"] == "example.com" && record["allowed"] == true
+    }));
+
+    for node in [alpha, beta] {
+        node.handle.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn links_are_never_opened_against_settings_or_when_not_web_links() {
+    let key = SecurityKey::generate().unwrap();
+    let ports = ports(&["alpha", "beta"]);
+    let alpha = start("alpha", &["alpha", "beta"], &ports, &key, true, |_| {}).await;
+    let beta = start("beta", &["alpha", "beta"], &ports, &key, true, |s| {
+        s.open_links = false;
+    })
+    .await;
+    connected(&[&alpha, &beta], 1).await;
+
+    // Not a web link: nothing is sent and control stays.
+    alpha
+        .clipboard
+        .set(ClipboardContent::Text("file:///etc/passwd".into()));
+    press_shortcut(&alpha, 'o');
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!alpha.source.is_grabbed());
+
+    // A web link that beta refuses to open.
+    alpha
+        .clipboard
+        .set(ClipboardContent::Text("https://example.com/".into()));
+    press_shortcut(&alpha, 'o');
+
+    eventually("the refusal to be audited", || {
+        audited(&beta, "link_opened", |record| record["allowed"] == false)
+    })
+    .await;
+    assert!(beta.desktop.opened_links().is_empty());
+
+    for node in [alpha, beta] {
+        node.handle.stop().await;
+    }
+}
