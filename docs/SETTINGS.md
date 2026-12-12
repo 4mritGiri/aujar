@@ -129,6 +129,9 @@ The ⤢ button above it makes the pane fill the whole card, for example to give 
 room: the results list is hidden (the arrow keys still move through it), and the same button
 brings it back. This lasts while Aujar runs and is not saved.
 
+A stock or NEPSE chart can be made taller: drag the short bar under it down (or up), 100–460
+px; double-click the bar for the default 132 px. It is saved at once (`appearance.chart_height`).
+
 The rules behind the panel (pages, groups, filtering, badges, Esc and Backspace) live in the
 `aujar-settings-model` crate and are unit-tested without a window.
 
@@ -194,6 +197,7 @@ accent = "blue"       # blue | purple | pink | orange | green | teal
 width = 860           # 480..1000; drag the launcher's right edge
 height = 500          # 300..900, the results card; drag its bottom edge
 preview_width = 304   # 220..560; drag the line beside the preview pane
+chart_height = 132    # 100..460; drag the bar under a stock chart
 preview_side = "right" # "left" | "right"; the ⇄ button on the pane
 max_results = 6       # 3..12
 show_icons = true

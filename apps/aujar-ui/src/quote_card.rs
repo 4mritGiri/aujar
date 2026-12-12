@@ -8,6 +8,7 @@
 //!   its height on the scale and the time (or date) on the axis, and shows that point's price
 //!   (or the candle's open, high, low and close). The wheel zooms, dragging pans, a
 //!   double-click resets, and candles have 1M / 3M / 6M / 1Y buttons ([`crate::quote_zoom`]);
+//!   the bar under it makes the plot taller or shorter ([`crate::quote_resize`]);
 //! - a two-column grid of figures (open, volume, 52-week range, P/E, ...);
 //! - "See more on ...", which opens the result like Enter.
 //!
@@ -24,8 +25,6 @@ use gpui::{
 };
 use std::time::Duration;
 
-/// Height of the chart's plot area.
-const CHART_H: f32 = 132.0;
 /// Room on the right of the plot for the high and low.
 const SCALE_W: f32 = 58.0;
 /// Horizontal padding of the pane (`p_4`), both sides.
@@ -177,6 +176,7 @@ impl LauncherView {
             cross: with_alpha(pal.text_faint, 0x60),
         };
         let plot_w = (self.preview_width() - PANE_PADDING - SCALE_W).max(1.0);
+        let chart_h = self.chart_height();
         let animate = self.settings.appearance.animations;
         let hover = self.quote_hover;
         let view = cx.entity().downgrade();
@@ -207,7 +207,7 @@ impl LauncherView {
         let area = div()
             .relative()
             .w(px(plot_w))
-            .h(px(CHART_H))
+            .h(px(chart_h))
             .cursor_crosshair();
         let area = if animate {
             area.with_animation(
@@ -267,7 +267,7 @@ impl LauncherView {
             .justify_between()
             .items_end()
             .w(px(SCALE_W))
-            .h(px(CHART_H))
+            .h(px(chart_h))
             .text_xs()
             .text_color(rgb(pal.text_faint))
             .child(high)
@@ -277,7 +277,7 @@ impl LauncherView {
                     .right_0()
                     .h(px(CROSS_PRICE_H))
                     .top(px(
-                        (y * CHART_H - CROSS_PRICE_H / 2.0).clamp(0.0, CHART_H - CROSS_PRICE_H)
+                        (y * chart_h - CROSS_PRICE_H / 2.0).clamp(0.0, chart_h - CROSS_PRICE_H)
                     ))
             }));
 
@@ -316,6 +316,7 @@ impl LauncherView {
             .border_color(rgba(pal.divider))
             .child(div().flex().flex_row().pt_2().child(area).child(scale))
             .child(ticks)
+            .child(self.render_chart_grip(cx))
             .child(self.quote_chart_controls(&key, candles, total, shown, cx))
             .into_any_element()
     }

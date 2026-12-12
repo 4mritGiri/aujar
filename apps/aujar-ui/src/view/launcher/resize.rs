@@ -176,6 +176,8 @@ impl LauncherView {
     fn pointer_drag_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         if self.resize.is_some() {
             self.resize_to(position, cx);
+        } else if self.chart_drag.is_some() {
+            self.chart_resize_to(position, cx);
         } else {
             self.split_to(position, cx);
         }
@@ -185,6 +187,7 @@ impl LauncherView {
     fn pointer_drag_end(&mut self, cx: &mut Context<Self>) {
         self.end_resize(cx);
         self.end_split(cx);
+        self.end_chart_resize(cx);
     }
 
     /// The grab areas on the launcher's edges, drawn above everything else. `card` is whether
@@ -276,7 +279,7 @@ impl LauncherView {
     /// While dragging an edge or the preview divider, follow the pointer even outside the
     /// window (the press grabs it) and end on release wherever it happens.
     fn resize_tracker(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.resize.is_none() && self.split.is_none() {
+        if self.resize.is_none() && self.split.is_none() && self.chart_drag.is_none() {
             return None;
         }
 
@@ -350,7 +353,7 @@ impl LauncherView {
         match (&self.resize, &self.split) {
             (Some(drag), _) => Some(cursor_for(drag.edge())),
             (None, Some(_)) => Some(CursorStyle::ResizeLeftRight),
-            (None, None) => None,
+            (None, None) => self.chart_drag.map(|_| CursorStyle::ResizeUpDown),
         }
     }
 }

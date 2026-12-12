@@ -168,6 +168,8 @@ pub struct LauncherView {
     pub quote_view: Option<(String, crate::quote_zoom::View)>,
     /// A drag across the quote chart under way.
     pub quote_drag: Option<crate::quote_zoom::Drag>,
+    /// The bar under the quote chart is being dragged (resizing the plot).
+    pub chart_drag: Option<crate::quote_resize::ChartDrag>,
     /// The preview pane fills the card: the results list is hidden (the arrow keys still move
     /// through it).
     pub preview_full: bool,
@@ -267,6 +269,7 @@ impl LauncherView {
             quote_hover: None,
             quote_view: None,
             quote_drag: None,
+            chart_drag: None,
             preview_full: false,
             selected: 0,
             status: None,

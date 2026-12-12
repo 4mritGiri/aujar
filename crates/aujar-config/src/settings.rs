@@ -177,6 +177,9 @@ pub struct Appearance {
     pub preview_width: u32,
     /// Which side of the list the preview pane is on.
     pub preview_side: PreviewSide,
+    /// Height of a stock or NEPSE chart's plot in the preview, in pixels. Drag the bar under
+    /// the chart.
+    pub chart_height: u32,
     /// Recent and frequently used items when the search box is empty.
     pub show_recents: bool,
     /// Hide the launcher when it loses focus (click elsewhere).
@@ -205,6 +208,8 @@ impl Appearance {
     pub const HEIGHT_RANGE: std::ops::RangeInclusive<u32> = 300..=900;
     /// Allowed preview pane widths, in pixels.
     pub const PREVIEW_WIDTH_RANGE: std::ops::RangeInclusive<u32> = 220..=560;
+    /// Allowed chart plot heights, in pixels.
+    pub const CHART_HEIGHT_RANGE: std::ops::RangeInclusive<u32> = 100..=460;
     /// Allowed result counts per section.
     pub const MAX_RESULTS_RANGE: std::ops::RangeInclusive<u32> = 3..=12;
     /// Allowed window opacity, in percent.
@@ -228,6 +233,7 @@ impl Default for Appearance {
             show_preview: true,
             preview_width: 304,
             preview_side: PreviewSide::Right,
+            chart_height: 132,
             show_recents: true,
             close_on_blur: true,
             opacity: 96,
@@ -946,6 +952,8 @@ impl Settings {
             self.appearance.preview_width,
             Appearance::PREVIEW_WIDTH_RANGE,
         );
+        self.appearance.chart_height =
+            clamp(self.appearance.chart_height, Appearance::CHART_HEIGHT_RANGE);
         self.appearance.max_results =
             clamp(self.appearance.max_results, Appearance::MAX_RESULTS_RANGE);
         self.appearance.opacity = clamp(self.appearance.opacity, Appearance::OPACITY_RANGE);
@@ -1117,6 +1125,7 @@ mod tests {
         settings.appearance.width = 5;
         settings.appearance.height = 5000;
         settings.appearance.preview_width = 1;
+        settings.appearance.chart_height = 9000;
         settings.appearance.max_results = 500;
 
         let settings = settings.sanitized();
@@ -1124,6 +1133,7 @@ mod tests {
         assert_eq!(settings.appearance.width, 480);
         assert_eq!(settings.appearance.height, 900);
         assert_eq!(settings.appearance.preview_width, 220);
+        assert_eq!(settings.appearance.chart_height, 460);
         assert_eq!(settings.appearance.max_results, 12);
     }
 
