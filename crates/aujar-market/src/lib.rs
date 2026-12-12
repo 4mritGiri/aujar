@@ -21,7 +21,7 @@ mod error;
 pub mod format;
 
 pub use candles::{Candle, CandleBar, Candles};
-pub use card::{MarketState, QuoteCard, SourceLink, Stat};
+pub use card::{MarketState, NewsItem, QuoteCard, SourceLink, Stat};
 pub use chart::{AxisLabel, Chart, ChartConfig};
 pub use error::MarketError;
 

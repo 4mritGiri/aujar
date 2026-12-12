@@ -156,6 +156,7 @@ mod tests {
                 candles: None,
                 source: None,
                 as_of: None,
+                news: Vec::new(),
             })),
             ..hit("stock")
         }

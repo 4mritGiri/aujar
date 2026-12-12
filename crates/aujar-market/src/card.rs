@@ -69,6 +69,29 @@ pub struct SourceLink {
     pub label: String,
 }
 
+/// One company news headline under the card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewsItem {
+    /// `Regarding the AGM, Appointment of Directors ...`.
+    pub headline: String,
+    /// When it was published, `2026-10-12`, if the source says.
+    pub date: Option<String>,
+    /// What kind of news (`AGM`, `Dividend`, `Others`), if the source says.
+    pub kind: Option<String>,
+}
+
+impl NewsItem {
+    /// `2026-10-12 · AGM`: what goes under the headline (empty when nothing is known).
+    pub fn meta_text(&self) -> String {
+        [self.date.as_deref(), self.kind.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" \u{b7} ")
+    }
+}
+
 /// Everything the launcher shows for one quote.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuoteCard {
@@ -104,6 +127,9 @@ pub struct QuoteCard {
     /// shown as "As of ..." or "Business date ...". Older daemons omit it.
     #[serde(default)]
     pub as_of: Option<String>,
+    /// The company's latest news, newest first. Older daemons omit it.
+    #[serde(default)]
+    pub news: Vec<NewsItem>,
 }
 
 impl QuoteCard {
@@ -159,6 +185,7 @@ mod tests {
             candles: None,
             source: None,
             as_of: Some("2026-12-07T14:32:05.123".into()),
+            news: Vec::new(),
         }
     }
 

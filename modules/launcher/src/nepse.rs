@@ -28,7 +28,9 @@ use crate::{
     stocks::{compact, price_text},
     web::{self, Lookup, WebCache},
 };
-use aujar_market::{Candles, Chart, ChartConfig, MarketState, QuoteCard, SourceLink, Stat};
+use aujar_market::{
+    Candles, Chart, ChartConfig, MarketState, NewsItem, QuoteCard, SourceLink, Stat,
+};
 use serde_json::{Map, Value};
 use std::{
     fs,
@@ -53,6 +55,8 @@ const CHART_POINTS: usize = 240;
 const CHART_LABELS: usize = 6;
 /// Most figures in a card's grid.
 const MAX_STATS: usize = 10;
+/// Headlines on a company card (`nepse news nabil` lists up to 40).
+const CARD_NEWS: usize = 5;
 const SOURCE_LABEL: &str = "See more on NEPSE";
 /// Today's NEPSE index, minute by minute.
 const INDEX_GRAPH: &str = "/index/graph/";
@@ -669,6 +673,7 @@ fn company_card(quote: &Quote, extra: &[String]) -> QuoteCard {
             label: SOURCE_LABEL.to_owned(),
         }),
         as_of: quote.as_of.clone(),
+        news: Vec::new(),
     }
 }
 
@@ -1308,10 +1313,10 @@ fn parse_depth(value: &Value, symbol: &str) -> Result<Page, String> {
     })
 }
 
-fn parse_news(value: &Value, symbol: &str) -> Result<Page, String> {
-    // The real answer wraps each item: `{"companyNews": {"newsHeadline": ..., "security": {..}}}`.
-    // `(date, label, headline)`; the label is the date, else the kind of news.
-    let items: Vec<(String, String, String)> = find_rows(value)
+/// The company news in an answer, in the order sent. The real answer wraps each item:
+/// `{"companyNews": {"newsHeadline": ..., "newsType": ..., "security": {..}}}`.
+fn news_items(value: &Value) -> Vec<NewsItem> {
+    find_rows(value)
         .into_iter()
         .filter_map(|row| {
             let headline = deep_field(
@@ -1342,18 +1347,39 @@ fn parse_news(value: &Value, symbol: &str) -> Result<Page, String> {
                 ],
             )
             .and_then(text)
-            .map(|date| date_part(&date).unwrap_or(date))
-            .unwrap_or_default();
+            .map(|date| date_part(&date).unwrap_or(date));
 
+            Some(NewsItem {
+                headline,
+                date,
+                kind: deep_field(row, &["newstype"]).and_then(text),
+            })
+        })
+        .collect()
+}
+
+/// The newest `count` items for a company card: dated ones newest first, then the undated
+/// in the order sent.
+fn latest_news(mut items: Vec<NewsItem>, count: usize) -> Vec<NewsItem> {
+    // Stable: items with the same (or no) date keep the order the API sent them in.
+    items.sort_by(|a, b| b.date.cmp(&a.date));
+    items.truncate(count);
+    items
+}
+
+fn parse_news(value: &Value, symbol: &str) -> Result<Page, String> {
+    // `(date, label, headline)`; the label is the date, else the kind of news.
+    let items: Vec<(String, String, String)> = news_items(value)
+        .into_iter()
+        .map(|item| {
+            let date = item.date.unwrap_or_default();
             let label = if date.is_empty() {
-                deep_field(row, &["newstype"])
-                    .and_then(text)
-                    .unwrap_or_else(|| "-".to_owned())
+                item.kind.unwrap_or_else(|| "-".to_owned())
             } else {
                 date.clone()
             };
 
-            Some((date, label, headline))
+            (date, label, item.headline)
         })
         .collect();
 
@@ -1828,6 +1854,8 @@ pub struct NepseProvider {
     indices: WebCache<Vec<Page>>,
     details: WebCache<Vec<String>>,
     candles: WebCache<Candles>,
+    /// The latest headlines for a company card, by symbol.
+    news: WebCache<Vec<NewsItem>>,
 }
 
 impl NepseProvider {
@@ -1838,6 +1866,7 @@ impl NepseProvider {
             indices: WebCache::new(),
             details: WebCache::new(),
             candles: WebCache::new(),
+            news: WebCache::new(),
         }
     }
 }
@@ -2002,6 +2031,33 @@ impl Provider for NepseProvider {
                                 None
                             };
 
+                            // And the latest news: a bonus as well.
+                            let news = if exact {
+                                let fetch_symbol = quote.symbol.clone();
+
+                                match self.news.get(&quote.symbol, DETAILS_TTL, move || {
+                                    let path = format!(
+                                        "{}?symbol={}",
+                                        ExtraKind::News.path(),
+                                        web::url_encode(&fetch_symbol)
+                                    );
+
+                                    Ok(latest_news(news_items(&fetch_json(&path)?), CARD_NEWS))
+                                }) {
+                                    Lookup::Ready(news) => news,
+                                    Lookup::Loading => {
+                                        waiting_for.get_or_insert_with(|| quote.symbol.clone());
+                                        Vec::new()
+                                    }
+                                    Lookup::Failed(reason) => {
+                                        tracing::debug!(%reason, "no NEPSE company news");
+                                        Vec::new()
+                                    }
+                                }
+                            } else {
+                                Vec::new()
+                            };
+
                             let mut result = quote_result(quote, *score, &extra);
 
                             if index == 0
@@ -2009,6 +2065,7 @@ impl Provider for NepseProvider {
                             {
                                 card.state = state_of(self.market_status());
                                 card.candles = candles;
+                                card.news = news;
                             }
 
                             results.push(result);
@@ -2946,6 +3003,29 @@ mod tests {
     }
 
     #[test]
+    fn a_company_card_gets_the_newest_headlines() {
+        let value: Value = serde_json::from_str(
+            r#"{"data":[
+                {"companyNews":{"newsHeadline":"Old","newsType":"AGM","addedDate":"2026-09-01T10:00:00"}},
+                {"companyNews":{"newsHeadline":"Undated","newsType":"Others"}},
+                {"companyNews":{"newsHeadline":"New","newsType":"Dividend","addedDate":"2026-12-10T09:00:00"}},
+                {"companyNews":{"newsHeadline":"Middle","addedDate":"2026-11-02"}}]}"#,
+        )
+        .unwrap();
+        let items = news_items(&value);
+
+        assert_eq!(items.len(), 4);
+        assert_eq!(items[2].kind.as_deref(), Some("Dividend"));
+        assert_eq!(items[2].meta_text(), "2026-12-10 \u{b7} Dividend");
+
+        let latest = latest_news(items, 3);
+        let headlines: Vec<&str> = latest.iter().map(|item| item.headline.as_str()).collect();
+
+        assert_eq!(headlines, ["New", "Middle", "Old"]);
+        assert!(latest_news(news_items(&serde_json::json!({"data": []})), 3).is_empty());
+    }
+
+    #[test]
     fn reads_the_real_nested_news_answer() {
         let value: Value = serde_json::from_str(
             r#"{"status":"success","message":"Operation successful","data":[
@@ -3098,6 +3178,7 @@ mod tests {
                 candles: None,
                 source: None,
                 as_of: None,
+                news: Vec::new(),
             })),
             title: String::new(),
             subtitle: String::new(),

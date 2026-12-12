@@ -266,6 +266,7 @@ fn card_for(quote: &Quote, now: i64) -> QuoteCard {
         as_of: quote
             .market_time
             .map(|time| aujar_market::format::local_time(time, quote.utc_offset)),
+        news: Vec::new(),
     }
 }
 

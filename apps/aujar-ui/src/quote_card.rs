@@ -10,6 +10,7 @@
 //!   double-click resets, and candles have 1M / 3M / 6M / 1Y buttons ([`crate::quote_zoom`]);
 //!   the bar under it makes the plot taller or shorter ([`crate::quote_resize`]);
 //! - a two-column grid of figures (open, volume, 52-week range, P/E, ...);
+//! - a NEPSE company's latest news headlines, with their date and kind;
 //! - "See more on ...", which opens the result like Enter.
 //!
 //! The numbers and chart geometry come from `aujar_market`; this module only draws them.
@@ -18,7 +19,7 @@ use crate::quote_plot::{Ink, Nav, Plot, plot_canvas, with_alpha};
 use crate::quote_zoom::{Span, default_view};
 use crate::theme::Palette;
 use crate::view::LauncherView;
-use aujar_market::{QuoteCard, Stat, format};
+use aujar_market::{NewsItem, QuoteCard, Stat, format};
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, FontWeight, MouseButton, div, prelude::*, px,
     rgb, rgba,
@@ -71,6 +72,9 @@ impl LauncherView {
                     .child(self.quote_header(card))
                     .children(Plot::of(card).map(|plot| self.quote_chart(card, plot, cx)))
                     .child(self.quote_stats(card))
+                    .when(!card.news.is_empty(), |this| {
+                        this.child(self.quote_news(&card.news, cx))
+                    })
                     .children(
                         card.source
                             .as_ref()
@@ -427,6 +431,55 @@ impl LauncherView {
                     .border_color(rgba(pal.divider))
                     .children(row.iter().map(cell))
                     .when(row.len() == 1, |this| this.child(div().flex_1()))
+            }))
+            .into_any_element()
+    }
+
+    /// "LATEST NEWS" and the headlines, each with its date and kind. A click opens the
+    /// result (the company's NEPSE page, where the full notices are), like Enter.
+    fn quote_news(&self, news: &[NewsItem], cx: &mut Context<Self>) -> AnyElement {
+        let pal = self.palette;
+
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .pb_1()
+                    .text_xs()
+                    .text_color(rgb(pal.text_faint))
+                    .child("LATEST NEWS"),
+            )
+            .children(news.iter().enumerate().map(|(index, item)| {
+                let meta = item.meta_text();
+
+                div()
+                    .id(("quote-news", index))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .py(px(6.))
+                    .border_b_1()
+                    .border_color(rgba(pal.divider))
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(rgba(pal.hover)))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(pal.text))
+                            .line_clamp(2)
+                            .child(item.headline.clone()),
+                    )
+                    .when(!meta.is_empty(), |this| {
+                        this.child(div().text_xs().text_color(rgb(pal.text_faint)).child(meta))
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _event, window, cx| {
+                            cx.stop_propagation();
+                            this.launch_selected(false, window, cx);
+                        }),
+                    )
             }))
             .into_any_element()
     }

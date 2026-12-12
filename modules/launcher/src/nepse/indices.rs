@@ -212,6 +212,7 @@ pub(super) fn page(quote: &IndexQuote, main: bool) -> Page {
         source: Some(SourceLink {
             label: SOURCE_LABEL.to_owned(),
         }),
+        news: Vec::new(),
     };
 
     Page {
