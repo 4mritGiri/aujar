@@ -74,8 +74,11 @@ The weather is simulated with real physics, frame by frame:
 **Moving the window moves the weather.** Fling the launcher and the water sloshes to one side,
 climbs the wall and sprays, then runs back level; snow is shoved into a bank and stays there;
 beads run sideways; what is falling swings with the jolt. This needs to know where the window
-is on screen, which X11 tells apps and GNOME on Wayland does not: on Wayland the weather still
-falls, gathers and flows, but moving the window does not reach it.
+is on screen, which X11 tells apps and GNOME on Wayland does not.
+
+**Or shake it by hand, anywhere (Wayland too).** Hold the left mouse button over the results
+and move the pointer back and forth: the weather feels it as if the window were shaken. Clicks
+and drags still do what they always did.
 
 Water and snow start fresh each time the launcher opens or a different weather is shown. Rain
 over the list is fainter so it stays readable.
