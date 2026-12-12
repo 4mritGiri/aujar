@@ -307,7 +307,22 @@ struct Batch {
     expected: usize,
     arrived: usize,
     failed: usize,
+    bytes: u64,
+    received: u64,
     started: Instant,
+}
+
+/// How far a batch being received has got.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Receiving {
+    pub from: MachineName,
+    pub batch: u64,
+    pub dir: PathBuf,
+    /// Files finished with (arrived or failed).
+    pub files_done: usize,
+    pub files: usize,
+    pub bytes_done: u64,
+    pub bytes: u64,
 }
 
 /// How a batch ended.
@@ -412,6 +427,8 @@ impl Batches {
                 expected: files as usize,
                 arrived: 0,
                 failed: 0,
+                bytes,
+                received: 0,
                 started: now.0,
             },
         );
@@ -501,6 +518,45 @@ impl Batches {
                 failed: entry.failed,
             }
         })
+    }
+
+    /// `bytes` more of the batch's data arrived.
+    pub fn add_bytes(&mut self, from: &MachineName, batch: u64, bytes: u64) {
+        if let Some(entry) = self.batches.get_mut(&(from.clone(), batch)) {
+            entry.received = entry.received.saturating_add(bytes);
+        }
+    }
+
+    pub fn contains(&self, from: &MachineName, batch: u64) -> bool {
+        self.batches.contains_key(&(from.clone(), batch))
+    }
+
+    /// Every batch being received, as `(peer, batch)`.
+    pub fn keys(&self) -> Vec<(MachineName, u64)> {
+        self.batches.keys().cloned().collect()
+    }
+
+    /// Stop receiving a batch; returns its folder (what arrived stays there).
+    pub fn cancel(&mut self, from: &MachineName, batch: u64) -> Option<PathBuf> {
+        self.batches
+            .remove(&(from.clone(), batch))
+            .map(|entry| entry.dir)
+    }
+
+    /// How far each batch has got.
+    pub fn progress(&self) -> Vec<Receiving> {
+        self.batches
+            .iter()
+            .map(|((from, batch), entry)| Receiving {
+                from: from.clone(),
+                batch: *batch,
+                dir: entry.dir.clone(),
+                files_done: entry.arrived + entry.failed,
+                files: entry.expected,
+                bytes_done: entry.received.min(entry.bytes),
+                bytes: entry.bytes,
+            })
+            .collect()
     }
 
     /// Forget every batch from `peer` (it went away); returns how many there were.

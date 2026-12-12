@@ -48,6 +48,8 @@ use crate::{
 
 #[path = "engine_links.rs"]
 mod link_flow;
+#[path = "engine_paste_cancel.rs"]
+mod paste_cancel;
 #[path = "engine_paste.rs"]
 mod paste_flow;
 
@@ -98,6 +100,8 @@ pub enum Command {
         machine: MachineName,
         paths: Vec<PathBuf>,
     },
+    /// Stop every copied-files paste on its way, both directions.
+    CancelPastes,
 }
 
 pub(crate) struct PeerUp {
@@ -451,6 +455,8 @@ impl Engine {
             pasting: BTreeMap::new(),
             batches: crate::paste::Batches::default(),
             paste_files: BTreeMap::new(),
+            paste_dropped: BTreeSet::new(),
+            cancelled_batches: BTreeSet::new(),
             last_remote: None,
             local_clip: None,
             applied_clip: None,
@@ -670,6 +676,10 @@ struct Actor {
     batches: crate::paste::Batches,
     /// Incoming files that belong to a paste: their batch.
     paste_files: BTreeMap<(MachineName, u64), u64>,
+    /// Incoming transfers of cancelled pastes: their late chunks are dropped quietly.
+    paste_dropped: BTreeSet<(MachineName, u64)>,
+    /// Pastes cancelled here: their late offers are refused quietly.
+    cancelled_batches: BTreeSet<(MachineName, u64)>,
     /// The machine the keyboard and mouse last went to (where `Ctrl+Alt+O` sends links).
     last_remote: Option<MachineName>,
     local_clip: Option<ClipboardContent>,
@@ -859,6 +869,7 @@ impl Actor {
             })
             .collect();
 
+        self.status.pastes = self.paste_progress();
         self.status_tx.send_replace(self.status.clone());
     }
 
@@ -1481,6 +1492,10 @@ impl Actor {
             }
             Command::MultiMachineInput(on) => self.set_broadcast(on),
             Command::SendFiles { machine, paths } => self.send_files(machine, paths).await,
+            Command::CancelPastes => Ok(match self.cancel_pastes().await {
+                0 => "no copied files are on their way".to_owned(),
+                n => format!("cancelled {n} paste(s) of copied files"),
+            }),
         }
     }
 
@@ -2033,9 +2048,15 @@ impl Actor {
                 };
                 let lane = peer.link.bulk.clone();
                 let events = self.events.clone();
+                let progress = self
+                    .pasting
+                    .get(&from)
+                    .and_then(|sending| sending.in_flight.get(&id))
+                    .map(|file| file.progress.clone())
+                    .unwrap_or_default();
 
                 tokio::spawn(async move {
-                    let outcome = match file.stream(id, &lane).await {
+                    let outcome = match file.stream_with(id, &lane, &progress).await {
                         Ok(()) => Ok(()),
                         Err(error) => {
                             let _ = lane
@@ -2068,7 +2089,19 @@ impl Actor {
             }
 
             FileMessage::Chunk { id, offset, data } => {
-                if let Err(error) = self.files.chunk(&from, id, offset, &data, now).await {
+                if self.dropped_transfer(&from, id, false) {
+                    return;
+                }
+
+                let result = self.files.chunk(&from, id, offset, &data, now).await;
+
+                if result.is_ok()
+                    && let Some(batch) = self.paste_files.get(&(from.clone(), id)).copied()
+                {
+                    self.batches.add_bytes(&from, batch, data.len() as u64);
+                }
+
+                if let Err(error) = result {
                     self.send(
                         &from,
                         Message::File(FileMessage::Abort {
@@ -2080,6 +2113,9 @@ impl Actor {
                     self.paste_file_done(&from, id, false).await;
                 }
             }
+
+            // The last of a file whose paste was cancelled here.
+            FileMessage::Done { id, .. } if self.dropped_transfer(&from, id, true) => {}
 
             FileMessage::Done { id, sha256 } => match self.files.done(&from, id, sha256).await {
                 Ok(path) => {
@@ -2112,6 +2148,7 @@ impl Actor {
             },
 
             FileMessage::Abort { id, reason } => {
+                self.dropped_transfer(&from, id, true);
                 self.files.abort(&from, id).await;
                 self.paste_file_done(&from, id, false).await;
 
@@ -2146,6 +2183,8 @@ impl Actor {
                 path,
                 size,
             } => self.on_offer_path(from, id, batch, path, size).await,
+
+            FileMessage::BatchCancel { batch } => self.on_batch_cancel(from, batch).await,
         }
     }
 
@@ -2184,6 +2223,11 @@ impl Actor {
         }
 
         self.expire_pastes(now);
+
+        // Copied files on their way: show how far they have got, once a second.
+        if !self.status.pastes.is_empty() || !self.paste_progress().is_empty() {
+            self.publish();
+        }
 
         if now >= self.next_keep_awake {
             self.next_keep_awake = now + self.cfg.timing.keep_awake;

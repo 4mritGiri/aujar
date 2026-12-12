@@ -92,3 +92,28 @@ fn only_the_latest_log_lines_are_shown() {
     assert!(text.contains("event 19") && text.contains("event 12"));
     assert!(!text.contains("event 11"));
 }
+
+#[test]
+fn copied_files_on_their_way_show_progress_and_how_to_stop_them() {
+    let mut status = running();
+
+    status.pastes = vec![aujar_mouse_borders::api::MouseBordersPaste {
+        peer: "laptop".into(),
+        sending: false,
+        files_done: 2,
+        files: 5,
+        bytes_done: 3 * 1024 * 1024,
+        bytes: 10 * 1024 * 1024,
+        folder: Some("/home/me/Downloads/Aujar/Clipboard from laptop".into()),
+    }];
+
+    let text = format_status(&status);
+
+    assert!(
+        text.contains("Receiving 2 of 5 files from laptop (3.0 of 10.0 MB)"),
+        "{text}"
+    );
+    assert!(text.contains("into /home/me/Downloads/Aujar/Clipboard from laptop"));
+    assert!(text.contains("aujar mwb cancel"));
+    assert!(!format_status(&running()).contains("on their way"));
+}

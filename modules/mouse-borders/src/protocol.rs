@@ -145,6 +145,10 @@ pub enum FileMessage {
         path: String,
         size: u64,
     },
+    /// Stop paste `batch`: sent by either end (the sender cancelled, or the receiver did).
+    BatchCancel {
+        batch: u64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -440,6 +444,7 @@ mod tests {
             url: "https://example.com/a?b=c".into(),
         });
         round_trip(Message::SendCopiedLink);
+        round_trip(Message::File(FileMessage::BatchCancel { batch: 9 }));
 
         assert!(
             batch(vec!["a".into()], crate::paste::MAX_BATCH_FILES as u32 + 1)

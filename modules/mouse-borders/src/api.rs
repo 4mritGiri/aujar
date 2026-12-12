@@ -49,6 +49,8 @@ pub enum MouseBordersRequest {
         machine: String,
         paths: Vec<String>,
     },
+    /// Stop every copied-files paste on its way, both directions.
+    CancelPastes,
 }
 
 impl MouseBordersRequest {
@@ -61,7 +63,7 @@ impl MouseBordersRequest {
             | Self::Reload
             | Self::GenerateKey { .. }
             | Self::SetKey { .. } => None,
-            Self::SendFiles { .. } => Some(Capability::FileSystem),
+            Self::SendFiles { .. } | Self::CancelPastes => Some(Capability::FileSystem),
             Self::Switch { .. }
             | Self::SetEasyMouse { .. }
             | Self::LockAll
@@ -101,6 +103,89 @@ pub struct MouseBordersLink {
     pub to: String,
 }
 
+/// Copied files on their way to or from another machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MouseBordersPaste {
+    pub peer: String,
+    /// `true` when this machine sends them.
+    pub sending: bool,
+    pub files_done: u64,
+    pub files: u64,
+    pub bytes_done: u64,
+    pub bytes: u64,
+    /// Where they land (receiving only).
+    pub folder: Option<String>,
+}
+
+impl MouseBordersPaste {
+    /// `Receiving 340 of 1,200 files from laptop (2.1 of 4.0 GB)`.
+    pub fn line(&self) -> String {
+        let (verb, way) = if self.sending {
+            ("Sending", "to")
+        } else {
+            ("Receiving", "from")
+        };
+
+        let (done, _) = scaled(self.bytes_done, self.bytes);
+        let (total, unit) = scaled(self.bytes, self.bytes);
+
+        format!(
+            "{verb} {} of {} files {way} {} ({done} of {total} {unit})",
+            thousands(self.files_done),
+            thousands(self.files),
+            self.peer,
+        )
+    }
+
+    /// How much is done, from 0.0 to 1.0, by bytes (by files when there are no bytes).
+    pub fn fraction(&self) -> f32 {
+        let (done, total) = if self.bytes > 0 {
+            (self.bytes_done, self.bytes)
+        } else {
+            (self.files_done, self.files)
+        };
+
+        if total == 0 {
+            1.0
+        } else {
+            (done as f64 / total as f64).clamp(0.0, 1.0) as f32
+        }
+    }
+}
+
+/// `1,200`.
+fn thousands(value: u64) -> String {
+    let digits = value.to_string();
+    let mut out = String::new();
+
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            out.push(',');
+        }
+
+        out.push(digit);
+    }
+
+    out
+}
+
+/// `value` in the unit that suits `scale`: `("2.1", "GB")`, `("340.0", "MB")`, `("12", "KB")`.
+fn scaled(value: u64, scale: u64) -> (String, &'static str) {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+
+    let value = value as f64;
+
+    if scale as f64 >= GB {
+        (format!("{:.1}", value / GB), "GB")
+    } else if scale as f64 >= MB {
+        (format!("{:.1}", value / MB), "MB")
+    } else {
+        (format!("{:.0}", (value / KB).ceil()), "KB")
+    }
+}
+
 /// Service state in a form independent of the module crate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MouseBordersStatus {
@@ -124,6 +209,9 @@ pub struct MouseBordersStatus {
     /// Which machine each screen edge leads to.
     #[serde(default)]
     pub layout: Vec<MouseBordersLink>,
+    /// Copied files on their way, both directions.
+    #[serde(default)]
+    pub pastes: Vec<MouseBordersPaste>,
     pub log: Vec<String>,
 }
 
@@ -231,6 +319,8 @@ async fn run(
             engine(Command::MultiMachineInput(enabled)).await
         }
 
+        MouseBordersRequest::CancelPastes => engine(Command::CancelPastes).await,
+
         MouseBordersRequest::SendFiles { machine, paths } => {
             let machine = MachineName::new(machine).map_err(|error| error.to_string())?;
 
@@ -296,6 +386,19 @@ pub fn status(report: ServiceReport) -> MouseBordersStatus {
                 from: link.from,
                 edge: link.edge,
                 to: link.to,
+            })
+            .collect(),
+        pastes: engine
+            .pastes
+            .into_iter()
+            .map(|paste| MouseBordersPaste {
+                peer: paste.peer,
+                sending: paste.sending,
+                files_done: paste.files_done,
+                files: paste.files,
+                bytes_done: paste.bytes_done,
+                bytes: paste.bytes,
+                folder: paste.folder,
             })
             .collect(),
         log: engine.log.into_iter().collect(),
@@ -384,6 +487,42 @@ mod tests {
         assert!(detail(ServiceState::WaitingForKey).contains("aujar mwb key generate"));
         assert_eq!(detail(ServiceState::Error("boom".into())), "boom");
         assert_eq!(detail(ServiceState::Running), "");
+    }
+
+    #[test]
+    fn a_paste_reads_as_a_line_with_a_fraction() {
+        let paste = MouseBordersPaste {
+            peer: "laptop".into(),
+            sending: false,
+            files_done: 340,
+            files: 1_200,
+            bytes_done: 2_254_857_830,
+            bytes: 4_294_967_296,
+            folder: Some("/tmp/x".into()),
+        };
+
+        assert_eq!(
+            paste.line(),
+            "Receiving 340 of 1,200 files from laptop (2.1 of 4.0 GB)"
+        );
+        assert!((paste.fraction() - 0.525).abs() < 0.01);
+
+        let small = MouseBordersPaste {
+            sending: true,
+            files_done: 0,
+            files: 3,
+            bytes_done: 0,
+            bytes: 0,
+            ..paste
+        };
+
+        assert_eq!(small.line(), "Sending 0 of 3 files to laptop (0 of 0 KB)");
+        assert_eq!(small.fraction(), 0.0);
+        assert_eq!(thousands(1_234_567), "1,234,567");
+        assert_eq!(
+            scaled(5 * 1024 * 1024 + 1, 10 * 1024 * 1024),
+            ("5.0".to_owned(), "MB")
+        );
     }
 
     #[test]

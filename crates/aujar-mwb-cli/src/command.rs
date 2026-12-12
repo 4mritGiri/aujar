@@ -95,6 +95,9 @@ pub enum MwbCommand {
         files: Vec<PathBuf>,
     },
 
+    /// Stop copied files on their way to or from other machines.
+    Cancel,
+
     /// Check that this machine is ready, and say how to fix what is not.
     Doctor,
 

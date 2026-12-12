@@ -10,8 +10,9 @@
 //! on this machine's clipboard.
 
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeMap, VecDeque},
     path::PathBuf,
+    sync::Arc,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -24,7 +25,7 @@ use crate::{
     layout::MachineName,
     paste::{self, Announcement, Finished, Plan, PlannedFile},
     protocol::{FileMessage, Message},
-    transfer::Outgoing,
+    transfer::{Outgoing, Progress},
 };
 
 /// Files of a paste offered to a peer at once; the rest wait their turn.
@@ -33,8 +34,26 @@ const IN_FLIGHT: usize = 4;
 /// What is being sent to one peer.
 #[derive(Debug, Default)]
 pub(super) struct Sending {
-    queue: VecDeque<(u64, PlannedFile)>,
-    in_flight: BTreeSet<u64>,
+    pub(super) queue: VecDeque<(u64, PlannedFile)>,
+    pub(super) in_flight: BTreeMap<u64, InFlight>,
+    /// Each batch's totals and what is finished, by batch id.
+    pub(super) batches: BTreeMap<u64, SendBatch>,
+}
+
+/// A file offered and not yet finished with.
+#[derive(Debug)]
+pub(super) struct InFlight {
+    pub(super) batch: u64,
+    pub(super) size: u64,
+    pub(super) progress: Arc<Progress>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct SendBatch {
+    pub(super) files: usize,
+    pub(super) bytes: u64,
+    pub(super) files_done: usize,
+    pub(super) bytes_done: u64,
 }
 
 /// An incoming paste batch announcement.
@@ -161,17 +180,29 @@ impl Actor {
             message.push(')');
         }
 
+        if files > 0 {
+            let sending = self.pasting.entry(to.clone()).or_default();
+
+            sending.batches.insert(
+                batch,
+                SendBatch {
+                    files,
+                    bytes: plan.bytes,
+                    ..SendBatch::default()
+                },
+            );
+            sending
+                .queue
+                .extend(plan.files.into_iter().map(|file| (batch, file)));
+        }
+
+        // Logged last, so the status it publishes already shows the batch.
         self.log(message);
-        self.pasting
-            .entry(to.clone())
-            .or_default()
-            .queue
-            .extend(plan.files.into_iter().map(|file| (batch, file)));
         self.pump_paste(&to);
     }
 
     /// Offer queued files to `to` while fewer than [`IN_FLIGHT`] are on their way.
-    fn pump_paste(&mut self, to: &MachineName) {
+    pub(super) fn pump_paste(&mut self, to: &MachineName) {
         loop {
             let Some(sending) = self.pasting.get_mut(to) else {
                 return;
@@ -191,7 +222,14 @@ impl Actor {
 
             let id = random_id();
 
-            sending.in_flight.insert(id);
+            sending.in_flight.insert(
+                id,
+                InFlight {
+                    batch,
+                    size: file.size,
+                    progress: Arc::default(),
+                },
+            );
 
             let name = file
                 .path
@@ -226,16 +264,27 @@ impl Actor {
     /// A file we offered is finished with (sent, refused or failed). Returns whether it was
     /// part of a paste (then the next one is offered).
     pub(super) fn paste_file_settled(&mut self, to: &MachineName, id: u64) -> bool {
-        let settled = self
-            .pasting
-            .get_mut(to)
-            .is_some_and(|sending| sending.in_flight.remove(&id));
+        let Some(sending) = self.pasting.get_mut(to) else {
+            return false;
+        };
+        let Some(file) = sending.in_flight.remove(&id) else {
+            return false;
+        };
 
-        if settled {
-            self.pump_paste(to);
+        // A file that failed counts as finished with too: the batch moves on.
+        let done = sending.batches.get_mut(&file.batch).is_some_and(|batch| {
+            batch.files_done += 1;
+            batch.bytes_done += file.size;
+            batch.files_done >= batch.files
+        });
+
+        if done {
+            sending.batches.remove(&file.batch);
         }
 
-        settled
+        self.pump_paste(to);
+
+        true
     }
 
     /// A file finished streaming to `to`.
@@ -311,6 +360,18 @@ impl Actor {
         path: String,
         size: u64,
     ) {
+        // Already on the wire when this machine cancelled the paste.
+        if self.batch_was_cancelled(&from, batch) {
+            self.send(
+                &from,
+                Message::File(FileMessage::Reject {
+                    id,
+                    reason: "the paste was cancelled".into(),
+                }),
+            );
+            return;
+        }
+
         let verdict = if self.cfg.transfer_files && self.cfg.share_clipboard {
             match self.batches.place(&from, batch, &path) {
                 Ok((folder, name)) => {
@@ -432,6 +493,8 @@ impl Actor {
     pub(super) fn forget_paste_peer(&mut self, peer: &MachineName) {
         self.pasting.remove(peer);
         self.paste_files.retain(|(from, _), _| from != peer);
+        self.paste_dropped.retain(|(from, _)| from != peer);
+        self.cancelled_batches.retain(|(from, _)| from != peer);
 
         if self.batches.drop_peer(peer) > 0 {
             self.log(format!(

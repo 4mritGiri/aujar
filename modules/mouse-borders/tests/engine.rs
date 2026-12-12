@@ -1859,3 +1859,157 @@ async fn links_are_never_opened_against_settings_or_when_not_web_links() {
         node.handle.stop().await;
     }
 }
+
+#[tokio::test]
+async fn copied_files_on_their_way_show_progress_and_can_be_cancelled_from_the_receiver() {
+    let key = SecurityKey::generate().unwrap();
+    let ports = ports(&["alpha", "beta"]);
+    let alpha = start("alpha", &["alpha", "beta"], &ports, &key, true, |_| {}).await;
+    let beta = start("beta", &["alpha", "beta"], &ports, &key, true, |_| {}).await;
+    connected(&[&alpha, &beta], 1).await;
+
+    start_big_paste(&alpha).await;
+
+    eventually("beta to show the paste on its way", || {
+        beta.handle
+            .status()
+            .pastes
+            .iter()
+            .any(|paste| !paste.sending && paste.files == 40 && paste.peer == "alpha")
+    })
+    .await;
+    assert!(
+        alpha
+            .handle
+            .status()
+            .pastes
+            .iter()
+            .any(|paste| paste.sending && paste.files == 40)
+    );
+
+    let answer = beta.handle.request(Command::CancelPastes).await.unwrap();
+    assert_eq!(answer, "cancelled 1 paste(s) of copied files");
+
+    eventually("both ends to stop", || {
+        alpha.handle.status().pastes.is_empty() && beta.handle.status().pastes.is_empty()
+    })
+    .await;
+    eventually("alpha to hear of it", || {
+        alpha
+            .handle
+            .status()
+            .log
+            .iter()
+            .any(|line| line == "beta cancelled the copied files you were sending")
+    })
+    .await;
+
+    // Nothing half-received is left, and the clipboard was never set.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let leftovers = walk_files(&beta.dir.path().join("received"));
+    assert!(
+        leftovers
+            .iter()
+            .all(|path| !path.to_string_lossy().ends_with(".part")),
+        "{leftovers:?}"
+    );
+    assert!(leftovers.len() < 40, "it was cancelled before the end");
+    assert_eq!(beta.clipboard.get(), None);
+    assert_eq!(
+        beta.handle.request(Command::CancelPastes).await.unwrap(),
+        "no copied files are on their way"
+    );
+
+    for node in [alpha, beta] {
+        node.handle.stop().await;
+    }
+}
+
+/// Copy 160 MB of files on `alpha` and cross to its right: still on its way a moment later.
+async fn start_big_paste(alpha: &Node) {
+    // Enough data that it is still on its way when the cancel arrives.
+    let folder = alpha.dir.path().join("big");
+    std::fs::create_dir_all(&folder).unwrap();
+
+    for n in 0..40u8 {
+        std::fs::write(folder.join(format!("{n:02}.bin")), vec![n; 4 * 1024 * 1024]).unwrap();
+    }
+
+    alpha
+        .clipboard
+        .set(ClipboardContent::Files(vec![folder.clone()]));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    push_right(alpha, 500);
+}
+
+#[tokio::test]
+async fn the_sender_can_cancel_copied_files_on_their_way() {
+    let key = SecurityKey::generate().unwrap();
+    let ports = ports(&["alpha", "beta"]);
+    let alpha = start("alpha", &["alpha", "beta"], &ports, &key, true, |_| {}).await;
+    let beta = start("beta", &["alpha", "beta"], &ports, &key, true, |_| {}).await;
+    connected(&[&alpha, &beta], 1).await;
+
+    start_big_paste(&alpha).await;
+    eventually("beta to receive", || {
+        !beta.handle.status().pastes.is_empty()
+    })
+    .await;
+
+    let answer = alpha.handle.request(Command::CancelPastes).await.unwrap();
+    assert_eq!(answer, "cancelled 1 paste(s) of copied files");
+
+    eventually("beta to hear of it", || {
+        beta.handle.status().pastes.is_empty()
+            && beta
+                .handle
+                .status()
+                .log
+                .iter()
+                .any(|line| line.starts_with("alpha stopped sending the copied files"))
+    })
+    .await;
+
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let leftovers = walk_files(&beta.dir.path().join("received"));
+    assert!(
+        leftovers
+            .iter()
+            .all(|path| !path.to_string_lossy().ends_with(".part")),
+        "{leftovers:?}"
+    );
+    assert_eq!(beta.clipboard.get(), None);
+    assert!(
+        !beta
+            .handle
+            .status()
+            .log
+            .iter()
+            .any(|line| line.contains("failed")),
+        "late chunks are dropped quietly: {:?}",
+        beta.handle.status().log
+    );
+
+    for node in [alpha, beta] {
+        node.handle.stop().await;
+    }
+}
+
+fn walk_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+
+    entries
+        .filter_map(Result::ok)
+        .flat_map(|entry| {
+            let path = entry.path();
+
+            if path.is_dir() {
+                walk_files(&path)
+            } else {
+                vec![path]
+            }
+        })
+        .collect()
+}

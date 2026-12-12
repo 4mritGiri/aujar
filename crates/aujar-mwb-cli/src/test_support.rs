@@ -46,6 +46,7 @@ pub(crate) fn running() -> MouseBordersStatus {
                 last_error: Some("connection refused".into()),
             },
         ],
+        pastes: Vec::new(),
         log: vec!["connected to laptop".into()],
     }
 }

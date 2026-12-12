@@ -19,6 +19,20 @@ pub struct PeerStatus {
     pub last_error: Option<String>,
 }
 
+/// Copied files on their way to or from a peer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasteProgress {
+    pub peer: String,
+    /// `true` when this machine sends them.
+    pub sending: bool,
+    pub files_done: u64,
+    pub files: u64,
+    pub bytes_done: u64,
+    pub bytes: u64,
+    /// Where they land (receiving only).
+    pub folder: Option<String>,
+}
+
 /// One edge of a machine's screen and the machine the pointer reaches by crossing it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayoutLink {
@@ -49,6 +63,8 @@ pub struct Status {
     pub local_slot: Option<u8>,
     /// Which machine each screen edge leads to, from the layout.
     pub layout: Vec<LayoutLink>,
+    /// Copied files on their way, both directions.
+    pub pastes: Vec<PasteProgress>,
     pub log: VecDeque<String>,
 }
 
@@ -67,6 +83,7 @@ impl Status {
             peers: Vec::new(),
             local_slot: None,
             layout: Vec::new(),
+            pastes: Vec::new(),
             log: VecDeque::new(),
         }
     }

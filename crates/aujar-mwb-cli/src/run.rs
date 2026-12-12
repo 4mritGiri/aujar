@@ -85,6 +85,7 @@ pub async fn run(command: MwbCommand, cli: &Cli<'_>) -> Result<()> {
         MwbCommand::LockAll => done(cli, MouseBordersRequest::LockAll).await,
         MwbCommand::Reconnect => done(cli, MouseBordersRequest::Reconnect).await,
         MwbCommand::Reload => done(cli, MouseBordersRequest::Reload).await,
+        MwbCommand::Cancel => done(cli, MouseBordersRequest::CancelPastes).await,
 
         MwbCommand::Send { machine, files } => {
             // The daemon has its own working directory: send absolute paths.

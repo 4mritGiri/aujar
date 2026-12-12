@@ -126,6 +126,30 @@ fn reload_daemon() {
     });
 }
 
+/// Stop every copied-files paste on its way. Blocking: run it off the UI thread.
+fn cancel_pastes() -> Result<String, String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())?;
+
+    runtime.block_on(async {
+        let request = Request::MouseBorders(MouseBordersRequest::CancelPastes);
+        let answer = tokio::time::timeout(
+            Duration::from_secs(2),
+            aujar_ipc::send(crate::bridge::socket_path(), request),
+        )
+        .await;
+
+        match answer {
+            Ok(Ok(Response::MouseBorders(MouseBordersResponse::Done(message)))) => Ok(message),
+            Ok(Ok(Response::Error(message))) => Err(message),
+            Ok(Ok(_)) => Err("The daemon sent an unexpected answer.".to_owned()),
+            Ok(Err(_)) | Err(_) => Err("The Aujar daemon did not answer.".to_owned()),
+        }
+    })
+}
+
 /// The security key, created if there is none yet.
 fn ensure_key() -> Result<SecurityKey, String> {
     let store = KeyStore::user_default();
@@ -170,7 +194,13 @@ impl SettingsView {
                 let alive = this.update(cx, |this, cx| {
                     this.poll_pairing(cx);
 
-                    if tick % REFRESH_EVERY == 0 && this.page() == PageId::MouseBorders {
+                    // Copied files on their way: follow them closely.
+                    let busy = matches!(
+                        &this.mouse_borders.status,
+                        Some(Ok(status)) if !status.pastes.is_empty()
+                    );
+
+                    if (busy || tick % REFRESH_EVERY == 0) && this.page() == PageId::MouseBorders {
                         this.refresh_mouse_borders(cx);
                     }
                 });
@@ -298,6 +328,100 @@ impl SettingsView {
             });
         })
         .detach();
+    }
+
+    fn cancel_mouse_borders_pastes(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async { cancel_pastes() })
+                .await;
+
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(message) => this.set_note(message, false, cx),
+                    Err(message) => this.set_note(message, true, cx),
+                }
+
+                this.refresh_mouse_borders(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// One row per paste on its way (a line, a bar, the folder), under a Cancel button.
+    fn paste_rows(&self, status: &MouseBordersStatus, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if status.pastes.is_empty() {
+            return Vec::new();
+        }
+
+        let pal = self.palette;
+        let cancel = self
+            .pill("mb-paste-cancel".into(), "Cancel", false)
+            .on_click(
+                cx.listener(|this, _event, _window, cx| this.cancel_mouse_borders_pastes(cx)),
+            );
+        let mut rows = vec![
+            div()
+                .px_4()
+                .pt_3()
+                .flex()
+                .flex_row()
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .text_sm()
+                        .text_color(rgb(pal.text))
+                        .child("Copied files on their way"),
+                )
+                .child(cancel)
+                .into_any_element(),
+        ];
+
+        for paste in &status.pastes {
+            rows.push(
+                div()
+                    .px_4()
+                    .py_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(pal.text_dim))
+                            .child(paste.line()),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .h(px(4.0))
+                            .rounded_full()
+                            .bg(rgb(pal.switch_off))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .top_0()
+                                    .h_full()
+                                    .w(gpui::relative(paste.fraction()))
+                                    .rounded_full()
+                                    .bg(rgb(pal.accent)),
+                            ),
+                    )
+                    .children(paste.folder.clone().map(|folder| {
+                        div()
+                            .text_xs()
+                            .text_color(rgb(pal.text_faint))
+                            .child(format!("Into {folder}"))
+                    }))
+                    .into_any_element(),
+            );
+        }
+
+        rows
     }
 
     fn set_note(&mut self, text: impl Into<String>, error: bool, cx: &mut Context<Self>) {
@@ -825,6 +949,8 @@ impl SettingsView {
                     );
                 }
             }
+
+            rows.extend(self.paste_rows(status, cx));
 
             for peer in &status.peers {
                 let hint = if peer.connected {

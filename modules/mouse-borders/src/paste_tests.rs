@@ -290,3 +290,54 @@ fn batches_of_folders_only_finish_at_once_and_stale_ones_expire() {
 
     let _ = std::fs::remove_dir_all(&receive);
 }
+
+#[test]
+fn progress_counts_files_and_bytes_and_a_cancelled_batch_is_gone() {
+    let receive = temp("progress");
+    let laptop = name("laptop");
+    let roots = strings(&["a.bin", "b.bin"]);
+    let mut batches = Batches::default();
+    let announced = Announcement {
+        batch: 4,
+        roots: &roots,
+        empty_dirs: &[],
+        files: 2,
+        bytes: 100,
+    };
+    let dir = batches
+        .begin(
+            &laptop,
+            &announced,
+            &receive,
+            (Instant::now(), 1_700_000_000),
+        )
+        .expect("begin");
+
+    batches.add_bytes(&laptop, 4, 60);
+    assert_eq!(batches.file_done(&laptop, 4, true), None);
+
+    let progress = batches.progress();
+    assert_eq!(progress.len(), 1);
+    assert_eq!(
+        (
+            progress[0].files_done,
+            progress[0].files,
+            progress[0].bytes_done,
+            progress[0].bytes
+        ),
+        (1, 2, 60, 100)
+    );
+
+    // More bytes than announced never shows more than everything.
+    batches.add_bytes(&laptop, 4, 500);
+    assert_eq!(batches.progress()[0].bytes_done, 100);
+
+    assert!(batches.contains(&laptop, 4));
+    assert_eq!(batches.keys(), vec![(laptop.clone(), 4)]);
+    assert_eq!(batches.cancel(&laptop, 4), Some(dir));
+    assert!(!batches.contains(&laptop, 4));
+    assert!(batches.progress().is_empty());
+    assert_eq!(batches.file_done(&laptop, 4, true), None);
+
+    let _ = std::fs::remove_dir_all(&receive);
+}

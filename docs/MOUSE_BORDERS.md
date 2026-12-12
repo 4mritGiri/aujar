@@ -174,6 +174,10 @@ when they are ready (and the folder keeps them if you never paste).
   out (the log says so), and so are files over the size limit (`max_file_mb`).
 * At most 2,000 files, 1 GB and 64 copied items at a time.
 * The same copy is sent once per machine; copy again to send it again.
+* While they are on their way, `aujar mwb status` and the Mouse Borders page in Settings show how
+  far they have got ("Receiving 340 of 1,200 files from laptop (2.1 of 4.0 GB)", with a bar in
+  Settings). **Cancel** there, or `aujar mwb cancel`, stops them on both machines: files
+  half-received are removed, whole ones stay in the folder, and nothing goes on the clipboard.
 * It needs **Share the clipboard** and **Receive files** on both machines, and `wl-clipboard`
   (Wayland) or `xclip` (X11). Copying from a file manager that offers its copy only as text is
   shared as text. On Windows and macOS copied files are not sent yet.
@@ -224,6 +228,7 @@ aujar mwb multi-input on|off
 aujar mwb lock-all
 aujar mwb reconnect
 aujar mwb send laptop a.pdf b.png
+aujar mwb cancel              # stop copied files on their way (both directions)
 aujar mwb reload              # re-read settings and key now
 ```
 

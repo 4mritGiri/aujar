@@ -143,6 +143,20 @@ pub fn format_status(status: &MouseBordersStatus) -> String {
         }
     }
 
+    if !status.pastes.is_empty() {
+        let _ = writeln!(out, "\nCopied files on their way:");
+
+        for paste in &status.pastes {
+            let _ = writeln!(out, "  {}", paste.line());
+
+            if let Some(folder) = &paste.folder {
+                let _ = writeln!(out, "    into {folder}");
+            }
+        }
+
+        let _ = writeln!(out, "  Stop them with `aujar mwb cancel`.");
+    }
+
     if !status.log.is_empty() {
         let _ = writeln!(out, "\nRecent:");
 

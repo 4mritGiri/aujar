@@ -339,6 +339,30 @@ impl Receiver {
     }
 }
 
+/// How far a file being sent has got, and a way to stop it, shared with the task sending it.
+#[derive(Debug, Default)]
+pub struct Progress {
+    sent: std::sync::atomic::AtomicU64,
+    cancelled: std::sync::atomic::AtomicBool,
+}
+
+impl Progress {
+    /// Bytes handed to the connection so far.
+    pub fn sent(&self) -> u64 {
+        self.sent.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Stop sending at the next chunk.
+    pub fn cancel(&self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 /// A file ready to be offered to a peer.
 #[derive(Debug, Clone)]
 pub struct Outgoing {
@@ -394,6 +418,17 @@ impl Outgoing {
     /// Send the file's contents as chunks followed by `Done`. Stops quietly if the receiver
     /// went away (the channel closed).
     pub async fn stream(&self, id: u64, out: &mpsc::Sender<Message>) -> Result<()> {
+        self.stream_with(id, out, &Progress::default()).await
+    }
+
+    /// Like [`Outgoing::stream`], counting the bytes sent in `progress` and stopping with an
+    /// error once it is cancelled.
+    pub async fn stream_with(
+        &self,
+        id: u64,
+        out: &mpsc::Sender<Message>,
+        progress: &Progress,
+    ) -> Result<()> {
         let mut file = File::open(&self.path).await?;
         let mut hasher = Sha256::new();
         let mut buffer = vec![0u8; CHUNK_BYTES];
@@ -404,6 +439,10 @@ impl Outgoing {
 
             if read == 0 {
                 break;
+            }
+
+            if progress.is_cancelled() {
+                return Err(Error::Transfer("cancelled".into()));
             }
 
             if offset + read as u64 > self.size {
@@ -426,6 +465,9 @@ impl Outgoing {
             }
 
             offset += read as u64;
+            progress
+                .sent
+                .store(offset, std::sync::atomic::Ordering::Relaxed);
         }
 
         if offset != self.size {
@@ -709,5 +751,29 @@ mod tests {
         assert!(Outgoing::prepare(&file, 100).await.is_ok());
         // The protocol's hard cap wins over a larger configured limit.
         assert!(Outgoing::prepare(&file, u64::MAX).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn streaming_counts_progress_and_stops_when_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("f.bin");
+        std::fs::write(&source, vec![1u8; CHUNK_BYTES * 2 + 10]).unwrap();
+        let outgoing = Outgoing::prepare(&source, 1_000_000).await.unwrap();
+
+        let (tx, mut rx) = mpsc::channel(16);
+        let progress = Progress::default();
+        outgoing.stream_with(1, &tx, &progress).await.unwrap();
+        assert_eq!(progress.sent(), outgoing.size);
+        assert_eq!(
+            std::iter::from_fn(|| rx.try_recv().ok()).count(),
+            4,
+            "3 chunks and Done"
+        );
+
+        let cancelled = Progress::default();
+        cancelled.cancel();
+        assert!(outgoing.stream_with(2, &tx, &cancelled).await.is_err());
+        assert_eq!(cancelled.sent(), 0);
+        assert!(rx.try_recv().is_err(), "nothing sent once cancelled");
     }
 }
