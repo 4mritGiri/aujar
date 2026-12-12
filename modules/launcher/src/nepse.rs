@@ -20,6 +20,7 @@
 mod alerts;
 mod candles;
 mod indices;
+mod news;
 
 pub use alerts::spawn_watcher as spawn_alert_watcher;
 
@@ -1350,6 +1351,9 @@ fn news_items(value: &Value) -> Vec<NewsItem> {
             .map(|date| date_part(&date).unwrap_or(date));
 
             Some(NewsItem {
+                body: news::body(row, &headline),
+                document: news::document(row),
+                dividend: news::dividend(row),
                 headline,
                 date,
                 kind: deep_field(row, &["newstype"]).and_then(text),

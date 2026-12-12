@@ -78,6 +78,15 @@ pub struct NewsItem {
     pub date: Option<String>,
     /// What kind of news (`AGM`, `Dividend`, `Others`), if the source says.
     pub kind: Option<String>,
+    /// More than the headline says, as plain text; `None` when it only repeats it.
+    #[serde(default)]
+    pub body: Option<String>,
+    /// The official document (a PDF), an `https` address.
+    #[serde(default)]
+    pub document: Option<String>,
+    /// A book close notice's figures: `10% cash · 5% bonus · book close 2024-11-25`.
+    #[serde(default)]
+    pub dividend: Option<String>,
 }
 
 impl NewsItem {

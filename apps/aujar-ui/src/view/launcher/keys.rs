@@ -36,6 +36,16 @@ impl LauncherView {
             return;
         }
 
+        // A news detail screen: Esc, or Backspace in an empty field, goes back to the card.
+        if self.news_detail.is_some()
+            && !ctrl
+            && !alt
+            && (key == "escape" || (key == "backspace" && self.query.is_empty()))
+            && self.close_news(cx)
+        {
+            return;
+        }
+
         // The keyboard route to the right-click menu.
         if key == "menu" || (key == "f10" && shift) {
             self.open_menu(self.selected, None, cx);

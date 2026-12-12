@@ -263,6 +263,18 @@ impl LauncherView {
     }
 
     pub fn refresh_preview(&mut self) {
+        // A news detail stays open while its result does (prices refresh underneath it).
+        let still_there = self.news_detail.as_ref().is_some_and(|detail| {
+            self.results
+                .get(self.selected)
+                .is_some_and(|hit| hit.id == detail.result)
+        });
+
+        if still_there {
+            return;
+        }
+
+        self.news_detail = None;
         self.preview_scroll.set_offset(point(px(0.), px(0.)));
         self.quote_hover = None;
         self.quote_drag = None;
@@ -321,7 +333,11 @@ impl LauncherView {
 
         // A quote card (stocks, NEPSE): price, change, today's chart and the key figures.
         if let Some(card) = hit.quote.as_deref() {
-            let pane = self.render_quote_pane(card, cx);
+            // A headline was opened: its detail screen, with the way back.
+            let pane = match self.news_detail_for(&hit.id) {
+                Some(detail) => self.render_news_detail(detail, cx),
+                None => self.render_quote_pane(card, cx),
+            };
 
             return Some(self.preview_frame(pane, cx));
         }

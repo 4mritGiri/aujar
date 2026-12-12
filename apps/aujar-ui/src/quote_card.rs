@@ -10,7 +10,8 @@
 //!   double-click resets, and candles have 1M / 3M / 6M / 1Y buttons ([`crate::quote_zoom`]);
 //!   the bar under it makes the plot taller or shorter ([`crate::quote_resize`]);
 //! - a two-column grid of figures (open, volume, 52-week range, P/E, ...);
-//! - a NEPSE company's latest news headlines, with their date and kind;
+//! - a NEPSE company's latest news headlines, with their date and kind (and a book close
+//!   notice's dividend); a click opens the item's detail screen ([`crate::news_detail`]);
 //! - "See more on ...", which opens the result like Enter.
 //!
 //! The numbers and chart geometry come from `aujar_market`; this module only draws them.
@@ -452,6 +453,7 @@ impl LauncherView {
             )
             .children(news.iter().enumerate().map(|(index, item)| {
                 let meta = item.meta_text();
+                let dividend = item.dividend.clone();
 
                 div()
                     .id(("quote-news", index))
@@ -473,11 +475,17 @@ impl LauncherView {
                     .when(!meta.is_empty(), |this| {
                         this.child(div().text_xs().text_color(rgb(pal.text_faint)).child(meta))
                     })
+                    .children(dividend.map(|figures| {
+                        div()
+                            .text_xs()
+                            .text_color(rgb(pal.accent_fg))
+                            .child(format!("Dividend: {figures}"))
+                    }))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _event, window, cx| {
+                        cx.listener(move |this, _event, _window, cx| {
                             cx.stop_propagation();
-                            this.launch_selected(false, window, cx);
+                            this.open_news(index, cx);
                         }),
                     )
             }))

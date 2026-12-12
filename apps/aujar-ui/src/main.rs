@@ -15,6 +15,8 @@ mod keyword;
 mod lookahead;
 mod markup;
 mod model;
+mod news_detail;
+mod news_doc;
 mod pin;
 mod quote_card;
 mod quote_plot;

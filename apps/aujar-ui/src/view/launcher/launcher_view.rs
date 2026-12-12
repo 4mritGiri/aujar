@@ -173,6 +173,8 @@ pub struct LauncherView {
     /// The preview pane fills the card: the results list is hidden (the arrow keys still move
     /// through it).
     pub preview_full: bool,
+    /// A NEPSE news item opened from the selected card ([`crate::news_detail`]).
+    pub news_detail: Option<crate::news_detail::NewsDetail>,
     pub selected: usize,
     pub status: Option<String>,
     /// A hint (not an error), shown dimmed.
@@ -271,6 +273,7 @@ impl LauncherView {
             quote_drag: None,
             chart_drag: None,
             preview_full: false,
+            news_detail: None,
             selected: 0,
             status: None,
             notice: None,
