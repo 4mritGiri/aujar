@@ -4,13 +4,16 @@
 //! with the neighbouring months' days, faded. Saturdays are red, today is filled green and the
 //! answer's day ringed. Festivals, holidays and tithis come from Hamro Patro
 //! ([`aujar_nepali_date::patro`]), loaded in the background and kept for a week. `आज` goes to
-//! this month and the arrows move a month at a time; choosing another result goes back to the
-//! answer's month.
+//! this month and the arrows move a month at a time; the month's name opens "go to a date"
+//! (`patro_jump`). Clicking a day shows its festivals and your events and notes (`patro_day`).
+//! Choosing another result goes back to the answer's month. The Patro settings decide what is
+//! shown and whether Hamro Patro is asked at all.
 
 use super::launcher_view::LauncherView;
+use super::patro_day::calendar_date;
 use crate::theme::rounded_px;
 use aujar_ipc::SearchHit;
-use aujar_nepali_date::{GridDay, patro::PatroDay};
+use aujar_nepali_date::{GridDay, notes::NoteKind, patro::PatroDay};
 use gpui::{AnyElement, Context, FontWeight, Hsla, div, prelude::*, px, rgb, rgba};
 
 /// Sunday and Saturday, the columns whose names are red (Saturday is the weekly holiday).
@@ -19,16 +22,6 @@ const SATURDAY: usize = 6;
 /// A patro's holiday red, and today's green.
 const HOLIDAY: u32 = 0xd64545;
 const TODAY: u32 = 0x2e7d4f;
-
-/// `2083-08-27` as numbers.
-pub fn parse_bs(text: &str) -> Option<(i32, u8, u8)> {
-    let mut parts = text.trim().split('-');
-    let year = parts.next()?.parse().ok()?;
-    let month = parts.next()?.parse().ok()?;
-    let day = parts.next()?.parse().ok()?;
-
-    parts.next().is_none().then_some((year, month, day))
-}
 
 /// A month's festivals in the launcher, once asked for.
 #[derive(Debug, Clone)]
@@ -73,18 +66,33 @@ impl LauncherView {
         hit: &SearchHit,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !hit.id.starts_with("nepdate:") {
-            return None;
-        }
-
-        let chosen = parse_bs(hit.detail.as_deref()?)?;
+        let chosen = calendar_date(hit)?;
+        let focus = self.bs_day.unwrap_or(chosen);
         let (year, month) = self.bs_month.unwrap_or((chosen.0, chosen.1));
         let mut view = aujar_nepali_date::month(year, month).ok()?;
-        let festivals = self.festivals_for((year, month), cx);
+        let settings = &self.settings.patro;
+        let festivals = if settings.festivals {
+            self.festivals_for((year, month), cx)
+        } else {
+            Patro::Missing
+        };
 
         if let Patro::Ready(days) = &festivals {
             aujar_nepali_date::patro::apply(&mut view, days);
         }
+
+        if !settings.show_tithi {
+            for day in view.days.iter_mut().chain(view.cells.iter_mut().flatten()) {
+                day.tithi = None;
+            }
+        }
+
+        if settings.show_notes {
+            aujar_nepali_date::notes::apply(&mut view, &self.kept_notes());
+        }
+
+        let show_events = settings.show_events;
+        let tall = view.festivals || settings.show_notes;
         let this_month = aujar_nepali_date::today()
             .ok()
             .map(|today| (today.bs_year, today.bs_month));
@@ -151,7 +159,16 @@ impl LauncherView {
         let today_button = this_month.map(|(year, month)| {
             let here = (view.year, view.month) == (year, month);
 
+            let today = aujar_nepali_date::today()
+                .ok()
+                .map(|day| (day.bs_year, day.bs_month, day.bs_day));
+
             button("bs-today", (year, month))
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.bs_day = today;
+                    this.bs_jump = None;
+                    cx.notify();
+                }))
                 .px_3()
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
@@ -182,6 +199,7 @@ impl LauncherView {
             .gap_2()
             .child(
                 div()
+                    .id("bs-title")
                     .flex()
                     .flex_row()
                     .items_baseline()
@@ -189,6 +207,15 @@ impl LauncherView {
                     .gap_x_2()
                     .flex_1()
                     .min_w(px(0.))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        if this.bs_jump.is_some() {
+                            this.bs_jump = None;
+                            cx.notify();
+                        } else {
+                            this.open_jump((year, month), focus, cx);
+                        }
+                    }))
                     .child(
                         div()
                             .text_xl()
@@ -201,7 +228,14 @@ impl LauncherView {
                             .text_xs()
                             .text_color(rgb(pal.text_dim))
                             .child(format!("{month_name} \u{b7} {}", view.ad_short)),
-                    ),
+                    )
+                    .child(div().text_xs().text_color(rgb(pal.text_faint)).child(
+                        if self.bs_jump.is_some() {
+                            "\u{2303}"
+                        } else {
+                            "\u{2304}"
+                        },
+                    )),
             )
             .children(today_button)
             .child(arrow("bs-previous", "\u{2039}", view.previous))
@@ -230,12 +264,13 @@ impl LauncherView {
 
         // A day: its festival on top, the BS number, its tithi under it, the AD day in the
         // corner. Holidays (and, until Hamro Patro answers, Saturdays) are red.
-        let cell = |day: Option<&GridDay>, column: usize| {
+        let cell = |day: Option<&GridDay>, column: usize, index: usize| {
             let base = div()
+                .id(("bs-cell", index))
                 .relative()
                 .flex_1()
                 .min_w(px(0.))
-                .h(px(if view.festivals { 76. } else { 54. }))
+                .h(px(if tall { 76. } else { 54. }))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -251,7 +286,17 @@ impl LauncherView {
                 return base;
             };
 
-            let picked = day.in_month && (view.year, view.month, day.day) == chosen;
+            let date = aujar_nepali_date::notes::parse_bs(&day.bs);
+            let picked = date == Some(focus);
+            // Your event's title comes before the day's festival.
+            let mine = day
+                .notes
+                .iter()
+                .find(|note| note.kind == NoteKind::Event)
+                .map(|note| note.title.clone());
+            let top = mine
+                .clone()
+                .or_else(|| show_events.then(|| day.events.first().cloned()).flatten());
             let fill = day.today && day.in_month;
             let red = if view.festivals {
                 day.holiday
@@ -269,14 +314,43 @@ impl LauncherView {
             };
             let event_color: Hsla = if fill {
                 white
+            } else if mine.is_some() {
+                rgb(pal.accent).into()
             } else if event_red {
                 rgb(HOLIDAY).into()
             } else {
                 rgb(pal.text_dim).into()
             };
 
-            base.when(fill, |this| this.bg(rgb(TODAY)))
+            base.cursor_pointer()
+                .hover(|style| style.bg(rgba(pal.hover)))
+                .when(fill, |this| this.bg(rgb(TODAY)))
                 .when(!day.in_month, |this| this.opacity(0.4))
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    if let Some(date) = date {
+                        this.bs_day = Some(date);
+                        this.bs_jump = None;
+
+                        // A neighbouring month's day shows its own month.
+                        if (date.0, date.1) != (year, month) {
+                            this.bs_month = Some((date.0, date.1));
+                        }
+
+                        cx.notify();
+                    }
+                }))
+                // Your notes on the day: a dot in the corner.
+                .when(!day.notes.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .top(px(5.))
+                            .left(px(5.))
+                            .size(px(6.))
+                            .rounded_full()
+                            .bg(if fill { white } else { rgb(pal.accent).into() }),
+                    )
+                })
                 .child(
                     div()
                         .absolute()
@@ -294,7 +368,7 @@ impl LauncherView {
                         .truncate()
                         .text_size(px(9.))
                         .text_color(event_color)
-                        .child(day.events.first().cloned().unwrap_or_default()),
+                        .child(top.unwrap_or_default()),
                 )
                 .child(
                     div()
@@ -314,7 +388,7 @@ impl LauncherView {
                         .text_color(small)
                         .child(day.tithi.clone().unwrap_or_default()),
                 )
-                // The asked-about day, when it is not today: ringed in the accent.
+                // The picked day, when it is not today: ringed in the accent.
                 .when(picked && !fill, |this| {
                     this.child(
                         rounded_px(div(), 6.)
@@ -333,11 +407,11 @@ impl LauncherView {
             .border_t_1()
             .border_l_1()
             .border_color(line)
-            .children(view.cells.chunks(7).map(|week| {
+            .children(view.cells.chunks(7).enumerate().map(|(row, week)| {
                 div().flex().flex_row().children(
                     week.iter()
                         .enumerate()
-                        .map(|(column, day)| cell(day.as_ref(), column)),
+                        .map(|(column, day)| cell(day.as_ref(), column, row * 7 + column)),
                 )
             }));
 
@@ -350,7 +424,16 @@ impl LauncherView {
             .border_1()
             .border_color(line)
             .child(title)
+            .children(self.bs_jump.map(|jump| self.render_jump(jump, cx)))
             .child(div().flex().flex_col().child(weekdays).child(grid));
+
+        // The picked day: its festivals and your events and notes.
+        let focused = view
+            .cells
+            .iter()
+            .flatten()
+            .find(|day| aujar_nepali_date::notes::parse_bs(&day.bs) == Some(focus));
+        let day_panel = self.render_patro_day(focus, focused, cx);
 
         // The month's festivals in full, a line each; holidays in red.
         let listed: Vec<&GridDay> = view
@@ -398,6 +481,7 @@ impl LauncherView {
         });
 
         let source = match festivals {
+            _ if !settings.festivals => "Festivals are off in Settings \u{2192} Patro",
             Patro::Ready(_) => "Festivals, holidays and tithis: Hamro Patro",
             Patro::Loading => "Loading festivals from Hamro Patro\u{2026}",
             Patro::Missing => "Festivals could not be loaded (offline?)",
@@ -420,20 +504,13 @@ impl LauncherView {
                     .p_4()
                     .child(answer)
                     .child(calendar)
+                    .children(day_panel)
                     .children(list)
                     .child(div().text_xs().text_color(rgb(pal.text_faint)).child(format!(
-                        "{source} \u{b7} Corner numbers are AD days \u{b7} Enter copies the date"
+                        "{source} \u{b7} Corner numbers are AD days \u{b7} Click a day for its notes"
                     ))),
             );
 
         Some(pane.into_any_element())
     }
 }
-
-// region:    --- Tests
-
-#[cfg(test)]
-#[path = "nepali_calendar_tests.rs"]
-mod tests;
-
-// endregion: --- Tests

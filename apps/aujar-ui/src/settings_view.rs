@@ -225,6 +225,7 @@ fn page_icon(page: PageId) -> &'static str {
         PageId::ColorPicker => "icons/palette.svg",
         PageId::TextExtractor => "icons/file-text.svg",
         PageId::Awake => "icons/sun.svg",
+        PageId::Patro => "icons/calendar.svg",
         PageId::MouseBorders => "icons/mouse.svg",
         PageId::NexDesk => "icons/window.svg",
         PageId::Backup => "icons/database.svg",
@@ -1260,6 +1261,7 @@ mod general;
 mod history;
 mod mouse_borders;
 mod nexdesk;
+mod patro;
 mod plugins;
 mod slider;
 mod text_extractor;
@@ -1277,6 +1279,7 @@ impl Render for SettingsView {
             PageId::Web => self.web_page(cx),
             PageId::MouseBorders => self.mouse_borders_page(cx),
             PageId::Awake => self.awake_page(cx),
+            PageId::Patro => self.patro_page(cx),
             PageId::NexDesk => self.nexdesk_page(cx),
             PageId::TextExtractor => self.text_extractor_page(cx),
             PageId::Files => self.files_page(cx),

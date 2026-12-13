@@ -647,6 +647,66 @@ pub struct Settings {
     pub text_extractor: TextExtractor,
     pub snip: Snip,
     pub clipboard: Clipboard,
+    pub patro: Patro,
+}
+
+/// What the Nepali date in the top bar says.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PatroLabel {
+    /// `२७ मंसिर`.
+    #[default]
+    DayMonth,
+    /// `२७ मंसिर · चतुर्थी`.
+    DayMonthTithi,
+    /// `२७ मंसिर २०८३, आइतबार`.
+    Full,
+}
+
+impl PatroLabel {
+    pub const ALL: [PatroLabel; 3] = [
+        PatroLabel::DayMonth,
+        PatroLabel::DayMonthTithi,
+        PatroLabel::Full,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            PatroLabel::DayMonth => "Day and month",
+            PatroLabel::DayMonthTithi => "With tithi",
+            PatroLabel::Full => "Full date",
+        }
+    }
+}
+
+/// The Nepali calendar (patro): the launcher's date answers, the top-bar date and calendar,
+/// and your notes on its days.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Patro {
+    /// Festivals, public holidays and tithis from Hamro Patro (only the BS year and month
+    /// are sent; each month is kept for a week). Off: dates only, nothing is asked online.
+    pub festivals: bool,
+    /// The tithi under each day.
+    pub show_tithi: bool,
+    /// The first festival of a day in its cell (all are listed under the month anyway).
+    pub show_events: bool,
+    /// Your events and notes on the calendar.
+    pub show_notes: bool,
+    /// What the top bar's date says.
+    pub top_bar: PatroLabel,
+}
+
+impl Default for Patro {
+    fn default() -> Self {
+        Self {
+            festivals: true,
+            show_tithi: true,
+            show_events: true,
+            show_notes: true,
+            top_bar: PatroLabel::DayMonth,
+        }
+    }
 }
 
 /// Clipboard history (switched on with `plugins.clipboard`).

@@ -156,6 +156,9 @@ The rules behind the panel (pages, groups, filtering, badges, Esc and Backspace)
 | `wifi`, `bluetooth`, `display`, `sound`, `mouse`, `printer`, `wallpaper`... (also with "settings" after) | Open that page of GNOME Settings, e.g. `wifi` opens the Wi-Fi page. Needs `gnome-control-center`; `system.rs` keeps the quick toggles (Wi-Fi on/off, mute, dark mode) beside them |
 | `rdp`, `rdp office`, `nexdesk office` | Your saved NexDesk connections; Enter opens NexDesk's password prompt for it (see [NEXDESK](NEXDESK.md)) |
 | `clip`, `cb foo` | Clipboard history (opt-in, kept in memory only) |
+| `miti`, `bs 2083-08-27`, `ad 2026-12-13` | Nepali date, with its month's calendar in the preview (see Patro below) |
+| `event 2083-08-27 Wedding \| at 4 pm`, `note today Pay rent` | Add an event or note to the patro (Enter saves it) |
+| `notes`, `notes rent` | Your coming events and notes, or those with these words |
 | *(empty box)* | Recent and frequently used items |
 | anything | A "Search the web" row at the bottom |
 
@@ -181,6 +184,23 @@ Super+Shift+V (`aujar clipboard shortcut-install`), or the clipboard icon in GNO
 - **Where:** with `remember = true` (the default) in `~/.local/state/aujar/clipboard/`
   (`history.json` and `images/`, readable by you alone), so the history survives logging out.
   `remember = false` keeps it in memory only and deletes the saved one when the UI restarts.
+
+Patro, the Nepali calendar (`[patro]`, Settings → Patro). The launcher's date answers and the
+GNOME top bar's date show the BS month like a printed patro.
+
+- **Festivals, holidays and tithis** come from Hamro Patro (`festivals`): only the BS year and
+  month are sent, and each month is kept for a week in `~/.cache/aujar/patro/`. `show_tithi` and
+  `show_events` hide the tithi and the festival name in each day's cell.
+- **Go to a date:** click the month's name, choose BS or AD, step the year, month and day, then
+  छान्नुहोस्.
+- **Your events and notes:** click a day, then + Event / + Note (the launcher fills
+  `event 2083-08-27 ` in the search field; type what it is and press Enter), or type it in the
+  top bar's box. `|` separates a longer note. ↻ repeats it every year on the same BS day
+  (birthdays and anniversaries kept by the Nepali calendar), ✕ removes it. They are kept in
+  `~/.local/share/aujar/patro/notes.json` (readable by you alone) and also through
+  `aujar nepali-date note add|list|edit|remove`.
+- **Top bar** (`top_bar`): `day_month` (२७ मंसिर), `day_month_tithi` (२७ मंसिर · चतुर्थी) or
+  `full` (२७ मंसिर २०८३, आइतबार).
 
 File results show a small picture instead of the generic icon: pictures a reduced copy, PDFs their
 first page, videos a frame (cached in `~/.cache/aujar/thumbs`). The preview reads the file in place
@@ -233,6 +253,13 @@ close_on_blur = true
 [weather]
 imperial = false       # °F and mph instead of °C and km/h (also the °C/°F switch on the card)
 places = ["Kathmandu", "Pokhara", "Biratnagar", "London", "New York", "Tokyo"]  # suggested for `weather`
+
+[patro]
+festivals = true       # festivals, holidays and tithis from Hamro Patro (BS year and month sent)
+show_tithi = true
+show_events = true     # the first festival in each day's cell
+show_notes = true      # your events and notes on the calendar
+top_bar = "day_month"  # "day_month" | "day_month_tithi" | "full"
 
 [plugins]
 applications = true

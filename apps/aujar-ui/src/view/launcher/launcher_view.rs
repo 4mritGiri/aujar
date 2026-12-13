@@ -178,6 +178,12 @@ pub struct LauncherView {
     /// The BS month the Nepali date preview shows, once moved with its arrows; `None` is the
     /// month of the selected answer.
     pub bs_month: Option<(i32, u8)>,
+    /// The day picked on the Nepali calendar (its day panel); `None` is the answer's day.
+    pub bs_day: Option<(i32, u8, u8)>,
+    /// The Nepali calendar's "go to a date" panel, while open.
+    pub bs_jump: Option<super::patro_jump::Jump>,
+    /// Your events and notes, read once per result shown (changes here read them again).
+    pub patro_notes: std::cell::RefCell<Option<aujar_nepali_date::notes::Notes>>,
     /// Hamro Patro's festivals of the BS months shown so far, while the launcher runs.
     pub patro:
         std::cell::RefCell<std::collections::HashMap<(i32, u8), super::nepali_calendar::Patro>>,
@@ -283,6 +289,9 @@ impl LauncherView {
             preview_full: false,
             news_detail: None,
             bs_month: None,
+            bs_day: None,
+            bs_jump: None,
+            patro_notes: Default::default(),
             patro: Default::default(),
             file_view: None,
             selected: 0,
@@ -785,6 +794,12 @@ impl LauncherView {
         if is_dangerous(&hit.id) && self.confirming.as_deref() != Some(hit.id.as_str()) {
             self.confirming = Some(hit.id);
             cx.notify();
+            return;
+        }
+
+        // Your events and notes on the Nepali calendar: saved, or shown, right here.
+        if hit.id.starts_with("nepnote:") {
+            self.patro_enter(&hit, cx);
             return;
         }
 

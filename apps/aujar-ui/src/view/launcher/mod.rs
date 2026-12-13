@@ -8,7 +8,8 @@
 //! - `preview`: the preview pane; `item_pane` draws a file's (or an application's) preview and
 //!   `file_view` reads its PDF pages and text;
 //! - `menu`: the actions menu and the "..." menu;
-//! - `nepali_calendar`: the month calendar of a Nepali date answer;
+//! - `nepali_calendar`, `patro_day`, `patro_jump`: the month calendar of a Nepali date
+//!   answer, the picked day's events and notes, and going to a BS or AD date;
 //! - `tips`, `clip_list`: the empty state, and clipboard history;
 //! - `drag`: dragging files out, and moving the window;
 //! - `render`: drawing the whole window;
@@ -27,6 +28,8 @@ mod keys;
 mod launcher_view;
 mod menu;
 mod nepali_calendar;
+mod patro_day;
+mod patro_jump;
 mod preview;
 mod query;
 mod quick;

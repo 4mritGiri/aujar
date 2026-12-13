@@ -47,6 +47,7 @@ pub fn badge(page: PageId, settings: &Settings, live: &LiveStatus) -> Option<Str
         PageId::ColorPicker => color_picker(settings),
         PageId::TextExtractor => languages(&settings.text_extractor.languages),
         PageId::Awake => live.awake.map(awake),
+        PageId::Patro => settings.plugins.nepali_date.then(|| "BS".to_owned()),
         PageId::MouseBorders => Some(mouse_borders(settings).to_owned()),
         PageId::NexDesk => Some(
             match live.nexdesk_installed {

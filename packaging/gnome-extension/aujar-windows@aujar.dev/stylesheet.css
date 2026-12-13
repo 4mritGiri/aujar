@@ -67,22 +67,23 @@
   padding: 2px 0 6px 0;
 }
 
-/* Lined cells: each draws its right and bottom edge; the first column and row add the rest. */
+/* Lined cells: each draws all four edges, faintly, so neighbours add up to one line. */
 .aujar-nepali-date-day {
   min-width: 64px;
   max-width: 64px;
   min-height: 62px;
   padding: 1px 4px 4px 4px;
-  border-right: 1px solid rgba(255, 255, 255, 0.12);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 0;
 }
 
-.aujar-nepali-date-first {
-  border-left: 1px solid rgba(255, 255, 255, 0.12);
+.aujar-nepali-date-day:hover {
+  background-color: rgba(255, 255, 255, 0.06);
 }
 
-.aujar-nepali-date-top {
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
+.aujar-nepali-date-picked {
+  border: 2px solid #3584e4;
+  border-radius: 6px;
 }
 
 .aujar-nepali-date-other {
@@ -157,4 +158,157 @@
 
 .aujar-nepali-date-festival-scroll {
   max-height: 180px;
+}
+
+.aujar-nepali-date-title-button {
+  border-radius: 8px;
+  padding: 2px 6px;
+}
+
+.aujar-nepali-date-title-button:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.aujar-nepali-date-dot {
+  font-size: 0.55em;
+  color: #78aeed;
+}
+
+.aujar-nepali-date-mine {
+  color: #78aeed;
+}
+
+/* "Go to a date". */
+.aujar-nepali-date-jump {
+  spacing: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.aujar-nepali-date-jump-row {
+  spacing: 8px;
+}
+
+.aujar-nepali-date-jump-label {
+  font-size: 0.8em;
+  color: rgba(255, 255, 255, 0.6);
+  padding-bottom: 3px;
+}
+
+.aujar-nepali-date-stepper {
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  min-height: 32px;
+}
+
+.aujar-nepali-date-step {
+  padding: 0 8px;
+  font-size: 1.2em;
+  border-radius: 8px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.aujar-nepali-date-step:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.aujar-nepali-date-step-value {
+  font-weight: bold;
+}
+
+.aujar-nepali-date-switch {
+  padding: 3px 12px;
+  border-radius: 6px;
+  background-color: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.7);
+  font-weight: bold;
+}
+
+.aujar-nepali-date-switch:hover {
+  background-color: rgba(255, 255, 255, 0.12);
+}
+
+.aujar-nepali-date-switch:checked {
+  background-color: #ffffff;
+  color: #1e1e1e;
+}
+
+.aujar-nepali-date-small {
+  padding: 2px 8px;
+  font-size: 0.85em;
+}
+
+.aujar-nepali-date-cancel,
+.aujar-nepali-date-go {
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-weight: bold;
+}
+
+.aujar-nepali-date-cancel {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.aujar-nepali-date-cancel:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.aujar-nepali-date-go {
+  background-color: #b3261e;
+  color: #ffffff;
+}
+
+.aujar-nepali-date-go:hover {
+  background-color: #c9342b;
+}
+
+/* The picked day. */
+.aujar-nepali-date-day-panel {
+  spacing: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background-color: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  max-width: 452px;
+}
+
+.aujar-nepali-date-day-title {
+  font-weight: bold;
+  font-size: 1.05em;
+}
+
+.aujar-nepali-date-notes {
+  spacing: 4px;
+}
+
+.aujar-nepali-date-note {
+  spacing: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.aujar-nepali-date-note-title {
+  font-weight: bold;
+}
+
+.aujar-nepali-date-add {
+  spacing: 6px;
+  padding-top: 2px;
+}
+
+.aujar-nepali-date-entry {
+  min-height: 28px;
+  border-radius: 8px;
+}
+
+.aujar-nepali-date-save {
+  padding: 4px 12px;
+}
+
+.aujar-nepali-date-error {
+  font-size: 0.85em;
+  color: #ff6b6b;
 }

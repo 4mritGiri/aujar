@@ -301,6 +301,9 @@ impl LauncherView {
 
         self.news_detail = None;
         self.bs_month = None;
+        self.bs_day = None;
+        self.bs_jump = None;
+        self.patro_notes.replace(None);
         self.preview_scroll.set_offset(point(px(0.), px(0.)));
         self.quote_hover = None;
         self.quote_drag = None;

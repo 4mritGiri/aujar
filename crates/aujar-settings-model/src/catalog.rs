@@ -87,6 +87,8 @@ pub enum PageId {
     TextExtractor,
     /// Keep the computer awake.
     Awake,
+    /// The Nepali calendar: festivals, tithis, the top-bar date and your notes.
+    Patro,
     /// One keyboard and mouse across machines.
     MouseBorders,
     /// Saved remote desktop connections.
@@ -114,7 +116,7 @@ pub struct PageMeta {
 
 impl PageId {
     /// Every page in sidebar order: grouped by [`Section`], then as listed here.
-    pub const ALL: [PageId; 12] = [
+    pub const ALL: [PageId; 13] = [
         PageId::Appearance,
         PageId::Search,
         PageId::Web,
@@ -123,6 +125,7 @@ impl PageId {
         PageId::ColorPicker,
         PageId::TextExtractor,
         PageId::Awake,
+        PageId::Patro,
         PageId::MouseBorders,
         PageId::NexDesk,
         PageId::Backup,
@@ -199,6 +202,15 @@ impl PageId {
                 keywords: "awake sleep suspend keep on caffeine screen idle lock timer prevent \
                            stay",
             },
+            Self::Patro => PageMeta {
+                title: "Patro",
+                heading: "Patro \u{b7} Nepali Calendar",
+                blurb: "Festivals, tithis, the top-bar date and your notes",
+                group: Group::Utilities,
+                keywords: "patro nepali calendar bs bikram sambat date miti tithi festival \
+                           festivals holiday holidays hamro events notes note top bar panel \
+                           gnome",
+            },
             Self::MouseBorders => PageMeta {
                 title: "Mouse Borders",
                 heading: "Mouse Borders \u{b7} Desk Topology",
@@ -245,6 +257,7 @@ impl PageId {
             Self::ColorPicker => "color-picker",
             Self::TextExtractor => "text-extractor",
             Self::Awake => "awake",
+            Self::Patro => "patro",
             Self::MouseBorders => "mouse-borders",
             Self::NexDesk => "nexdesk",
             Self::Backup => "backup",

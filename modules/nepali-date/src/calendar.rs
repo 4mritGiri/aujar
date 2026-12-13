@@ -36,6 +36,8 @@ pub struct DayInfo {
 /// A day of a month grid.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GridDay {
+    /// Its BS date: `2083-08-27`.
+    pub bs: String,
     pub day: u8,
     /// The day in Devanagari digits.
     pub day_np: String,
@@ -52,6 +54,8 @@ pub struct GridDay {
     pub events: Vec<String>,
     pub holiday: bool,
     pub weekend: bool,
+    /// Your events and notes on it, once [`crate::notes::apply`]d.
+    pub notes: Vec<crate::notes::Note>,
 }
 
 /// A BS month for a calendar: its name, the weekday it starts on, and its days.
@@ -79,6 +83,8 @@ pub struct MonthView {
     pub cells: Vec<Option<GridDay>>,
     /// Whether Hamro Patro's festivals were put on the days.
     pub festivals: bool,
+    /// Whether a day's cell shows its first festival (they are listed under the month anyway).
+    pub cell_events: bool,
     /// The months around it, for the arrows: `[year, month]`.
     pub previous: (i32, u8),
     pub next: (i32, u8),
@@ -210,7 +216,24 @@ pub fn month(year: i32, month: u8) -> Result<MonthView, String> {
         days,
         cells,
         festivals: false,
+        cell_events: true,
     })
+}
+
+/// The number of days in the AD `month` of `year` (0 for a month that does not exist).
+pub fn ad_month_length(year: i32, month: u8) -> u8 {
+    if (1..=12).contains(&month) {
+        npdatetime::core::date::gregorian_days_in_month(year, month)
+    } else {
+        0
+    }
+}
+
+/// The number of days in each month of the BS `year`, Baisakh first.
+pub fn month_lengths(year: i32) -> Result<Vec<u8>, String> {
+    (1..=12)
+        .map(|month| NepaliDate::days_in_month(year, month).map_err(|error| error.to_string()))
+        .collect()
 }
 
 /// Every day of a BS month, as grid days.
@@ -228,6 +251,7 @@ fn month_days(
         let (ad_year, ad_month, ad_day) = date.to_gregorian().map_err(|error| error.to_string())?;
 
         days.push(GridDay {
+            bs: format!("{year}-{month:02}-{day:02}"),
             day,
             day_np: devanagari(&day.to_string()),
             ad_day,
@@ -239,6 +263,7 @@ fn month_days(
             events: Vec::new(),
             holiday: false,
             weekend: false,
+            notes: Vec::new(),
         });
     }
 
