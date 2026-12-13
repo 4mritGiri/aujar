@@ -178,6 +178,9 @@ pub struct LauncherView {
     /// The BS month the Nepali date preview shows, once moved with its arrows; `None` is the
     /// month of the selected answer.
     pub bs_month: Option<(i32, u8)>,
+    /// Hamro Patro's festivals of the BS months shown so far, while the launcher runs.
+    pub patro:
+        std::cell::RefCell<std::collections::HashMap<(i32, u8), super::nepali_calendar::Patro>>,
     /// The PDF pages and copied text of the previewed file.
     pub(crate) file_view: Option<super::file_view::FileView>,
     pub selected: usize,
@@ -280,6 +283,7 @@ impl LauncherView {
             preview_full: false,
             news_detail: None,
             bs_month: None,
+            patro: Default::default(),
             file_view: None,
             selected: 0,
             status: None,

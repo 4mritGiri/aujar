@@ -99,3 +99,30 @@ fn out_of_range_dates_are_errors_not_panics() {
     assert!(day_info_ad(1800, 1, 1).is_err());
     assert!(today().is_ok());
 }
+
+#[test]
+fn the_grid_is_whole_weeks_with_the_neighbouring_days() {
+    // Mangsir 2083: 29 days from Tuesday 17 November 2026 (as printed patros show it).
+    let view = month(2083, 8).expect("mangsir");
+
+    assert_eq!(view.days.len(), 29);
+    assert_eq!(view.first_weekday, 2);
+    assert_eq!(view.ad_short, "Nov/Dec 2026");
+    assert_eq!(view.weekdays_long[0], "आइतबार");
+    assert_eq!(view.cells.len() % 7, 0);
+    assert!(view.cells.iter().all(Option::is_some));
+
+    let cells: Vec<&GridDay> = view.cells.iter().flatten().collect();
+
+    // Kartik 2083's last two days, then Mangsir 1 on the Tuesday.
+    assert!(!cells[0].in_month && !cells[1].in_month);
+    assert_eq!(cells[2].day, 1);
+    assert!(cells[2].in_month);
+    assert_eq!(cells[2].ad, "2026-11-17");
+
+    // After Mangsir 29 (15 December), Poush 1 to 4 end the last week.
+    let after: Vec<u8> = cells[2 + 29..].iter().map(|day| day.day).collect();
+    assert_eq!(after, [1, 2, 3, 4]);
+    assert!(cells[2 + 29..].iter().all(|day| !day.in_month));
+    assert_eq!(month(2082, 9).expect("poush").ad_short, "Dec 2025/Jan 2026");
+}

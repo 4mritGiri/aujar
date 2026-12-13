@@ -1,76 +1,160 @@
-/* The Nepali date next to the clock, and its month calendar. */
+/* The Nepali date next to the clock, and its month calendar (laid out like a printed patro). */
 .aujar-nepali-date-label {
   font-weight: bold;
 }
 
 .aujar-nepali-date-box {
+  spacing: 8px;
+  min-width: 440px;
+}
+
+.aujar-nepali-date-header {
   spacing: 6px;
-  min-width: 300px;
+  padding-bottom: 4px;
 }
 
-.aujar-nepali-date-headline {
-  font-size: 1.2em;
-  font-weight: bold;
-}
-
-.aujar-nepali-date-details,
-.aujar-nepali-date-span {
-  font-size: 0.85em;
-  color: rgba(255, 255, 255, 0.65);
-}
-
-.aujar-nepali-date-nav {
-  padding-top: 6px;
+.aujar-nepali-date-names {
+  spacing: 8px;
 }
 
 .aujar-nepali-date-title {
-  font-weight: bold;
+  font-size: 1.45em;
+  font-weight: 800;
 }
 
-.aujar-nepali-date-arrow {
-  padding: 2px 10px;
-  border-radius: 8px;
-  font-size: 1.3em;
-}
-
-.aujar-nepali-date-arrow:hover {
-  background-color: rgba(255, 255, 255, 0.1);
-}
-
-.aujar-nepali-date-grid {
-  padding-top: 4px;
-}
-
-.aujar-nepali-date-head {
-  font-size: 0.8em;
+.aujar-nepali-date-span,
+.aujar-nepali-date-details {
+  font-size: 0.85em;
   color: rgba(255, 255, 255, 0.6);
-  padding: 2px 0;
 }
 
-.aujar-nepali-date-day {
-  padding: 3px 0;
-  margin: 1px;
-  border-radius: 8px;
-  min-width: 36px;
-}
-
-.aujar-nepali-date-today {
-  background-color: #3584e4;
-}
-
-.aujar-nepali-date-number {
+.aujar-nepali-date-headline {
+  padding-top: 4px;
   font-weight: bold;
 }
 
-.aujar-nepali-date-holiday {
+.aujar-nepali-date-today-button {
+  padding: 3px 12px;
+  border-radius: 8px;
+  border: 1px solid #e05252;
   color: #ff7b72;
+  font-weight: bold;
 }
 
-.aujar-nepali-date-today .aujar-nepali-date-holiday {
+.aujar-nepali-date-today-button:checked {
+  background-color: #c0392b;
+  border-color: #c0392b;
   color: #ffffff;
 }
 
+.aujar-nepali-date-arrow {
+  width: 30px;
+  height: 30px;
+  border-radius: 15px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  font-size: 1.3em;
+}
+
+.aujar-nepali-date-arrow:hover,
+.aujar-nepali-date-today-button:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.aujar-nepali-date-head {
+  font-size: 0.82em;
+  font-weight: bold;
+  color: rgba(255, 255, 255, 0.7);
+  padding: 2px 0 6px 0;
+}
+
+/* Lined cells: each draws its right and bottom edge; the first column and row add the rest. */
+.aujar-nepali-date-day {
+  min-width: 64px;
+  max-width: 64px;
+  min-height: 62px;
+  padding: 1px 4px 4px 4px;
+  border-right: 1px solid rgba(255, 255, 255, 0.12);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.aujar-nepali-date-first {
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.aujar-nepali-date-top {
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.aujar-nepali-date-other {
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.aujar-nepali-date-other .aujar-nepali-date-number,
+.aujar-nepali-date-other .aujar-nepali-date-ad {
+  color: rgba(255, 255, 255, 0.3);
+}
+
+.aujar-nepali-date-today {
+  background-color: #2e7d4f;
+  border-radius: 6px;
+}
+
+.aujar-nepali-date-number {
+  font-size: 1.45em;
+}
+
+.aujar-nepali-date-holiday {
+  color: #ff6b6b;
+}
+
+.aujar-nepali-date-today .aujar-nepali-date-number,
+.aujar-nepali-date-today .aujar-nepali-date-ad {
+  color: #ffffff;
+  font-weight: bold;
+}
+
 .aujar-nepali-date-ad {
-  font-size: 0.7em;
-  color: rgba(255, 255, 255, 0.55);
+  font-size: 0.72em;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.aujar-nepali-date-event,
+.aujar-nepali-date-tithi {
+  font-size: 0.62em;
+  color: rgba(255, 255, 255, 0.6);
+  min-height: 1.2em;
+}
+
+.aujar-nepali-date-event.aujar-nepali-date-holiday {
+  color: #ff6b6b;
+}
+
+.aujar-nepali-date-today .aujar-nepali-date-event,
+.aujar-nepali-date-today .aujar-nepali-date-tithi {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.aujar-nepali-date-festivals {
+  spacing: 3px;
+  padding-top: 6px;
+}
+
+.aujar-nepali-date-festival {
+  spacing: 10px;
+  max-width: 452px;
+}
+
+.aujar-nepali-date-festival-day {
+  min-width: 26px;
+  font-weight: bold;
+  text-align: right;
+}
+
+.aujar-nepali-date-festival-text {
+  font-size: 0.85em;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.aujar-nepali-date-festival-scroll {
+  max-height: 180px;
 }

@@ -16,6 +16,9 @@ pub enum NepaliDateAction {
         year: Option<i32>,
         /// BS month, 1 (Baisakh) to 12 (Chaitra).
         month: Option<u8>,
+        /// Festivals only from the kept copy: never ask Hamro Patro (answers at once).
+        #[arg(long)]
+        offline: bool,
     },
 
     /// Convert a date: `bs 2082-08-27` to AD, `ad 2026-12-13` to BS.
@@ -39,7 +42,11 @@ pub fn run(action: Option<NepaliDateAction>, json: bool) -> Result<()> {
                 println!("{} AD \u{b7} FY {}", day.ad_text, day.fiscal_year);
             }
         }
-        NepaliDateAction::Month { year, month } => {
+        NepaliDateAction::Month {
+            year,
+            month,
+            offline,
+        } => {
             let (year, month) = match (year, month) {
                 (Some(year), Some(month)) => (year, month),
                 (None, None) => {
@@ -49,7 +56,12 @@ pub fn run(action: Option<NepaliDateAction>, json: bool) -> Result<()> {
                 }
                 _ => return Err(anyhow!("give both the year and the month, or neither")),
             };
-            let view = aujar_nepali_date::month(year, month).map_err(|error| anyhow!(error))?;
+            let mut view = aujar_nepali_date::month(year, month).map_err(|error| anyhow!(error))?;
+
+            // Festivals, holidays and tithis from Hamro Patro (kept for a week).
+            if let Some(days) = aujar_nepali_date::patro::festivals(year, month, !offline) {
+                aujar_nepali_date::patro::apply(&mut view, &days);
+            }
 
             if json {
                 println!("{}", serde_json::to_string(&view)?);
@@ -102,5 +114,26 @@ fn print_month(view: &aujar_nepali_date::MonthView) {
 
     if !line.is_empty() {
         println!("{}", line.trim_end());
+    }
+
+    // The month's festivals, a line each (holidays marked).
+    let festive: Vec<_> = view
+        .days
+        .iter()
+        .filter(|day| !day.events.is_empty())
+        .collect();
+
+    if !festive.is_empty() {
+        println!();
+    }
+
+    for day in festive {
+        let mark = if day.holiday && !day.weekend {
+            " (holiday)"
+        } else {
+            ""
+        };
+
+        println!("{:>3}  {}{mark}", day.day, day.events.join(" / "));
     }
 }

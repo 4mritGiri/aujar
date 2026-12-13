@@ -44,6 +44,14 @@ pub struct GridDay {
     pub ad: String,
     pub weekday: u8,
     pub today: bool,
+    /// False for the days of the months before and after, which fill the first and last weeks.
+    pub in_month: bool,
+    /// From Hamro Patro, once [`crate::patro::apply`]d: the tithi, the festivals and whether
+    /// it is a public holiday.
+    pub tithi: Option<String>,
+    pub events: Vec<String>,
+    pub holiday: bool,
+    pub weekend: bool,
 }
 
 /// A BS month for a calendar: its name, the weekday it starts on, and its days.
@@ -57,10 +65,20 @@ pub struct MonthView {
     pub title_en: String,
     /// The AD months it spans: `November – December 2026`.
     pub ad_span: String,
+    /// The same, short: `Nov/Dec 2026`, or `Dec 2026/Jan 2027`.
+    pub ad_short: String,
     /// The weekday of day 1 (0 = Sunday): blank cells before it.
     pub first_weekday: u8,
+    /// `आइत` .. `शनि`.
     pub weekdays: [&'static str; 7],
+    /// `आइतबार` .. `शनिबार`.
+    pub weekdays_long: [&'static str; 7],
     pub days: Vec<GridDay>,
+    /// The month in whole weeks (Sunday first): its days, with the end of the month before and
+    /// the start of the month after around them. `None` only past the end of the BS tables.
+    pub cells: Vec<Option<GridDay>>,
+    /// Whether Hamro Patro's festivals were put on the days.
+    pub festivals: bool,
     /// The months around it, for the arrows: `[year, month]`.
     pub previous: (i32, u8),
     pub next: (i32, u8),
@@ -131,8 +149,78 @@ fn describe(date: NepaliDate) -> Result<DayInfo, String> {
 
 /// The BS month `year`-`month` laid out for a calendar.
 pub fn month(year: i32, month: u8) -> Result<MonthView, String> {
+    let today = today()
+        .ok()
+        .map(|today| (today.bs_year, today.bs_month, today.bs_day));
+    let days = month_days(year, month, today, true)?;
+    let previous = if month == 1 {
+        (year - 1, 12)
+    } else {
+        (year, month - 1)
+    };
+    let next = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+
+    let first = days.first().ok_or("an empty month")?;
+    let last = days.last().ok_or("an empty month")?;
+    let ad_span = ad_span(&first.ad, &last.ad);
+    let ad_short = ad_short(&first.ad, &last.ad);
+    let first_weekday = first.weekday;
+    let month_index = usize::from(month - 1);
+
+    // The first week starts with the last days of the month before, the last week ends with
+    // the first days of the month after.
+    let lead = usize::from(first_weekday % 7);
+    let mut cells: Vec<Option<GridDay>> = match month_days(previous.0, previous.1, today, false) {
+        Ok(before) => before[before.len().saturating_sub(lead)..]
+            .iter()
+            .cloned()
+            .map(Some)
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+
+    cells.resize(lead, None);
+    cells.extend(days.iter().cloned().map(Some));
+
+    let tail = (7 - cells.len() % 7) % 7;
+    let after = month_days(next.0, next.1, today, false).unwrap_or_default();
+
+    cells.extend((0..tail).map(|index| after.get(index).cloned()));
+
+    Ok(MonthView {
+        year,
+        month,
+        title_np: format!(
+            "{} {}",
+            MONTHS_NP[month_index],
+            devanagari(&year.to_string())
+        ),
+        title_en: format!("{} {year}", MONTHS_EN[month_index]),
+        ad_span,
+        ad_short,
+        first_weekday,
+        weekdays: WEEKDAYS_SHORT_NP,
+        weekdays_long: WEEKDAYS_NP,
+        previous,
+        next,
+        days,
+        cells,
+        festivals: false,
+    })
+}
+
+/// Every day of a BS month, as grid days.
+fn month_days(
+    year: i32,
+    month: u8,
+    today: Option<(i32, u8, u8)>,
+    in_month: bool,
+) -> Result<Vec<GridDay>, String> {
     let length = NepaliDate::days_in_month(year, month).map_err(|error| error.to_string())?;
-    let today = today().ok();
     let mut days = Vec::with_capacity(usize::from(length));
 
     for day in 1..=length {
@@ -145,41 +233,41 @@ pub fn month(year: i32, month: u8) -> Result<MonthView, String> {
             ad_day,
             ad: format!("{ad_year}-{ad_month:02}-{ad_day:02}"),
             weekday: weekday(ad_year, ad_month, ad_day),
-            today: today.as_ref().is_some_and(|today| {
-                (today.bs_year, today.bs_month, today.bs_day) == (year, month, day)
-            }),
+            today: today == Some((year, month, day)),
+            in_month,
+            tithi: None,
+            events: Vec::new(),
+            holiday: false,
+            weekend: false,
         });
     }
 
-    let first = days.first().ok_or("an empty month")?;
-    let last = days.last().ok_or("an empty month")?;
-    let ad_span = ad_span(&first.ad, &last.ad);
-    let month_index = usize::from(month - 1);
+    Ok(days)
+}
 
-    Ok(MonthView {
-        year,
-        month,
-        title_np: format!(
-            "{} {}",
-            MONTHS_NP[month_index],
-            devanagari(&year.to_string())
-        ),
-        title_en: format!("{} {year}", MONTHS_EN[month_index]),
-        ad_span,
-        first_weekday: first.weekday,
-        weekdays: WEEKDAYS_SHORT_NP,
-        previous: if month == 1 {
-            (year - 1, 12)
-        } else {
-            (year, month - 1)
-        },
-        next: if month == 12 {
-            (year + 1, 1)
-        } else {
-            (year, month + 1)
-        },
-        days,
-    })
+/// `Nov/Dec 2026`, or `Dec 2026/Jan 2027`, from two ISO dates.
+fn ad_short(first: &str, last: &str) -> String {
+    let parts = |iso: &str| -> (String, String) {
+        let mut pieces = iso.split('-');
+        let year = pieces.next().unwrap_or_default().to_owned();
+        let month = pieces
+            .next()
+            .and_then(|month| month.parse::<usize>().ok())
+            .and_then(|month| MONTHS_AD.get(month.wrapping_sub(1)))
+            .map(|name| name.chars().take(3).collect())
+            .unwrap_or_default();
+
+        (year, month)
+    };
+
+    let (first_year, first_month) = parts(first);
+    let (last_year, last_month) = parts(last);
+
+    if first_year == last_year {
+        format!("{first_month}/{last_month} {last_year}")
+    } else {
+        format!("{first_month} {first_year}/{last_month} {last_year}")
+    }
 }
 
 /// `November – December 2026`, or `December 2026 – January 2027`, from two ISO dates.
