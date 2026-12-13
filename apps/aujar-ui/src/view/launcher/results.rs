@@ -7,13 +7,15 @@ use crate::model::{
     definition_parts, icon_for_kind, is_card, is_dangerous, is_inert, kind_meta, price_direction,
     tile_color,
 };
+use crate::support::files::thumb_prefix;
 use crate::theme::rounded_px;
+use crate::thumbs;
 use aujar_ipc::SearchHit;
 use gpui::{
     AnyElement, Context, ExternalDragPayload, FileDragPaths, FontWeight, MouseButton,
-    MouseDownEvent, SharedString, div, img, prelude::*, px, rgb, rgba, svg,
+    MouseDownEvent, ObjectFit, SharedString, div, img, prelude::*, px, rgb, rgba, svg,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 impl LauncherView {
     /// A stroke icon from the embedded set, tinted `color`.
@@ -25,8 +27,38 @@ impl LauncherView {
             .text_color(rgb(color))
     }
 
-    /// The icon tile of a result: the application's own icon when there is one, otherwise a
-    /// colored rounded square with a glyph for its kind.
+    /// The cached small picture of a file result (a reduced photo, a PDF's first page, a video
+    /// frame), once it has been made. See [`LauncherView::request_file_thumbs`].
+    pub fn file_thumb(&self, hit: &SearchHit) -> Option<PathBuf> {
+        if !self.settings.appearance.show_icons || hit.kind != "file" {
+            return None;
+        }
+
+        let path = Path::new(hit.id.strip_prefix("files:open:")?);
+        let extension = thumbs::extension_of(path);
+
+        if !thumbs::is_picture(&extension) && !thumbs::wanted(&extension) {
+            return None;
+        }
+
+        Some(thumb_prefix(path).with_extension("png")).filter(|png| png.is_file())
+    }
+
+    /// A file's picture in a square tile, cropped to fill it.
+    pub fn thumb_tile(&self, png: PathBuf, tile: f32) -> AnyElement {
+        rounded_px(div(), (tile * 0.22).min(10.))
+            .size(px(tile))
+            .flex_shrink_0()
+            .overflow_hidden()
+            .border_1()
+            .border_color(rgba(self.palette.border))
+            .bg(rgba(self.palette.subtle))
+            .child(img(png).size_full().object_fit(ObjectFit::Cover))
+            .into_any_element()
+    }
+
+    /// The icon tile of a result: the application's own icon or the file's picture when there is
+    /// one, otherwise a colored rounded square with a glyph for its kind.
     pub fn leading(&self, hit: &SearchHit, tile: f32) -> AnyElement {
         if self.settings.appearance.show_icons {
             if let Some(icon) = hit.icon.as_deref() {
@@ -35,6 +67,10 @@ impl LauncherView {
                     .flex_shrink_0()
                     .into_any_element();
             }
+        }
+
+        if let Some(png) = self.file_thumb(hit) {
+            return self.thumb_tile(png, tile);
         }
 
         // An application without an icon file: its initial on a stable color.

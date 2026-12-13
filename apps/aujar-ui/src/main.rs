@@ -17,6 +17,7 @@ mod markup;
 mod model;
 mod news_detail;
 mod news_doc;
+mod pdf_pages;
 mod pin;
 mod quote_card;
 mod quote_plot;

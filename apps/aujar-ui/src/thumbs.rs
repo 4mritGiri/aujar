@@ -4,6 +4,7 @@
 //! A picture is made once, into Aujar's cache (`<cache>/aujar/thumbs/<hash>.png`, see
 //! `crate::support::files::thumb_prefix`), by whatever the computer already has:
 //!
+//! * pictures: a reduced copy, so a list of photos does not hold every photo at full size;
 //! * PDFs: poppler's `pdftoppm`;
 //! * videos: `ffmpegthumbnailer`, or else `ffmpeg`;
 //! * everything else the desktop can thumbnail (documents, books, ...): the programs named in the
@@ -27,6 +28,19 @@ const SIZE: u32 = 560;
 
 /// How long one program may take before it is stopped.
 const TIMEOUT_SECS: u64 = 20;
+
+/// Long side of the reduced copy of a picture (shown as a row's or a tile's icon).
+const PICTURE_SIZE: u32 = 256;
+
+/// Largest picture file reduced.
+const MAX_PICTURE_BYTES: u64 = 40 * 1024 * 1024;
+
+/// Extensions of pictures (shown as themselves in the preview, reduced in lists).
+pub const PICTURE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+
+pub fn is_picture(extension: &str) -> bool {
+    PICTURE_EXTENSIONS.contains(&extension)
+}
 
 /// Extensions of videos.
 pub const VIDEO_EXTENSIONS: &[&str] = &[
@@ -232,6 +246,10 @@ fn program_exists(program: &str) -> bool {
 
 /// Whether this computer can make a picture for files with this extension.
 pub fn available(extension: &str) -> bool {
+    if is_picture(extension) {
+        return true;
+    }
+
     let Some(mime) = mime_for(extension) else {
         return false;
     };
@@ -427,6 +445,40 @@ fn from_thumbnailer(path: &Path, mime: &str, out: &Path) -> bool {
     run_with_timeout(command, TIMEOUT_SECS) && out.is_file()
 }
 
+/// A reduced copy of a picture at `final_png`, at most `PICTURE_SIZE` pixels on its long side.
+fn reduced_picture(path: &Path, final_png: &Path) -> bool {
+    if fs::metadata(path).map_or(true, |meta| meta.len() > MAX_PICTURE_BYTES) {
+        return false;
+    }
+
+    let Ok(picture) = image::ImageReader::open(path)
+        .and_then(|reader| reader.with_guessed_format())
+        .map_err(image::ImageError::IoError)
+        .and_then(|reader| reader.decode())
+    else {
+        return false;
+    };
+
+    if let Some(parent) = final_png.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+
+    let part = final_png.with_extension("part.png");
+    let small = picture.thumbnail(PICTURE_SIZE, PICTURE_SIZE);
+
+    if small
+        .save_with_format(&part, image::ImageFormat::Png)
+        .is_ok()
+        && fs::rename(&part, final_png).is_ok()
+    {
+        return true;
+    }
+
+    let _ = fs::remove_file(&part);
+
+    false
+}
+
 /// Make the picture for `path` at `final_png` (a `thumb_prefix` path with `.png`). `true` when
 /// it exists afterwards.
 fn generate(path: &Path, final_png: &Path) -> bool {
@@ -435,6 +487,10 @@ fn generate(path: &Path, final_png: &Path) -> bool {
     }
 
     let extension = extension_of(path);
+
+    if is_picture(&extension) {
+        return reduced_picture(path, final_png);
+    }
 
     let Some(mime) = mime_for(&extension) else {
         return false;
@@ -683,6 +739,31 @@ MimeType=video/mp4;video/webm;;
         assert!(begin(broken));
         finish(broken, false);
         assert!(!begin(broken), "a failure is not retried this session");
+    }
+
+    #[test]
+    fn pictures_get_a_reduced_copy() {
+        let dir = std::env::temp_dir().join(format!("aujar-thumbs-pic-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let photo = dir.join("photo.JPG");
+        let out = dir.join("small.png");
+
+        image::RgbImage::from_pixel(1200, 600, image::Rgb([200, 40, 40]))
+            .save_with_format(&photo, image::ImageFormat::Jpeg)
+            .expect("photo");
+
+        assert!(is_picture(&extension_of(&photo)) && available("jpg"));
+        assert!(generate(&photo, &out));
+
+        let small = image::open(&out).expect("small copy");
+        assert_eq!((small.width(), small.height()), (256, 128));
+
+        // Not a picture after all: nothing is made.
+        let fake = dir.join("fake.png");
+        let _ = fs::write(&fake, b"not a picture");
+        assert!(!generate(&fake, &dir.join("fake-small.png")));
+
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

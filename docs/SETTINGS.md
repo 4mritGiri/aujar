@@ -166,8 +166,14 @@ Clipboard history notes: on X11 (`xclip`) and wlroots/KDE Wayland (`wl-clipboard
 watcher records every copy. GNOME's Wayland session forbids that, so there the history only
 gains what is on the clipboard each time you open the launcher.
 
-PDFs get a first-page thumbnail in the preview pane (needs `pdftoppm` from poppler-utils; cached in
-`~/.cache/aujar/thumbs`).
+File results show a small picture instead of the generic icon: pictures a reduced copy, PDFs their
+first page, videos a frame (cached in `~/.cache/aujar/thumbs`). The preview reads the file in place
+and scrolls (wheel or PgUp/PgDn; the ⤢ button gives it the whole window): a picture at the pane's
+width with its dimensions, a PDF's pages (three at first, "Show more pages" ten at a time; needs
+`pdftoppm` from poppler-utils; the last 60 documents are kept in `~/.cache/aujar/file-pages`), or
+the first 400 lines of a text file. **Copy text** on a PDF or a picture puts its text on the
+clipboard: a PDF's own text (`pdftotext`), or for a scan or a picture the Text Extractor's OCR with
+its language setting (a scan's first ten pages).
 
 Copied pictures and files copied in the file manager appear in the clipboard history as thumbnails (captured when the launcher opens; pictures are kept for this session only, in `~/.cache/aujar/clips`). The Files button shows your recent files as a grid ("Suggestions": the ones you open most from Aujar; "Recents"); typing or a file type chip gives the detailed list, and the chip you chose appears as a token in the bar (Backspace removes it). Videos, PDFs and documents get a picture in the preview and in the Files grid when the tools for it are
 installed: `ffmpegthumbnailer` or `ffmpeg` for videos, `pdftoppm` for PDFs, and the desktop's own

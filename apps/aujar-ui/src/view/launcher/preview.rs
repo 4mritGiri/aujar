@@ -11,32 +11,43 @@ use crate::support::files::{
     thumb_prefix,
 };
 use crate::support::text::first_chars;
-use crate::support::time::age_text;
-use crate::theme::rounded_px;
+use crate::support::time::{copied_text, local_stamp, now_secs};
 use crate::{clips, lookahead, thumbs};
 use aujar_config::PreviewSide;
 use aujar_ipc::SearchHit;
-use gpui::{AnyElement, Context, FontWeight, canvas, div, img, point, prelude::*, px, rgb, rgba};
+use gpui::{AnyElement, Context, FontWeight, canvas, div, point, prelude::*, px, rgb, rgba};
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 /// Details shown in the right-hand panel for the selected result.
 pub struct Preview {
-    title: String,
+    pub(super) title: String,
     /// What it is, under the title: "PDF document", "Folder", "Application", ...
-    badge: String,
-    rows: Vec<(&'static str, String)>,
+    pub(super) badge: String,
+    pub(super) rows: Vec<(&'static str, String)>,
     /// A few names from inside a folder.
-    entries: Vec<String>,
-    /// First lines of a text file, or the full text of a clipboard entry.
-    text: Option<String>,
-    image: Option<PathBuf>,
+    pub(super) entries: Vec<String>,
+    /// The start of a text file, or the text of a clipboard entry.
+    pub(super) text: Option<String>,
+    pub(super) image: Option<PathBuf>,
+    /// The file previewed (not a folder): its pages and text are read by `file_view`.
+    pub(super) file: Option<PathBuf>,
     /// A PDF, video or document whose picture is not cached yet; the view asks the bridge to
     /// make it.
     thumb_request: Option<PathBuf>,
+}
+
+impl Preview {
+    /// The line under the title: its kind, and its size when it has one.
+    pub(super) fn summary(&self) -> String {
+        match self.rows.iter().find(|(name, _)| *name == "Size") {
+            Some((_, size)) => format!("{} \u{b7} {size}", self.badge),
+            None => self.badge.clone(),
+        }
+    }
 }
 
 /// What Enter does for a result, in words (NEPSE results are not stock quotes to open).
@@ -62,6 +73,7 @@ fn build_preview(hit: &SearchHit, clips: &[ClipEntry]) -> Preview {
         entries: Vec::new(),
         text: None,
         image: None,
+        file: None,
         thumb_request: None,
     };
 
@@ -107,24 +119,30 @@ fn build_preview(hit: &SearchHit, clips: &[ClipEntry]) -> Preview {
                     preview.rows.push(("Size", human_size(meta.len())));
                 }
 
-                let since = |time: std::io::Result<SystemTime>| {
-                    time.and_then(|time| {
-                        SystemTime::now()
-                            .duration_since(time)
-                            .map_err(std::io::Error::other)
-                    })
-                    .ok()
+                // "yesterday 1:06 PM", as the row says it.
+                let now = now_secs();
+                let when = |time: std::io::Result<SystemTime>| {
+                    let secs = time
+                        .ok()?
+                        .duration_since(SystemTime::UNIX_EPOCH)
+                        .ok()?
+                        .as_secs();
+                    let age = Duration::from_secs(now.saturating_sub(secs));
+
+                    Some(copied_text(local_stamp(now), local_stamp(secs), age))
                 };
 
-                if let Some(elapsed) = since(meta.modified()) {
-                    preview.rows.push(("Modified", age_text(elapsed)));
+                if let Some(text) = when(meta.modified()) {
+                    preview.rows.push(("Modified", text));
                 }
 
-                if let Some(elapsed) = since(meta.created()) {
-                    preview.rows.push(("Created", age_text(elapsed)));
+                if let Some(text) = when(meta.created()) {
+                    preview.rows.push(("Created", text));
                 }
 
                 if meta.is_file() {
+                    preview.file = Some(path.clone());
+
                     let extension = path
                         .extension()
                         .and_then(|ext| ext.to_str())
@@ -144,6 +162,13 @@ fn build_preview(hit: &SearchHit, clips: &[ClipEntry]) -> Preview {
                         && meta.len() < 15_000_000
                     {
                         preview.image = Some(path.clone());
+
+                        // Read from the file's header only.
+                        if let Ok((width, height)) = image::image_dimensions(&path) {
+                            preview
+                                .rows
+                                .insert(1, ("Dimensions", format!("{width} \u{d7} {height}")));
+                        }
                     } else if TEXT_EXTENSIONS.contains(&extension.as_str())
                         && meta.len() < 1_000_000
                     {
@@ -205,7 +230,7 @@ fn build_preview(hit: &SearchHit, clips: &[ClipEntry]) -> Preview {
                         "Length",
                         format!("{} characters", clip.text.chars().count()),
                     ));
-                    preview.text = Some(first_chars(&clip.text, 700));
+                    preview.text = Some(first_chars(&clip.text, 20_000));
                 }
                 None => {}
             }
@@ -290,6 +315,25 @@ impl LauncherView {
             None
         };
 
+        self.after_preview_built();
+    }
+
+    /// Build the preview of the same result again (its picture has just been made), keeping
+    /// where the pane is scrolled to.
+    pub fn rebuild_preview(&mut self) {
+        let Some(hit) = self.results.get(self.selected) else {
+            return;
+        };
+
+        if self.preview.is_none() || hit.kind == "suggestion" {
+            return;
+        }
+
+        self.preview = Some(build_preview(hit, &self.clips));
+        self.after_preview_built();
+    }
+
+    fn after_preview_built(&mut self) {
         if let Some(path) = self
             .preview
             .as_mut()
@@ -297,6 +341,13 @@ impl LauncherView {
         {
             self.request_thumb(&path);
         }
+
+        let file = self
+            .preview
+            .as_ref()
+            .and_then(|preview| preview.file.clone());
+
+        self.follow_file(file);
     }
 
     /// Ask for the picture of a file, unless it is already being made or failed before.
@@ -477,98 +528,37 @@ impl LauncherView {
             "definition" | "weather" | "stock" | "sports"
         );
 
-        let header: AnyElement = if rich {
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(self.leading(hit, 56.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_lg()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(pal.text))
-                                .child(preview.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(pal.text_dim))
-                                .child(preview.badge.clone()),
-                        ),
-                )
-                .into_any_element()
-        } else {
-            // The big preview: the image or PDF page, the start of a text file, or a large icon.
-            let hero: AnyElement = if let Some(path) = preview.image.clone() {
-                rounded_px(div(), 12.)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w_full()
-                    .h(px(176.))
-                    .overflow_hidden()
-                    .bg(rgba(pal.subtle))
-                    .child(img(path).w_full().max_h(px(176.)))
-                    .into_any_element()
-            } else if let Some(text) = preview.text.clone() {
-                rounded_px(div(), 12.)
-                    .w_full()
-                    .h(px(176.))
-                    .p_3()
-                    .overflow_hidden()
-                    .bg(rgba(pal.subtle))
-                    .text_xs()
-                    .text_color(rgb(pal.text_dim))
-                    .child(text)
-                    .into_any_element()
-            } else {
-                rounded_px(div(), 12.)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w_full()
-                    .h(px(132.))
-                    .bg(rgba(pal.subtle))
-                    .child(self.leading(hit, 84.))
-                    .into_any_element()
-            };
+        // Files, folders, applications, clips: the item pane (header, actions, contents).
+        if !rich {
+            let pane = self.render_item_pane(hit, preview, cx);
 
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(hero)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap_0p5()
-                        .px_2()
-                        .child(
-                            div()
-                                .text_base()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_center()
-                                .text_color(rgb(pal.text))
-                                .line_clamp(2)
-                                .child(preview.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(pal.text_dim))
-                                .child(preview.badge.clone()),
-                        ),
-                )
-                .into_any_element()
-        };
+            return Some(self.preview_frame(pane, cx));
+        }
+
+        let header = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(self.leading(hit, 56.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(pal.text))
+                            .child(preview.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(pal.text_dim))
+                            .child(preview.badge.clone()),
+                    ),
+            );
 
         // "Information": label on the left, value on the right.
         let info = (!preview.rows.is_empty()).then(|| {
@@ -604,76 +594,6 @@ impl LauncherView {
                 }))
         });
 
-        let contents = (!preview.entries.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .pt_3()
-                .border_t_1()
-                .border_color(rgba(pal.divider))
-                .child(label("Contents"))
-                .children(preview.entries.iter().map(|name| {
-                    div()
-                        .text_xs()
-                        .text_color(rgb(pal.text_dim))
-                        .truncate()
-                        .child(name.clone())
-                }))
-        });
-
-        // Open / Show in Folder, like Quick Look's buttons.
-        let button = |id: &'static str,
-                      text: &'static str,
-                      primary: bool,
-                      reveal: bool,
-                      cx: &mut Context<Self>| {
-            rounded_px(div(), 8.)
-                .id(id)
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_1()
-                .h(px(32.))
-                .cursor_pointer()
-                .text_sm()
-                .when(primary, |this| {
-                    this.bg(rgb(pal.accent)).text_color(rgb(pal.on_accent))
-                })
-                .when(!primary, |this| {
-                    this.bg(rgba(pal.subtle))
-                        .border_1()
-                        .border_color(rgba(pal.border))
-                        .text_color(rgb(pal.text))
-                        .hover(|style| style.bg(rgba(pal.hover)))
-                })
-                .on_click(cx.listener(move |this, _event, window, cx| {
-                    this.launch_selected(reveal, window, cx);
-                }))
-                .child(text)
-        };
-
-        let is_file = matches!(hit.kind.as_str(), "file" | "folder");
-        let launchable = is_file || hit.kind == "application";
-
-        let buttons = launchable.then(|| {
-            div()
-                .flex()
-                .flex_row()
-                .gap_2()
-                .pt_1()
-                .child(button(
-                    "preview-open",
-                    kind_meta(&hit.kind).1,
-                    true,
-                    false,
-                    cx,
-                ))
-                .when(is_file, |this| {
-                    this.child(button("preview-reveal", "Show in Folder", false, true, cx))
-                })
-        });
-
         // The pane scrolls; its content keeps its natural height (flex_shrink_0) and overflows
         // the pane's maximum height instead of being squeezed or cut off. Its width is dragged
         // at the divider; the swap button (shown on hover) moves it to the other side.
@@ -697,9 +617,7 @@ impl LauncherView {
                     // Settings for this kind of result, changed in place (°C / °F).
                     .children(quick)
                     .children(info)
-                    .children(contents)
-                    .children(body)
-                    .children(buttons),
+                    .children(body),
             );
 
         Some(self.preview_frame(pane.into_any_element(), cx))

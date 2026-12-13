@@ -107,6 +107,7 @@ pub fn age_text(elapsed: Duration) -> String {
         0..=59 => "just now".to_owned(),
         60..=3599 => format!("{} min ago", seconds / 60),
         3600..=86_399 => format!("{} h ago", seconds / 3600),
+        86_400..=172_799 => "1 day ago".to_owned(),
         _ => format!("{} days ago", seconds / 86_400),
     }
 }
@@ -158,6 +159,8 @@ mod tests {
             copied_text(now, stamp(2026, 280, 4, 8, 0), age(60 * 24 * 20)),
             "20 days ago"
         );
+        assert_eq!(age_text(Duration::from_secs(86_400 + 7200)), "1 day ago");
+        assert_eq!(age_text(Duration::from_secs(2 * 86_400)), "2 days ago");
         // New Year's Eve seen from New Year's Day.
         assert_eq!(
             copied_text(

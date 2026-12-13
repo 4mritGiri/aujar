@@ -59,9 +59,14 @@ pub fn apps_as_list() -> bool {
 }
 
 impl LauncherView {
-    /// Ask for the pictures of the Files grid's tiles (PDFs, videos, documents) that are not
-    /// cached yet. The pictures are made one at a time and the tiles redraw as they appear.
-    pub fn request_grid_thumbs(&self, hits: &[SearchHit]) {
+    /// Ask for the small pictures of the first file results (reduced photos, PDF pages, video
+    /// frames, documents) that are not cached yet. They are made one at a time and the rows and
+    /// tiles redraw as they appear.
+    pub fn request_file_thumbs(&self, hits: &[SearchHit]) {
+        if !self.settings.appearance.show_icons {
+            return;
+        }
+
         for hit in hits.iter().filter(|hit| hit.kind == "file").take(30) {
             let Some(path) = hit.id.strip_prefix("files:open:").map(Path::new) else {
                 continue;
@@ -69,7 +74,7 @@ impl LauncherView {
 
             let extension = thumbs::extension_of(path);
 
-            if thumbs::wanted(&extension)
+            if (thumbs::is_picture(&extension) || thumbs::wanted(&extension))
                 && thumbs::available(&extension)
                 && !thumb_prefix(path).with_extension("png").is_file()
             {
@@ -171,8 +176,17 @@ impl LauncherView {
             .into_any_element()
     }
 
-    /// The picture of a tile: a picture file is its own thumbnail, anything else shows its icon.
+    /// The picture of a tile: a file's small picture once made (a picture file shows itself
+    /// meanwhile), anything else its icon.
     fn tile_icon(&self, hit: &SearchHit) -> AnyElement {
+        if let Some(png) = self.file_thumb(hit) {
+            return img(png)
+                .size(px(52.))
+                .rounded_md()
+                .flex_shrink_0()
+                .into_any_element();
+        }
+
         if self.settings.appearance.show_icons && hit.kind == "file" && is_image_name(&hit.title) {
             if let Some(path) = hit.id.strip_prefix("files:open:") {
                 return img(PathBuf::from(path))
@@ -181,23 +195,6 @@ impl LauncherView {
                     .flex_shrink_0()
                     .into_any_element();
             }
-        }
-
-        // A PDF, video or document whose picture has been made shows it.
-        let made = Some(hit)
-            .filter(|hit| self.settings.appearance.show_icons && hit.kind == "file")
-            .and_then(|hit| hit.id.strip_prefix("files:open:"))
-            .map(Path::new)
-            .filter(|path| thumbs::wanted(&thumbs::extension_of(path)))
-            .map(|path| thumb_prefix(path).with_extension("png"))
-            .filter(|png| png.is_file());
-
-        if let Some(png) = made {
-            return img(png)
-                .size(px(52.))
-                .rounded_md()
-                .flex_shrink_0()
-                .into_any_element();
         }
 
         self.leading(

@@ -61,52 +61,6 @@ fn each_link_has_its_own_cache_folder() {
 }
 
 #[test]
-fn page_numbers_come_from_pdftoppm_names() {
-    assert_eq!(page_number("page-1.png"), Some(1));
-    assert_eq!(page_number("page-07.png"), Some(7));
-    assert_eq!(page_number("page-120.png"), Some(120));
-    assert_eq!(page_number("document.pdf"), None);
-    assert_eq!(page_number("page-x.png"), None);
-}
-
-#[test]
-fn drawn_pages_are_in_order_and_stop_at_a_gap() {
-    let dir = TempDir::new("pages");
-
-    for name in [
-        "page-02.png",
-        "page-01.png",
-        "page-03.png",
-        "page-05.png",
-        "document.pdf",
-    ] {
-        std::fs::write(dir.path().join(name), b"x").expect("file");
-    }
-
-    let names: Vec<String> = drawn_pages(dir.path())
-        .iter()
-        .map(|path| {
-            path.file_name()
-                .expect("name")
-                .to_string_lossy()
-                .into_owned()
-        })
-        .collect();
-
-    assert_eq!(names, ["page-01.png", "page-02.png", "page-03.png"]);
-    assert!(drawn_pages(&dir.path().join("missing")).is_empty());
-}
-
-#[test]
-fn the_page_count_is_read_from_pdfinfo() {
-    let info =
-        "Title:          AGM Minutes\nProducer:       x\nPages:          12\nEncrypted:      no\n";
-
-    assert_eq!(parse_page_count(info), Some(12));
-    assert_eq!(parse_page_count("Title: x\n"), None);
-}
-
-#[test]
 fn only_real_pdfs_are_kept() {
     let dir = TempDir::new("pdf");
     let pdf = dir.path().join("a.pdf");

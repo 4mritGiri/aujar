@@ -2,7 +2,7 @@
 //!
 //! The PDF is fetched with `curl` (HTTPS only, NEPSE's own site only, 20 MB at most) into
 //! `~/.cache/aujar/nepse-docs/<hash>/`, and its pages are drawn to PNG files beside it with
-//! poppler's `pdftoppm`, a few at a time. Everything stays in the cache, so a second look is
+//! poppler's `pdftoppm` ([`crate::pdf_pages`]), a few at a time. Everything stays in the cache, so a second look is
 //! instant. Blocking: run these off the UI thread.
 
 use std::{
@@ -11,27 +11,16 @@ use std::{
     process::{Command, Stdio},
 };
 
+use crate::pdf_pages::{self, Rendered};
 use crate::support::files::{cache_dir, on_path};
 
 /// The only site documents are fetched from.
 const SITE: &str = "https://nepalstock.com.np/";
 /// Largest document fetched.
 const MAX_BYTES: u64 = 20 * 1024 * 1024;
-/// Pages drawn at a time ("Show more pages" draws the next ones).
-pub const PAGES_AT_ONCE: usize = 10;
-/// Long side of a page picture, in pixels: sharp at the widest preview.
-const PAGE_PIXELS: &str = "1400";
-
-/// The pages drawn so far, and how many the document has.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Rendered {
-    pub pages: Vec<PathBuf>,
-    pub total: Option<usize>,
-}
-
 /// Whether documents can be shown here: `curl` fetches, `pdftoppm` draws.
 pub fn supported() -> bool {
-    on_path("curl") && on_path("pdftoppm")
+    on_path("curl") && pdf_pages::supported()
 }
 
 /// Whether `link` may be fetched: an `https` address on NEPSE's site with nothing that could
@@ -71,21 +60,7 @@ pub fn pages(link: &str, upto: usize) -> Result<Rendered, String> {
         download(link, &pdf)?;
     }
 
-    let total = page_count(&pdf);
-    let upto = total.map_or(upto, |total| upto.min(total)).max(1);
-    let drawn = drawn_pages(&folder);
-
-    if drawn.len() < upto {
-        draw(&pdf, &folder, drawn.len() + 1, upto)?;
-    }
-
-    let pages: Vec<PathBuf> = drawn_pages(&folder).into_iter().take(upto).collect();
-
-    if pages.is_empty() {
-        return Err("The document has no pages that can be shown.".to_owned());
-    }
-
-    Ok(Rendered { pages, total })
+    pdf_pages::render(&pdf, &folder, upto)
 }
 
 fn download(link: &str, pdf: &Path) -> Result<(), String> {
@@ -146,80 +121,6 @@ fn is_pdf(path: &Path) -> bool {
         .and_then(|mut file| file.read_exact(&mut magic))
         .is_ok()
         && &magic == b"%PDF-"
-}
-
-/// `Pages: 12` from poppler's `pdfinfo`, when it is installed.
-fn page_count(pdf: &Path) -> Option<usize> {
-    let output = Command::new("pdfinfo")
-        .arg(pdf)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-
-    parse_page_count(&String::from_utf8_lossy(&output.stdout))
-}
-
-fn parse_page_count(info: &str) -> Option<usize> {
-    info.lines()
-        .find_map(|line| line.strip_prefix("Pages:"))
-        .and_then(|count| count.trim().parse().ok())
-}
-
-fn draw(pdf: &Path, folder: &Path, first: usize, last: usize) -> Result<(), String> {
-    let status = Command::new("pdftoppm")
-        .args(["-png", "-scale-to", PAGE_PIXELS, "-f"])
-        .arg(first.to_string())
-        .arg("-l")
-        .arg(last.to_string())
-        .arg(pdf)
-        .arg(folder.join("page"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|_| "poppler's `pdftoppm` is not installed.".to_owned())?;
-
-    if status.success() {
-        Ok(())
-    } else {
-        Err("The document could not be drawn (it may be damaged).".to_owned())
-    }
-}
-
-/// The page pictures in `folder`, in page order (`page-1.png`, `page-01.png`, ...).
-fn drawn_pages(folder: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(folder) else {
-        return Vec::new();
-    };
-
-    let mut pages: Vec<(usize, PathBuf)> = entries
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-
-            page_number(&name).map(|number| (number, entry.path()))
-        })
-        .collect();
-
-    pages.sort();
-    pages.dedup_by_key(|(number, _)| *number);
-
-    // Only an unbroken run from page 1: a gap would show pages out of place.
-    pages
-        .into_iter()
-        .enumerate()
-        .take_while(|(index, (number, _))| *number == index + 1)
-        .map(|(_, (_, path))| path)
-        .collect()
-}
-
-/// `page-07.png` → 7.
-fn page_number(name: &str) -> Option<usize> {
-    name.strip_prefix("page-")?
-        .strip_suffix(".png")?
-        .parse()
-        .ok()
 }
 
 // region:    --- Tests

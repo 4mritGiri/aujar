@@ -5,7 +5,8 @@
 //! - `keys`: keyboard handling in search mode;
 //! - `scope`, `chips`: the quick buttons and keywords, and the chips under the field;
 //! - `results`, `grid`: a row of the results list, and the tile grid;
-//! - `preview`: the preview pane;
+//! - `preview`: the preview pane; `item_pane` draws a file's (or an application's) preview and
+//!   `file_view` reads its PDF pages and text;
 //! - `menu`: the actions menu and the "..." menu;
 //! - `tips`, `clip_list`: the empty state, and clipboard history;
 //! - `drag`: dragging files out, and moving the window;
@@ -18,7 +19,9 @@
 mod chips;
 mod clip_list;
 mod drag;
+mod file_view;
 mod grid;
+mod item_pane;
 mod keys;
 mod launcher_view;
 mod menu;

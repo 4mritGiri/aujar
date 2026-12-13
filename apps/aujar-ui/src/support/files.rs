@@ -105,9 +105,14 @@ pub const TEXT_EXTENSIONS: [&str; 24] = [
     "css", "html", "csv", "log", "conf", "ini", "xml", "java", "go", "sql",
 ];
 
+/// How much of a text file the preview reads.
+const PREVIEW_BYTES: u64 = 64 * 1024;
+const PREVIEW_LINES: usize = 400;
+
 pub const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
-/// First lines of a small text file; `None` for binary or unreadable files.
+/// The start of a text file for the preview (64 KiB, 400 lines, long lines cut); `None` for
+/// binary or unreadable files.
 pub fn read_text_preview(path: &Path) -> Option<String> {
     use std::io::Read;
 
@@ -115,11 +120,11 @@ pub fn read_text_preview(path: &Path) -> Option<String> {
 
     fs::File::open(path)
         .ok()?
-        .take(4096)
+        .take(PREVIEW_BYTES)
         .read_to_end(&mut buffer)
         .ok()?;
 
-    // A cut multi-byte character at the 4 KiB boundary is fine; NUL bytes mean binary.
+    // A cut multi-byte character at the end is fine; NUL bytes mean binary.
     if buffer.contains(&0) {
         return None;
     }
@@ -127,8 +132,8 @@ pub fn read_text_preview(path: &Path) -> Option<String> {
     let text = String::from_utf8_lossy(&buffer);
     let lines: Vec<String> = text
         .lines()
-        .take(14)
-        .map(|line| first_chars(line, 70))
+        .take(PREVIEW_LINES)
+        .map(|line| first_chars(&line.replace('\t', "    "), 300))
         .collect();
 
     (!lines.is_empty()).then(|| lines.join("\n"))

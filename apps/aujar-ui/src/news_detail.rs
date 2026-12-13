@@ -7,7 +7,8 @@
 //! ([`crate::news_doc`]) ten at a time. Without `pdftoppm` (or on Windows and macOS) the
 //! document opens in the default program instead.
 
-use crate::news_doc::{self, PAGES_AT_ONCE, Rendered};
+use crate::news_doc;
+use crate::pdf_pages::{PAGES_AT_ONCE, Rendered};
 use crate::view::LauncherView;
 use aujar_market::NewsItem;
 use gpui::{

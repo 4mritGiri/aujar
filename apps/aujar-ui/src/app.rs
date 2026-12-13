@@ -538,7 +538,7 @@ fn handle_message(
         UiMessage::ThumbReady => {
             if let Some(handle) = state.launcher.as_ref() {
                 let _ = handle.update(cx, |view, _, cx| {
-                    view.refresh_preview();
+                    view.rebuild_preview();
                     cx.notify();
                 });
             }

@@ -175,6 +175,8 @@ pub struct LauncherView {
     pub preview_full: bool,
     /// A NEPSE news item opened from the selected card ([`crate::news_detail`]).
     pub news_detail: Option<crate::news_detail::NewsDetail>,
+    /// The PDF pages and copied text of the previewed file.
+    pub(crate) file_view: Option<super::file_view::FileView>,
     pub selected: usize,
     pub status: Option<String>,
     /// A hint (not an error), shown dimmed.
@@ -274,6 +276,7 @@ impl LauncherView {
             chart_drag: None,
             preview_full: false,
             news_detail: None,
+            file_view: None,
             selected: 0,
             status: None,
             notice: None,
@@ -394,9 +397,7 @@ impl LauncherView {
 
         self.suggested = suggested;
 
-        if files_grid {
-            self.request_grid_thumbs(&hits);
-        }
+        self.request_file_thumbs(&hits);
 
         // Where each result sits among the list's children. In the list, a header precedes
         // each section; in the grid, one header precedes rows of `GRID_COLS` tiles.
