@@ -171,6 +171,9 @@ pub fn describe(status: &AwakeStatus) -> String {
     }
 
     match status.mode {
+        AwakeMode::Off if let Some(app) = &status.app => {
+            format!("Keeping the computer awake while {app} is open.{screen}")
+        }
         AwakeMode::Off => "Awake is off: the computer sleeps as usual.".into(),
         AwakeMode::Indefinite => {
             format!("Keeping the computer awake until you turn it off.{screen}")
@@ -267,7 +270,18 @@ mod tests {
             remaining_seconds: (mode == AwakeMode::Timed).then_some(5100),
             keep_screen_on: false,
             error: None,
+            app: None,
         }
+    }
+
+    #[test]
+    fn an_open_app_is_named() {
+        let mut open = status(AwakeMode::Off);
+
+        open.active = true;
+        open.app = Some("vlc".into());
+
+        assert!(describe(&open).contains("while vlc is open"));
     }
 
     #[test]

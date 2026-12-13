@@ -88,6 +88,7 @@ fn awake_requests_and_responses_cross_the_socket_as_lines() {
         remaining_seconds: Some(1700),
         keep_screen_on: true,
         error: None,
+        app: None,
     }));
     let line = String::from_utf8(encode_line(response.clone()).unwrap()).unwrap();
 

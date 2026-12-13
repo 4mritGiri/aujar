@@ -13,9 +13,14 @@ fn now() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
+/// How often the running programs are looked at for `[awake] apps`.
+const APPS_EVERY_SECONDS: u64 = 5;
+
 pub struct AwakeModule {
     awake: Mutex<Awake>,
     settings: std::sync::Mutex<SettingsWatch>,
+    /// When the running programs were last looked at.
+    apps_checked: std::sync::atomic::AtomicU64,
 }
 
 impl Default for AwakeModule {
@@ -38,6 +43,7 @@ impl AwakeModule {
         Self {
             awake: Mutex::new(Awake::new(inhibitor, state_path)),
             settings: std::sync::Mutex::new(SettingsWatch::new(settings_path)),
+            apps_checked: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -55,11 +61,38 @@ impl AwakeModule {
         self.awake.lock().await.restore(screen_on, now()).await;
     }
 
-    /// Call about once a second.
+    /// Call about once a second. Every few seconds it also looks whether one of the chosen
+    /// apps is open (off the async threads: it reads `/proc`).
     pub async fn tick(&self) {
-        let screen_on = self.screen_on();
+        use std::sync::atomic::Ordering;
 
-        self.awake.lock().await.tick(screen_on, now()).await;
+        let screen_on = self.screen_on();
+        let now = now();
+
+        self.awake.lock().await.tick(screen_on, now).await;
+
+        let last = self.apps_checked.load(Ordering::Relaxed);
+
+        if now < last.saturating_add(APPS_EVERY_SECONDS) {
+            return;
+        }
+
+        self.apps_checked.store(now, Ordering::Relaxed);
+
+        let apps = self
+            .settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .apps();
+        let open = if apps.is_empty() {
+            None
+        } else {
+            tokio::task::spawn_blocking(move || crate::apps::running(&apps))
+                .await
+                .unwrap_or(None)
+        };
+
+        self.awake.lock().await.set_app(open, now).await;
     }
 
     pub async fn status(&self) -> AwakeStatus {

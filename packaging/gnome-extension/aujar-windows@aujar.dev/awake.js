@@ -4,13 +4,17 @@
 // The state lives in the Aujar daemon (`aujar awake ...`), so the tile, the launcher's
 // `awake 2h` and the command line always agree. The tile asks for the state when the shell
 // starts, when its menu opens, after each change, and every half minute while it is on (for
-// the time left) or every two minutes while it is off (for changes made elsewhere).
+// the time left) or every two minutes while it is off (for changes made elsewhere). While a
+// timer runs, the time left counts down next to the eye in the top bar, every second, from
+// the daemon's last answer. While one of the chosen apps keeps it awake, the tile names it.
 
+import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
+import St from 'gi://St';
 
 import {extensionIcon, runAujarJson} from './aujar.js';
 
@@ -36,6 +40,16 @@ function timeLeft(seconds) {
     const rest = minutes % 60;
 
     return rest ? `${hours} h ${rest} min left` : `${hours} h left`;
+}
+
+// The countdown in the top bar: `4:05` under an hour, `1:20:07` above.
+function clock(seconds) {
+    const total = Math.max(0, Math.floor(seconds));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor(total / 60) % 60;
+    const rest = String(total % 60).padStart(2, '0');
+
+    return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
 }
 
 const AwakeToggle = GObject.registerClass(
@@ -69,6 +83,8 @@ class AwakeToggle extends QuickSettings.QuickMenuToggle {
             this.subtitle = status.error;
         else if (status?.mode === 'timed' && status.remaining_seconds != null)
             this.subtitle = timeLeft(status.remaining_seconds);
+        else if (this.checked && status.app)
+            this.subtitle = `While ${status.app} is open`;
         else if (this.checked)
             this.subtitle = status.keep_screen_on ? 'Screen stays on' : 'Until turned off';
         else
@@ -86,6 +102,13 @@ class AwakeIndicator extends QuickSettings.SystemIndicator {
         this._indicator = this._addIndicator();
         this._indicator.gicon = icon;
         this._indicator.visible = false;
+
+        // The time left, next to the eye.
+        this._time = new St.Label({visible: false, y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'aujar-awake-time'});
+        this.add_child(this._time);
+        this._deadline = 0;
+        this._ticker = 0;
 
         this._toggle = new AwakeToggle(this, icon);
         this.quickSettingsItems.push(this._toggle);
@@ -112,7 +135,45 @@ class AwakeIndicator extends QuickSettings.SystemIndicator {
 
         this._toggle.show(status, error);
         this._indicator.visible = Boolean(status?.active);
+
+        const timed = status?.active && status.mode === 'timed' && status.remaining_seconds != null;
+
+        this._deadline = timed ? GLib.get_monotonic_time() / 1e6 + status.remaining_seconds : 0;
+        this._tick();
         this._schedule(status?.active ? REFRESH_ON_SECONDS : REFRESH_OFF_SECONDS);
+    }
+
+    // Show the time left; while a timer runs, again every second.
+    _tick() {
+        if (!this._paint())
+            this._stopTicker();
+        else if (!this._ticker)
+            this._ticker = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+                if (this._paint())
+                    return GLib.SOURCE_CONTINUE;
+
+                this._ticker = 0;
+                return GLib.SOURCE_REMOVE;
+            });
+    }
+
+    // The label for now; false when there is no time to show.
+    _paint() {
+        const left = this._deadline - GLib.get_monotonic_time() / 1e6;
+
+        this._time.visible = this._deadline > 0 && left > 0;
+
+        if (this._time.visible)
+            this._time.text = clock(left);
+
+        return this._time.visible;
+    }
+
+    _stopTicker() {
+        if (this._ticker) {
+            GLib.source_remove(this._ticker);
+            this._ticker = 0;
+        }
     }
 
     _schedule(seconds) {
@@ -134,6 +195,7 @@ class AwakeIndicator extends QuickSettings.SystemIndicator {
             this._timer = 0;
         }
 
+        this._stopTicker();
         this.quickSettingsItems.forEach(item => item.destroy());
         super.destroy();
     }

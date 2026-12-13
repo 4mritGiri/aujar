@@ -312,3 +312,9 @@
   font-size: 0.85em;
   color: #ff6b6b;
 }
+
+/* Awake's time left, next to its eye in the top bar. */
+.aujar-awake-time {
+  font-size: 0.9em;
+  padding-left: 2px;
+}

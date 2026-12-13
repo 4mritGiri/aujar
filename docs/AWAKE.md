@@ -42,7 +42,19 @@ Only Linux is supported for now; other platforms report that clearly.
 With Aujar's GNOME Shell extension (`aujar gnome-extension install`, then log out and back in)
 Awake is a tile in Quick Settings, beside Wi-Fi and Bluetooth: click it to keep the computer
 awake until you turn it off, or open its menu for 30 minutes, 1, 2 or 4 hours. While it is on, an
-eye shows in the top bar and the tile says how long is left. The tile runs `aujar awake ...
+eye shows in the top bar, with a timer's time left counting down next to it (`4:05`), and the
+tile says how long is left. The tile runs `aujar awake ...
 --json`, so it, the launcher (`awake 2h`) and the command line always agree. It replaces the
 Caffeine extension: switch that off with `gnome-extensions disable caffeine@patapon.info`.
 
+
+## While an app is open
+
+Like Caffeine's app triggers: in Settings → Awake, "While these apps are open", add programs by
+name (`vlc`, `zoom`, `obs`) or app id (`org.videolan.VLC`, `us.zoom.Zoom` for Flatpaks). Saved as
+`[awake] apps = ["vlc"]`. Every five seconds the daemon looks at your own running programs (their
+name, executable and command line; nothing else is read); while one of the apps runs it keeps
+the computer awake, and lets it sleep again when the app closes. The status says
+"While vlc is open". Your own modes are separate: a timer or "until I turn it off" carries on after
+the app closes, and "Let it sleep" while the app is open is respected until it closes. Linux only
+for now.

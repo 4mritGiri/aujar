@@ -109,6 +109,18 @@ fn view(status: &Option<Result<AwakeStatus, String>>, chosen_preset: Option<u64>
     }
 
     match status.mode {
+        // Off, but one of the chosen apps is open.
+        AwakeMode::Off if status.active && status.app.is_some() => View {
+            tone: Tone::On,
+            headline: "Keeping your computer awake".into(),
+            detail: Some(format!(
+                "While {} is open.{screen}",
+                status.app.as_deref().unwrap_or_default()
+            )),
+            action: Some(("Let it sleep", AwakeRequest::Off)),
+            chosen: Chosen::Nothing,
+            can_change,
+        },
         AwakeMode::Off => View {
             tone: Tone::Off,
             headline: "Awake is off".into(),
@@ -255,6 +267,69 @@ impl SettingsView {
         .detach();
     }
 
+    /// The apps that keep the computer awake while open: each with Remove, then Add.
+    fn awake_apps(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows: Vec<AnyElement> = self
+            .settings
+            .awake
+            .apps
+            .iter()
+            .enumerate()
+            .map(|(index, app)| {
+                let remove = self
+                    .pill(
+                        SharedString::from(format!("awake-app-{index}")),
+                        "Remove",
+                        false,
+                    )
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.mutate(cx, |settings| {
+                            if index < settings.awake.apps.len() {
+                                settings.awake.apps.remove(index);
+                            }
+                        });
+                    }));
+
+                self.row(app, "Kept awake while it is open", remove)
+            })
+            .collect();
+
+        let editing = self
+            .editing
+            .as_ref()
+            .is_some_and(|edit| edit.target == EditTarget::AwakeApp);
+        let add = self
+            .pill("awake-app-add".into(), "Add an app", editing)
+            .on_click(cx.listener(|this, _event, _window, cx| {
+                if this
+                    .editing
+                    .as_ref()
+                    .is_some_and(|edit| edit.target == EditTarget::AwakeApp)
+                {
+                    this.editing = None;
+                    cx.notify();
+                } else {
+                    this.start_edit(EditTarget::AwakeApp, String::new(), cx);
+                }
+            }));
+
+        rows.push(self.row(
+            "Keep awake while an app is open",
+            "Like Caffeine: Awake turns on by itself while one of them runs and off when it closes. Let it sleep while it is open and it stays asleep until the app closes.",
+            add,
+        ));
+
+        if editing {
+            rows.extend(self.editor_row(
+                "Type its program name (vlc, zoom, obs) or its app id (org.videolan.VLC, us.zoom.Zoom), then press Enter.",
+                false,
+                cx,
+            ));
+        }
+
+        rows
+    }
+
     pub(super) fn awake_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let pal = self.palette;
         let view = view(&self.awake.status, self.awake.chosen);
@@ -280,6 +355,7 @@ impl SettingsView {
         vec![
             self.section("Status", vec![self.awake_status_row(&view, cx)]),
             self.section("Duration", choices),
+            self.section("While these apps are open", self.awake_apps(cx)),
             self.section(
                 "Options",
                 vec![toggle_row!(
@@ -517,6 +593,7 @@ mod tests {
             remaining_seconds: left,
             keep_screen_on: false,
             error: None,
+            app: None,
         }
     }
 

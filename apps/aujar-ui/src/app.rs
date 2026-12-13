@@ -561,8 +561,10 @@ fn handle_message(
                 let _ = handle.update(cx, |view, _, cx| {
                     view.recent_files = files;
 
-                    // Only the empty launcher shows file history.
-                    if view.query.trim().is_empty() {
+                    // Only the empty launcher shows file history. The search text, not the
+                    // field: `clip` (or a scope) leaves the field empty, and the recents
+                    // answering late must not replace the clipboard list it shows.
+                    if view.search_text().trim().is_empty() {
                         view.build_empty_state();
                         cx.notify();
                     }

@@ -1,11 +1,13 @@
 //! Awake: keep the computer from sleeping, until you say otherwise or for a set time.
 //!
 //! The mode is remembered across restarts (see `aujar_config::State`), a timed mode ends by
-//! itself, and the "keep the screen on too" setting is picked up without a restart.
+//! itself, and the "keep the screen on too" setting is picked up without a restart. While one
+//! of the chosen apps (`[awake] apps`) is open, it is kept awake too.
 
 // region:    --- Modules
 
 pub mod api;
+pub mod apps;
 mod core;
 mod module;
 #[cfg(target_os = "linux")]

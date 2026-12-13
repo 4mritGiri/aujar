@@ -36,6 +36,8 @@ enum EditTarget {
     Shortcut(Option<usize>),
     /// A time for Awake, such as `45m` or `1h30m`.
     AwakeTime,
+    /// An application that keeps the computer awake while open (`vlc`, `org.videolan.VLC`).
+    AwakeApp,
     /// A server for Backup as `name | user@host | port | key`.
     BackupServer,
     /// One setting of the open Backup job.
@@ -597,6 +599,28 @@ impl SettingsView {
                             _ => settings.color_picker.formats.push(format),
                         }
                     });
+                }
+            }
+            EditTarget::AwakeApp => {
+                let app = edit.text.trim().to_owned();
+                let taken = self
+                    .settings
+                    .awake
+                    .apps
+                    .iter()
+                    .any(|have| have.eq_ignore_ascii_case(&app));
+
+                if app.is_empty() || taken {
+                    if let Some(editing) = self.editing.as_mut() {
+                        editing.error = Some(if app.is_empty() {
+                            "Type an application's name".to_owned()
+                        } else {
+                            "It is in the list already".to_owned()
+                        });
+                    }
+                } else {
+                    self.editing = None;
+                    self.mutate(cx, |settings| settings.awake.apps.push(app));
                 }
             }
             EditTarget::AwakeTime => {

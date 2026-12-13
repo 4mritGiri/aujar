@@ -32,6 +32,9 @@ pub struct AwakeStatus {
     pub keep_screen_on: bool,
     /// Why keeping the computer awake does not work, when it does not.
     pub error: Option<String>,
+    /// The application keeping it awake (one of `[awake] apps`), while that is why.
+    #[serde(default)]
+    pub app: Option<String>,
 }
 
 pub struct Awake {
@@ -46,6 +49,11 @@ pub struct Awake {
     retry_at: u64,
     /// Where the state is kept across restarts (none in tests that do not want it).
     store: Option<PathBuf>,
+    /// One of the chosen applications that is open: it keeps the computer awake too.
+    app: Option<String>,
+    /// "Let it sleep" was asked while an app kept it awake: its being open is ignored until
+    /// no chosen app is open any more.
+    snoozed: bool,
 }
 
 impl Awake {
@@ -58,15 +66,26 @@ impl Awake {
             error: None,
             retry_at: 0,
             store,
+            app: None,
+            snoozed: false,
         }
     }
 
-    fn is_active(&self, now: u64) -> bool {
+    fn mode_active(&self, now: u64) -> bool {
         match self.state.mode {
             AwakeMode::Off => false,
             AwakeMode::Indefinite => true,
             AwakeMode::Timed => now < self.state.until,
         }
+    }
+
+    /// An open chosen app is why it is kept awake (not snoozed).
+    fn app_active(&self) -> bool {
+        self.app.is_some() && !self.snoozed
+    }
+
+    fn is_active(&self, now: u64) -> bool {
+        self.mode_active(now) || self.app_active()
     }
 
     pub fn status(&self, now: u64) -> AwakeStatus {
@@ -77,6 +96,9 @@ impl Awake {
                 .then(|| self.state.until.saturating_sub(now)),
             keep_screen_on: self.screen_on,
             error: self.error.clone(),
+            app: (self.app_active() && !self.mode_active(now))
+                .then(|| self.app.clone())
+                .flatten(),
         }
     }
 
@@ -141,6 +163,8 @@ impl Awake {
     }
 
     pub async fn set_off(&mut self, now: u64) {
+        // While a chosen app is open, "off" means: not for this app either.
+        self.snoozed = self.app.is_some();
         self.state = AwakeState::default();
         self.save();
         self.apply(now).await;
@@ -163,6 +187,21 @@ impl Awake {
         };
         self.retry_at = 0;
         self.save();
+        self.apply(now).await;
+    }
+
+    /// Which chosen app is open now (`None` when none is). When none is any more, a "let it
+    /// sleep" given meanwhile is forgotten, so the next time one opens counts again.
+    pub async fn set_app(&mut self, app: Option<String>, now: u64) {
+        if app.is_none() {
+            self.snoozed = false;
+        }
+
+        if app != self.app {
+            tracing::info!(app = ?app, "awake: chosen app open");
+        }
+
+        self.app = app;
         self.apply(now).await;
     }
 
@@ -290,6 +329,60 @@ mod tests {
             vec![Call::Hold { screen: false }, Call::Release]
         );
         assert!(!awake.status(NOW + 10).active);
+    }
+
+    #[tokio::test]
+    async fn an_open_chosen_app_keeps_it_awake_until_it_closes() {
+        let (mut awake, fake) = awake();
+
+        awake.set_app(Some("vlc".into()), NOW).await;
+
+        let status = awake.status(NOW);
+        assert!(status.active);
+        assert_eq!(status.mode, AwakeMode::Off, "the saved mode is untouched");
+        assert_eq!(status.app.as_deref(), Some("vlc"));
+
+        awake.tick(false, NOW + 1).await;
+        awake.set_app(None, NOW + 60).await;
+
+        assert_eq!(
+            fake.calls(),
+            vec![Call::Hold { screen: false }, Call::Release]
+        );
+        assert!(!awake.status(NOW + 60).active);
+        assert_eq!(awake.status(NOW + 60).app, None);
+    }
+
+    #[tokio::test]
+    async fn let_it_sleep_wins_over_an_open_app_until_it_closes() {
+        let (mut awake, _fake) = awake();
+
+        awake.set_app(Some("vlc".into()), NOW).await;
+        awake.set_off(NOW + 1).await;
+        assert!(!awake.status(NOW + 1).active);
+
+        // Still open: stays asleep.
+        awake.set_app(Some("vlc".into()), NOW + 5).await;
+        assert!(!awake.status(NOW + 5).active);
+
+        // Closed, then opened again: kept awake again.
+        awake.set_app(None, NOW + 10).await;
+        awake.set_app(Some("vlc".into()), NOW + 15).await;
+        assert!(awake.status(NOW + 15).active);
+    }
+
+    #[tokio::test]
+    async fn a_manual_mode_outlives_the_app() {
+        let (mut awake, _fake) = awake();
+
+        awake.set_app(Some("vlc".into()), NOW).await;
+        awake.set_for(3600, NOW + 1).await;
+
+        // The timer is why, so the app is not named.
+        assert_eq!(awake.status(NOW + 1).app, None);
+
+        awake.set_app(None, NOW + 10).await;
+        assert!(awake.status(NOW + 10).active);
     }
 
     #[tokio::test]

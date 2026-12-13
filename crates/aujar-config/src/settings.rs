@@ -899,6 +899,10 @@ impl Default for TextExtractor {
 pub struct Awake {
     /// Also keep the screen on and the session from locking (otherwise only sleep is stopped).
     pub keep_screen_on: bool,
+    /// Keep the computer awake by itself while one of these applications is open: a program
+    /// name (`vlc`, `zoom`), or a desktop or Flatpak id (`org.videolan.VLC`). Matched without
+    /// regard to case against your own running programs.
+    pub apps: Vec<String>,
 }
 
 /// Preferences for the screen color picker and its editor.
