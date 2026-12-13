@@ -1,6 +1,6 @@
 //! The command line: what `aujar` accepts (clap).
 
-use crate::{awake, backup, mouse_borders, nexdesk, shortcut, text};
+use crate::{awake, backup, mouse_borders, nepali_date, nexdesk, shortcut, text};
 use aujar_ipc::LauncherCommand;
 use clap::{Parser, Subcommand};
 use clap_complete::Shell;
@@ -29,6 +29,8 @@ pub enum LauncherAction {
     Toggle,
     /// Show settings in the launcher.
     Settings,
+    /// Show the clipboard history in the launcher.
+    Clipboard,
 }
 
 impl From<LauncherAction> for LauncherCommand {
@@ -38,6 +40,7 @@ impl From<LauncherAction> for LauncherCommand {
             LauncherAction::Hide => Self::Hide,
             LauncherAction::Toggle => Self::Toggle,
             LauncherAction::Settings => Self::Settings,
+            LauncherAction::Clipboard => Self::Clipboard,
         }
     }
 }
@@ -55,6 +58,19 @@ pub enum SnipAction {
     /// Register the Aujar Snip shortcut in GNOME Keyboard Shortcuts.
     ShortcutInstall {
         /// Modifier names followed by one key (default: the settings, SUPER+SHIFT+S).
+        #[arg(long)]
+        keys: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ClipboardAction {
+    /// Show the clipboard history in the launcher.
+    Show,
+
+    /// Register the clipboard history shortcut in GNOME Keyboard Shortcuts.
+    ShortcutInstall {
+        /// Modifier names followed by one key (default: the settings, SUPER+SHIFT+V).
         #[arg(long)]
         keys: Option<String>,
     },
@@ -162,7 +178,14 @@ pub enum Command {
         action: ShortcutAction,
     },
 
-    /// Install the GNOME Shell extension that lets the launcher switch windows.
+    /// Clipboard history: show it, or install its shortcut (Super+Shift+V).
+    Clipboard {
+        #[command(subcommand)]
+        action: ClipboardAction,
+    },
+
+    /// Install Aujar's GNOME Shell extension: window switching, clipboard history on Wayland,
+    /// Awake in Quick Settings and the Nepali date in the top bar.
     GnomeExtension {
         #[command(subcommand)]
         action: ExtensionAction,
@@ -214,6 +237,19 @@ pub enum Command {
     Awake {
         #[command(subcommand)]
         action: awake::AwakeAction,
+        /// Print the resulting state as JSON (for scripts and the GNOME extension).
+        #[arg(long, global = true)]
+        json: bool,
+    },
+
+    /// Nepali (Bikram Sambat) dates: today, a month calendar, BS/AD conversion.
+    #[command(name = "nepali-date", alias = "bs")]
+    NepaliDate {
+        #[command(subcommand)]
+        action: Option<nepali_date::NepaliDateAction>,
+        /// Print JSON (for scripts and the GNOME extension).
+        #[arg(long, global = true)]
+        json: bool,
     },
 
     /// Open the NexDesk remote-access manager (RDP, remote control), or check it is installed.

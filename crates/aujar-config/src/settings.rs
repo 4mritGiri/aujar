@@ -256,8 +256,8 @@ pub struct Plugins {
     /// Currency conversion. Downloads exchange rates (via `curl`) about twice a day,
     /// so it is off by default.
     pub currency: bool,
-    /// Clipboard history (`clip` / `cb` in the launcher). Kept in memory only. Records
-    /// everything you copy, so it is off by default.
+    /// Clipboard history (`clip` / `cb` in the launcher, Super+Shift+V). Records everything
+    /// you copy (see [`Clipboard`] for what is kept and where), so it is off by default.
     pub clipboard: bool,
     /// Files and folders under `files.roots`.
     pub files: bool,
@@ -285,12 +285,15 @@ pub struct Plugins {
     pub nexdesk: bool,
     /// `wifi`, `bluetooth`, `display`... open that page of GNOME Settings.
     pub settings_panels: bool,
+    /// `nepali date`, `bs 2082-08-27`, `ad 2026-12-13`: Bikram Sambat dates, worked out on
+    /// this computer.
+    pub nepali_date: bool,
 }
 
 impl Plugins {
     /// Every provider switch, in declaration order. Adding a field to [`Plugins`] means adding
     /// it here too, so counts such as [`Plugins::enabled_count`] stay correct.
-    pub const fn flags(&self) -> [bool; 17] {
+    pub const fn flags(&self) -> [bool; 18] {
         [
             self.applications,
             self.calculator,
@@ -309,10 +312,11 @@ impl Plugins {
             self.windows,
             self.nexdesk,
             self.settings_panels,
+            self.nepali_date,
         ]
     }
 
-    /// `(enabled, total)` provider switches, e.g. for an `8/17` badge.
+    /// `(enabled, total)` provider switches, e.g. for an `8/18` badge.
     pub fn enabled_count(&self) -> (usize, usize) {
         let flags = self.flags();
 
@@ -340,6 +344,7 @@ impl Default for Plugins {
             windows: true,
             nexdesk: true,
             settings_panels: true,
+            nepali_date: true,
         }
     }
 }
@@ -641,6 +646,71 @@ pub struct Settings {
     pub awake: Awake,
     pub text_extractor: TextExtractor,
     pub snip: Snip,
+    pub clipboard: Clipboard,
+}
+
+/// Clipboard history (switched on with `plugins.clipboard`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Clipboard {
+    /// Keep the history after logging out, in `~/.local/share/aujar/clipboard` (owner-only).
+    /// Off: memory only, gone when the UI stops.
+    pub remember: bool,
+    /// Entries kept, newest first; pinned entries come on top of these.
+    pub max_entries: u32,
+    /// Pictures kept among them (each can be up to 12 MB).
+    pub max_images: u32,
+    /// Forget entries older than this many days (pinned ones stay). 0 keeps them until
+    /// `max_entries` pushes them out.
+    pub keep_days: u32,
+    /// Copies made in these applications are never recorded (desktop ids or names, matched
+    /// without regard to case, e.g. `org.keepassxc.KeePassXC`). Password managers that mark
+    /// their copies as secret are skipped anyway.
+    pub excluded_apps: Vec<String>,
+    /// Keys for `aujar clipboard shortcut-install` (opens the clipboard history).
+    pub shortcut: String,
+}
+
+impl Clipboard {
+    pub const MAX_ENTRIES_RANGE: std::ops::RangeInclusive<u32> = 10..=2000;
+    pub const MAX_IMAGES_RANGE: std::ops::RangeInclusive<u32> = 0..=200;
+    pub const KEEP_DAYS_MAX: u32 = 3650;
+
+    /// Whether a copy made in `app` (a desktop id such as `org.keepassxc.KeePassXC.desktop`, or
+    /// a name) must not be recorded.
+    pub fn excludes(&self, app: &str) -> bool {
+        let app = app.trim().trim_end_matches(".desktop").to_lowercase();
+
+        !app.is_empty()
+            && self.excluded_apps.iter().any(|excluded| {
+                let excluded = excluded.trim().trim_end_matches(".desktop").to_lowercase();
+
+                !excluded.is_empty() && (app == excluded || app.ends_with(&format!(".{excluded}")))
+            })
+    }
+}
+
+impl Default for Clipboard {
+    fn default() -> Self {
+        Self {
+            remember: true,
+            max_entries: 200,
+            max_images: 30,
+            keep_days: 30,
+            excluded_apps: [
+                "org.keepassxc.KeePassXC",
+                "com.bitwarden.desktop",
+                "bitwarden",
+                "1password",
+                "me.proton.Pass",
+                "org.gnome.seahorse.Application",
+                "org.gnome.World.Secrets",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            shortcut: "SUPER+SHIFT+V".to_owned(),
+        }
+    }
 }
 
 /// Aujar Snip: Aujar's own snipping overlay.
@@ -975,6 +1045,13 @@ impl Settings {
         });
         self.weather.places.truncate(Weather::MAX_PLACES);
         self.snip.clear_clipboard_minutes = self.snip.clear_clipboard_minutes.min(240);
+        self.clipboard.max_entries =
+            clamp(self.clipboard.max_entries, Clipboard::MAX_ENTRIES_RANGE);
+        self.clipboard.max_images = clamp(self.clipboard.max_images, Clipboard::MAX_IMAGES_RANGE);
+        self.clipboard.keep_days = self.clipboard.keep_days.min(Clipboard::KEEP_DAYS_MAX);
+        self.clipboard
+            .excluded_apps
+            .retain(|app| !app.trim().is_empty() && app.len() <= 200);
         // One line of text: the footer has room for nothing else.
         self.snip.watermark = self
             .snip
@@ -1044,12 +1121,44 @@ mod tests {
         let mut plugins = Plugins::default();
         let (on, total) = plugins.enabled_count();
 
-        assert_eq!(total, 17);
+        assert_eq!(total, 18);
         // currency, clipboard and shell are off by default.
         assert_eq!(on, total - 3);
 
         plugins.shell = true;
         assert_eq!(plugins.enabled_count().0, on + 1);
+    }
+
+    #[test]
+    fn clipboard_exclusions_match_ids_and_names() {
+        let clipboard = Clipboard::default();
+
+        assert!(clipboard.remember);
+        assert!(clipboard.excludes("org.keepassxc.KeePassXC.desktop"));
+        assert!(clipboard.excludes("ORG.KEEPASSXC.KEEPASSXC"));
+        assert!(clipboard.excludes("com.bitwarden.desktop"));
+        assert!(!clipboard.excludes("org.gnome.TextEditor.desktop"));
+        assert!(!clipboard.excludes(""));
+        // A name matches the last part of an id, not any substring.
+        assert!(clipboard.excludes("flatpak.1password"));
+        assert!(!clipboard.excludes("not1password"));
+    }
+
+    #[test]
+    fn clipboard_limits_are_clamped() {
+        let mut settings = Settings::default();
+
+        settings.clipboard.max_entries = 1;
+        settings.clipboard.max_images = 9999;
+        settings.clipboard.keep_days = 99_999;
+        settings.clipboard.excluded_apps = vec![String::new(), "app".into()];
+
+        let settings = settings.sanitized();
+
+        assert_eq!(settings.clipboard.max_entries, 10);
+        assert_eq!(settings.clipboard.max_images, 200);
+        assert_eq!(settings.clipboard.keep_days, Clipboard::KEEP_DAYS_MAX);
+        assert_eq!(settings.clipboard.excluded_apps, ["app"]);
     }
 
     #[test]

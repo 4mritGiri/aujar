@@ -36,3 +36,13 @@ it unable to sleep.
   [POLICY](POLICY.md). Looking at the status is always allowed.
 
 Only Linux is supported for now; other platforms report that clearly.
+
+## In GNOME's Quick Settings
+
+With Aujar's GNOME Shell extension (`aujar gnome-extension install`, then log out and back in)
+Awake is a tile in Quick Settings, beside Wi-Fi and Bluetooth: click it to keep the computer
+awake until you turn it off, or open its menu for 30 minutes, 1, 2 or 4 hours. While it is on, an
+eye shows in the top bar and the tile says how long is left. The tile runs `aujar awake ...
+--json`, so it, the launcher (`awake 2h`) and the command line always agree. It replaces the
+Caffeine extension: switch that off with `gnome-extensions disable caffeine@patapon.info`.
+

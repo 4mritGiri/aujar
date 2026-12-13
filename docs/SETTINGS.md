@@ -162,9 +162,25 @@ The rules behind the panel (pages, groups, filtering, badges, Esc and Backspace)
 The right-hand preview pane shows details of the selected result: size and modified time
 for files, the first lines of text files, image thumbnails, and clipboard text.
 
-Clipboard history notes: on X11 (`xclip`) and wlroots/KDE Wayland (`wl-clipboard`) a background
-watcher records every copy. GNOME's Wayland session forbids that, so there the history only
-gains what is on the clipboard each time you open the launcher.
+Clipboard history (`[clipboard]`, switched on with `plugins.clipboard`): `clip` in the launcher,
+Super+Shift+V (`aujar clipboard shortcut-install`), or the clipboard icon in GNOME's top bar.
+
+- **Recording.** On X11 (`xclip`) and wlroots/KDE Wayland (`wl-clipboard`) a background watcher
+  records every copy. GNOME's Wayland session lets no program watch the clipboard, so there Aujar's
+  GNOME Shell extension does it from inside the shell (`aujar gnome-extension install`, then log
+  out and back in) and hands each copy to Aujar's UI over D-Bus (`dev.aujar.Clipboard`), answering
+  no other program. Without the extension the history only gains what is on the clipboard when the
+  launcher opens.
+- **Never recorded:** copies a password manager marks as secret (KeePassXC, and others that set
+  `x-kde-passwordManagerHint`), copies made in `excluded_apps` (password managers by default; add
+  desktop ids such as `org.gnome.Terminal`), and anything copied while **Pause** in the clipboard
+  view is on.
+- **Kept:** `max_entries` (200) entries, `max_images` (30) of them pictures, for `keep_days` (30;
+  0 means until the list is full). **Pinned** entries (Pin in the entry's menu, Ctrl+K) stay on top
+  and are never trimmed, expired or cleared by "Clear history".
+- **Where:** with `remember = true` (the default) in `~/.local/state/aujar/clipboard/`
+  (`history.json` and `images/`, readable by you alone), so the history survives logging out.
+  `remember = false` keeps it in memory only and deletes the saved one when the UI restarts.
 
 File results show a small picture instead of the generic icon: pictures a reduced copy, PDFs their
 first page, videos a frame (cached in `~/.cache/aujar/thumbs`). The preview reads the file in place

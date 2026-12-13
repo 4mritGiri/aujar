@@ -11,6 +11,7 @@ mod clipboard;
 mod doctor;
 mod gnome_extension;
 mod mouse_borders;
+mod nepali_date;
 mod nexdesk;
 mod output;
 mod shortcut;

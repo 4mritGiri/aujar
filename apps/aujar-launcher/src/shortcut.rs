@@ -14,6 +14,8 @@ const COLOR_ENTRY_PATH: &str =
     "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aujar-color/";
 const SNIP_ENTRY_PATH: &str =
     "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aujar-snip/";
+const CLIPBOARD_ENTRY_PATH: &str =
+    "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aujar-clipboard/";
 const TEXT_ENTRY_PATH: &str =
     "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aujar-text/";
 
@@ -118,6 +120,18 @@ pub fn install_color_picker(keys: &str) -> Result<()> {
 pub fn install_text_extractor(keys: &str) -> Result<()> {
     install_tool(TEXT_ENTRY_PATH, "Aujar Text Extractor", "text", keys)?;
     println!("Press it, drag over some text, and the text is on the clipboard.");
+    Ok(())
+}
+
+/// Install a GNOME custom shortcut for the clipboard history (`aujar launcher clipboard`).
+pub fn install_clipboard(keys: &str) -> Result<()> {
+    install_tool(
+        CLIPBOARD_ENTRY_PATH,
+        "Aujar Clipboard",
+        "launcher clipboard",
+        keys,
+    )?;
+    println!("Press it to see what you copied; Enter copies an entry back.");
     Ok(())
 }
 

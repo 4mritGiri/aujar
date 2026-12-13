@@ -1,13 +1,14 @@
 //! Running a command: parse the command line, then do what it asks.
 
 use crate::cli::{
-    Cli, ColorAction, Command, ExtensionAction, ImageAction, ShortcutAction, SnipAction,
+    Cli, ClipboardAction, ColorAction, Command, ExtensionAction, ImageAction, ShortcutAction,
+    SnipAction,
 };
 use crate::clipboard::copy_to_clipboard;
 use crate::doctor::{doctor, print_platform_report};
 use crate::output::{print_health, print_rename_response};
 use crate::socket::resolve_socket;
-use crate::{awake, backup, gnome_extension, mouse_borders, nexdesk, shortcut, text};
+use crate::{awake, backup, gnome_extension, mouse_borders, nepali_date, nexdesk, shortcut, text};
 use anyhow::Result;
 use aujar_ipc::{
     Event, ExecuteRequest, LauncherCommand, RenameRequest, Request, Response, SearchRequest, send,
@@ -17,6 +18,24 @@ use clap::{CommandFactory, Parser};
 use std::path::PathBuf;
 
 /// Parse the command line and run the command.
+/// Send a launcher command to the running UI (through the daemon).
+async fn deliver(command: LauncherCommand) -> Result<()> {
+    match send(&resolve_socket(), Request::Launcher(command)).await? {
+        Response::Delivered { subscribers: 0 } => {
+            eprintln!("No launcher UI is running.");
+            eprintln!("Start it with: systemctl --user start aujar-ui.service");
+            eprintln!("Enable for login: systemctl --user enable aujar-ui.service");
+        }
+        Response::Delivered { subscribers } => {
+            println!("Delivered to {subscribers} subscriber(s).");
+        }
+        Response::Error(message) => anyhow::bail!(message),
+        other => println!("{other:?}"),
+    }
+
+    Ok(())
+}
+
 pub async fn run() -> Result<()> {
     let cli = Cli::parse();
 
@@ -102,22 +121,7 @@ pub async fn run() -> Result<()> {
             }
         }
 
-        Command::Launcher { action } => {
-            let request = Request::Launcher(action.into());
-
-            match send(&resolve_socket(), request).await? {
-                Response::Delivered { subscribers: 0 } => {
-                    eprintln!("No launcher UI is running.");
-                    eprintln!("Start it with: systemctl --user start aujar-ui.service");
-                    eprintln!("Enable for login: systemctl --user enable aujar-ui.service");
-                }
-                Response::Delivered { subscribers } => {
-                    println!("Delivered to {subscribers} subscriber(s).");
-                }
-                Response::Error(message) => anyhow::bail!(message),
-                other => println!("{other:?}"),
-            }
-        }
+        Command::Launcher { action } => deliver(action.into()).await?,
 
         Command::Events => {
             let mut stream = subscribe(&resolve_socket()).await?;
@@ -138,6 +142,19 @@ pub async fn run() -> Result<()> {
         }
 
         Command::Doctor { dev } => doctor(dev).await?,
+
+        Command::Clipboard {
+            action: ClipboardAction::ShortcutInstall { keys },
+        } => {
+            let keys = keys
+                .unwrap_or_else(|| aujar_config::Settings::load_or_default().clipboard.shortcut);
+
+            shortcut::install_clipboard(&keys)?;
+        }
+
+        Command::Clipboard {
+            action: ClipboardAction::Show,
+        } => deliver(LauncherCommand::Clipboard).await?,
 
         Command::GnomeExtension { action } => match action {
             ExtensionAction::Install => gnome_extension::install()?,
@@ -306,7 +323,9 @@ pub async fn run() -> Result<()> {
 
         Command::Backup { action } => backup::run(action)?,
 
-        Command::Awake { action } => awake::run(action, resolve_socket()).await?,
+        Command::Awake { action, json } => awake::run(action, json, resolve_socket()).await?,
+
+        Command::NepaliDate { action, json } => nepali_date::run(action, json)?,
 
         Command::Daemon { socket } => {
             let socket_path = socket.unwrap_or_else(resolve_socket);

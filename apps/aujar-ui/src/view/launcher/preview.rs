@@ -197,7 +197,7 @@ fn build_preview(hit: &SearchHit, clips: &[ClipEntry]) -> Preview {
             match clip.map(|clip| (clip, clip_view(clip))) {
                 // A copied picture: the picture, its type and size.
                 Some((_, ClipView::Image(image))) => {
-                    preview.badge = format!("{} image", clips::image_label(image.extension));
+                    preview.badge = format!("{} image", clips::image_label(&image.extension));
                     preview.image = Some(image.file.clone());
                     preview.rows.push(("Size", human_size(image.size)));
                 }
@@ -300,6 +300,7 @@ impl LauncherView {
         }
 
         self.news_detail = None;
+        self.bs_month = None;
         self.preview_scroll.set_offset(point(px(0.), px(0.)));
         self.quote_hover = None;
         self.quote_drag = None;
@@ -390,6 +391,11 @@ impl LauncherView {
                 None => self.render_quote_pane(card, cx),
             };
 
+            return Some(self.preview_frame(pane, cx));
+        }
+
+        // A Nepali date: the calendar of its month.
+        if let Some(pane) = self.render_nepali_calendar(hit, cx) {
             return Some(self.preview_frame(pane, cx));
         }
 

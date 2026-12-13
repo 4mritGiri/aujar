@@ -19,14 +19,14 @@ use gpui::{
 use gpui_platform::application;
 
 use crate::bridge::{UiMessage, UiRequest, socket_path, spawn_bridge, spawn_clipboard_watcher};
-use crate::clips::{ClipEntry, capture_clip, forget_clip, push_clip};
+use crate::clips::ClipHistory;
 use crate::model::has_loading;
 use crate::support::time::now_ms;
 use crate::view::{
     BLUR_IGNORE_UNTIL, DRAG_ACTIVE, LAUNCHER_ALIVE, LAUNCHER_GENERATION, LauncherView, MAX_POLLS,
     can_place_windows, debug, opening_height,
 };
-use crate::{assets, clips, color_editor, color_picker, lookahead, snip, window_open};
+use crate::{assets, color_editor, color_picker, lookahead, snip, window_open};
 
 /// Start the UI: one instance per session, the background threads, then the GPUI app that
 /// turns their messages into windows.
@@ -47,8 +47,8 @@ pub fn run() {
     let (message_tx, message_rx) = async_channel::unbounded::<UiMessage>();
     let (request_tx, request_rx) = async_channel::unbounded::<UiRequest>();
 
-    // The history lives in memory only, so pictures saved by an earlier run belong to nobody.
-    clips::clear_saved();
+    // The clipboard history is read (or its stale session pictures deleted) when the UI state
+    // is made, below: see `ClipHistory::open`.
 
     spawn_clipboard_watcher(message_tx.clone());
     spawn_bridge(socket_path(), message_tx, request_rx);
@@ -143,14 +143,14 @@ fn open_launcher(
     // background watcher cannot see the clipboard, so this is how entries get captured).
     if settings.plugins.clipboard {
         if let Some(item) = cx.read_from_clipboard() {
-            capture_clip(clips, item);
+            clips.capture(&item);
         }
     }
 
     let close_on_blur = settings.appearance.close_on_blur;
     let track_position =
         can_place_windows() && settings.appearance.launcher_position == LauncherPosition::Remember;
-    let snapshot = clips.clone();
+    let snapshot = clips.snapshot();
 
     // A new window: forget any earlier drag, and invalidate its auto-close timer.
     DRAG_ACTIVE.store(false, Ordering::SeqCst);
@@ -313,6 +313,31 @@ fn show_settings(
     );
 }
 
+/// The clipboard history in the launcher: open it if needed, then show `clip`.
+fn show_clipboard(
+    cx: &mut App,
+    shared: &SharedState,
+    state: &mut UiState,
+    requests: &async_channel::Sender<UiRequest>,
+) {
+    let usable = state.launcher.as_ref().is_some_and(|handle| {
+        handle
+            .update(cx, |view, _, _| !view.closing)
+            .unwrap_or(false)
+    });
+
+    if !usable {
+        state.launcher = None;
+        open_launcher(cx, shared, state, requests.clone());
+    }
+
+    with_launcher(
+        cx,
+        state,
+        Box::new(|view, _window, cx| view.set_query("clip ", cx)),
+    );
+}
+
 #[derive(Default)]
 pub struct UiState {
     launcher: Option<WindowHandle<LauncherView>>,
@@ -323,8 +348,8 @@ pub struct UiState {
     pub color_editor: Option<WindowHandle<color_editor::ColorEditorView>>,
     /// The snipping overlays (one per monitor), while they are open.
     snip: Vec<WindowHandle<snip::SnipView>>,
-    /// Clipboard history, newest first (memory only).
-    clips: Vec<ClipEntry>,
+    /// Clipboard history (pinned first, newest first), saved when remembered.
+    clips: ClipHistory,
 }
 
 fn handle_message(
@@ -358,6 +383,9 @@ fn handle_message(
             show_settings(cx, shared, state, requests, None)
         }
         UiMessage::OpenSettings(page) => show_settings(cx, shared, state, requests, page),
+        UiMessage::Launcher(LauncherCommand::Clipboard) => {
+            show_clipboard(cx, shared, state, requests)
+        }
         UiMessage::Launcher(LauncherCommand::ColorPicker) => {
             let settings = Settings::load_or_default();
 
@@ -508,20 +536,26 @@ fn handle_message(
                 });
             }
         }
-        UiMessage::Clipboard(text) => push_clip(&mut state.clips, text),
-        UiMessage::ClearClips => {
-            state.clips.iter().for_each(forget_clip);
-            state.clips.clear();
-        }
-        UiMessage::RemoveClip(text) => state.clips.retain(|clip| {
-            let keep = clip.text != text;
+        UiMessage::Clipboard(text) => state.clips.add_text(text, None),
+        UiMessage::ShellClip { text, image, app } => {
+            match (text, image) {
+                (Some(text), _) => state.clips.add_text(text, app),
+                (None, Some(file)) => {
+                    // The extension's copy lives in the runtime folder: take it in, then drop it.
+                    let extension = crate::thumbs::extension_of(&file);
 
-            if !keep {
-                forget_clip(clip);
+                    if let Ok(bytes) = std::fs::read(&file) {
+                        state.clips.add_picture(&bytes, &extension, app);
+                    }
+
+                    let _ = std::fs::remove_file(&file);
+                }
+                (None, None) => {}
             }
-
-            keep
-        }),
+        }
+        UiMessage::ClearClips => state.clips.clear(),
+        UiMessage::RemoveClip(text) => state.clips.remove(&text),
+        UiMessage::PinClip(text, pinned) => state.clips.set_pinned(&text, pinned),
         UiMessage::RecentFiles(files) => {
             if let Some(handle) = state.launcher.as_ref() {
                 let _ = handle.update(cx, |view, _, cx| {

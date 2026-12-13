@@ -254,6 +254,8 @@ pub enum Action {
     WebSearch,
     /// Open the link in a clipboard entry in the browser.
     OpenLink,
+    /// Pin a clipboard entry (kept on top, never trimmed), or unpin it.
+    PinClip,
     /// Forget a clipboard entry.
     RemoveClip,
     /// Open a copied picture or file with its default program.
@@ -280,6 +282,15 @@ fn is_link_clip(hit: &SearchHit) -> bool {
     hit.subtitle
         .as_deref()
         .is_some_and(|subtitle| subtitle.starts_with("URL"))
+}
+
+/// Whether a clipboard entry is pinned (its subtitle starts "Pinned \u{b7} ...").
+pub fn is_pinned_clip(hit: &SearchHit) -> bool {
+    hit.kind == "clip"
+        && hit
+            .subtitle
+            .as_deref()
+            .is_some_and(|subtitle| subtitle.starts_with("Pinned"))
 }
 
 /// The right-click menu for a result. `can_look_up` says whether a dictionary word is available.
@@ -315,6 +326,9 @@ pub fn menu_items(hit: &SearchHit, can_look_up: bool) -> Vec<MenuItem> {
                 _ => {}
             }
 
+            let pin = if is_pinned_clip(hit) { "Unpin" } else { "Pin" };
+
+            items.push(item(Action::PinClip, pin, ""));
             items.push(item(Action::RemoveClip, "Remove from History", ""));
         }
         "application" | "system" | "command" | "action" | "window" => {}
@@ -554,7 +568,12 @@ mod tests {
 
         assert_eq!(
             actions,
-            [Action::Primary, Action::RemoveClip, Action::WebSearch]
+            [
+                Action::Primary,
+                Action::PinClip,
+                Action::RemoveClip,
+                Action::WebSearch
+            ]
         );
 
         // A copied picture and copied files (the row says which in its detail).
@@ -570,6 +589,7 @@ mod tests {
             [
                 Action::Primary,
                 Action::OpenClip,
+                Action::PinClip,
                 Action::RemoveClip,
                 Action::WebSearch
             ]
@@ -588,6 +608,7 @@ mod tests {
                 Action::Primary,
                 Action::OpenClip,
                 Action::Reveal,
+                Action::PinClip,
                 Action::RemoveClip,
                 Action::WebSearch
             ]
@@ -605,10 +626,17 @@ mod tests {
             [
                 Action::Primary,
                 Action::OpenLink,
+                Action::PinClip,
                 Action::RemoveClip,
                 Action::WebSearch
             ]
         );
+        let mut pinned = text_clip.clone();
+        pinned.subtitle = Some("Pinned \u{b7} Text \u{b7} Copied 4:19 PM".to_owned());
+        assert!(is_pinned_clip(&pinned) && !is_pinned_clip(&text_clip));
+        assert_eq!(menu_items(&pinned, false)[1].label, "Unpin");
+        assert_eq!(menu_items(&text_clip, false)[1].label, "Pin");
+
         assert!(menu_items(&hit("loading", "loading:x"), true).is_empty());
         assert!(menu_items(&hit("notice", "notice:x"), true).is_empty());
     }

@@ -57,7 +57,9 @@ pub fn spawn_clipboard_watcher(tx: async_channel::Sender<UiMessage>) {
         current_desktop.as_deref(),
         session_desktop.as_deref(),
     ) {
-        debug("clipboard watcher off: GNOME Wayland cannot read the clipboard in the background");
+        // The shell can: the Aujar GNOME Shell extension reports each copy.
+        debug("clipboard: GNOME Wayland, following copies through the Aujar Shell extension");
+        super::shell_clipboard::spawn(tx);
         return;
     }
 

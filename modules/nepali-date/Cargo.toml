@@ -1,0 +1,21 @@
+[package]
+name = "aujar-nepali-date"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Nepali (Bikram Sambat) dates for Aujar: today in the top bar, a month calendar, and BS/AD conversion in the launcher"
+
+[lints]
+workspace = true
+
+[dependencies]
+# Amrit Giri's Bikram Sambat library (lookup tables; no astronomy needed for dates).
+npdatetime = { version = "0.2.11", default-features = false, features = ["lookup-tables"] }
+serde.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+serde_json.workspace = true

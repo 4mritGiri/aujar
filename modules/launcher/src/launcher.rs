@@ -3,9 +3,9 @@
 use crate::options::LauncherOptions;
 use crate::{
     AppsProvider, CalculatorProvider, CommandsProvider, CurrencyProvider, DictionaryProvider,
-    FilesProvider, LaunchSpec, NepseProvider, NexDeskProvider, Provider, SearchResult,
-    SettingsPanelsProvider, ShellProvider, SportsProvider, StocksProvider, SystemProvider,
-    UnitsProvider, WeatherProvider, WindowsProvider, tools,
+    FilesProvider, LaunchSpec, NepaliDateProvider, NepseProvider, NexDeskProvider, Provider,
+    SearchResult, SettingsPanelsProvider, ShellProvider, SportsProvider, StocksProvider,
+    SystemProvider, UnitsProvider, WeatherProvider, WindowsProvider, tools,
 };
 
 #[derive(Debug, Clone)]
@@ -51,6 +51,10 @@ impl Launcher {
 
         if options.units {
             launcher.register(Box::new(UnitsProvider));
+        }
+
+        if options.nepali_date {
+            launcher.register(Box::new(NepaliDateProvider));
         }
 
         if options.currency {

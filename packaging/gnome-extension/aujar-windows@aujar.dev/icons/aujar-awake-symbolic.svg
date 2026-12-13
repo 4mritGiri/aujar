@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- An open eye: the computer stays awake. -->
+  <path fill="#2e3436" d="M8 3C4.4 3 1.6 5.3.3 7.6a.8.8 0 0 0 0 .8C1.6 10.7 4.4 13 8 13s6.4-2.3 7.7-4.6a.8.8 0 0 0 0-.8C14.4 5.3 11.6 3 8 3zm0 1.6c2.6 0 4.8 1.6 6 3.4-1.2 1.8-3.4 3.4-6 3.4S3.2 9.8 2 8c1.2-1.8 3.4-3.4 6-3.4z"/>
+  <circle fill="#2e3436" cx="8" cy="8" r="2.4"/>
+</svg>

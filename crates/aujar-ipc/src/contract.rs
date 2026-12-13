@@ -99,6 +99,8 @@ pub enum LauncherCommand {
     Snip,
     /// Aujar Snip straight to text: the selected area's text is recognised and copied.
     SnipText,
+    /// Show the clipboard history in the launcher (opening the launcher if needed).
+    Clipboard,
 }
 
 /// Messages pushed by the daemon on a subscribed connection.

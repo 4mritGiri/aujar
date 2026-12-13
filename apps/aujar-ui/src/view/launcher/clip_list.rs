@@ -76,7 +76,7 @@ impl LauncherView {
                 hit.title = "Image".to_owned();
                 hit.subtitle = Some(format!(
                     "{} image \u{b7} {} \u{b7} {copied}",
-                    clips::image_label(image.extension),
+                    clips::image_label(&image.extension),
                     human_size(image.size)
                 ));
                 hit.icon = Some(image.file.to_string_lossy().into_owned());
@@ -131,6 +131,13 @@ impl LauncherView {
             }
         }
 
+        // The menu looks for "Pinned" at the start.
+        if clip.pinned {
+            if let Some(subtitle) = hit.subtitle.as_mut() {
+                *subtitle = format!("Pinned \u{b7} {subtitle}");
+            }
+        }
+
         hit
     }
 
@@ -175,10 +182,9 @@ impl LauncherView {
             .and_then(|index| self.clips.get(index))
             .and_then(|clip| clip.image.as_ref());
 
-        match image {
-            Some(image) => image.item.clone(),
-            None => ClipboardItem::new_string(self.copy_text(hit)),
-        }
+        image
+            .and_then(|image| clips::picture_item(&image.file, &image.extension))
+            .unwrap_or_else(|| ClipboardItem::new_string(self.copy_text(hit)))
     }
 
     /// The file a history row stands for: a saved picture, or the first of the copied files.
@@ -212,7 +218,7 @@ impl LauncherView {
 
         if self.clips.is_empty() {
             self.notice = Some(
-                "Nothing here yet. Clipboard history records what you copy while Aujar's UI is running."
+                "Nothing here yet. Clipboard history records what you copy while Aujar's UI is running (on GNOME, with the Aujar Shell extension)."
                     .to_owned(),
             );
         }
@@ -248,9 +254,47 @@ impl LauncherView {
         cx.notify();
     }
 
-    /// "Clear history" in the clipboard view: forget every entry, here and in the app.
+    /// "Pin" / "Unpin" on a clipboard entry, here and in the app.
+    pub fn toggle_pin(&mut self, hit: &SearchHit, cx: &mut Context<Self>) {
+        let Some(clip) = hit
+            .id
+            .strip_prefix("clip:")
+            .and_then(|index| index.parse::<usize>().ok())
+            .and_then(|index| self.clips.get_mut(index))
+        else {
+            return;
+        };
+
+        clip.pinned = !clip.pinned;
+
+        if let Some(sender) = UI_SENDER.get() {
+            let _ = sender.try_send(UiMessage::PinClip(clip.text.clone(), clip.pinned));
+        }
+
+        // Pinned entries lead the list, the rest stay newest first.
+        let pinned_text = clip.text.clone();
+        let (mut pinned, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.clips)
+            .into_iter()
+            .partition(|clip| clip.pinned);
+
+        pinned.sort_by_key(|clip| std::cmp::Reverse(clip.copied_at));
+        pinned.extend(rest);
+        self.clips = pinned;
+        self.request_search();
+        self.selected = self
+            .clips
+            .iter()
+            .position(|clip| clip.text == pinned_text)
+            .unwrap_or(0)
+            .min(self.results.len().saturating_sub(1));
+        self.refresh_preview();
+        cx.notify();
+    }
+
+    /// "Clear history" in the clipboard view: forget every entry but the pinned ones, here and
+    /// in the app.
     fn clear_clips(&mut self, cx: &mut Context<Self>) {
-        self.clips.clear();
+        self.clips.retain(|clip| clip.pinned);
 
         if let Some(sender) = UI_SENDER.get() {
             let _ = sender.try_send(UiMessage::ClearClips);
@@ -282,9 +326,31 @@ impl LauncherView {
                         .text_base()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(pal.text))
-                        .child("Clipboard"),
+                        .child(if clips::paused() {
+                            "Clipboard \u{b7} paused"
+                        } else {
+                            "Clipboard"
+                        }),
                 )
-                .when(!self.clips.is_empty(), |this| {
+                // Stop recording for a while (until resumed, or the UI restarts).
+                .child(
+                    div()
+                        .id("clip-pause")
+                        .px_3()
+                        .py_1()
+                        .rounded_full()
+                        .text_sm()
+                        .cursor_pointer()
+                        .bg(rgba(pal.pill))
+                        .text_color(rgb(pal.text_dim))
+                        .hover(|style| style.bg(rgba(pal.hover)))
+                        .child(if clips::paused() { "Resume" } else { "Pause" })
+                        .on_click(cx.listener(|_this, _event, _window, cx| {
+                            clips::set_paused(!clips::paused());
+                            cx.notify();
+                        })),
+                )
+                .when(self.clips.iter().any(|clip| !clip.pinned), |this| {
                     this.child(
                         div()
                             .id("clip-clear")

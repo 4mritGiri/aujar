@@ -1,48 +1,235 @@
-//! Clipboard entries that are more than text: a copied picture, or files copied in the file
-//! manager.
+//! The clipboard history as the UI keeps it: [`ClipHistory`] holds the entries (from
+//! `aujar_clipboard`), saves them when "Remember after logout" is on, and turns clipboard
+//! contents into entries and back.
 //!
-//! * A picture is saved into Aujar's cache (`<cache>/aujar/clips/<hash>.<ext>`) so the history can
-//!   show it as a thumbnail; the clipboard item itself stays in memory to copy it back. The saved
-//!   files belong to this session only (the history is never written to disk): they are deleted
-//!   when the UI starts, when an entry goes, and on "Clear history".
+//! * A picture is saved as a file (named after its content, so the same picture copied twice is
+//!   one entry) in the history's `images/` folder: `~/.local/state/aujar/clipboard` when the
+//!   history is remembered, `~/.cache/aujar/clips` (emptied at start) when it is not.
 //! * Files copied in the file manager also put their paths on the clipboard as text. When every
 //!   line of a text names something that exists, the entry is shown as those files.
+//! * Nothing is recorded while recording is paused, from an excluded application, or (through
+//!   the GNOME Shell extension) when a password manager marks the copy as secret.
 
 use std::{
-    collections::hash_map::DefaultHasher,
     fs,
-    hash::{Hash, Hasher},
     path::{Path, PathBuf},
 };
 
+use aujar_clipboard::{Entry, History, Limits, Store};
+use aujar_config::Settings;
 use gpui::{ClipboardEntry, ClipboardItem, ImageFormat};
 
 use crate::support::time::now_secs;
 
-/// A copied picture: the clipboard item itself (to copy it back) and the file it was saved as
-/// (to show it).
-#[derive(Clone)]
-pub struct ClipImage {
-    pub item: ClipboardItem,
-    pub file: PathBuf,
-    pub extension: &'static str,
-    pub size: u64,
+/// One history entry (text, files or a picture).
+pub type ClipEntry = Entry;
+
+/// Recording is paused ("Pause" in the clipboard view): nothing new is recorded until it is
+/// resumed or the UI restarts.
+pub static PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn paused() -> bool {
+    PAUSED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// One clipboard history entry. A picture has its path as `text`, so the same picture copied
-/// twice is one entry.
-#[derive(Clone)]
-pub struct ClipEntry {
-    pub text: String,
-    /// Unix time in seconds.
-    pub copied_at: u64,
-    pub image: Option<ClipImage>,
+pub fn set_paused(paused: bool) {
+    PAUSED.store(paused, std::sync::atomic::Ordering::Relaxed);
 }
+
+/// The history and where it is kept.
+pub struct ClipHistory {
+    history: History,
+    store: Store,
+    remember: bool,
+}
+
+/// The history as the settings say (see [`ClipHistory::open`]).
+impl Default for ClipHistory {
+    fn default() -> Self {
+        Self::open()
+    }
+}
+
+impl ClipHistory {
+    /// The history as the settings say: read back from disk when remembered, else empty (and
+    /// the pictures of an earlier session deleted).
+    pub fn open() -> Self {
+        let remember = Settings::load_or_default().clipboard.remember;
+
+        if remember {
+            let store = Store::new(remembered_dir());
+            let mut history = store.load();
+            let gone = history.trim(limits(), now_secs());
+
+            store.forget(&gone);
+            store.forget_unused(&history);
+
+            Self {
+                history,
+                store,
+                remember,
+            }
+        } else {
+            // "Remember" was switched off: what an earlier run saved goes too.
+            Store::new(remembered_dir()).wipe();
+
+            let store = Store::new(session_dir());
+
+            store.wipe();
+
+            Self {
+                history: History::default(),
+                store,
+                remember,
+            }
+        }
+    }
+
+    /// The entries in the order the launcher lists them: pinned first, then newest first.
+    pub fn snapshot(&self) -> Vec<ClipEntry> {
+        self.history.shown().cloned().collect()
+    }
+
+    /// Whatever is on the clipboard joins the history: text (or the paths of copied files),
+    /// else a picture.
+    pub fn capture(&mut self, item: &ClipboardItem) {
+        match item.text().filter(|text| !text.trim().is_empty()) {
+            Some(text) => self.add_text(text, None),
+            None => {
+                if let Some((bytes, extension)) = picture_of(item) {
+                    self.add_picture(&bytes, extension, None);
+                }
+            }
+        }
+    }
+
+    /// A copied text, from `app` when known.
+    pub fn add_text(&mut self, text: String, app: Option<String>) {
+        if self.refuses(app.as_deref()) {
+            return;
+        }
+
+        self.add(Entry::text(text, now_secs(), app));
+    }
+
+    /// A copied picture's bytes (`png`, `jpg`, ...).
+    pub fn add_picture(&mut self, bytes: &[u8], extension: &str, app: Option<String>) {
+        if self.refuses(app.as_deref()) {
+            return;
+        }
+
+        if let Some(picture) = self.store.save_image(bytes, extension) {
+            self.add(Entry::picture(picture, now_secs(), app));
+        }
+    }
+
+    fn refuses(&self, app: Option<&str>) -> bool {
+        paused() || app.is_some_and(|app| Settings::load_or_default().clipboard.excludes(app))
+    }
+
+    fn add(&mut self, entry: Entry) {
+        // The same picture is the same file: do not delete it when its old entry makes way.
+        let file = entry.image.as_ref().map(|picture| picture.file.clone());
+        let mut gone = self.history.add(entry, limits(), now_secs());
+
+        gone.retain(|old| old.image.as_ref().map(|picture| &picture.file) != file.as_ref());
+        self.store.forget(&gone);
+        self.save();
+    }
+
+    pub fn remove(&mut self, text: &str) {
+        if let Some(entry) = self.history.remove(text) {
+            self.store.forget(std::slice::from_ref(&entry));
+            self.save();
+        }
+    }
+
+    pub fn set_pinned(&mut self, text: &str, pinned: bool) {
+        if self.history.set_pinned(text, pinned) {
+            self.save();
+        }
+    }
+
+    /// "Clear history": everything but the pinned entries.
+    pub fn clear(&mut self) {
+        let gone = self.history.clear(true);
+
+        self.store.forget(&gone);
+        self.save();
+    }
+
+    fn save(&self) {
+        if self.remember {
+            if let Err(error) = self.store.save(&self.history) {
+                tracing::warn!(%error, "could not save the clipboard history");
+            }
+        }
+    }
+}
+
+/// Where a remembered history lives.
+fn remembered_dir() -> PathBuf {
+    aujar_config::platform::state_dir().join("clipboard")
+}
+
+/// Where this session's pictures live when the history is not remembered.
+fn session_dir() -> PathBuf {
+    crate::support::files::cache_dir().join("clips")
+}
+
+fn limits() -> Limits {
+    let settings = Settings::load_or_default().clipboard;
+
+    Limits {
+        max_entries: settings.max_entries as usize,
+        max_images: settings.max_images as usize,
+        keep_days: u64::from(settings.keep_days),
+    }
+}
+
+/// The picture on the clipboard, as bytes and an extension.
+fn picture_of(item: &ClipboardItem) -> Option<(Vec<u8>, &'static str)> {
+    item.entries().iter().find_map(|entry| match entry {
+        ClipboardEntry::Image(image) => {
+            let extension = match image.format {
+                ImageFormat::Png => "png",
+                ImageFormat::Jpeg => "jpg",
+                ImageFormat::Webp => "webp",
+                ImageFormat::Gif => "gif",
+                ImageFormat::Bmp => "bmp",
+                _ => return None,
+            };
+
+            Some((image.bytes.clone(), extension))
+        }
+        _ => None,
+    })
+}
+
+/// What goes back on the clipboard for a picture entry: the picture itself, read from its file.
+pub fn picture_item(file: &Path, extension: &str) -> Option<ClipboardItem> {
+    let format = match extension {
+        "png" => ImageFormat::Png,
+        "jpg" | "jpeg" => ImageFormat::Jpeg,
+        "webp" => ImageFormat::Webp,
+        "gif" => ImageFormat::Gif,
+        "bmp" => ImageFormat::Bmp,
+        _ => return None,
+    };
+    let bytes = fs::read(file).ok()?;
+
+    Some(ClipboardItem::new_image(&gpui::Image::from_bytes(
+        format, bytes,
+    )))
+}
+
+/// A copy of more files than this is shown as plain text.
+const MAX_FILES: usize = 50;
 
 /// What a history entry shows as.
 pub enum ClipView<'a> {
     Text,
-    Image(&'a ClipImage),
+    Image(&'a aujar_clipboard::Picture),
     /// Files copied in the file manager.
     Files(Vec<PathBuf>),
 }
@@ -59,57 +246,6 @@ pub fn clip_view(clip: &ClipEntry) -> ClipView<'_> {
     } else {
         ClipView::Files(files)
     }
-}
-
-/// The largest picture kept in the history.
-pub const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
-
-/// How many pictures the history keeps; older ones are forgotten first.
-pub const MAX_IMAGES: usize = 8;
-
-/// A copy of more files than this is shown as plain text.
-const MAX_FILES: usize = 50;
-
-/// Where the pictures are saved.
-pub fn dir() -> PathBuf {
-    crate::support::files::cache_dir().join("clips")
-}
-
-/// Delete every saved picture.
-pub fn clear_saved() {
-    let _ = fs::remove_dir_all(dir());
-}
-
-/// The file a picture is saved as: named after its content, so the same picture copied twice is
-/// one file.
-pub fn image_path(bytes: &[u8], extension: &str) -> PathBuf {
-    let mut hasher = DefaultHasher::new();
-
-    bytes.hash(&mut hasher);
-
-    dir().join(format!("{:016x}.{extension}", hasher.finish()))
-}
-
-/// Save a picture at `path` (made by [`image_path`]). `true` when the file exists afterwards.
-pub fn save_image(path: &Path, bytes: &[u8]) -> bool {
-    if path.is_file() {
-        return true;
-    }
-
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-
-    // Written under another name and renamed, so a half-written picture is never shown.
-    let part = path.with_extension("part");
-
-    if fs::write(&part, bytes).is_ok() && fs::rename(&part, path).is_ok() {
-        return true;
-    }
-
-    let _ = fs::remove_file(&part);
-
-    false
 }
 
 /// `PNG` for `png`, and so on.
@@ -199,110 +335,6 @@ fn file_url_path(rest: &str) -> &str {
     }
 
     rest
-}
-
-/// Newest first, de-duplicated, bounded. Memory only: never written to disk.
-pub fn push_clip(clips: &mut Vec<ClipEntry>, text: String) {
-    let text = text.trim().to_owned();
-
-    if text.is_empty() || text.chars().count() > 4000 {
-        return;
-    }
-
-    // Copying the same text again moves it to the top with the new time.
-    clips.retain(|existing| existing.text != text);
-    clips.insert(
-        0,
-        ClipEntry {
-            text,
-            copied_at: now_secs(),
-            image: None,
-        },
-    );
-    trim_clips(clips);
-}
-
-/// Forget an entry's saved picture, if it has one.
-pub fn forget_clip(clip: &ClipEntry) {
-    if let Some(image) = &clip.image {
-        let _ = fs::remove_file(&image.file);
-    }
-}
-
-/// At most 50 entries, of which at most `MAX_IMAGES` are pictures; the oldest go first.
-pub fn trim_clips(clips: &mut Vec<ClipEntry>) {
-    let mut images = 0;
-
-    for clip in std::mem::take(clips) {
-        let too_many_images = clip.image.is_some() && {
-            images += 1;
-            images > MAX_IMAGES
-        };
-
-        if clips.len() >= 50 || too_many_images {
-            forget_clip(&clip);
-        } else {
-            clips.push(clip);
-        }
-    }
-}
-
-/// A picture on the clipboard joins the history, saved as a file for its thumbnail.
-pub fn push_clip_image(clips: &mut Vec<ClipEntry>, item: ClipboardItem) {
-    let picture = item.entries().iter().find_map(|entry| match entry {
-        ClipboardEntry::Image(image) => {
-            let extension = match image.format {
-                ImageFormat::Png => "png",
-                ImageFormat::Jpeg => "jpg",
-                ImageFormat::Webp => "webp",
-                ImageFormat::Gif => "gif",
-                ImageFormat::Bmp => "bmp",
-                _ => return None,
-            };
-
-            let big = image.bytes.is_empty() || image.bytes.len() > MAX_IMAGE_BYTES;
-            let file = image_path(&image.bytes, extension);
-
-            (!big && save_image(&file, &image.bytes)).then_some((
-                extension,
-                file,
-                image.bytes.len() as u64,
-            ))
-        }
-        _ => None,
-    });
-
-    let Some((extension, file, size)) = picture else {
-        return;
-    };
-
-    let text = file.to_string_lossy().into_owned();
-
-    // The same picture copied again moves to the top; its file is the same one.
-    clips.retain(|existing| existing.text != text);
-    clips.insert(
-        0,
-        ClipEntry {
-            text,
-            copied_at: now_secs(),
-            image: Some(ClipImage {
-                item,
-                file,
-                extension,
-                size,
-            }),
-        },
-    );
-    trim_clips(clips);
-}
-
-/// Whatever is on the clipboard joins the history: text (or the paths of copied files), else a
-/// picture.
-pub fn capture_clip(clips: &mut Vec<ClipEntry>, item: ClipboardItem) {
-    match item.text().filter(|text| !text.trim().is_empty()) {
-        Some(text) => push_clip(clips, text),
-        None => push_clip_image(clips, item),
-    }
 }
 
 #[cfg(test)]
@@ -401,34 +433,6 @@ mod tests {
     }
 
     #[test]
-    fn pictures_are_saved_once_under_a_name_from_their_content() {
-        let first = image_path(b"picture one", "png");
-        let same = image_path(b"picture one", "png");
-        let other = image_path(b"picture two", "png");
-
-        assert_eq!(first, same);
-        assert_ne!(first, other);
-        assert_eq!(first.extension().and_then(|e| e.to_str()), Some("png"));
-        assert!(first.starts_with(dir()));
-
-        // Saving goes to a path we choose: use a temporary one so no real cache is touched.
-        let tmp = temp_dir("save");
-        let path = tmp.join("a.png");
-
-        assert!(save_image(&path, b"abc"));
-        assert_eq!(fs::read(&path).unwrap(), b"abc");
-
-        // Already there: kept, not rewritten.
-        assert!(save_image(&path, b"different"));
-        assert_eq!(fs::read(&path).unwrap(), b"abc");
-
-        // No half-written file is left behind.
-        assert!(!tmp.join("a.part").exists());
-
-        let _ = fs::remove_dir_all(tmp);
-    }
-
-    #[test]
     fn picture_formats_have_labels() {
         assert_eq!(image_label("png"), "PNG");
         assert_eq!(image_label("jpg"), "JPEG");
@@ -436,31 +440,5 @@ mod tests {
         assert_eq!(image_label("gif"), "GIF");
         assert_eq!(image_label("bmp"), "BMP");
         assert_eq!(image_label("tiff"), "Image");
-    }
-
-    #[test]
-    fn pushing_a_copy_again_moves_it_to_the_top_with_a_new_time() {
-        let mut clips = vec![
-            ClipEntry {
-                text: "two".into(),
-                copied_at: 200,
-                image: None,
-            },
-            ClipEntry {
-                text: "one".into(),
-                copied_at: 100,
-                image: None,
-            },
-        ];
-
-        push_clip(&mut clips, "  one \n".into());
-
-        let texts: Vec<&str> = clips.iter().map(|clip| clip.text.as_str()).collect();
-
-        assert_eq!(texts, ["one", "two"]);
-        assert!(clips[0].copied_at >= 200);
-
-        push_clip(&mut clips, "   ".into());
-        assert_eq!(clips.len(), 2);
     }
 }

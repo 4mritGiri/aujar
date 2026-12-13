@@ -175,6 +175,9 @@ pub struct LauncherView {
     pub preview_full: bool,
     /// A NEPSE news item opened from the selected card ([`crate::news_detail`]).
     pub news_detail: Option<crate::news_detail::NewsDetail>,
+    /// The BS month the Nepali date preview shows, once moved with its arrows; `None` is the
+    /// month of the selected answer.
+    pub bs_month: Option<(i32, u8)>,
     /// The PDF pages and copied text of the previewed file.
     pub(crate) file_view: Option<super::file_view::FileView>,
     pub selected: usize,
@@ -276,6 +279,7 @@ impl LauncherView {
             chart_drag: None,
             preview_full: false,
             news_detail: None,
+            bs_month: None,
             file_view: None,
             selected: 0,
             status: None,
@@ -786,7 +790,10 @@ impl LauncherView {
             // Calculations are not launchable: copy the answer instead. The UI process stays
             // alive, so it keeps owning the Wayland clipboard after the window closes.
             "calculation" => {
-                cx.write_to_clipboard(ClipboardItem::new_string(hit.title.clone()));
+                // A Nepali date copies the date itself (`2082-08-27`), not the sentence.
+                let answer = hit.id.strip_prefix("nepdate:").unwrap_or(&hit.title);
+
+                cx.write_to_clipboard(ClipboardItem::new_string(answer.to_owned()));
             }
             "clip" => match (reveal, self.clip_path(&hit)) {
                 // "Show in Folder" on a picture or copied files.

@@ -19,7 +19,9 @@ anyhow = "1"
 image.workspace = true
 async-channel = "2"
 aujar-backup = { workspace = true }
+aujar-clipboard = { workspace = true }
 aujar-config = { workspace = true }
+aujar-nepali-date = { workspace = true }
 aujar-settings-model = { workspace = true }
 aujar-weather = { workspace = true }
 aujar-market = { workspace = true }
@@ -36,6 +38,8 @@ aujar-mouse-borders = { path = "../../modules/mouse-borders", version = "0.1.1",
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
 libc = "0.2"
+serde.workspace = true
+serde_json.workspace = true
 tiny-skia = "0.11"
 tokio = { version = "1", features = ["rt", "time"] }
 tracing = { workspace = true }

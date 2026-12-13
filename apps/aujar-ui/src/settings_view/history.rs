@@ -1,7 +1,7 @@
 //! History: recent and frequent launches, and the clipboard history.
 
 use super::SettingsView;
-use gpui::{AnyElement, Context, prelude::*};
+use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb};
 
 impl SettingsView {
     pub(super) fn history_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -36,14 +36,44 @@ impl SettingsView {
             ),
             self.section(
                 "Clipboard",
-                vec![toggle_row!(
-                    self,
-                    cx,
-                    "hist-clip",
-                    "Clipboard history",
-                    "Type clip or cb in the launcher. Records what you copy, in memory only",
-                    plugins.clipboard
-                )],
+                vec![
+                    toggle_row!(
+                        self,
+                        cx,
+                        "hist-clip",
+                        "Clipboard history",
+                        "clip in the launcher, or Super+Shift+V (aujar clipboard shortcut-install). On GNOME it needs the Aujar Shell extension (aujar gnome-extension install)",
+                        plugins.clipboard
+                    ),
+                    toggle_row!(
+                        self,
+                        cx,
+                        "hist-clip-remember",
+                        "Remember after logout",
+                        "Kept in ~/.local/state/aujar/clipboard, readable by you alone. Off: memory only, and the saved history is deleted. Takes effect when Aujar's UI restarts",
+                        clipboard.remember
+                    ),
+                    stepper_row!(
+                        self,
+                        cx,
+                        "hist-clip-entries",
+                        "Entries kept",
+                        "Pinned entries stay on top of these",
+                        50,
+                        "",
+                        clipboard.max_entries
+                    ),
+                    stepper_row!(
+                        self,
+                        cx,
+                        "hist-clip-days",
+                        "Forget after",
+                        "Days an entry is kept (0: until the list is full). Pinned entries stay",
+                        7,
+                        " days",
+                        clipboard.keep_days
+                    ),
+                ],
             ),
         ]
     }

@@ -30,6 +30,15 @@ pub enum UiMessage {
     OpenSettings(Option<PageId>),
     /// New text on the system clipboard (from the watcher thread).
     Clipboard(String),
+    /// A copy reported by the GNOME Shell extension: its text or picture file, and the
+    /// application it was made in.
+    ShellClip {
+        text: Option<String>,
+        image: Option<std::path::PathBuf>,
+        app: Option<String>,
+    },
+    /// Pin or unpin a clipboard entry (by its text).
+    PinClip(String, bool),
     /// "Clear history" in the clipboard view.
     ClearClips,
     /// "Remove from History" on one clipboard entry (by its text).

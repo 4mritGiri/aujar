@@ -40,10 +40,13 @@ fn request_for(action: AwakeAction) -> Result<AwakeRequest, String> {
     })
 }
 
-pub async fn run(action: AwakeAction, socket: PathBuf) -> Result<()> {
+pub async fn run(action: AwakeAction, json: bool, socket: PathBuf) -> Result<()> {
     let request = request_for(action).map_err(anyhow::Error::msg)?;
 
     match send(&socket, Request::Awake(request)).await? {
+        Response::Awake(AwakeResponse::Status(status)) if json => {
+            println!("{}", serde_json::to_string(&status)?);
+        }
         Response::Awake(AwakeResponse::Status(status)) => println!("{}", describe(&status)),
         Response::Error(message) => bail!(message),
         other => bail!("unexpected answer: {other:?}"),

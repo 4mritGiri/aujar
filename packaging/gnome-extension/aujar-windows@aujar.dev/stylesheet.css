@@ -1,0 +1,76 @@
+/* The Nepali date next to the clock, and its month calendar. */
+.aujar-nepali-date-label {
+  font-weight: bold;
+}
+
+.aujar-nepali-date-box {
+  spacing: 6px;
+  min-width: 300px;
+}
+
+.aujar-nepali-date-headline {
+  font-size: 1.2em;
+  font-weight: bold;
+}
+
+.aujar-nepali-date-details,
+.aujar-nepali-date-span {
+  font-size: 0.85em;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.aujar-nepali-date-nav {
+  padding-top: 6px;
+}
+
+.aujar-nepali-date-title {
+  font-weight: bold;
+}
+
+.aujar-nepali-date-arrow {
+  padding: 2px 10px;
+  border-radius: 8px;
+  font-size: 1.3em;
+}
+
+.aujar-nepali-date-arrow:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.aujar-nepali-date-grid {
+  padding-top: 4px;
+}
+
+.aujar-nepali-date-head {
+  font-size: 0.8em;
+  color: rgba(255, 255, 255, 0.6);
+  padding: 2px 0;
+}
+
+.aujar-nepali-date-day {
+  padding: 3px 0;
+  margin: 1px;
+  border-radius: 8px;
+  min-width: 36px;
+}
+
+.aujar-nepali-date-today {
+  background-color: #3584e4;
+}
+
+.aujar-nepali-date-number {
+  font-weight: bold;
+}
+
+.aujar-nepali-date-holiday {
+  color: #ff7b72;
+}
+
+.aujar-nepali-date-today .aujar-nepali-date-holiday {
+  color: #ffffff;
+}
+
+.aujar-nepali-date-ad {
+  font-size: 0.7em;
+  color: rgba(255, 255, 255, 0.55);
+}

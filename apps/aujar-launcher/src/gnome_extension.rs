@@ -1,4 +1,5 @@
-//! Install the Aujar Windows GNOME Shell extension (see `packaging/gnome-extension`).
+//! Install the Aujar GNOME Shell extension (see `packaging/gnome-extension`): the window
+//! service, clipboard copies, Awake in Quick Settings and the Nepali date.
 //!
 //! The files are embedded in the binary, so this works from a packaged install. GNOME on
 //! Wayland only loads newly installed extensions at login, which the output says.
@@ -7,10 +8,32 @@ use anyhow::{Context, Result, bail};
 use std::{path::PathBuf, process::Command};
 
 const UUID: &str = "aujar-windows@aujar.dev";
-const METADATA: &str =
-    include_str!("../../../packaging/gnome-extension/aujar-windows@aujar.dev/metadata.json");
-const EXTENSION_JS: &str =
-    include_str!("../../../packaging/gnome-extension/aujar-windows@aujar.dev/extension.js");
+/// The file in the extension's folder naming the `aujar` that installed it. GNOME Shell's PATH
+/// usually lacks ~/.local/bin, so without it the shell can run an older packaged
+/// /usr/bin/aujar that lacks the commands the extension uses.
+const PROGRAM_FILE: &str = "aujar-path";
+/// The extension's files, by their path inside its folder.
+macro_rules! extension_files {
+    ($($name:literal),+ $(,)?) => {
+        &[$((
+            $name,
+            include_str!(concat!("../../../packaging/gnome-extension/aujar-windows@aujar.dev/", $name)),
+        )),+]
+    };
+}
+
+const FILES: &[(&str, &str)] = extension_files![
+    "metadata.json",
+    "extension.js",
+    "aujar.js",
+    "windows.js",
+    "clipboard.js",
+    "awake.js",
+    "nepaliDate.js",
+    "stylesheet.css",
+    "icons/aujar-awake-symbolic.svg",
+    "icons/aujar-clipboard-symbolic.svg",
+];
 
 fn target_dir() -> Result<PathBuf> {
     let data = std::env::var_os("XDG_DATA_HOME")
@@ -31,10 +54,25 @@ pub fn install() -> Result<()> {
     let dir = target_dir()?;
 
     std::fs::create_dir_all(&dir).with_context(|| format!("could not create {}", dir.display()))?;
-    std::fs::write(dir.join("metadata.json"), METADATA)?;
-    std::fs::write(dir.join("extension.js"), EXTENSION_JS)?;
+
+    for (name, contents) in FILES {
+        let path = dir.join(name);
+
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        std::fs::write(&path, contents)
+            .with_context(|| format!("could not write {}", path.display()))?;
+    }
+
+    let program = std::env::current_exe().context("could not tell where aujar is")?;
+
+    std::fs::write(dir.join(PROGRAM_FILE), program.to_string_lossy().as_bytes())
+        .with_context(|| format!("could not write {}", dir.join(PROGRAM_FILE).display()))?;
 
     println!("Installed the extension to {}", dir.display());
+    println!("It runs {}.", program.display());
 
     match gnome_extensions(&["enable", UUID]) {
         Some(output) if output.status.success() => {
@@ -117,3 +155,47 @@ pub fn status() -> Result<()> {
 
     Ok(())
 }
+
+// region:    --- Tests
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every file in the extension's folder is installed (a new part not added to `FILES`
+    /// would be missing on users' machines).
+    #[test]
+    fn every_extension_file_is_installed() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packaging/gnome-extension")
+            .join(UUID);
+        let mut on_disk = Vec::new();
+        let mut folders = vec![root.clone()];
+
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).expect("folder").flatten() {
+                let path = entry.path();
+
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    on_disk.push(
+                        path.strip_prefix(&root)
+                            .expect("inside")
+                            .to_string_lossy()
+                            .into_owned(),
+                    );
+                }
+            }
+        }
+
+        let mut installed: Vec<String> = FILES.iter().map(|(name, _)| (*name).to_owned()).collect();
+
+        on_disk.sort();
+        installed.sort();
+        assert_eq!(installed, on_disk);
+        assert!(FILES.iter().all(|(_, contents)| !contents.is_empty()));
+    }
+}
+
+// endregion: --- Tests

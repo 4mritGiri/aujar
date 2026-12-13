@@ -102,6 +102,7 @@ impl LauncherView {
                 }
             }
             Action::RemoveClip => self.remove_clip(&hit, cx),
+            Action::PinClip => self.toggle_pin(&hit, cx),
             Action::OpenClip => {
                 if let Some(path) = self.clip_path(&hit) {
                     open_path(&path);

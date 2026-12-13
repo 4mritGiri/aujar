@@ -40,6 +40,8 @@ pub struct LauncherOptions {
     /// `wifi`, `bluetooth`, `display`...: open that page of GNOME Settings (only when
     /// `gnome-control-center` is installed).
     pub settings_panels: bool,
+    /// `nepali date`, `bs 2082-08-27`: Bikram Sambat dates (nothing is sent anywhere).
+    pub nepali_date: bool,
     pub file_roots: Vec<String>,
     pub file_depth: usize,
 }
@@ -66,6 +68,7 @@ impl Default for LauncherOptions {
             windows: true,
             nexdesk: true,
             settings_panels: true,
+            nepali_date: true,
             file_roots: vec!["~".to_owned()],
             file_depth: 4,
         }
