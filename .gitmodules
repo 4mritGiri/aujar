@@ -1,3 +1,6 @@
 [submodule "nexdesk"]
 	path = integrations/nexdesk
 	url = https://github.com/4mritGiri/nexdesk.git
+[submodule ".ai/rust10x"]
+	path = .ai/rust10x
+	url = https://github.com/rust10x/rust10x.git
