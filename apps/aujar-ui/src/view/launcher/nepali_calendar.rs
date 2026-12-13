@@ -1,16 +1,22 @@
 //! The preview of a Nepali date answer (`miti`, `bs 2082-08-27`, `ad 2026-12-13`): the answer,
-//! then a calendar of its BS month like a printed patro: Nepali day numbers with the AD day
-//! under each, Saturdays in red, the answer's day filled and today ringed. The arrows move a
-//! month at a time; choosing another result goes back to the answer's month.
+//! then its BS month laid out like a printed patro. The month's name sits over full weekday
+//! names, and each day is a lined cell with its AD day in the corner. The weeks are filled
+//! with the neighbouring months' days, faded. Saturdays are red, today is filled green and the
+//! answer's day ringed. `आज` goes to this month and the arrows move a month at a time;
+//! choosing another result goes back to the answer's month.
 
 use super::launcher_view::LauncherView;
 use crate::theme::rounded_px;
 use aujar_ipc::SearchHit;
-use aujar_nepali_date::{GridDay, MonthView};
-use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px, rgb, rgba};
+use aujar_nepali_date::GridDay;
+use gpui::{AnyElement, Context, FontWeight, Hsla, div, prelude::*, px, rgb, rgba};
 
-/// Saturday, the weekly holiday, in the grid's columns (Sunday first).
+/// Sunday and Saturday, the columns whose names are red (Saturday is the weekly holiday).
+const SUNDAY: usize = 0;
 const SATURDAY: usize = 6;
+/// A patro's holiday red, and today's green.
+const HOLIDAY: u32 = 0xd64545;
+const TODAY: u32 = 0x2e7d4f;
 
 /// `2083-08-27` as numbers.
 pub fn parse_bs(text: &str) -> Option<(i32, u8, u8)> {
@@ -20,22 +26,6 @@ pub fn parse_bs(text: &str) -> Option<(i32, u8, u8)> {
     let day = parts.next()?.parse().ok()?;
 
     parts.next().is_none().then_some((year, month, day))
-}
-
-/// The month's days in weeks of seven, with blanks before day 1 and after the last day.
-pub fn weeks(view: &MonthView) -> Vec<[Option<&GridDay>; 7]> {
-    let mut cells: Vec<Option<&GridDay>> = vec![None; usize::from(view.first_weekday % 7)];
-
-    cells.extend(view.days.iter().map(Some));
-
-    while cells.len() % 7 != 0 {
-        cells.push(None);
-    }
-
-    cells
-        .chunks(7)
-        .map(|week| std::array::from_fn(|index| week[index]))
-        .collect()
 }
 
 impl LauncherView {
@@ -52,168 +42,237 @@ impl LauncherView {
         let chosen = parse_bs(hit.detail.as_deref()?)?;
         let (year, month) = self.bs_month.unwrap_or((chosen.0, chosen.1));
         let view = aujar_nepali_date::month(year, month).ok()?;
+        let this_month = aujar_nepali_date::today()
+            .ok()
+            .map(|today| (today.bs_year, today.bs_month));
         let pal = self.palette;
-        let red = pal.negative;
+        let line = rgba(pal.border);
 
-        let header = div()
+        // The answer, compact: what Enter copies.
+        let answer = div()
             .flex()
             .flex_row()
             .items_center()
             .gap_3()
-            .child(self.leading(hit, 44.))
+            .child(self.leading(hit, 40.))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_w(px(0.))
-                    .gap_0p5()
                     .child(
                         div()
-                            .text_lg()
+                            .text_base()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(pal.text))
+                            .truncate()
                             .child(hit.title.clone()),
                     )
                     .children(hit.subtitle.clone().map(|subtitle| {
                         div()
                             .text_xs()
                             .text_color(rgb(pal.text_dim))
+                            .truncate()
                             .child(subtitle)
                     })),
             );
 
-        let arrow = |id: &'static str, glyph: &'static str, to: (i32, u8)| {
-            rounded_px(div(), 8.)
+        // A round button that shows the BS month `to`.
+        let button = |id: &'static str, to: (i32, u8)| {
+            rounded_px(div(), 15.)
                 .id(id)
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(28.))
+                .h(px(30.))
                 .flex_shrink_0()
                 .cursor_pointer()
-                .text_base()
-                .text_color(rgb(pal.text))
-                .bg(rgba(pal.subtle))
                 .border_1()
-                .border_color(rgba(pal.border))
-                .hover(|style| style.bg(rgba(pal.hover)))
-                .child(glyph)
                 .on_click(cx.listener(move |this, _event, _window, cx| {
                     this.bs_month = Some(to);
                     cx.notify();
                 }))
         };
 
+        let arrow = |id: &'static str, glyph: &'static str, to: (i32, u8)| {
+            button(id, to)
+                .w(px(30.))
+                .text_base()
+                .text_color(rgb(pal.text))
+                .border_color(line)
+                .hover(|style| style.bg(rgba(pal.hover)))
+                .child(glyph)
+        };
+
+        let today_button = this_month.map(|(year, month)| {
+            let here = (view.year, view.month) == (year, month);
+
+            button("bs-today", (year, month))
+                .px_3()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .when(here, |this| {
+                    this.bg(rgb(HOLIDAY))
+                        .border_color(rgb(HOLIDAY))
+                        .text_color(rgb(0xffffff))
+                })
+                .when(!here, |this| {
+                    this.border_color(rgb(HOLIDAY))
+                        .text_color(rgb(HOLIDAY))
+                        .hover(|style| style.bg(rgba(pal.hover)))
+                })
+                .child("आज")
+        });
+
+        let month_name = view
+            .title_en
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+
         let title = div()
             .flex()
             .flex_row()
             .items_center()
             .gap_2()
-            .child(arrow("bs-previous", "\u{2039}", view.previous))
             .child(
                 div()
                     .flex()
-                    .flex_col()
+                    .flex_row()
+                    .items_baseline()
+                    .flex_wrap()
+                    .gap_x_2()
                     .flex_1()
-                    .items_center()
+                    .min_w(px(0.))
                     .child(
                         div()
-                            .text_base()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_xl()
+                            .font_weight(FontWeight::BOLD)
                             .text_color(rgb(pal.text))
-                            .child(format!("{} \u{b7} {}", view.title_np, view.title_en)),
+                            .child(view.title_np.clone()),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(rgb(pal.text_dim))
-                            .child(view.ad_span.clone()),
+                            .child(format!("{month_name} \u{b7} {}", view.ad_short)),
                     ),
             )
+            .children(today_button)
+            .child(arrow("bs-previous", "\u{2039}", view.previous))
             .child(arrow("bs-next", "\u{203a}", view.next));
 
         let weekdays =
             div()
                 .flex()
                 .flex_row()
-                .gap_1()
-                .children(view.weekdays.iter().enumerate().map(|(index, name)| {
+                .pb_1()
+                .children(view.weekdays_long.iter().enumerate().map(|(column, name)| {
                     div()
                         .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
                         .text_center()
                         .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(if index == SATURDAY {
-                            red
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(if column == SUNDAY || column == SATURDAY {
+                            HOLIDAY
                         } else {
-                            pal.text_faint
+                            pal.text_dim
                         }))
                         .child(*name)
                 }));
 
         let cell = |day: Option<&GridDay>, column: usize| {
-            let base = rounded_px(div(), 8.)
+            let base = div()
+                .relative()
                 .flex_1()
                 .min_w(px(0.))
-                .h(px(44.))
+                .h(px(54.))
                 .flex()
                 .flex_col()
                 .items_center()
-                .justify_center();
+                .justify_center()
+                .border_r_1()
+                .border_b_1()
+                .border_color(line);
 
             let Some(day) = day else {
                 return base;
             };
 
-            let picked = (view.year, view.month, day.day) == chosen;
-            let (number, under) = if picked {
-                (pal.on_accent, pal.on_accent_dim)
+            let picked = day.in_month && (view.year, view.month, day.day) == chosen;
+            let fill = day.today && day.in_month;
+            let (number, corner): (Hsla, Hsla) = if fill {
+                (rgb(0xffffff).into(), rgba(0xffffffcc).into())
             } else if column == SATURDAY {
-                (red, red)
+                (rgb(HOLIDAY).into(), rgb(pal.text_faint).into())
             } else {
-                (pal.text, pal.text_faint)
+                (rgb(pal.text).into(), rgb(pal.text_faint).into())
             };
 
-            base.when(picked, |this| this.bg(rgb(pal.accent)))
-                .when(!picked && day.today, |this| {
-                    this.border_2().border_color(rgb(pal.accent))
-                })
-                .when(!picked && !day.today, |this| this.bg(rgba(pal.subtle)))
+            base.when(fill, |this| this.bg(rgb(TODAY)))
+                .when(!day.in_month, |this| this.opacity(0.4))
                 .child(
                     div()
-                        .text_base()
-                        .font_weight(if picked || day.today {
+                        .absolute()
+                        .top(px(3.))
+                        .right(px(5.))
+                        .text_xs()
+                        .text_color(corner)
+                        .child(day.ad_day.to_string()),
+                )
+                .child(
+                    div()
+                        .pt_2()
+                        .text_xl()
+                        .font_weight(if fill || picked {
                             FontWeight::SEMIBOLD
                         } else {
                             FontWeight::NORMAL
                         })
-                        .text_color(rgb(number))
+                        .text_color(number)
                         .child(day.day_np.clone()),
                 )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(under))
-                        .child(day.ad_day.to_string()),
-                )
+                // The asked-about day, when it is not today: ringed in the accent.
+                .when(picked && !fill, |this| {
+                    this.child(
+                        rounded_px(div(), 6.)
+                            .absolute()
+                            .inset(px(2.))
+                            .border_2()
+                            .border_color(rgb(pal.accent)),
+                    )
+                })
         };
 
-        let grid = div()
+        let grid = rounded_px(div(), 10.)
             .flex()
             .flex_col()
-            .gap_1()
-            .children(weeks(&view).into_iter().map(|week| {
-                div().flex().flex_row().gap_1().children(
-                    week.into_iter()
+            .overflow_hidden()
+            .border_t_1()
+            .border_l_1()
+            .border_color(line)
+            .children(view.cells.chunks(7).map(|week| {
+                div().flex().flex_row().children(
+                    week.iter()
                         .enumerate()
-                        .map(|(column, day)| cell(day, column)),
+                        .map(|(column, day)| cell(day.as_ref(), column)),
                 )
             }));
 
-        let legend = div().text_xs().text_color(rgb(pal.text_faint)).child(
-            "Small numbers are AD days \u{b7} Saturdays in red \u{b7} Enter copies the date",
-        );
+        let calendar = rounded_px(div(), 12.)
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_3()
+            .bg(rgba(pal.subtle))
+            .border_1()
+            .border_color(line)
+            .child(title)
+            .child(div().flex().flex_col().child(weekdays).child(grid));
 
         let pane = div()
             .id("preview")
@@ -230,20 +289,14 @@ impl LauncherView {
                     .gap_3()
                     .w_full()
                     .p_4()
-                    .child(header)
+                    .child(answer)
+                    .child(calendar)
                     .child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .pt_3()
-                            .border_t_1()
-                            .border_color(rgba(pal.divider))
-                            .child(title)
-                            .child(weekdays)
-                            .child(grid),
-                    )
-                    .child(legend),
+                            .text_xs()
+                            .text_color(rgb(pal.text_faint))
+                            .child("Small numbers are AD days \u{b7} Enter copies the date"),
+                    ),
             );
 
         Some(pane.into_any_element())
