@@ -49,5 +49,5 @@ objc2-vision = { version = "0.3", default-features = false, features = [
 
 [dev-dependencies]
 # Makes real QR codes for the decoder tests.
-qrcode = { version = "0.14", default-features = false, features = ["image"] }
+qrcode = { version = "0.15", default-features = false, features = ["image"] }
 tempfile = "3"
