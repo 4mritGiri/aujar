@@ -2,6 +2,7 @@
 
 // region:    --- Modules
 
+mod adb;
 mod awake;
 mod daemon;
 mod dispatch;

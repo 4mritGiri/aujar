@@ -20,6 +20,15 @@ pub enum AwakeLive {
     Unavailable,
 }
 
+/// The Android page's state as the daemon reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AndroidLive {
+    /// adb is not installed.
+    Missing,
+    /// This many devices are connected and ready.
+    Devices(usize),
+}
+
 /// Values that live outside `settings.toml` (the daemon's state, other config files). The UI
 /// fills what it knows; `None` means "not loaded yet" and the page shows a neutral badge.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -28,6 +37,8 @@ pub struct LiveStatus {
     pub awake: Option<AwakeLive>,
     /// Whether the NexDesk manager is installed.
     pub nexdesk_installed: Option<bool>,
+    /// Android: whether adb is installed, and how many devices are ready.
+    pub android: Option<AndroidLive>,
     /// Configured backup jobs.
     pub backup_jobs: Option<usize>,
 }
@@ -56,6 +67,11 @@ pub fn badge(page: PageId, settings: &Settings, live: &LiveStatus) -> Option<Str
             }
             .to_owned(),
         ),
+        PageId::Android => live.android.map(|android| match android {
+            AndroidLive::Missing => "Missing".to_owned(),
+            AndroidLive::Devices(0) => "adb".to_owned(),
+            AndroidLive::Devices(n) => count(n, "device", "devices"),
+        }),
         PageId::Backup => live.backup_jobs.map(|n| count(n, "job", "jobs")),
         PageId::History => settings.plugins.clipboard.then(|| "Clip".to_owned()),
     }
@@ -155,6 +171,7 @@ mod tests {
                 remaining_seconds: 4_800,
             }),
             nexdesk_installed: Some(false),
+            android: Some(AndroidLive::Devices(2)),
             backup_jobs: Some(3),
         };
         let settings = settings();
@@ -166,6 +183,10 @@ mod tests {
         assert_eq!(
             badge(PageId::NexDesk, &settings, &live).as_deref(),
             Some("Missing")
+        );
+        assert_eq!(
+            badge(PageId::Android, &settings, &live).as_deref(),
+            Some("2 devices")
         );
         assert_eq!(
             badge(PageId::Backup, &settings, &live).as_deref(),

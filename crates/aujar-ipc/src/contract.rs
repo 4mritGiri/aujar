@@ -56,6 +56,9 @@ pub enum Request {
     MouseBorders(MouseBordersRequest),
     /// Open the NexDesk remote-access manager, or ask whether it is installed.
     NexDesk(NexDeskRequest),
+    /// Android wireless debugging: pair a phone (QR code or pairing code) and connect adb.
+    /// A QR pairing answers once a phone scanned the code, or the wait ends.
+    Adb(AdbRequest),
     /// Keep the computer from sleeping, or ask whether that is on.
     Awake(AwakeRequest),
     /// Let the user select part of the screen and recognise the text in it (Text Extractor).
@@ -75,6 +78,11 @@ pub use aujar_mouse_borders::api::{
     MouseBordersPeer, MouseBordersRequest, MouseBordersResponse, MouseBordersStatus,
 };
 
+/// Android (adb) request and response types.
+pub use aujar_adb::{
+    AdbDevice, MdnsService, ServiceKind,
+    api::{AdbRequest, AdbResponse, AdbStatus, Paired},
+};
 /// Awake request and response types.
 pub use aujar_awake::{
     AwakeMode, AwakeStatus,
@@ -123,6 +131,7 @@ impl Request {
             }
             Self::MouseBorders(request) => request.required_capability(),
             Self::NexDesk(request) => request.required_capability(),
+            Self::Adb(request) => request.required_capability(),
             Self::Awake(request) => request.required_capability(),
             Self::Ping
             | Self::Health
@@ -196,6 +205,7 @@ pub enum Response {
     Status(StatusResponse),
     MouseBorders(MouseBordersResponse),
     NexDesk(NexDeskResponse),
+    Adb(AdbResponse),
     Awake(AwakeResponse),
     /// A launcher command was broadcast to this many subscribers.
     Delivered {

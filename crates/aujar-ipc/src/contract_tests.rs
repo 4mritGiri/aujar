@@ -116,6 +116,38 @@ fn nexdesk_open_needs_execute_command_and_status_needs_nothing() {
 }
 
 #[test]
+fn adb_requests_run_adb_except_cancel() {
+    assert_eq!(
+        Request::Adb(AdbRequest::Status).required_capability(),
+        Some(Capability::ExecuteCommand)
+    );
+    assert_eq!(
+        Request::Adb(AdbRequest::PairCode {
+            address: None,
+            code: "482913".into(),
+        })
+        .required_capability(),
+        Some(Capability::ExecuteCommand)
+    );
+    assert_eq!(
+        Request::Adb(AdbRequest::CancelQr).required_capability(),
+        None
+    );
+}
+
+#[test]
+fn an_adb_kind_never_contains_the_pairing_secret() {
+    let kind = Request::Adb(AdbRequest::PairQr {
+        service: "aujar-abc".into(),
+        password: "very-secret".into(),
+        wait_seconds: 60,
+    })
+    .kind();
+
+    assert_eq!(kind, "Adb");
+}
+
+#[test]
 fn mouse_borders_capabilities_match_what_the_request_does() {
     let capability = |request| Request::MouseBorders(request).required_capability();
 

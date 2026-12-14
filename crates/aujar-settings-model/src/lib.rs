@@ -28,7 +28,7 @@ mod resize;
 mod scale;
 mod split;
 
-pub use badge::{AwakeLive, LiveStatus, badge};
+pub use badge::{AndroidLive, AwakeLive, LiveStatus, badge};
 pub use catalog::{Group, PageId, PageMeta, Section};
 pub use error::ModelError;
 pub use layout::PanelLayout;

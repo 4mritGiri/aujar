@@ -8,7 +8,9 @@ use crate::clipboard::copy_to_clipboard;
 use crate::doctor::{doctor, print_platform_report};
 use crate::output::{print_health, print_rename_response};
 use crate::socket::resolve_socket;
-use crate::{awake, backup, gnome_extension, mouse_borders, nepali_date, nexdesk, shortcut, text};
+use crate::{
+    adb, awake, backup, gnome_extension, mouse_borders, nepali_date, nexdesk, shortcut, text,
+};
 use anyhow::Result;
 use aujar_ipc::{
     Event, ExecuteRequest, LauncherCommand, RenameRequest, Request, Response, SearchRequest, send,
@@ -320,6 +322,8 @@ pub async fn run() -> Result<()> {
         Command::MouseBorders { action } => mouse_borders::run(action, resolve_socket()).await?,
 
         Command::NexDesk { action } => nexdesk::run(action, resolve_socket()).await?,
+
+        Command::Adb { action } => adb::run(action, resolve_socket()).await?,
 
         Command::Backup { action } => backup::run(action)?,
 

@@ -106,7 +106,8 @@ pub async fn run_with_awake(
 
     let mouse_borders = mouse_borders::module(&denied);
     let nexdesk = aujar_nexdesk::NexDeskModule::new();
-    let registry = initialize_runtime(mouse_borders.clone(), nexdesk.clone()).await?;
+    let adb = aujar_adb::AdbModule::new();
+    let registry = initialize_runtime(mouse_borders.clone(), nexdesk.clone(), adb.clone()).await?;
 
     tracing::info!(
         socket = %socket_path.display(),
@@ -120,6 +121,7 @@ pub async fn run_with_awake(
         launcher: std::sync::Mutex::new(LauncherState::new()),
         mouse_borders,
         nexdesk,
+        adb,
         awake,
         owner_uid,
         denied,
@@ -169,6 +171,7 @@ pub async fn run_with_awake(
 async fn initialize_runtime(
     mouse_borders: aujar_mouse_borders::service::MouseBordersModule,
     nexdesk: aujar_nexdesk::NexDeskModule,
+    adb: aujar_adb::AdbModule,
 ) -> Result<Arc<ModuleRegistry>> {
     let mut registry = ModuleRegistry::new();
 
@@ -181,6 +184,9 @@ async fn initialize_runtime(
     registry
         .register(nexdesk)
         .context("failed to register the NexDesk module")?;
+    registry
+        .register(adb)
+        .context("failed to register the Android (adb) module")?;
     registry
         .register(aujar_text_extractor::TextExtractorModule)
         .context("failed to register the Text Extractor module")?;

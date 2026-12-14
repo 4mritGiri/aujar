@@ -11,7 +11,7 @@ use aujar_rename::{RenameOptions, RenamePlanner};
 use std::sync::atomic::Ordering;
 
 use super::{
-    awake, launcher_state::current_launcher, mouse_borders, nexdesk, shared::Shared,
+    adb, awake, launcher_state::current_launcher, mouse_borders, nexdesk, shared::Shared,
     spawn::spawn_detached,
 };
 
@@ -131,6 +131,8 @@ pub(crate) async fn dispatch(request: Request, shared: &Shared) -> Response {
         }
 
         Request::NexDesk(request) => nexdesk::handle(request, &shared.nexdesk),
+
+        Request::Adb(request) => adb::handle(request, &shared.adb).await,
 
         Request::Awake(request) => awake::handle(request, &shared.awake).await,
 

@@ -19,6 +19,7 @@ anyhow.workspace = true
 async-trait.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
+aujar-adb = { workspace = true }
 aujar-awake = { workspace = true }
 aujar-backup = { workspace = true }
 aujar-config = { workspace = true }
@@ -57,8 +58,9 @@ priority = "optional"
 depends = "$auto"
 # Everything optional: remote desktop connections (NexDesk, see docs/NEXDESK.md), video and PDF
 # previews, document previews, the GNOME Settings pages behind `wifi`, `bluetooth`, ..., and
-# Text Extractor (Tesseract, plus grim/slurp on wlroots or maim on X11 for selecting an area).
-suggests = "nexdesk, ffmpegthumbnailer, poppler-utils, libgsf-bin, gnome-control-center, tesseract-ocr, grim, slurp, maim"
+# Text Extractor (Tesseract, plus grim/slurp on wlroots or maim on X11 for selecting an area), and
+# Android wireless debugging (adb, see docs/ANDROID.md).
+suggests = "adb, nexdesk, ffmpegthumbnailer, poppler-utils, libgsf-bin, gnome-control-center, tesseract-ocr, grim, slurp, maim"
 assets = [
     ["target/release/aujar", "usr/bin/", "755"],
     ["target/release/aujar-ui", "usr/bin/", "755"],

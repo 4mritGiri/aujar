@@ -3,6 +3,7 @@
 
 // region:    --- Modules
 
+mod adb;
 mod app;
 mod awake;
 mod backup;

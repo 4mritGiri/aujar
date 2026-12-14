@@ -93,6 +93,8 @@ pub enum PageId {
     MouseBorders,
     /// Saved remote desktop connections.
     NexDesk,
+    /// Android wireless debugging: pair a phone and connect adb.
+    Android,
     /// Database backups.
     Backup,
     /// Launch and clipboard history.
@@ -116,7 +118,7 @@ pub struct PageMeta {
 
 impl PageId {
     /// Every page in sidebar order: grouped by [`Section`], then as listed here.
-    pub const ALL: [PageId; 13] = [
+    pub const ALL: [PageId; 14] = [
         PageId::Appearance,
         PageId::Search,
         PageId::Web,
@@ -128,6 +130,7 @@ impl PageId {
         PageId::Patro,
         PageId::MouseBorders,
         PageId::NexDesk,
+        PageId::Android,
         PageId::Backup,
         PageId::History,
     ];
@@ -227,6 +230,14 @@ impl PageId {
                 keywords: "nexdesk rdp remote desktop connection connections open install \
                            installed",
             },
+            Self::Android => PageMeta {
+                title: "Android",
+                heading: "Android \u{b7} Wireless Debugging",
+                blurb: "Pair a phone with a QR code and connect adb over Wi-Fi",
+                group: Group::Network,
+                keywords: "android adb phone tablet wireless debugging wifi pair pairing qr \
+                           code connect disconnect device devices usb developer",
+            },
             Self::Backup => PageMeta {
                 title: "Backup",
                 heading: "Backup & Restore",
@@ -260,6 +271,7 @@ impl PageId {
             Self::Patro => "patro",
             Self::MouseBorders => "mouse-borders",
             Self::NexDesk => "nexdesk",
+            Self::Android => "android",
             Self::Backup => "backup",
             Self::History => "history",
         }

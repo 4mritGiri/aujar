@@ -46,6 +46,10 @@ enum EditTarget {
     BackupDefault(backup::Setup),
     /// The `[snip] watermark` footer template.
     Watermark,
+    /// Android: the 6-digit pairing code, optionally after the phone's `ip:port`.
+    AdbPairCode,
+    /// Android: the `ip:port` of a paired phone to connect to.
+    AdbConnect,
 }
 
 #[derive(Debug, Clone)]
@@ -230,6 +234,7 @@ fn page_icon(page: PageId) -> &'static str {
         PageId::Patro => "icons/calendar.svg",
         PageId::MouseBorders => "icons/mouse.svg",
         PageId::NexDesk => "icons/window.svg",
+        PageId::Android => "icons/smartphone.svg",
         PageId::Backup => "icons/database.svg",
         PageId::History => "icons/history.svg",
     }
@@ -249,6 +254,7 @@ pub struct SettingsView {
     layout: PanelLayout,
     mouse_borders: mouse_borders::State,
     nexdesk: nexdesk::State,
+    android: android::State,
     text_extractor: text_extractor::State,
     awake: awake::State,
     backup: backup::State,
@@ -283,6 +289,7 @@ impl SettingsView {
 
         Self::keep_mouse_borders_status_fresh(cx);
         Self::keep_nexdesk_status_fresh(cx);
+        Self::keep_android_status_fresh(cx);
         Self::keep_awake_status_fresh(cx);
         Self::keep_backup_fresh(cx);
 
@@ -294,6 +301,7 @@ impl SettingsView {
             layout,
             mouse_borders: mouse_borders::State::default(),
             nexdesk: nexdesk::State::default(),
+            android: android::State::default(),
             text_extractor: text_extractor::State::default(),
             awake: awake::State::default(),
             backup: backup::State::default(),
@@ -471,6 +479,7 @@ impl SettingsView {
         match page {
             PageId::MouseBorders => self.refresh_mouse_borders(cx),
             PageId::NexDesk => self.refresh_nexdesk(cx),
+            PageId::Android => self.refresh_android(cx),
             PageId::Awake => self.refresh_awake(cx),
             PageId::TextExtractor => self.refresh_text_extractor(cx),
             PageId::Backup => self.refresh_backup(cx),
@@ -494,6 +503,7 @@ impl SettingsView {
         LiveStatus {
             awake: self.awake_live(),
             nexdesk_installed: self.nexdesk_installed(),
+            android: self.android_live(),
             backup_jobs: self.backup_job_count(),
         }
     }
@@ -654,6 +664,16 @@ impl SettingsView {
             | EditTarget::BackupField(_)
             | EditTarget::BackupDefault(_) => {
                 match self.commit_backup(&edit.target, edit.text.trim(), cx) {
+                    Ok(()) => self.editing = None,
+                    Err(error) => {
+                        if let Some(editing) = self.editing.as_mut() {
+                            editing.error = Some(error);
+                        }
+                    }
+                }
+            }
+            EditTarget::AdbPairCode | EditTarget::AdbConnect => {
+                match self.commit_android(&edit.target, edit.text.trim(), cx) {
                     Ok(()) => self.editing = None,
                     Err(error) => {
                         if let Some(editing) = self.editing.as_mut() {
@@ -1372,6 +1392,7 @@ macro_rules! stepper_row {
 }
 
 // Pages come after the macros so they can use them.
+mod android;
 mod appearance;
 mod awake;
 mod backup;
@@ -1400,6 +1421,7 @@ impl Render for SettingsView {
             PageId::Awake => self.awake_page(cx),
             PageId::Patro => self.patro_page(cx),
             PageId::NexDesk => self.nexdesk_page(cx),
+            PageId::Android => self.android_page(cx),
             PageId::TextExtractor => self.text_extractor_page(cx),
             PageId::Files => self.files_page(cx),
             PageId::History => self.history_page(cx),

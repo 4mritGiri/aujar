@@ -1,6 +1,6 @@
 //! The command line: what `aujar` accepts (clap).
 
-use crate::{awake, backup, mouse_borders, nepali_date, nexdesk, shortcut, text};
+use crate::{adb, awake, backup, mouse_borders, nepali_date, nexdesk, shortcut, text};
 use aujar_ipc::LauncherCommand;
 use clap::{Parser, Subcommand};
 use clap_complete::Shell;
@@ -257,6 +257,13 @@ pub enum Command {
     NexDesk {
         #[command(subcommand)]
         action: nexdesk::NexDeskAction,
+    },
+
+    /// Android wireless debugging: pair a phone with a QR code or pairing code, connect adb.
+    #[command(name = "adb", alias = "android")]
+    Adb {
+        #[command(subcommand)]
+        action: adb::AdbAction,
     },
 
     /// Print daemon events as they happen (debugging and scripting).

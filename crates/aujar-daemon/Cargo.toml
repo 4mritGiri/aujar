@@ -17,6 +17,7 @@ aujar-hotkeys = { workspace = true }
 aujar-ipc = { workspace = true }
 aujar-mouse-borders = { workspace = true }
 aujar-awake = { workspace = true }
+aujar-adb = { workspace = true }
 aujar-nexdesk = { workspace = true }
 aujar-rename = { workspace = true }
 aujar-runtime = { workspace = true }

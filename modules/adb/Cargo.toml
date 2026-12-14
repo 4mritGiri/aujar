@@ -1,0 +1,27 @@
+[package]
+name = "aujar-adb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Android wireless debugging: pair a phone with a QR code or a pairing code and connect adb over Wi-Fi"
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+aujar-runtime = { workspace = true }
+# The pairing QR code (pure Rust, no image support needed).
+qrcode = { version = "0.15", default-features = false }
+serde.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true }
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+# Reads the QR code back, to prove a phone can.
+rqrr = "0.11"
+serde_json.workspace = true
+tempfile = "3"

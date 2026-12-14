@@ -97,7 +97,7 @@ mod tests {
         assert_eq!(visible_pages("", None), PageId::ALL.to_vec());
         assert_eq!(
             visible_pages("  ", Some(Group::Network)),
-            vec![PageId::MouseBorders, PageId::NexDesk]
+            vec![PageId::MouseBorders, PageId::NexDesk, PageId::Android]
         );
     }
 

@@ -556,6 +556,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "aujar-adb"
+version = "0.1.1"
+dependencies = [
+ "async-trait",
+ "aujar-runtime",
+ "qrcode",
+ "rqrr",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "aujar-awake"
 version = "0.1.1"
 dependencies = [
@@ -622,6 +639,7 @@ version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
+ "aujar-adb",
  "aujar-awake",
  "aujar-color",
  "aujar-config",
@@ -672,6 +690,7 @@ name = "aujar-ipc"
 version = "0.1.1"
 dependencies = [
  "anyhow",
+ "aujar-adb",
  "aujar-awake",
  "aujar-core",
  "aujar-market",
@@ -705,6 +724,7 @@ version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
+ "aujar-adb",
  "aujar-awake",
  "aujar-backup",
  "aujar-color",
@@ -935,6 +955,7 @@ dependencies = [
  "ab_glyph",
  "anyhow",
  "async-channel",
+ "aujar-adb",
  "aujar-awake",
  "aujar-backup",
  "aujar-clipboard",

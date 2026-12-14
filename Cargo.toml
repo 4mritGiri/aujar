@@ -39,6 +39,7 @@ members = [
     "modules/text-extractor",
     "modules/mouse-borders",
     "modules/nexdesk",
+    "modules/adb",
 ]
 
 default-members = [
@@ -71,6 +72,7 @@ default-members = [
     "modules/text-extractor",
     "modules/mouse-borders",
     "modules/nexdesk",
+    "modules/adb",
 ]
 
 [workspace.package]
@@ -127,6 +129,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 
 # Internal path crates. Version is required so cargo-deny `wildcards = "deny"` accepts them.
+aujar-adb = { path = "modules/adb", version = "0.1.1" }
 aujar-awake = { path = "modules/awake", version = "0.1.1" }
 aujar-nepali-date = { path = "modules/nepali-date", version = "0.1.1" }
 aujar-backup = { path = "modules/backup", version = "0.1.1" }

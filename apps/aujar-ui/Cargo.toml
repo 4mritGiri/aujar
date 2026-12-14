@@ -18,6 +18,7 @@ ab_glyph = "0.2"
 anyhow = "1"
 image.workspace = true
 async-channel = "2"
+aujar-adb = { workspace = true }
 aujar-backup = { workspace = true }
 aujar-clipboard = { workspace = true }
 aujar-config = { workspace = true }

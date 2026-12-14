@@ -19,6 +19,7 @@ pub(crate) struct Shared {
     pub(crate) launcher: std::sync::Mutex<LauncherState>,
     pub(crate) mouse_borders: aujar_mouse_borders::service::MouseBordersModule,
     pub(crate) nexdesk: aujar_nexdesk::NexDeskModule,
+    pub(crate) adb: aujar_adb::AdbModule,
     pub(crate) awake: Arc<aujar_awake::AwakeModule>,
     pub(crate) owner_uid: u32,
     pub(crate) denied: HashSet<Capability>,
