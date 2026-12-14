@@ -245,6 +245,11 @@ impl LauncherView {
                         "\u{21bb} Every year".to_owned(),
                         yearly,
                     )
+                    .tooltip(self.hover_tip(if yearly {
+                        "Repeats every year on this BS day: click to stop"
+                    } else {
+                        "Repeat every year on this BS day"
+                    }))
                     .on_click(cx.listener(move |this, _event, _window, cx| {
                         let id = toggle_id.clone();
 
@@ -264,22 +269,29 @@ impl LauncherView {
                     })),
                 )
                 .child(
-                    small_pill(
-                        SharedString::from(format!("note-remove-{id}")),
-                        "\u{2715}".to_owned(),
-                        false,
-                    )
-                    .on_click(cx.listener(move |this, _event, _window, cx| {
-                        let id = remove_id.clone();
+                    // Deletes: red, with a red wash on hover.
+                    rounded_px(div(), 6.)
+                        .id(SharedString::from(format!("note-remove-{id}")))
+                        .flex_shrink_0()
+                        .px_2()
+                        .py_0p5()
+                        .cursor_pointer()
+                        .text_xs()
+                        .text_color(rgb(pal.danger))
+                        .hover(move |style| style.bg(rgba((pal.danger << 8) | 0x2e)))
+                        .tooltip(self.hover_tip("Remove"))
+                        .child("\u{2715}")
+                        .on_click(cx.listener(move |this, _event, _window, cx| {
+                            let id = remove_id.clone();
 
-                        this.change_notes(
-                            |kept| {
-                                kept.remove(&id);
-                                Ok(())
-                            },
-                            cx,
-                        );
-                    })),
+                            this.change_notes(
+                                |kept| {
+                                    kept.remove(&id);
+                                    Ok(())
+                                },
+                                cx,
+                            );
+                        })),
                 )
         });
 

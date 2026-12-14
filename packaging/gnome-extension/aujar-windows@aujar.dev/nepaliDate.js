@@ -472,7 +472,7 @@ class NepaliDateButton extends PanelMenu.Button {
             }
 
             const yearly = button('↻', 'aujar-nepali-date-switch aujar-nepali-date-small');
-            const remove = button('✕', 'aujar-nepali-date-switch aujar-nepali-date-small');
+            const remove = button('✕', 'aujar-nepali-date-switch aujar-nepali-date-small aujar-nepali-date-delete');
 
             if (note.yearly)
                 yearly.add_style_pseudo_class('checked');

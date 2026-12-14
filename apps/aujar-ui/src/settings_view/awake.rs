@@ -277,11 +277,7 @@ impl SettingsView {
             .enumerate()
             .map(|(index, app)| {
                 let remove = self
-                    .pill(
-                        SharedString::from(format!("awake-app-{index}")),
-                        "Remove",
-                        false,
-                    )
+                    .danger_pill(SharedString::from(format!("awake-app-{index}")), "Remove")
                     .on_click(cx.listener(move |this, _event, _window, cx| {
                         this.mutate(cx, |settings| {
                             if index < settings.awake.apps.len() {

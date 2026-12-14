@@ -18,6 +18,15 @@ use std::{
     time::Duration,
 };
 
+/// How a clipboard header button looks: plain, lit while it is on (paused), or red for an
+/// action that deletes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tone {
+    Plain,
+    Lit,
+    Danger,
+}
+
 impl LauncherView {
     /// `clip foo` / `cb foo`: the text after the keyword, when clipboard history is on.
     pub fn clip_filter(&self) -> Option<String> {
@@ -348,7 +357,7 @@ impl LauncherView {
                         } else {
                             "Pause recording"
                         },
-                        paused,
+                        if paused { Tone::Lit } else { Tone::Plain },
                     )
                     .on_click(cx.listener(|_this, _event, _window, cx| {
                         clips::set_paused(!clips::paused());
@@ -361,7 +370,7 @@ impl LauncherView {
                             "clip-clear",
                             "icons/trash.svg",
                             "Clear history (pinned entries stay)",
-                            false,
+                            Tone::Danger,
                         )
                         .on_click(cx.listener(
                             |this, _event, _window, cx| {
@@ -374,15 +383,21 @@ impl LauncherView {
         )
     }
 
-    /// A round icon button of the clipboard header; `on` keeps it lit (paused).
+    /// A round icon button of the clipboard header, in its tone.
     fn header_icon(
         &self,
         id: &'static str,
         icon: &'static str,
         tip: &'static str,
-        on: bool,
+        tone: Tone,
     ) -> gpui::Stateful<gpui::Div> {
         let pal = self.palette;
+        let (color, hover) = match tone {
+            Tone::Plain => (pal.text_dim, pal.hover),
+            Tone::Lit => (pal.accent, pal.hover),
+            // Red, and a red wash on hover: it deletes.
+            Tone::Danger => (pal.danger, (pal.danger << 8) | 0x2e),
+        };
 
         div()
             .id(id)
@@ -393,9 +408,9 @@ impl LauncherView {
             .flex_shrink_0()
             .rounded_full()
             .cursor_pointer()
-            .when(on, |this| this.bg(rgba(pal.accent_soft)))
-            .hover(|style| style.bg(rgba(pal.hover)))
+            .when(tone == Tone::Lit, |this| this.bg(rgba(pal.accent_soft)))
+            .hover(move |style| style.bg(rgba(hover)))
             .tooltip(self.hover_tip(tip))
-            .child(self.glyph(icon, 15., if on { pal.accent } else { pal.text_dim }))
+            .child(self.glyph(icon, 15., color))
     }
 }

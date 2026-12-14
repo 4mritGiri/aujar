@@ -149,6 +149,12 @@ impl LauncherView {
         let rows = menu.items.iter().enumerate().map(|(index, item)| {
             let action = item.action;
             let selected = index == menu.selected;
+            // Deleting is red: the text, and the row when it is selected.
+            let (fill, ink) = if action.is_destructive() {
+                (pal.danger, pal.danger)
+            } else {
+                (pal.accent, pal.text)
+            };
 
             div()
                 .id(SharedString::from(format!("menu-{index}")))
@@ -163,10 +169,10 @@ impl LauncherView {
                 .rounded_md()
                 .cursor_pointer()
                 .when(selected, |this| {
-                    this.bg(rgb(pal.accent)).text_color(rgb(pal.on_accent))
+                    this.bg(rgb(fill)).text_color(rgb(pal.on_accent))
                 })
                 .when(!selected, |this| {
-                    this.text_color(rgb(pal.text))
+                    this.text_color(rgb(ink))
                         .hover(|style| style.bg(rgba(pal.hover)))
                 })
                 .on_click(cx.listener(move |this, _event, window, cx| {

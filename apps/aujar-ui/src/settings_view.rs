@@ -969,6 +969,25 @@ impl SettingsView {
             .child(label.to_owned())
     }
 
+    /// A pill that deletes something: red text, and a red wash on hover.
+    fn danger_pill(&self, id: SharedString, label: &str) -> Stateful<gpui::Div> {
+        let pal = self.palette;
+        let wash = (pal.danger << 8) | 0x2e;
+
+        div()
+            .id(id)
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .cursor_pointer()
+            .text_sm()
+            .border_1()
+            .border_color(rgba((pal.danger << 8) | 0x66))
+            .text_color(rgb(pal.danger))
+            .hover(move |style| style.bg(rgba(wash)))
+            .child(label.to_owned())
+    }
+
     /// A keyboard key, drawn as a small keycap.
     fn keycap(&self, label: &str) -> impl IntoElement {
         let pal = self.palette;

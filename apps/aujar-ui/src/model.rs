@@ -262,6 +262,13 @@ pub enum Action {
     OpenClip,
 }
 
+impl Action {
+    /// It deletes something: drawn in red.
+    pub fn is_destructive(self) -> bool {
+        matches!(self, Action::RemoveClip)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuItem {
     pub action: Action,
@@ -673,6 +680,13 @@ mod tests {
 
         assert_eq!(first, "The first.");
         assert_eq!(lines.len(), 2);
+    }
+
+    #[test]
+    fn only_deleting_is_drawn_red() {
+        assert!(Action::RemoveClip.is_destructive());
+        assert!(!Action::PinClip.is_destructive());
+        assert!(!Action::Primary.is_destructive());
     }
 
     #[test]
