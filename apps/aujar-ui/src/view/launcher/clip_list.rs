@@ -11,7 +11,7 @@ use crate::support::time::{Stamp, copied_text, local_stamp, now_secs};
 use crate::support::web::{is_web_url, url_host};
 use crate::{clips, thumbs};
 use aujar_ipc::SearchHit;
-use gpui::{AnyElement, ClipboardItem, Context, FontWeight, div, prelude::*, rgb, rgba};
+use gpui::{AnyElement, ClipboardItem, Context, FontWeight, div, prelude::*, px, rgb, rgba};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -304,18 +304,20 @@ impl LauncherView {
         cx.notify();
     }
 
-    /// The title bar of the clipboard view: an icon, "Clipboard", and "Clear history".
+    /// The title bar of the clipboard view: an icon, "Clipboard", then round icon buttons
+    /// (named in a tooltip on hover): pause or resume recording, and clear the history.
     pub fn render_clip_header(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.clip_filter()?;
 
         let pal = self.palette;
+        let paused = clips::paused();
 
         Some(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_3()
+                .gap_2()
                 .px_5()
                 .pt_4()
                 .pb_2()
@@ -326,7 +328,7 @@ impl LauncherView {
                         .text_base()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(pal.text))
-                        .child(if clips::paused() {
+                        .child(if paused {
                             "Clipboard \u{b7} paused"
                         } else {
                             "Clipboard"
@@ -334,41 +336,66 @@ impl LauncherView {
                 )
                 // Stop recording for a while (until resumed, or the UI restarts).
                 .child(
-                    div()
-                        .id("clip-pause")
-                        .px_3()
-                        .py_1()
-                        .rounded_full()
-                        .text_sm()
-                        .cursor_pointer()
-                        .bg(rgba(pal.pill))
-                        .text_color(rgb(pal.text_dim))
-                        .hover(|style| style.bg(rgba(pal.hover)))
-                        .child(if clips::paused() { "Resume" } else { "Pause" })
-                        .on_click(cx.listener(|_this, _event, _window, cx| {
-                            clips::set_paused(!clips::paused());
-                            cx.notify();
-                        })),
+                    self.header_icon(
+                        "clip-pause",
+                        if paused {
+                            "icons/play.svg"
+                        } else {
+                            "icons/pause.svg"
+                        },
+                        if paused {
+                            "Resume recording"
+                        } else {
+                            "Pause recording"
+                        },
+                        paused,
+                    )
+                    .on_click(cx.listener(|_this, _event, _window, cx| {
+                        clips::set_paused(!clips::paused());
+                        cx.notify();
+                    })),
                 )
                 .when(self.clips.iter().any(|clip| !clip.pinned), |this| {
                     this.child(
-                        div()
-                            .id("clip-clear")
-                            .px_3()
-                            .py_1()
-                            .rounded_full()
-                            .text_sm()
-                            .cursor_pointer()
-                            .bg(rgba(pal.pill))
-                            .text_color(rgb(pal.text_dim))
-                            .hover(|style| style.bg(rgba(pal.hover)))
-                            .child("Clear history")
-                            .on_click(cx.listener(|this, _event, _window, cx| {
+                        self.header_icon(
+                            "clip-clear",
+                            "icons/trash.svg",
+                            "Clear history (pinned entries stay)",
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            |this, _event, _window, cx| {
                                 this.clear_clips(cx);
-                            })),
+                            },
+                        )),
                     )
                 })
                 .into_any_element(),
         )
+    }
+
+    /// A round icon button of the clipboard header; `on` keeps it lit (paused).
+    fn header_icon(
+        &self,
+        id: &'static str,
+        icon: &'static str,
+        tip: &'static str,
+        on: bool,
+    ) -> gpui::Stateful<gpui::Div> {
+        let pal = self.palette;
+
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(30.))
+            .flex_shrink_0()
+            .rounded_full()
+            .cursor_pointer()
+            .when(on, |this| this.bg(rgba(pal.accent_soft)))
+            .hover(|style| style.bg(rgba(pal.hover)))
+            .tooltip(self.hover_tip(tip))
+            .child(self.glyph(icon, 15., if on { pal.accent } else { pal.text_dim }))
     }
 }

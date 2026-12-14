@@ -221,6 +221,9 @@ impl LauncherView {
                 } else {
                     action_label
                 }
+            } else if hit.kind == "clip" {
+                // Every row of the clipboard view is a clip: no need to say so.
+                ""
             } else {
                 kind_label
             })
@@ -330,10 +333,17 @@ impl LauncherView {
             hit.subtitle.clone()
         };
 
-        // Clipboard rows get a visible copy button, like Spotlight's.
+        // Clipboard rows get a copy button, like Spotlight's: on the selected row, and on the
+        // row under the pointer.
+        let row_group = SharedString::from(format!("clip-row-{index}"));
         let copy_button = (hit.kind == "clip").then(|| {
             rounded_px(div(), 14.)
                 .id(SharedString::from(format!("clip-copy-{index}")))
+                .when(!selected, |this| {
+                    this.opacity(0.)
+                        .group_hover(row_group.clone(), |style| style.opacity(1.))
+                })
+                .tooltip(self.hover_tip("Copy"))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -358,6 +368,7 @@ impl LauncherView {
         });
 
         base.py_2()
+            .when(hit.kind == "clip", |this| this.group(row_group.clone()))
             .child(self.leading(hit, 32.))
             .child(
                 div()
