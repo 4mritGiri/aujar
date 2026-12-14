@@ -47,6 +47,8 @@ pub(super) enum Style {
     Active,
     /// Nothing to do now.
     Disabled,
+    /// Deletes: red, with a red wash on hover.
+    Danger,
 }
 
 impl Style {
@@ -61,6 +63,7 @@ impl Style {
             Style::Plain => (0x00000000, 0xffffff1a, 0xd4d4d8ff, 0x00000000),
             Style::Active => (0xffffff2e, 0xffffff38, 0xffffffff, 0x00000000),
             Style::Disabled => (0x00000000, 0x00000000, 0x52525bff, 0x00000000),
+            Style::Danger => (0x00000000, 0xf871712e, 0xf87171ff, 0x00000000),
         }
     }
 }
@@ -105,6 +108,13 @@ pub(super) fn button(
         .hover(move |b| b.bg(rgba(hover)))
         .child(icon(icon_path, 15.0, rgba(fg)))
         .when(!label.is_empty(), |b| b.child(label))
+}
+
+/// A tooltip in the snip window's dark colours.
+pub(super) fn tip(
+    text: &'static str,
+) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
+    crate::theme::tooltip(text, 0x27272aff, 0xe4e4e7, 0xffffff24)
 }
 
 /// A small button showing `text` (the zoom's minus and plus).

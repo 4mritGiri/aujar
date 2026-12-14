@@ -76,19 +76,21 @@ impl SettingsView {
         );
 
         if has_key && std::env::var_os("AUJAR_NEPSE_KEY").is_none() {
-            key_controls = key_controls.child(
-                self.pill(SharedString::from("nepse-key-remove"), "Remove", false)
-                    .on_click(cx.listener(|this, _event, _window, cx| {
-                        if let Err(error) = save_nepse_key("") {
-                            this.status = Some(error);
-                        } else {
-                            this.status = Some("NEPSE key removed".to_owned());
-                        }
+            key_controls = key_controls.child(self.confirm_button(
+                "nepse-key-remove",
+                "Remove",
+                "Remove the key?",
+                cx,
+                |this, _cx| {
+                    if let Err(error) = save_nepse_key("") {
+                        this.status = Some(error);
+                    } else {
+                        this.status = Some("NEPSE key removed".to_owned());
+                    }
 
-                        this.nepse_key = nepse_key_status();
-                        cx.notify();
-                    })),
-            );
+                    this.nepse_key = nepse_key_status();
+                },
+            ));
         }
 
         online.push(self.row("NEPSE API key", &key_hint, key_controls));

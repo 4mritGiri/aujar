@@ -262,6 +262,8 @@ pub struct SettingsView {
     sliders: TrackBounds,
     /// The slider held down, while it is dragged.
     dragging: Option<slider::SliderId>,
+    /// The delete button waiting for its second click (see [`SettingsView::confirm_button`]).
+    confirming: Option<SharedString>,
 }
 
 impl EventEmitter<SettingsChanged> for SettingsView {}
@@ -300,6 +302,7 @@ impl SettingsView {
             color_hex,
             sliders: TrackBounds::default(),
             dragging: None,
+            confirming: None,
         };
 
         view.page_shown(start, cx);
@@ -388,6 +391,13 @@ impl SettingsView {
     /// Esc: undo one layer (detail view, filter, chip). [`EscapeAction::Leave`] asks the
     /// launcher to leave settings; [`EscapeAction::ClearQuery`] to clear its search text.
     pub fn escape(&mut self, cx: &mut Context<Self>) -> EscapeAction {
+        // A delete waiting for confirmation is the innermost layer.
+        if self.confirming.take().is_some() {
+            cx.notify();
+
+            return EscapeAction::CloseDetail;
+        }
+
         let action = self.nav.escape(self.detail_open());
 
         if action == EscapeAction::CloseDetail {
@@ -456,6 +466,7 @@ impl SettingsView {
     /// A page became the open one: drop any editor and fetch what it shows.
     fn page_shown(&mut self, page: PageId, cx: &mut Context<Self>) {
         self.editing = None;
+        self.confirming = None;
 
         match page {
             PageId::MouseBorders => self.refresh_mouse_borders(cx),
@@ -474,6 +485,7 @@ impl SettingsView {
 
     fn close_detail(&mut self) {
         self.editing = None;
+        self.confirming = None;
         self.close_backup_detail();
     }
 
@@ -988,6 +1000,70 @@ impl SettingsView {
             .child(label.to_owned())
     }
 
+    /// A delete button that asks first. It is red; a click turns it into `question`, a Cancel
+    /// pill and a solid red `label` button, and only that second click runs `confirmed`. Esc,
+    /// Cancel or leaving the page puts it back.
+    fn confirm_button(
+        &self,
+        id: impl Into<SharedString>,
+        label: &str,
+        question: &str,
+        cx: &mut Context<Self>,
+        confirmed: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        let id = id.into();
+        let pal = self.palette;
+
+        if self.confirming.as_ref() != Some(&id) {
+            return self
+                .danger_pill(id.clone(), label)
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.confirming = Some(id.clone());
+                    cx.notify();
+                }))
+                .into_any_element();
+        }
+
+        let cancel = self
+            .pill(SharedString::from(format!("{id}-cancel")), "Cancel", false)
+            .on_click(cx.listener(|this, _event, _window, cx| {
+                this.confirming = None;
+                cx.notify();
+            }));
+        let yes = div()
+            .id(SharedString::from(format!("{id}-yes")))
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .cursor_pointer()
+            .text_sm()
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .bg(rgb(pal.danger))
+            .text_color(rgb(0xffffff))
+            .hover(|style| style.opacity(0.85))
+            .child(label.to_owned())
+            .on_click(cx.listener(move |this, _event, _window, cx| {
+                this.confirming = None;
+                confirmed(this, cx);
+                cx.notify();
+            }));
+
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(pal.danger))
+                    .child(question.to_owned()),
+            )
+            .child(cancel)
+            .child(yes)
+            .into_any_element()
+    }
+
     /// A keyboard key, drawn as a small keycap.
     fn keycap(&self, label: &str) -> impl IntoElement {
         let pal = self.palette;
@@ -1013,7 +1089,7 @@ impl SettingsView {
     }
 
     /// A row of mutually exclusive choices.
-    fn choices(&self, pills: Vec<Stateful<gpui::Div>>) -> AnyElement {
+    fn choices<E: IntoElement>(&self, pills: Vec<E>) -> AnyElement {
         div()
             .flex()
             .flex_row()

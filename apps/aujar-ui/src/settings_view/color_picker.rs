@@ -24,13 +24,16 @@ impl SettingsView {
                     crate::color_picker::send_to_ui(crate::bridge::UiMessage::ColorEditor);
                 }
             }));
-        let clear_history = self
-            .pill("clear-color-history".into(), "Clear history", false)
-            .on_click(cx.listener(|this, _event, _window, cx| {
+        let clear_history = self.confirm_button(
+            "clear-color-history",
+            "Clear",
+            "Forget picked colors?",
+            cx,
+            |this, _cx| {
                 let _ = std::fs::remove_file(crate::color_picker::history_path());
                 this.status = Some("Color history cleared".to_owned());
-                cx.notify();
-            }));
+            },
+        );
 
         let activation = self.choices(
             aujar_config::ColorPickerActivation::ALL
@@ -220,32 +223,36 @@ impl SettingsView {
                 .on_click(cx.listener(move |_this, _event, _window, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(copy_value.clone()));
                 }));
-            let remove = self
-                .pill(
-                    SharedString::from(format!("format-remove-{index}")),
-                    "Delete",
-                    false,
-                )
-                .on_click(cx.listener(move |this, _event, _window, cx| {
-                    this.mutate(cx, |settings| {
-                        if index < settings.color_picker.formats.len() {
-                            let removed = settings.color_picker.formats.remove(index);
-                            if settings
+            let format_name = format.name.clone();
+            let remove = self.confirm_button(
+                format!("format-remove-{}", format.name),
+                "Delete",
+                "Delete format?",
+                cx,
+                move |this, cx| {
+                    let removed = format_name.clone();
+
+                    this.mutate(cx, move |settings| {
+                        settings
+                            .color_picker
+                            .formats
+                            .retain(|format| format.name != removed);
+                        if settings
+                            .color_picker
+                            .default_format
+                            .eq_ignore_ascii_case(&removed)
+                        {
+                            settings.color_picker.default_format = settings
                                 .color_picker
-                                .default_format
-                                .eq_ignore_ascii_case(&removed.name)
-                            {
-                                settings.color_picker.default_format = settings
-                                    .color_picker
-                                    .formats
-                                    .iter()
-                                    .find(|f| f.enabled)
-                                    .map(|f| f.name.clone())
-                                    .unwrap_or_else(|| "HEX".into());
-                            }
+                                .formats
+                                .iter()
+                                .find(|f| f.enabled)
+                                .map(|f| f.name.clone())
+                                .unwrap_or_else(|| "HEX".into());
                         }
                     });
-                }));
+                },
+            );
             format_rows.push(
                 self.row(
                     &format.name,

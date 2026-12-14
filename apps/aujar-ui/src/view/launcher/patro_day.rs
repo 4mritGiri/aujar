@@ -6,6 +6,7 @@
 //! The notes are `aujar_nepali_date::notes`, in `~/.local/share/aujar/patro/notes.json`, the
 //! file the top bar and `aujar nepali-date note` use too.
 
+use super::confirm::PendingDelete;
 use super::launcher_view::LauncherView;
 use crate::theme::rounded_px;
 use aujar_ipc::SearchHit;
@@ -74,6 +75,17 @@ impl LauncherView {
 
         cx.notify();
         outcome.is_ok()
+    }
+
+    /// Delete the event or note `id`, once confirmed (`confirm`).
+    pub(super) fn remove_note(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.change_notes(
+            |kept| {
+                kept.remove(id);
+                Ok(())
+            },
+            cx,
+        );
     }
 
     /// Enter on `nepnote:` results: save a new event or note, or show a listed one's day.
@@ -194,6 +206,7 @@ impl LauncherView {
 
             let toggle_id = id.clone();
             let remove_id = id.clone();
+            let remove_title = note.title.clone();
 
             rounded_px(div(), 8.)
                 .flex()
@@ -282,12 +295,10 @@ impl LauncherView {
                         .tooltip(self.hover_tip("Remove"))
                         .child("\u{2715}")
                         .on_click(cx.listener(move |this, _event, _window, cx| {
-                            let id = remove_id.clone();
-
-                            this.change_notes(
-                                |kept| {
-                                    kept.remove(&id);
-                                    Ok(())
+                            this.ask_delete(
+                                PendingDelete::RemoveNote {
+                                    id: remove_id.clone(),
+                                    title: remove_title.clone(),
                                 },
                                 cx,
                             );

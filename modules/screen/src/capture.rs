@@ -477,17 +477,49 @@ async fn portal_inner(interactive: bool) -> Result<PathBuf> {
         .modal(interactive)
         .send()
         .await
-        .context("the screenshot portal is not available on this desktop")?;
+        .map_err(portal_error)?;
 
-    // The portal answers "cancelled" and "denied" the same way to the app.
-    let Ok(shot) = request.response() else {
-        return Err(Cancelled.into());
-    };
+    // The portal answers "cancelled" and "denied" the same way to the app; anything else (no
+    // Screenshot portal at all, say) is a real failure, not something to pass over silently.
+    let shot = request.response().map_err(portal_error)?;
 
     let uri = shot.uri().as_str().to_owned();
 
     // The desktop saved it (often in ~/Pictures); the caller removes it.
     file_uri_to_path(&uri).with_context(|| format!("unexpected screenshot location: {uri}"))
+}
+
+/// What a failed screenshot request means: the user said no ([`Cancelled`]), the desktop's
+/// portal has no Screenshot service, or something else.
+#[cfg(target_os = "linux")]
+fn portal_error(error: ashpd::Error) -> anyhow::Error {
+    if matches!(error, ashpd::Error::Response(_)) {
+        return Cancelled.into();
+    }
+
+    let message = error.to_string();
+
+    if matches!(error, ashpd::Error::PortalNotFound(_)) || is_missing_portal(&message) {
+        anyhow::anyhow!("{MISSING_PORTAL}")
+    } else {
+        anyhow::anyhow!("the screenshot portal failed: {message}")
+    }
+}
+
+/// Shown when the session's portal has no Screenshot service. This happens when
+/// xdg-desktop-portal started before GNOME's portal was ready (it then logs "The screenshot
+/// portal requires an access impl") and stays that way until it is restarted.
+#[cfg(target_os = "linux")]
+const MISSING_PORTAL: &str = "the desktop's screenshot service is not running in this \
+     session. Restart it with `systemctl --user restart xdg-desktop-portal`, or log out and \
+     back in";
+
+/// Whether a D-Bus error says the Screenshot interface is not there.
+#[cfg(target_os = "linux")]
+fn is_missing_portal(message: &str) -> bool {
+    ["No such interface", "UnknownInterface", "UnknownMethod"]
+        .iter()
+        .any(|needle| message.contains(needle))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -522,6 +554,27 @@ pub fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_missing_screenshot_portal_is_told_apart_from_a_cancel() {
+        assert!(is_missing_portal(
+            "org.freedesktop.DBus.Error.UnknownInterface: No such interface \u{201c}org.freedesktop.portal.Screenshot\u{201d}"
+        ));
+        assert!(!is_missing_portal("Cancelled"));
+        assert!(
+            portal_error(ashpd::Error::Response(
+                ashpd::desktop::ResponseError::Cancelled
+            ))
+            .downcast_ref::<Cancelled>()
+            .is_some()
+        );
+        assert!(
+            portal_error(ashpd::Error::NoResponse)
+                .downcast_ref::<Cancelled>()
+                .is_none()
+        );
+    }
 
     fn session(wayland: bool, x11: bool, wlroots: bool, programs: &[&'static str]) -> Session {
         Session {

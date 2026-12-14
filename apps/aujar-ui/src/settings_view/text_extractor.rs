@@ -153,12 +153,13 @@ impl SettingsView {
         );
 
         if !watermark.is_empty() {
-            watermark_controls = watermark_controls.child(
-                self.pill(SharedString::from("snip-watermark-off"), "Remove", false)
-                    .on_click(cx.listener(|this, _event, _window, cx| {
-                        this.mutate(cx, |settings| settings.snip.watermark.clear());
-                    })),
-            );
+            watermark_controls = watermark_controls.child(self.confirm_button(
+                "snip-watermark-off",
+                "Remove",
+                "Remove the footer?",
+                cx,
+                |this, cx| this.mutate(cx, |settings| settings.snip.watermark.clear()),
+            ));
         }
 
         let watermark_hint = if watermark.is_empty() {

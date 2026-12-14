@@ -36,6 +36,11 @@ impl LauncherView {
             return;
         }
 
+        // The red "Delete …?" bar: Enter deletes, Esc keeps; any other key cancels it.
+        if self.on_delete_key(key, cx) {
+            return;
+        }
+
         // A news detail screen: Esc, or Backspace in an empty field, goes back to the card.
         if self.news_detail.is_some()
             && !ctrl

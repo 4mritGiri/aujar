@@ -1337,18 +1337,19 @@ impl SettingsView {
             let remove = {
                 let name = name.clone();
 
-                self.pill(
-                    SharedString::from(format!("mb-remove-{name}")),
+                self.confirm_button(
+                    format!("mb-remove-{name}"),
                     "Remove",
-                    false,
-                )
-                .on_click(cx.listener(move |this, _event, _window, cx| {
-                    let name = name.clone();
+                    "Remove this machine?",
+                    cx,
+                    move |this, cx| {
+                        let name = name.clone();
 
-                    this.mutate(cx, move |settings| {
-                        settings_edit::remove_machine(&mut settings.mouse_borders, &name);
-                    })
-                }))
+                        this.mutate(cx, move |settings| {
+                            settings_edit::remove_machine(&mut settings.mouse_borders, &name);
+                        })
+                    },
+                )
             };
 
             rows.push(self.row(&name, &hint, remove));

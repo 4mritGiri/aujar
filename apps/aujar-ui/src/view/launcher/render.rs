@@ -11,31 +11,9 @@ use crate::theme::rounded_px;
 use aujar_config::PreviewSide;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, AnyView, App, Context, FontWeight, MouseButton,
-    SharedString, Window, div, prelude::*, px, rgb, rgba, size,
+    Window, div, prelude::*, px, rgb, rgba, size,
 };
 use std::time::Duration;
-
-/// A small text bubble shown when the mouse rests on an icon-only button.
-struct HoverTip {
-    text: SharedString,
-    bg: u32,
-    fg: u32,
-    border: u32,
-}
-
-impl Render for HoverTip {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        rounded_px(div(), 7.)
-            .px_2()
-            .py_1()
-            .text_xs()
-            .border_1()
-            .border_color(rgba(self.border))
-            .bg(rgba(self.bg))
-            .text_color(rgb(self.fg))
-            .child(self.text.clone())
-    }
-}
 
 impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -93,10 +71,12 @@ impl Render for LauncherView {
         let settings_mode = settings_card_h.is_some();
         let tips_on = self.tips && !settings_mode;
         let chips = if tips_on { None } else { self.render_chips(cx) };
+        // Asking before a delete takes the clipboard header's place (or sits over the list).
         let clip_header = if tips_on {
             None
         } else {
-            self.render_clip_header(cx)
+            self.render_delete_bar(cx)
+                .or_else(|| self.render_clip_header(cx))
         };
         let tips_panel = tips_on.then(|| self.render_tips(cx));
         let more_menu = self.render_more(cx);
@@ -402,15 +382,7 @@ impl LauncherView {
     ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
         let pal = self.palette;
 
-        move |_window, cx| {
-            cx.new(|_| HoverTip {
-                text: text.into(),
-                bg: pal.menu,
-                fg: pal.text,
-                border: pal.border,
-            })
-            .into()
-        }
+        crate::theme::tooltip(text, pal.menu, pal.text, pal.border)
     }
 
     fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {

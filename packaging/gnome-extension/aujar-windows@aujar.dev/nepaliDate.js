@@ -479,7 +479,22 @@ class NepaliDateButton extends PanelMenu.Button {
 
             yearly.connect('clicked', () =>
                 this._changeNote(['edit', note.id, '--yearly', note.yearly ? 'false' : 'true']));
-            remove.connect('clicked', () => this._changeNote(['remove', note.id]));
+            // Deleting asks first: the first click turns ✕ into a solid red "Delete?", the
+            // second deletes. Moving the pointer away puts the ✕ back.
+            remove.connect('clicked', () => {
+                if (!remove.has_style_pseudo_class('armed')) {
+                    remove.add_style_pseudo_class('armed');
+                    remove.label = 'Delete?';
+                    return;
+                }
+
+                this._changeNote(['remove', note.id]);
+            });
+            remove.connect('leave-event', () => {
+                remove.remove_style_pseudo_class('armed');
+                remove.label = '✕';
+                return Clutter.EVENT_PROPAGATE;
+            });
 
             row.add_child(words);
             row.add_child(yearly);

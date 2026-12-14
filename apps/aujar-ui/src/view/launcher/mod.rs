@@ -11,6 +11,7 @@
 //! - `nepali_calendar`, `patro_day`, `patro_jump`: the month calendar of a Nepali date
 //!   answer, the picked day's events and notes, and going to a BS or AD date;
 //! - `tips`, `clip_list`: the empty state, and clipboard history;
+//! - `confirm`: the red bar that asks before anything is deleted;
 //! - `drag`: dragging files out, and moving the window;
 //! - `render`: drawing the whole window;
 //! - `quick`, `resize`, `split`, `settings`: quick settings, resizing, the preview divider and
@@ -20,6 +21,7 @@
 
 mod chips;
 mod clip_list;
+mod confirm;
 mod drag;
 mod file_view;
 mod grid;

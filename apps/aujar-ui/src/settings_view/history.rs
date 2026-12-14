@@ -5,15 +5,18 @@ use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb};
 
 impl SettingsView {
     pub(super) fn history_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let clear_history = self
-            .pill("clear-history".into(), "Clear history", false)
-            .on_click(cx.listener(|this, _event, _window, cx| {
+        let clear_history = self.confirm_button(
+            "clear-history",
+            "Clear",
+            "Forget recent and frequent?",
+            cx,
+            |this, _cx| {
                 this.status = Some(match aujar_config::History::default().save() {
                     Ok(()) => "History cleared".to_owned(),
                     Err(error) => format!("Could not clear: {error:#}"),
                 });
-                cx.notify();
-            }));
+            },
+        );
 
         vec![
             self.section(

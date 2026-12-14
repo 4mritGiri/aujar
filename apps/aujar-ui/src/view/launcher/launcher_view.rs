@@ -195,6 +195,8 @@ pub struct LauncherView {
     pub notice: Option<String>,
     /// Id of a dangerous result that is waiting for a second Enter.
     pub confirming: Option<String>,
+    /// A delete waiting for its confirmation on the red bar (`confirm`).
+    pub pending_delete: Option<super::confirm::PendingDelete>,
     pub preview: Option<Preview>,
     pub menu: Option<ContextMenu>,
     pub settings: Settings,
@@ -298,6 +300,7 @@ impl LauncherView {
             status: None,
             notice: None,
             confirming: None,
+            pending_delete: None,
             preview: None,
             menu: None,
             palette: Palette::from_settings(&settings),

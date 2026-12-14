@@ -179,6 +179,8 @@ pub(crate) struct ColorEditorView {
     model_menu: bool,
     more_menu: bool,
     menu: Option<TileMenu>,
+    /// The delete item of an open menu that was clicked once and waits for a second click.
+    armed: Option<&'static str>,
     focus_handle: FocusHandle,
     /// What was just copied, shown for a moment.
     copied: Option<String>,
@@ -234,6 +236,7 @@ impl ColorEditorView {
             model_menu: false,
             more_menu: false,
             menu: None,
+            armed: None,
             focus_handle: cx.focus_handle(),
             copied: None,
             status: None,
@@ -248,6 +251,7 @@ impl ColorEditorView {
         self.model_menu = false;
         self.more_menu = false;
         self.menu = None;
+        self.armed = None;
 
         open
     }
@@ -1136,6 +1140,40 @@ impl ColorEditorView {
             .child(label)
     }
 
+    /// A menu item that deletes: red text and a red wash on hover. Its first click arms it
+    /// (solid red, `armed_label`); only the second one deletes.
+    fn danger_popup(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        armed_label: &'static str,
+    ) -> Stateful<gpui::Div> {
+        let pal = self.palette;
+        let armed = self.armed == Some(id);
+        let wash = (pal.danger << 8) | 0x2e;
+
+        div()
+            .id(id)
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .text_sm()
+            .cursor_pointer()
+            .when(armed, |row| {
+                row.bg(rgb(pal.danger))
+                    .text_color(rgb(0xffffff))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+            })
+            .when(!armed, |row| {
+                row.text_color(rgb(pal.danger))
+                    .hover(move |row| row.bg(rgba(wash)))
+            })
+            .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                cx.stop_propagation()
+            })
+            .child(if armed { armed_label } else { label })
+    }
+
     fn menu_box(&self) -> gpui::Div {
         let pal = self.palette;
 
@@ -1181,11 +1219,21 @@ impl ColorEditorView {
                     })),
             )
             .child(
-                self.popup("more-clear", "Clear recent colors")
-                    .on_click(cx.listener(|this, _event, _window, cx| {
-                        this.more_menu = false;
-                        this.clear_history(cx);
-                    })),
+                self.danger_popup(
+                    "more-clear",
+                    "Clear recent colors",
+                    "Click again to clear all",
+                )
+                .on_click(cx.listener(|this, _event, _window, cx| {
+                    if this.armed != Some("more-clear") {
+                        this.armed = Some("more-clear");
+                        cx.notify();
+                        return;
+                    }
+
+                    this.close_menus();
+                    this.clear_history(cx);
+                })),
             )
             .into_any_element()
     }
@@ -1198,12 +1246,19 @@ impl ColorEditorView {
             .left(menu.at.x)
             .top(menu.at.y)
             .w(px(170.0))
-            .child(self.popup("menu-remove", "Remove").on_click(cx.listener(
-                move |this, _event, _window, cx| {
-                    this.menu = None;
-                    this.remove(index, cx);
-                },
-            )))
+            .child(
+                self.danger_popup("menu-remove", "Remove", "Click again to remove")
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        if this.armed != Some("menu-remove") {
+                            this.armed = Some("menu-remove");
+                            cx.notify();
+                            return;
+                        }
+
+                        this.close_menus();
+                        this.remove(index, cx);
+                    })),
+            )
             .child(
                 self.popup("menu-export-color", "Export, by color")
                     .on_click(cx.listener(|this, _event, _window, cx| {

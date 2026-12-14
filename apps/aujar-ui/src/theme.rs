@@ -74,6 +74,55 @@ pub fn rounded_px<E: gpui::Styled>(mut element: E, radius: f32) -> E {
     element
 }
 
+/// A small text bubble shown when the mouse rests on an icon-only button.
+struct HoverTip {
+    text: gpui::SharedString,
+    bg: u32,
+    fg: u32,
+    border: u32,
+}
+
+impl gpui::Render for HoverTip {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+
+        rounded_px(gpui::div(), 7.)
+            .px_2()
+            .py_1()
+            .text_xs()
+            .border_1()
+            .border_color(gpui::rgba(self.border))
+            .bg(gpui::rgba(self.bg))
+            .text_color(gpui::rgb(self.fg))
+            .child(self.text.clone())
+    }
+}
+
+/// A `.tooltip(..)` builder showing `text` with background `bg` and border `border`
+/// (`0xRRGGBBAA`) and text colour `fg` (`0xRRGGBB`).
+pub fn tooltip(
+    text: &'static str,
+    bg: u32,
+    fg: u32,
+    border: u32,
+) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
+    move |_window, cx| {
+        use gpui::AppContext;
+
+        cx.new(|_| HoverTip {
+            text: text.into(),
+            bg,
+            fg,
+            border,
+        })
+        .into()
+    }
+}
+
 /// Scale the alpha byte of a `0xRRGGBBAA` color by `percent` (0..=100).
 const fn scale_alpha(color: u32, percent: u32) -> u32 {
     let alpha = (color & 0xff) * percent / 100;

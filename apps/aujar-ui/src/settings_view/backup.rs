@@ -1493,11 +1493,15 @@ impl SettingsView {
                 self.pill(SharedString::from("bk-srv-edit"), "Edit", false)
                     .on_click(cx.listener(move |this, _event, _window, cx| {
                         this.start_edit(EditTarget::BackupServer, line.clone(), cx);
-                    })),
-                self.pill(SharedString::from("bk-srv-del"), "Remove", false)
-                    .on_click(cx.listener(move |this, _event, _window, cx| {
-                        this.remove_backup_server(name.clone(), cx);
-                    })),
+                    }))
+                    .into_any_element(),
+                self.confirm_button(
+                    format!("bk-srv-del-{name}"),
+                    "Remove",
+                    "Remove server? Its jobs stay",
+                    cx,
+                    move |this, cx| this.remove_backup_server(name.clone(), cx),
+                ),
             ]);
 
             let how = format!(
@@ -1782,7 +1786,8 @@ impl SettingsView {
                 )
                 .on_click(cx.listener(move |this, _event, _window, cx| {
                     this.run_backup_now(run.clone(), cx);
-                })),
+                }))
+                .into_any_element(),
                 self.pill(
                     SharedString::from(format!("bk-check-{name}")),
                     "Check",
@@ -1790,7 +1795,8 @@ impl SettingsView {
                 )
                 .on_click(cx.listener(move |this, _event, _window, cx| {
                     this.verify_backup(check.clone(), cx);
-                })),
+                }))
+                .into_any_element(),
                 self.pill(
                     SharedString::from(format!("bk-open-{name}")),
                     "Settings",
@@ -1805,15 +1811,15 @@ impl SettingsView {
                         Some(open.clone())
                     };
                     cx.notify();
-                })),
-                self.pill(
-                    SharedString::from(format!("bk-del-{name}")),
+                }))
+                .into_any_element(),
+                self.confirm_button(
+                    format!("bk-del-{name}"),
                     "Remove",
-                    false,
-                )
-                .on_click(cx.listener(move |this, _event, _window, cx| {
-                    this.remove_backup_job(remove.clone(), cx);
-                })),
+                    "Remove job? Backups stay",
+                    cx,
+                    move |this, cx| this.remove_backup_job(remove.clone(), cx),
+                ),
             ]);
 
             rows.push(self.row(&job.name, &hint, controls));
@@ -1996,11 +2002,15 @@ impl SettingsView {
             )
             .on_click(cx.listener(|this, _event, _window, cx| {
                 this.apply_backup_schedule(cx);
-            })),
-            self.pill(SharedString::from("bk-cron-off"), "Remove from cron", false)
-                .on_click(cx.listener(|this, _event, _window, cx| {
-                    this.remove_backup_schedule(cx);
-                })),
+            }))
+            .into_any_element(),
+            self.confirm_button(
+                "bk-cron-off",
+                "Remove",
+                "Stop automatic backups?",
+                cx,
+                |this, cx| this.remove_backup_schedule(cx),
+            ),
         ]);
 
         self.section(

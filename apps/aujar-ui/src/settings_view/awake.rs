@@ -276,15 +276,20 @@ impl SettingsView {
             .iter()
             .enumerate()
             .map(|(index, app)| {
-                let remove = self
-                    .danger_pill(SharedString::from(format!("awake-app-{index}")), "Remove")
-                    .on_click(cx.listener(move |this, _event, _window, cx| {
-                        this.mutate(cx, |settings| {
-                            if index < settings.awake.apps.len() {
-                                settings.awake.apps.remove(index);
-                            }
+                let name = app.clone();
+                let remove = self.confirm_button(
+                    format!("awake-app-{index}-{app}"),
+                    "Remove",
+                    "Remove?",
+                    cx,
+                    move |this, cx| {
+                        let name = name.clone();
+
+                        this.mutate(cx, move |settings| {
+                            settings.awake.apps.retain(|app| *app != name);
                         });
-                    }));
+                    },
+                );
 
                 self.row(app, "Kept awake while it is open", remove)
             })

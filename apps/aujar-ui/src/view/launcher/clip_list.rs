@@ -1,5 +1,6 @@
 //! Clipboard history shown in the launcher: its rows, filter and header.
 
+use super::confirm::PendingDelete;
 use super::grid::is_image_name;
 use super::launcher_view::LauncherView;
 use crate::bridge::{UI_SENDER, UiMessage};
@@ -237,14 +238,25 @@ impl LauncherView {
         self.install(hits, sections);
     }
 
-    /// "Remove from History" on one clipboard entry, here and in the app.
-    pub fn remove_clip(&mut self, hit: &SearchHit, cx: &mut Context<Self>) {
-        let Some(index) = hit
+    /// "Remove from History" on one clipboard entry: ask first (`confirm`).
+    pub fn ask_remove_clip(&mut self, hit: &SearchHit, cx: &mut Context<Self>) {
+        let Some(clip) = hit
             .id
             .strip_prefix("clip:")
             .and_then(|index| index.parse::<usize>().ok())
-            .filter(|index| *index < self.clips.len())
+            .and_then(|index| self.clips.get(index))
         else {
+            return;
+        };
+
+        let text = clip.text.clone();
+
+        self.ask_delete(PendingDelete::RemoveClip(text), cx);
+    }
+
+    /// Remove the entry with `text`, here and in the app, once confirmed.
+    pub(super) fn remove_clip_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        let Some(index) = self.clips.iter().position(|clip| clip.text == text) else {
             return;
         };
 
@@ -300,9 +312,9 @@ impl LauncherView {
         cx.notify();
     }
 
-    /// "Clear history" in the clipboard view: forget every entry but the pinned ones, here and
-    /// in the app.
-    fn clear_clips(&mut self, cx: &mut Context<Self>) {
+    /// "Clear history" in the clipboard view, once confirmed: forget every entry but the pinned
+    /// ones, here and in the app.
+    pub(super) fn clear_clips(&mut self, cx: &mut Context<Self>) {
         self.clips.retain(|clip| clip.pinned);
 
         if let Some(sender) = UI_SENDER.get() {
@@ -374,7 +386,7 @@ impl LauncherView {
                         )
                         .on_click(cx.listener(
                             |this, _event, _window, cx| {
-                                this.clear_clips(cx);
+                                this.ask_delete(PendingDelete::ClearClips, cx);
                             },
                         )),
                     )

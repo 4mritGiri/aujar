@@ -59,21 +59,27 @@ impl SettingsView {
                         this.start_edit(EditTarget::Shortcut(Some(index)), line.clone(), cx);
                     })),
                 )
-                .child(
-                    self.pill(
-                        SharedString::from(format!("sc-del-{index}")),
+                .child({
+                    let keyword = shortcut.keyword.clone();
+
+                    self.confirm_button(
+                        format!("sc-del-{keyword}"),
                         "Remove",
-                        false,
+                        "Remove?",
+                        cx,
+                        move |this, cx| {
+                            let keyword = keyword.clone();
+
+                            this.editing = None;
+                            this.mutate(cx, move |settings| {
+                                settings
+                                    .web
+                                    .shortcuts
+                                    .retain(|item| item.keyword != keyword);
+                            });
+                        },
                     )
-                    .on_click(cx.listener(move |this, _event, _window, cx| {
-                        this.editing = None;
-                        this.mutate(cx, |settings| {
-                            if index < settings.web.shortcuts.len() {
-                                settings.web.shortcuts.remove(index);
-                            }
-                        });
-                    })),
-                );
+                });
 
             shortcuts.push(self.row(
                 &shortcut.name,

@@ -3,7 +3,7 @@
 //! turn off or delete, and the crop).
 
 use super::layout::PANEL_W;
-use super::view::{BORDER, DIM, PANEL_BG, Style, TEXT, button, icon, to_u32};
+use super::view::{BORDER, DIM, PANEL_BG, Style, TEXT, button, icon, tip, to_u32};
 use super::window::SnipResult;
 use crate::markup::{BACKDROPS, Backdrop, MAX_PADDING, MAX_ROUNDNESS};
 use gpui::{
@@ -466,12 +466,12 @@ impl SnipResult {
                     })),
                 )
                 .child(
-                    button(("layer-delete", index), "icons/x.svg", "", Style::Plain).on_click(
-                        cx.listener(move |this, _, window, cx| {
+                    button(("layer-delete", index), "icons/x.svg", "", Style::Danger)
+                        .tooltip(tip("Delete mark (Ctrl+Z brings it back)"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             this.hovered_layer = None;
                             this.edit(|edits| edits.remove(index), window, cx);
-                        }),
-                    ),
+                        })),
                 ),
             );
         }
@@ -487,11 +487,11 @@ impl SnipResult {
                     false,
                 )
                 .child(
-                    button("layer-crop-delete", "icons/x.svg", "", Style::Plain).on_click(
-                        cx.listener(|this, _, window, cx| {
+                    button("layer-crop-delete", "icons/x.svg", "", Style::Danger)
+                        .tooltip(tip("Undo the crop (Ctrl+Z brings it back)"))
+                        .on_click(cx.listener(|this, _, window, cx| {
                             this.edit(|edits| edits.crop = None, window, cx);
-                        }),
-                    ),
+                        })),
                 ),
             );
         }
@@ -521,9 +521,12 @@ impl SnipResult {
                     "layers-clear",
                     "icons/x.svg",
                     "Clear All",
-                    if empty { Style::Disabled } else { Style::Muted },
+                    if empty { Style::Disabled } else { Style::Danger },
                 )
                 .justify_center()
+                .when(!empty, |this| {
+                    this.tooltip(tip("Delete every mark and the crop (Ctrl+Z brings them back)"))
+                })
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.hovered_layer = None;
                     this.edit(
