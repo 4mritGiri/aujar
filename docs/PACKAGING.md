@@ -69,23 +69,26 @@ Metadata lives in `apps/aujar-launcher/Cargo.toml` (`[package.metadata.deb]` and
 
 - Every PR builds the `.deb` and `.rpm`, lists their contents, and installs the `.deb` on Ubuntu
   (`.github/workflows/ci.yml`, job `package`).
-- Pushing a tag `vX.Y.Z` (it must match the crate version) builds native Linux, macOS, and
-  Windows Mouse Borders archives, Linux desktop packages, checksums, and publishes a GitHub
-  release (`.github/workflows/release.yml`). Until v1.0 each release is marked as a
+- Releases are cut by the Release workflow (`.github/workflows/release.yml`), never by hand. It
+  builds native Linux, macOS, and Windows Mouse Borders archives, Linux desktop packages and
+  checksums, and publishes a GitHub release. Until v1.0 each release is marked as a
   pre-release, and its notes are the version's section of `CHANGELOG.md`.
 
 ### Releasing
 
-1. Write what changed under `## [Unreleased]` in `CHANGELOG.md` as you go.
-2. `just tag` (`scripts/release.sh`): checks that master is pushed and its CI passed, renames
-   `## [Unreleased]` to `## [X.Y.Z] - date`, commits that and tags `vX.Y.Z` (the version in
-   `Cargo.toml`). Nothing is pushed; it prints the command:
-   `git push origin master vX.Y.Z`.
-3. When the release is published, the `bump` job moves master to the next patch version
-   everywhere it is written (`scripts/set-version.sh`: the workspace version, Aujar's own
-   dependency lines, `Cargo.lock`, the Arch `PKGBUILD`, the feature matrix) and adds an empty
-   `## [Unreleased]` section. For a larger step, run `just set-version 0.3.0` yourself; the
-   job then leaves master alone.
+1. Write what changed under `## [Unreleased]` in `CHANGELOG.md` as you go, and push. The
+   version in `Cargo.toml` stays at the last release; nobody bumps it by hand.
+2. When CI has passed on master, run `just publish minor` (or `patch`, `major`), or use
+   Actions > Release > Run workflow. The `prepare` job (`scripts/release.sh`):
+   - refuses unless master's CI passed and the Unreleased section has entries;
+   - works out the next version and writes it everywhere (`scripts/set-version.sh`: the
+     workspace version every crate uses, Aujar's own dependency lines, `Cargo.lock`, the Arch
+     `PKGBUILD`, the feature matrix);
+   - renames `## [Unreleased]` to `## [X.Y.Z] - date` under a fresh empty `## [Unreleased]`;
+   - commits `chore(release): vX.Y.Z`, tags `vX.Y.Z` and pushes both.
+3. The build jobs check out that tag, and the pre-release is published with the packages.
+   If a build fails after the tag was pushed, fix the cause on master and choose "Re-run failed
+   jobs" on the same run (or delete the tag and release commit and start again).
 
 ## Status
 

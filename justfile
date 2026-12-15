@@ -40,14 +40,11 @@ _audit-if-installed:
 
 # ---- releasing ----
 
-# Pushing the tag publishes the pre-release; CI then bumps master to the next version.
-# Tag the version in Cargo.toml (master pushed and CI green), then print the push command
-tag:
-    scripts/release.sh
-
-# Start a larger version than the automatic next patch:  just set-version 0.3.0
-set-version version:
-    scripts/set-version.sh {{version}}
+# CI bumps the version everywhere, dates the changelog, tags, builds and publishes the pre-release.
+# Publish a pre-release from master's last green commit:  just publish minor  (patch|minor|major)
+publish bump="patch":
+    gh workflow run release.yml --ref master -f bump={{bump}}
+    @echo "Started. Follow it with: gh run watch"
 
 # ---- daily loop ----
 

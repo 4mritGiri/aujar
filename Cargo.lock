@@ -557,7 +557,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-adb"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "aujar-runtime",
@@ -574,7 +574,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-awake"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "ashpd 0.13.13",
  "async-trait",
@@ -588,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-backup"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "aujar-config",
  "flate2",
@@ -600,7 +600,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-clipboard"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -609,7 +609,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-color"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "ashpd 0.13.13",
@@ -618,7 +618,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-config"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "serde",
@@ -627,7 +627,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-core"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "uuid",
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-daemon"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -665,7 +665,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-hotkeys"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "ashpd 0.13.13",
@@ -679,7 +679,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-image-resizer"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "image",
  "thiserror 2.0.21",
@@ -687,7 +687,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-ipc"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "aujar-adb",
@@ -706,7 +706,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-launcher"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "aujar-market",
  "aujar-nepali-date",
@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-launcher-app"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -750,7 +750,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-log"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "aujar-config",
  "tracing",
@@ -759,7 +759,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-market"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -769,7 +769,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-mouse-borders"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "arboard",
  "ashpd 0.13.13",
@@ -805,7 +805,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-mwb"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "aujar-config",
@@ -822,7 +822,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-mwb-cli"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -836,7 +836,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-nepali-date"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "npdatetime",
@@ -847,7 +847,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-nexdesk"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "aujar-runtime",
@@ -860,14 +860,14 @@ dependencies = [
 
 [[package]]
 name = "aujar-platform"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "aujar-core",
 ]
 
 [[package]]
 name = "aujar-plugin"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "aujar-core",
  "serde",
@@ -875,7 +875,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-rename"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "regex",
  "serde",
@@ -884,11 +884,11 @@ dependencies = [
 
 [[package]]
 name = "aujar-ruler"
-version = "0.2.0"
+version = "0.1.1"
 
 [[package]]
 name = "aujar-runtime"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "aujar-core",
@@ -897,7 +897,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-screen"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "ashpd 0.13.13",
@@ -920,7 +920,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-settings-model"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "aujar-config",
  "thiserror 2.0.21",
@@ -929,7 +929,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-text-extractor"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -950,7 +950,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-ui"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -983,7 +983,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-weather"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -993,7 +993,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-window"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "aujar-core",
@@ -1001,7 +1001,7 @@ dependencies = [
 
 [[package]]
 name = "aujar-zones"
-version = "0.2.0"
+version = "0.1.1"
 dependencies = [
  "aujar-core",
 ]

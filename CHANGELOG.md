@@ -14,10 +14,11 @@ Mouse Borders.
   launcher (Enter deletes, Esc keeps), Cancel / Delete in Settings, a second click in the color
   editor and the top-bar calendar. Delete buttons are red. Deleting marks in the snip editor
   does not ask, since Ctrl+Z brings them back.
-- **Releasing:** `just tag` checks master and its CI, dates the changelog section and tags the
-  version; after a release is published CI moves master to the next version
-  (`scripts/set-version.sh`). Releases before v1.0 are marked as pre-releases and their notes
-  come from this file.
+- **Releases bump their own version.** `just publish minor` (or Actions > Release > Run
+  workflow, with patch, minor or major) works out the next version, writes it everywhere
+  (`scripts/set-version.sh`), dates this file's section, commits, tags, builds the packages and
+  publishes the pre-release, once master's CI has passed. Releases before v1.0 are marked as
+  pre-releases and their notes come from this file.
 
 ### Changed
 - **The UI now runs on Zed's official GPUI 0.3.0** (`gpui` / `gpui_platform` from crates.io, <https://gpui.rs>) instead of the third-party `gpui-pre 0.3.3` snapshot, so no unofficial crates remain in the UI's dependency tree. The vendored Linux crate is now `third_party/gpui_platform_linux` 0.3.0 with the same `AUJAR PATCH` (fullscreen on a chosen monitor, for snip on several screens); the stale `apps/aujar-ui/Cargo.lock` is gone (the root lock covers the UI). GPUI 0.3 opens windows asynchronously: the new `window_open::open_window_then` waits for the window and hands back its handle; the launcher remembers that it is opening, so a second toggle, "show settings" or "hide" arriving meanwhile is queued for the new window instead of opening another one or being lost. Snip overlays, the color editor, snip results and pins open the same way. Scroll handlers use the renamed `ScrollEvent` / `on_scroll`.

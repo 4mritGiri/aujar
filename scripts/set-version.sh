@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Set Aujar's version everywhere it is written: the workspace version (every crate and app uses
 # it), the `aujar-* = { path = ..., version = ... }` dependency lines, Cargo.lock, the Arch
-# PKGBUILD and the feature matrix. CI runs it after each release (`release.yml`, job `bump`);
-# run it by hand to start a larger version:  scripts/set-version.sh 0.3.0
+# PKGBUILD and the feature matrix. scripts/release.sh calls it when the Release workflow cuts a
+# release; there is no need to run it by hand.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
