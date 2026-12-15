@@ -97,6 +97,29 @@ fn a_file_gets_a_new_folder_when_it_changes() {
     assert_ne!(first, file_folder(&pdf));
 }
 
+/// Give a folder a modification time. Windows opens a folder only with backup semantics, and
+/// changing its times needs write access.
+fn set_folder_modified(folder: &Path, time: std::time::SystemTime) {
+    let mut options = fs::OpenOptions::new();
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+
+        options.write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+    }
+
+    #[cfg(not(windows))]
+    options.read(true);
+
+    options
+        .open(folder)
+        .and_then(|file| file.set_modified(time))
+        .expect("touch");
+}
+
 #[test]
 fn only_the_newest_folders_are_kept() {
     let dir = TempDir::new("prune");
@@ -106,11 +129,10 @@ fn only_the_newest_folders_are_kept() {
         let folder = dir.path().join(name);
 
         fs::create_dir_all(&folder).expect("folder");
-        fs::File::open(&folder)
-            .and_then(|file| {
-                file.set_modified(base + std::time::Duration::from_secs(index as u64 * 100))
-            })
-            .expect("touch");
+        set_folder_modified(
+            &folder,
+            base + std::time::Duration::from_secs(index as u64 * 100),
+        );
     }
 
     fs::write(dir.path().join("loose.png"), b"x").expect("file");
