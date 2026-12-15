@@ -1,6 +1,6 @@
 # Maintainer: Aujar Contributors <https://github.com/4mritGiri/aujar>
 pkgname=aujar
-pkgver=0.1.1
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Modular productivity toolkit for Linux desktops (CLI, daemon and UI)"
 arch=('x86_64' 'aarch64')

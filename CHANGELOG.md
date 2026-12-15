@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
 First pre-release for testers. Linux (tested on GNOME 50, Wayland); on Windows and macOS only
 Mouse Borders.
 
