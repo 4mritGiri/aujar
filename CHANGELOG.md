@@ -4,12 +4,35 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+First pre-release for testers. Linux (tested on GNOME 50, Wayland); on Windows and macOS only
+Mouse Borders.
+
+### Added
+- **An app icon** (`aujar`, 256, 128 and 48 px) in the `.deb`, `.rpm`, Arch package and
+  `scripts/install-local.sh`, so Aujar no longer shows a generic icon in the app grid.
+- **Asking before deleting.** Every delete asks first, naming what goes: a red bar in the
+  launcher (Enter deletes, Esc keeps), Cancel / Delete in Settings, a second click in the color
+  editor and the top-bar calendar. Delete buttons are red. Deleting marks in the snip editor
+  does not ask, since Ctrl+Z brings them back.
+- **Releasing:** `just tag` checks master and its CI, dates the changelog section and tags the
+  version; after a release is published CI moves master to the next version
+  (`scripts/set-version.sh`). Releases before v1.0 are marked as pre-releases and their notes
+  come from this file.
+
 ### Changed
 - **The UI now runs on Zed's official GPUI 0.3.0** (`gpui` / `gpui_platform` from crates.io, <https://gpui.rs>) instead of the third-party `gpui-pre 0.3.3` snapshot, so no unofficial crates remain in the UI's dependency tree. The vendored Linux crate is now `third_party/gpui_platform_linux` 0.3.0 with the same `AUJAR PATCH` (fullscreen on a chosen monitor, for snip on several screens); the stale `apps/aujar-ui/Cargo.lock` is gone (the root lock covers the UI). GPUI 0.3 opens windows asynchronously: the new `window_open::open_window_then` waits for the window and hands back its handle; the launcher remembers that it is opening, so a second toggle, "show settings" or "hide" arriving meanwhile is queued for the new window instead of opening another one or being lost. Snip overlays, the color editor, snip results and pins open the same way. Scroll handlers use the renamed `ScrollEvent` / `on_scroll`.
 - **Settings now open inside the launcher; the separate settings window is gone.** Ctrl+, (again to go back), the new gear button, "..." → Settings, `aujar settings` and `aujar launcher settings` swap the results for a settings panel: chips for All / Workspace / Utilities / Network / Data, a sidebar grouped into Workspace, Utilities & Network and Data & Resilience with each page's current value (`720px`, `14/17`, `HEX`, `Subnet`, `3 jobs`), and the page on the right under its heading. The search field filters the pages and opens the best match as you type; Up/Down change page, Alt+Left/Right change group; Esc undoes one layer (a backup job's detail view, the filter, the group) and then returns to search; Backspace in an empty field closes a detail view, then returns. Appearance changes restyle the launcher live; Opacity, Corner Radius and Launcher Width are sliders that preview while dragged and save on release. The panel is drawn at least 720 px wide. The color editor's "Color picker settings" opens the Color Picker page.
 - **The scope buttons moved inside the search bar**, after a hairline, with the settings gear last; the search text and placeholder now shrink (with an ellipsis) instead of pushing the buttons out.
 
 ### Fixed
+- **The `.rpm` had no Aujar entry in the app grid:** it shipped only the hidden
+  `dev.aujar.Aujar.desktop`. It now ships `aujar.desktop` too, like the `.deb`.
+- **The install instructions did not start the launcher UI** (`systemctl --user enable --now
+  aujar` starts only the daemon). The README and docs/PACKAGING.md now enable both services and
+  install the GNOME extension.
+- **Aujar Snip did nothing when the desktop had no screenshot service** (xdg-desktop-portal
+  started before GNOME's portal was ready): the failure was taken for a cancel. It now says so
+  in a notification, with how to restart the service.
 - The clipboard icon (and `aujar launcher clipboard`) opened the launcher's recent items instead of the clipboard history when the launcher was closed: the recent files arriving late replaced the history. They only refill an empty search now.
 - **"1 days ago".** A day-old age now reads "1 day ago".
 - **Mouse Borders: sent files were never forgotten.** A file sent with `aujar mwb send` stayed in the engine's list of outgoing transfers until the peer disconnected, so after 32 sends in one connection every further send failed with "too many transfers waiting". The entry is now dropped when the file has been sent.

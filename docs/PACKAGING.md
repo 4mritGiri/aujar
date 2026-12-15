@@ -71,7 +71,21 @@ Metadata lives in `apps/aujar-launcher/Cargo.toml` (`[package.metadata.deb]` and
   (`.github/workflows/ci.yml`, job `package`).
 - Pushing a tag `vX.Y.Z` (it must match the crate version) builds native Linux, macOS, and
   Windows Mouse Borders archives, Linux desktop packages, checksums, and publishes a GitHub
-  release (`.github/workflows/release.yml`).
+  release (`.github/workflows/release.yml`). Until v1.0 each release is marked as a
+  pre-release, and its notes are the version's section of `CHANGELOG.md`.
+
+### Releasing
+
+1. Write what changed under `## [Unreleased]` in `CHANGELOG.md` as you go.
+2. `just tag` (`scripts/release.sh`): checks that master is pushed and its CI passed, renames
+   `## [Unreleased]` to `## [X.Y.Z] - date`, commits that and tags `vX.Y.Z` (the version in
+   `Cargo.toml`). Nothing is pushed; it prints the command:
+   `git push origin master vX.Y.Z`.
+3. When the release is published, the `bump` job moves master to the next patch version
+   everywhere it is written (`scripts/set-version.sh`: the workspace version, Aujar's own
+   dependency lines, `Cargo.lock`, the Arch `PKGBUILD`, the feature matrix) and adds an empty
+   `## [Unreleased]` section. For a larger step, run `just set-version 0.3.0` yourself; the
+   job then leaves master alone.
 
 ## Status
 

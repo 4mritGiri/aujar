@@ -38,6 +38,17 @@ _audit-if-installed:
         echo "skipping cargo-deny: not installed (scripts/setup-dev.sh installs it)"
     fi
 
+# ---- releasing ----
+
+# Pushing the tag publishes the pre-release; CI then bumps master to the next version.
+# Tag the version in Cargo.toml (master pushed and CI green), then print the push command
+tag:
+    scripts/release.sh
+
+# Start a larger version than the automatic next patch:  just set-version 0.3.0
+set-version version:
+    scripts/set-version.sh {{version}}
+
 # ---- daily loop ----
 
 # Daemon + UI on a private socket, rebuilt and restarted when you save a file. Ctrl+C stops it.

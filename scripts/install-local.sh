@@ -17,6 +17,10 @@ install -C -Dm644 packaging/desktop/dev.aujar.Aujar.desktop \
     "$HOME/.local/share/applications/dev.aujar.Aujar.desktop"
 install -C -Dm644 packaging/desktop/aujar.desktop \
     "$HOME/.local/share/applications/aujar.desktop"
+for size in 256x256 128x128 48x48; do
+    install -C -Dm644 "packaging/icons/hicolor/$size/apps/aujar.png" \
+        "$HOME/.local/share/icons/hicolor/$size/apps/aujar.png"
+done
 
 mkdir -p "$HOME/.config/systemd/user"
 sed 's#^ExecStart=.*#ExecStart=%h/.local/bin/aujar daemon#' packaging/systemd/aujar.service \

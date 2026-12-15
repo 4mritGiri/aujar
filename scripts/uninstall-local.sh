@@ -10,7 +10,11 @@ rm -f "$HOME/.config/systemd/user/aujar.service" \
       "$HOME/.local/share/bash-completion/completions/aujar" \
       "$HOME/.local/share/zsh/site-functions/_aujar" \
       "$HOME/.config/fish/completions/aujar.fish" \
-      "$HOME/.local/share/applications/dev.aujar.Aujar.desktop"
+      "$HOME/.local/share/applications/dev.aujar.Aujar.desktop" \
+      "$HOME/.local/share/applications/aujar.desktop" \
+      "$HOME/.local/share/icons/hicolor/256x256/apps/aujar.png" \
+      "$HOME/.local/share/icons/hicolor/128x128/apps/aujar.png" \
+      "$HOME/.local/share/icons/hicolor/48x48/apps/aujar.png"
 systemctl --user daemon-reload
 
 echo "Aujar removed."

@@ -1,7 +1,7 @@
 # Maintainer: Aujar Contributors <https://github.com/4mritGiri/aujar>
 pkgname=aujar
-pkgver=0.1.1
-pkgrel=3
+pkgver=0.2.0
+pkgrel=1
 pkgdesc="Modular productivity toolkit for Linux desktops (CLI, daemon and UI)"
 arch=('x86_64' 'aarch64')
 url="https://github.com/4mritGiri/aujar"
@@ -80,6 +80,10 @@ package() {
     "$pkgdir/usr/share/applications/aujar.desktop"
   install -Dm644 packaging/desktop/dev.aujar.Aujar.desktop \
     "$pkgdir/usr/share/applications/dev.aujar.Aujar.desktop"
+  for size in 256x256 128x128 48x48; do
+    install -Dm644 "packaging/icons/hicolor/$size/apps/aujar.png" \
+      "$pkgdir/usr/share/icons/hicolor/$size/apps/aujar.png"
+  done
 
   # Documentation and policy example
   install -Dm644 config/policy.example.toml \

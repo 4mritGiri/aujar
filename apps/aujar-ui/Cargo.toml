@@ -1,8 +1,8 @@
 [package]
 name = "aujar-ui"
-version = "0.1.1"
+version.workspace = true
 edition = "2024"
-rust-version = "1.85.1"
+rust-version.workspace = true
 license = "Apache-2.0"
 publish = false
 description = "Aujar launcher UI (GPUI spike)"
@@ -26,13 +26,13 @@ aujar-nepali-date = { workspace = true }
 aujar-settings-model = { workspace = true }
 aujar-weather = { workspace = true }
 aujar-market = { workspace = true }
-aujar-awake = { path = "../../modules/awake", version = "0.1.1" }
+aujar-awake = { path = "../../modules/awake", version = "0.2.0" }
 aujar-text-extractor = { workspace = true }
 aujar-screen = { workspace = true }
-aujar-color = { path = "../../modules/color", version = "0.1.1" }
+aujar-color = { path = "../../modules/color", version = "0.2.0" }
 aujar-ipc = { workspace = true }
 aujar-log = { workspace = true }
-aujar-mouse-borders = { path = "../../modules/mouse-borders", version = "0.1.1", default-features = false }
+aujar-mouse-borders = { path = "../../modules/mouse-borders", version = "0.2.0", default-features = false }
 # GPUI from Zed's own crates.io releases (github.com/zed-industries/gpui, https://gpui.rs).
 # `gpui` and `gpui_platform` must move together (two copies would mean two `App` types).
 # Exact pins: GPUI is pre-1.0 and its API changes between releases. Upgrade deliberately.

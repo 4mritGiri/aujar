@@ -205,3 +205,52 @@ jobs:
           body_path: notes.md
           # Until v1.0 every release is for testing: GitHub shows it as a pre-release.
           prerelease: ${{ startsWith(github.ref_name, 'v0.') }}
+
+  # After a successful release, master moves on to the next patch version everywhere it is
+  # written (scripts/set-version.sh) and CHANGELOG.md gets an empty "Unreleased" section, so the
+  # next tag needs no manual bump. Skipped when master was already moved past the tag by hand
+  # (say to 0.3.0), or when the tag is not on master. Pushed with GITHUB_TOKEN, so this commit
+  # does not start CI itself (the next push does).
+  bump:
+    needs: [release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: master
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - name: Next version
+        id: next
+        run: |
+          released="${GITHUB_REF_NAME#v}"
+          current=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" HEAD; then
+            echo "tag ${GITHUB_REF_NAME} is not on master: nothing to bump"
+            exit 0
+          fi
+          if [ "$current" != "$released" ]; then
+            echo "master is at ${current}, not ${released}: already moved on"
+            exit 0
+          fi
+          IFS=. read -r major minor patch <<< "$released"
+          echo "version=${major}.${minor}.$((patch + 1))" >> "$GITHUB_OUTPUT"
+      - name: Bump and push
+        if: steps.next.outputs.version != ''
+        env:
+          NEXT: ${{ steps.next.outputs.version }}
+        run: |
+          scripts/set-version.sh "$NEXT"
+          if ! grep -q '^## \[Unreleased\]' CHANGELOG.md; then
+            awk '!done && /^## \[/ { print "## [Unreleased]\n"; done = 1 } { print }' \
+              CHANGELOG.md > CHANGELOG.new && mv CHANGELOG.new CHANGELOG.md
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -a -s -m "chore(release): start v${NEXT}" \
+            -m "${GITHUB_REF_NAME} was published; master now builds ${NEXT}."
+          git push origin HEAD:master
