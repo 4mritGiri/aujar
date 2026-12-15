@@ -6,9 +6,11 @@ struct TempDir(PathBuf);
 impl TempDir {
     fn new(label: &str) -> Self {
         let path = std::env::temp_dir().join(format!(
-            "aujar-pdf-pages-{label}-{}-{:?}",
+            "aujar-pdf-pages-{label}-{}-{}",
             std::process::id(),
-            std::time::Instant::now()
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos())
         ));
 
         fs::create_dir_all(&path).expect("temp dir");

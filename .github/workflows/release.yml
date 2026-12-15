@@ -185,3 +185,5 @@ jobs:
         with:
           files: dist/*
           generate_release_notes: true
+          # Until v1.0 every release is for testing: GitHub shows it as a pre-release.
+          prerelease: ${{ startsWith(github.ref_name, 'v0.') }}

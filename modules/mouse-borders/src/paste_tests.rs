@@ -13,9 +13,11 @@ fn name(text: &str) -> MachineName {
 
 fn temp(label: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "aujar-paste-{label}-{}-{:?}",
+        "aujar-paste-{label}-{}-{}",
         std::process::id(),
-        Instant::now()
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos())
     ));
 
     std::fs::create_dir_all(&dir).expect("temp dir");

@@ -124,7 +124,8 @@ mod tests {
             text.starts_with("file:///home/me/Downloads/Aujar/Clipboard/a%20b%20%281%29.pdf\r\n")
         );
         assert_eq!(parse(&text), paths);
-        assert!(all_absolute(&paths));
+        // `/home/me` is not absolute on Windows (no drive); the temp folder is everywhere.
+        assert!(all_absolute(&[std::env::temp_dir()]));
         assert!(!all_absolute(&[PathBuf::from("relative")]));
         assert!(!all_absolute(&[]));
     }
