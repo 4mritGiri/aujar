@@ -181,9 +181,27 @@ jobs:
           path: dist
       - name: Checksums
         run: cd dist && sha256sum * > SHA256SUMS
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: source
+          persist-credentials: false
+      # The notes are this version's section of CHANGELOG.md (`## [X.Y.Z]`): pushes go straight
+      # to master, so GitHub's generated notes (from pull requests) would be nearly empty.
+      - name: Release notes from the changelog
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v head="## [${version}]" '
+            index($0, head) == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' source/CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "CHANGELOG.md has no '## [${version}]' section: add it before tagging" >&2
+            exit 1
+          fi
       - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           files: dist/*
-          generate_release_notes: true
+          body_path: notes.md
           # Until v1.0 every release is for testing: GitHub shows it as a pre-release.
           prerelease: ${{ startsWith(github.ref_name, 'v0.') }}

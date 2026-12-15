@@ -25,10 +25,12 @@ The GPUI launcher UI (`apps/aujar-ui`) is still a spike and is **not** packaged 
 
 ## Installing
 
-After installing any package, enable the per-user daemon (no root needed):
+After installing any package, enable the per-user daemon and the launcher UI (no root
+needed), and on GNOME the Shell extension (then log out and back in):
 
 ```bash
-systemctl --user enable --now aujar
+systemctl --user enable --now aujar.service aujar-ui.service
+aujar gnome-extension install
 ```
 
 | Distro family | Command |

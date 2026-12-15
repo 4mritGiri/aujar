@@ -9,8 +9,12 @@ macOS, and Linux.
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 ![MSRV](https://img.shields.io/badge/rust-1.85.1%2B-orange.svg)
 
-> **Status: early development (v0.1.x).** The platform foundation, batch rename, and portable
-> image resize engine are functional. See the [feature matrix](docs/FEATURE_MATRIX.md) for
+> **Status: pre-release for testing (v0.2.x), Linux first.** The launcher (apps, files,
+> calculator, units, dictionary, weather, NEPSE and stock quotes, windows), clipboard history,
+> the Nepali calendar (Patro) with notes, Awake, Aujar Snip, Text Extractor, the color picker,
+> backups, Mouse Borders and Android wireless debugging are in. Tested on GNOME 50 (Wayland);
+> other desktops and GNOME 45–49 are expected to work and need your reports. On Windows and
+> macOS only Mouse Borders is released. See the [feature matrix](docs/FEATURE_MATRIX.md) for
 > desktop-specific status.
 
 Run `aujar platform` to see the support level for every planned PowerToys-style utility on the
@@ -24,14 +28,32 @@ small, sharp desktop utilities.
 
 ## Install
 
-See [docs/PACKAGING.md](docs/PACKAGING.md): `.deb`, `.rpm`, tarball and PKGBUILD, or
-`scripts/install-local.sh` to build and install for your user. Then:
+Download the `.deb`, `.rpm` or tarball from the
+[latest release](https://github.com/4mritGiri/aujar/releases) (see
+[docs/PACKAGING.md](docs/PACKAGING.md)), or build and install for your user with
+`scripts/install-local.sh`. Then start the daemon and the launcher UI:
 
 ```bash
-systemctl --user enable --now aujar
+systemctl --user enable --now aujar.service aujar-ui.service
 ```
 
-Something not working? Run `aujar doctor` and see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+Press **Ctrl+Alt+Space** for the launcher. On GNOME, also install the Aujar Shell extension
+(clipboard history, window switching, the Nepali date in the top bar, Awake in Quick
+Settings), then log out and back in:
+
+```bash
+aujar gnome-extension install
+```
+
+Something not working? Run `aujar doctor`, see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md),
+and [open a bug report](https://github.com/4mritGiri/aujar/issues/new?template=bug_report.yml)
+with its output.
+
+**Privacy:** no telemetry and no update checks. Online lookups (dictionary, weather, quotes,
+NEPSE) go out only when you type them, and NEPSE price alerts you set are checked in the
+background (every minute while the market is open); each can be turned off in Settings > Plugins. The Nepali calendars ask Hamro
+Patro for a month's festivals when they show it, sending only the BS year and month (Settings >
+Patro > Festivals turns it off).
 
 ## Documentation
 
@@ -51,19 +73,9 @@ Something not working? Run `aujar doctor` and see [docs/TROUBLESHOOTING.md](docs
 | [Packaging](docs/PACKAGING.md) | Distro packaging plans |
 | [Contributing](CONTRIBUTING.md) · [Governance](GOVERNANCE.md) · [Security](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md) | Project policies |
 
-## v0.1.1
+## What's new
 
-This release hardens the foundation and introduces a real, safe rename engine with:
-
-- plan/preview before mutation
-- explicit `--apply`
-- literal and regex replacement
-- collision detection
-- duplicate target detection
-- missing-file detection
-- unchanged-name detection
-- safe two-phase filesystem execution
-- unit tests
+See the [changelog](CHANGELOG.md).
 
 ## Build
 

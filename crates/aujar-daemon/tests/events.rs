@@ -17,11 +17,34 @@ fn temp_socket() -> PathBuf {
     dir.join("aujar.sock")
 }
 
+/// Wait until the daemon has created its socket. A busy CI machine can take a few seconds; a
+/// daemon that stopped instead fails the test with its own error.
+async fn wait_for_socket(
+    socket: &std::path::Path,
+    server: &mut tokio::task::JoinHandle<anyhow::Result<()>>,
+) {
+    for _ in 0..500 {
+        if socket.exists() {
+            return;
+        }
+
+        if server.is_finished() {
+            let outcome = server.await;
+
+            panic!("the daemon stopped before creating its socket: {outcome:?}");
+        }
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    panic!("the daemon did not create its socket within 10 s");
+}
+
 #[tokio::test]
 async fn launcher_commands_reach_subscribers() {
     let socket = temp_socket();
 
-    let server = tokio::spawn({
+    let mut server = tokio::spawn({
         let socket = socket.clone();
         async move {
             // Never trigger the desktop's shortcut dialog from tests.
@@ -29,15 +52,7 @@ async fn launcher_commands_reach_subscribers() {
         }
     });
 
-    for _ in 0..100 {
-        if socket.exists() {
-            break;
-        }
-
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-
-    assert!(socket.exists(), "daemon did not create its socket");
+    wait_for_socket(&socket, &mut server).await;
 
     let mut stream = subscribe(&socket).await.unwrap();
 
@@ -62,18 +77,12 @@ async fn launcher_commands_reach_subscribers() {
 async fn launcher_command_without_subscribers_reports_zero() {
     let socket = temp_socket();
 
-    let server = tokio::spawn({
+    let mut server = tokio::spawn({
         let socket = socket.clone();
         async move { aujar_daemon::run_with(socket, aujar_daemon::Options { hotkeys: false }).await }
     });
 
-    for _ in 0..100 {
-        if socket.exists() {
-            break;
-        }
-
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    wait_for_socket(&socket, &mut server).await;
 
     let response = send(&socket, Request::Launcher(LauncherCommand::Show))
         .await

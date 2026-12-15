@@ -29,5 +29,12 @@ body:
     attributes: { label: Linux distribution and version }
     validations: { required: true }
   - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `aujar doctor`
+      description: What Aujar can and cannot do on your desktop. Check it for anything private before posting.
+      render: shell
+    validations: { required: true }
+  - type: textarea
     id: logs
-    attributes: { label: Logs, description: "Run the daemon with RUST_LOG=debug", render: shell }
+    attributes: { label: Logs, description: "`journalctl --user -u aujar -u aujar-ui --since -1h` (more detail: run `aujar daemon -v`)", render: shell }
