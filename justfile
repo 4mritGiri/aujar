@@ -46,6 +46,11 @@ publish bump="patch":
     gh workflow run release.yml --ref master -f bump={{bump}}
     @echo "Started. Follow it with: gh run watch"
 
+# Build and publish a tag that already exists (its run failed), without a new version
+publish-tag tag:
+    gh workflow run release.yml --ref master -f tag={{tag}}
+    @echo "Started. Follow it with: gh run watch"
+
 # ---- daily loop ----
 
 # Daemon + UI on a private socket, rebuilt and restarted when you save a file. Ctrl+C stops it.

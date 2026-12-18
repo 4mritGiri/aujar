@@ -87,8 +87,10 @@ Metadata lives in `apps/aujar-launcher/Cargo.toml` (`[package.metadata.deb]` and
    - renames `## [Unreleased]` to `## [X.Y.Z] - date` under a fresh empty `## [Unreleased]`;
    - commits `chore(release): vX.Y.Z`, tags `vX.Y.Z` and pushes both.
 3. The build jobs check out that tag, and the pre-release is published with the packages.
-   If a build fails after the tag was pushed, fix the cause on master and choose "Re-run failed
-   jobs" on the same run (or delete the tag and release commit and start again).
+   If a build fails after the tag was pushed, fix the cause on master and run
+   `just publish-tag vX.Y.Z` (Run workflow with "tag" set): it builds that tag with the fixed
+   workflow and publishes it, without a new version. Every job has a time limit, so a build
+   machine GitHub no longer offers fails within the hour instead of holding the run for a day.
 
 ## Status
 
