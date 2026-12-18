@@ -4,6 +4,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Changed
+- **New app icon:** the hexagon logo (`assets/logo.png`), with a transparent background, in
+  every package and at the top of the README.
+
+### Fixed
+- **Releases never published:** the Mac builds asked for build machines GitHub has retired
+  (`macos-13`, `macos-14`), so the run waited a day and was cancelled before uploading anything.
+  Both Macs now build on `macos-latest` (Intel cross-compiled), every job has a time limit, and
+  a tag whose run failed can be published again with `just publish-tag vX.Y.Z`.
+
 ## [0.2.0] - 2026-12-15
 
 First pre-release for testers. Linux (tested on GNOME 50, Wayland); on Windows and macOS only

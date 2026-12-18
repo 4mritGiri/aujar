@@ -1,3 +1,5 @@
+<p align="center"><img src="packaging/icons/hicolor/256x256/apps/aujar.png" width="128" alt="Aujar logo"></p>
+
 # Aujar
 
 **Cross-platform productivity toolkit** — an open-source, modular toolkit inspired by the
