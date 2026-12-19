@@ -176,6 +176,18 @@ fn open_launcher(
         // Without focus, key events never reach the view.
         window.focus(&focus_handle, cx);
 
+        // Development builds only: each new launcher types the text of the file named by
+        // AUJAR_DEV_QUERY_FILE, so a design change can be looked at (and captured) on a given
+        // result without a keyboard. Change the file, show the launcher again.
+        #[cfg(debug_assertions)]
+        if let Some(query) = std::env::var_os("AUJAR_DEV_QUERY_FILE")
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .map(|text| text.trim().to_owned())
+            .filter(|query| !query.is_empty())
+        {
+            view.update(cx, |view, cx| view.set_query(&query, cx));
+        }
+
         view.update(cx, |_view, cx| {
             cx.on_release(|_this, _cx| LAUNCHER_ALIVE.store(false, Ordering::SeqCst))
                 .detach();

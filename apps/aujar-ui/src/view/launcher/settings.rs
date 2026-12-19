@@ -261,14 +261,12 @@ impl LauncherView {
         let pal = self.palette;
 
         Some(
-            crate::theme::rounded_px(div(), pal.radius)
+            // The launcher's panel paints the background and border around it.
+            div()
                 .flex()
                 .flex_col()
                 .w_full()
                 .h(px(height))
-                .bg(rgba(pal.card))
-                .border_1()
-                .border_color(rgba(pal.border))
                 .overflow_hidden()
                 .text_color(rgb(pal.text))
                 // A click in the panel (a switch, a slider) keeps typing in the search field.

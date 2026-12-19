@@ -7,7 +7,7 @@ use super::launcher_view::{
 use super::preview::action_label_for;
 use super::scope::Quick;
 use crate::model::{Section, is_inert, section_title};
-use crate::theme::rounded_px;
+use crate::theme::{rounded_px, ui_font};
 use aujar_config::PreviewSide;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, AnyView, App, Context, FontWeight, MouseButton,
@@ -131,7 +131,9 @@ impl Render for LauncherView {
             window.on_next_frame(move |window, _cx| window.resize(size(px(want_w), px(want_h))));
         }
 
-        // The search field: a pill of its own, with the round quick buttons beside it.
+        // The search field. With results it is the top of one panel (a hairline under it), like
+        // Spotlight; alone it is a pill of its own.
+        let typing = !self.query.is_empty();
         let search_bar = rounded_px(div(), 26.)
             .flex()
             .flex_row()
@@ -139,11 +141,13 @@ impl Render for LauncherView {
             .gap_3()
             .flex_1()
             .min_w(px(0.))
-            .h(px(52.))
+            .h(px(ROW_H))
             .px_5()
-            .bg(rgba(pal.card))
-            .border_1()
-            .border_color(rgba(pal.border))
+            .when(!has_card, |this| {
+                this.bg(rgba(pal.card))
+                    .border_1()
+                    .border_color(rgba(pal.border))
+            })
             .text_color(rgb(pal.text))
             // Drag the bar (outside the text) to move the launcher.
             .when(movable, |this| {
@@ -191,43 +195,46 @@ impl Render for LauncherView {
                         ),
                 )
             })
-            // "...": view options, tips and settings, so nothing has to be remembered.
-            .child(
-                div()
-                    .id("more")
-                    .tooltip(self.hover_tip("More"))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(30.))
-                    .flex_shrink_0()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .when(self.more, |this| this.bg(rgba(pal.accent_soft)))
-                    .when(!self.more, |this| {
-                        this.hover(|style| style.bg(rgba(pal.hover)))
-                    })
-                    .child(self.glyph(
-                        "icons/more.svg",
-                        18.,
-                        if self.more {
-                            pal.accent_fg
-                        } else {
-                            pal.text_dim
-                        },
-                    ))
-                    // The bar moves the window on mouse-down; this button must not.
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _event, _window, cx| {
-                            cx.stop_propagation();
-                            this.more = !this.more;
-                            cx.notify();
-                        }),
-                    ),
-            )
+            // "...": view options, tips and settings, so nothing has to be remembered. It and the
+            // quick buttons step aside while you type, so the bar is about what you search.
+            .when(!typing || self.more, |this| {
+                this.child(
+                    div()
+                        .id("more")
+                        .tooltip(self.hover_tip("More"))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(30.))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .cursor_pointer()
+                        .when(self.more, |this| this.bg(rgba(pal.accent_soft)))
+                        .when(!self.more, |this| {
+                            this.hover(|style| style.bg(rgba(pal.hover)))
+                        })
+                        .child(self.glyph(
+                            "icons/more.svg",
+                            18.,
+                            if self.more {
+                                pal.accent_fg
+                            } else {
+                                pal.text_dim
+                            },
+                        ))
+                        // The bar moves the window on mouse-down; this button must not.
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _event, _window, cx| {
+                                cx.stop_propagation();
+                                this.more = !this.more;
+                                cx.notify();
+                            }),
+                        ),
+                )
+            })
             // The scope buttons and the gear sit inside the bar, after a hairline.
-            .child(self.render_quick_buttons(cx));
+            .when(!typing, |this| this.child(self.render_quick_buttons(cx)));
 
         let search_row = div()
             .flex()
@@ -236,17 +243,17 @@ impl Render for LauncherView {
             .w_full()
             .child(search_bar);
 
-        // The results, in a card of their own below the search row.
+        // The results, under the search bar in the same panel. The panel paints the background and
+        // the border; the gap the two used to have becomes the hairline and a little air, so the
+        // window keeps its height (and the resize handles their place).
+        let inner_h = card_h + ROW_GAP - 1.0;
         let weather_effects = self.render_weather_effects();
-        let results_card = rounded_px(div(), pal.radius)
+        let results_card = div()
             .relative()
             .flex()
             .flex_col()
             .w_full()
-            .bg(rgba(pal.card))
-            .h(px(card_h))
-            .border_1()
-            .border_color(rgba(pal.border))
+            .h(px(inner_h))
             .overflow_hidden()
             .text_color(rgb(pal.text))
             .when_some(clip_header, |this, header| this.child(header))
@@ -313,7 +320,7 @@ impl Render for LauncherView {
             .children(weather_effects);
 
         // Settings mode shows the settings panel in the same card slot instead.
-        let card = match self.render_settings_card(card_h, cx) {
+        let card = match self.render_settings_card(inner_h, cx) {
             Some(card) => card,
             None => results_card.into_any_element(),
         };
@@ -330,11 +337,25 @@ impl Render for LauncherView {
             .relative()
             .flex()
             .flex_col()
-            .gap_2()
             .w_full()
             .when_some(self.resize_cursor(), |this, cursor| this.cursor(cursor))
-            .child(search_row)
-            .when(has_card, |this| this.child(card))
+            .when_some(ui_font(cx), |this, font| this.font_family(font))
+            .child(if !has_card {
+                search_row.into_any_element()
+            } else {
+                rounded_px(div(), pal.radius)
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .bg(rgba(pal.card))
+                    .border_1()
+                    .border_color(rgba(pal.border))
+                    .overflow_hidden()
+                    .child(search_row)
+                    .child(div().h(px(1.)).mx_4().bg(rgba(pal.divider)))
+                    .child(card)
+                    .into_any_element()
+            })
             // Drag the right edge, the card's bottom edge or its corner to resize.
             .children(self.render_resize_handles(has_card && full_card, cx))
             .when(has_card, |this| this.children(self.render_resize_label(cx)))
@@ -387,7 +408,23 @@ impl LauncherView {
 
     fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = self.palette;
-        let mut hints: Vec<(&'static str, &'static str)> = Vec::new();
+        // Right: what Enter does and the actions menu, the two things worth a glance. Left: at most
+        // two faint secondary hints. Every shortcut is listed in Settings > General.
+        let mut primary: Vec<(&'static str, &'static str)> = Vec::new();
+        let mut secondary: Vec<(&'static str, &'static str)> = Vec::new();
+        let mut examples: Vec<&'static str> = Vec::new();
+
+        if (self.scope.is_some() || self.keyword.is_some()) && self.query.is_empty() {
+            secondary.push(("Backspace", "Back"));
+        }
+
+        if self.has_chips() {
+            secondary.push(("Alt+\u{2190}\u{2192}", "Filter"));
+        }
+
+        if self.grid_active() {
+            secondary.push(("\u{2190}\u{2191}\u{2193}\u{2192}", "Move"));
+        }
 
         match self
             .results
@@ -395,11 +432,11 @@ impl LauncherView {
             .filter(|hit| !is_inert(&hit.kind))
         {
             Some(hit) => {
-                hints.push(("Enter", action_label_for(hit)));
+                let action = action_label_for(hit);
+                primary.push((action, "Enter"));
 
                 // Suggestions, Aujar's tools, windows and commands have nothing to copy;
                 // looking a word up makes no sense while a token (`awake `) is active.
-                let suggestion = hit.kind == "suggestion";
                 let copyable = !matches!(
                     hit.kind.as_str(),
                     "suggestion" | "tool" | "window" | "system" | "command" | "action"
@@ -407,74 +444,126 @@ impl LauncherView {
 
                 match hit.kind.as_str() {
                     "file" | "folder" => {
-                        hints.push(("Ctrl+Enter", "Show in folder"));
-                        hints.push(("Drag", "Share file"));
+                        secondary.push(("Ctrl+Enter", "Show in folder"));
+                        secondary.push(("Drag", "Share"));
                     }
-                    _ if copyable => hints.push(("Ctrl+C", "Copy")),
+                    _ if copyable && action != "Copy" => secondary.push(("Ctrl+C", "Copy")),
                     _ => {}
                 }
 
-                if !suggestion {
-                    hints.push(("Ctrl+K", "Actions"));
+                if self.settings.plugins.dictionary && copyable && self.keyword.is_none() {
+                    secondary.push(("Ctrl+L", "Look up"));
                 }
 
-                if self.settings.plugins.dictionary && copyable && self.keyword.is_none() {
-                    hints.push(("Ctrl+L", "Look up"));
+                if hit.kind != "suggestion" {
+                    primary.push(("Actions", "Ctrl+K"));
                 }
 
                 // PgUp/PgDn is hinted over the preview pane itself (`render_scroll_hint`).
             }
             None => {
-                hints.push(("define word", "Dictionary"));
-                hints.push(("weather city", "Weather"));
-                hints.push(("stock aapl", "Stocks"));
+                examples.extend(["define word", "weather city", "stock aapl"]);
                 if self.settings.plugins.nepse {
-                    hints.push(("nepse nabil", "NEPSE"));
+                    examples.push("nepse nabil");
                 }
-                hints.push(("nba", "Scores"));
-                hints.push(("< name", "Windows"));
+                examples.extend(["nba", "< name"]);
+                primary.push(("Close", "Esc"));
             }
         }
 
-        if self.grid_active() {
-            hints.push(("\u{2190}\u{2191}\u{2193}\u{2192}", "Move"));
-        }
+        secondary.truncate(2);
 
-        if self.has_chips() {
-            hints.push(("Alt+\u{2190}\u{2192}", "Filter"));
-        }
-
-        if (self.scope.is_some() || self.keyword.is_some()) && self.query.is_empty() {
-            hints.push(("Backspace", "Back"));
-        }
-
-        hints.push(("Esc", "Close"));
-
-        div()
+        let faint =
+            |text: &'static str| div().text_xs().text_color(rgb(pal.text_faint)).child(text);
+        let left = div()
             .flex()
             .flex_row()
-            .flex_wrap()
             .items_center()
             .gap_x_4()
-            .gap_y_1()
-            .px_5()
-            .py_2()
-            .border_t_1()
-            .border_color(rgba(pal.divider))
-            .when(self.settings.appearance.launcher_movable, |this| {
-                this.on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_this, _event, window, _cx| begin_window_move(window)),
-                )
+            .min_w_0()
+            .overflow_hidden()
+            .when(!examples.is_empty(), |this| {
+                this.child(faint("Try"))
+                    .children(examples.into_iter().map(|example| {
+                        div()
+                            .px_1p5()
+                            .rounded_md()
+                            .bg(rgba(pal.subtle))
+                            .text_xs()
+                            .text_color(rgb(pal.text_dim))
+                            .child(example)
+                    }))
+                    .gap_x_1p5()
             })
-            .children(hints.into_iter().map(|(keys, label)| {
+            .children(secondary.into_iter().map(|(keys, label)| {
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap_1p5()
                     .child(self.keycap(keys))
-                    .child(div().text_xs().text_color(rgb(pal.text_faint)).child(label))
-            }))
+                    .child(faint(label))
+            }));
+
+        let count = primary.len();
+        let right = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_shrink_0()
+            .gap_3()
+            .children(
+                primary
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (label, keys))| {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(if index == 0 {
+                                                pal.text
+                                            } else {
+                                                pal.text_dim
+                                            }))
+                                            .child(label),
+                                    )
+                                    .child(self.keycap(keys)),
+                            )
+                            .when(index + 1 < count, |this| {
+                                this.child(div().w(px(1.)).h(px(12.)).bg(rgba(pal.divider)))
+                            })
+                    }),
+            );
+
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .h(px(36.))
+            .px_4()
+            .border_t_1()
+            .border_color(rgba(pal.divider))
+            .bg(rgba(pal.sidebar))
+            .when(self.settings.appearance.launcher_movable, |this| {
+                this.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_this, _event, window, _cx| begin_window_move(window)),
+                )
+            })
+            .child(left)
+            .child(right)
     }
 }

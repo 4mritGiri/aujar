@@ -115,8 +115,13 @@ impl LauncherView {
 
     pub fn keycap(&self, label: &str) -> impl IntoElement {
         div()
-            .px_1()
-            .rounded_md()
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(18.))
+            .min_w(px(18.))
+            .px_1p5()
+            .rounded(px(5.))
             .border_1()
             .border_color(rgba(self.palette.keycap_border))
             .bg(rgba(self.palette.subtle))
@@ -133,18 +138,15 @@ impl LauncherView {
         let inert = is_inert(&hit.kind);
         let card = is_card(&hit.kind);
 
-        let title_color = if selected {
-            rgb(pal.on_accent)
-        } else if inert {
+        // The selected row keeps its normal text on a soft tint (see `Palette::row_selected`).
+        let title_color = if selected && dangerous {
+            rgb(pal.danger)
+        } else if inert && !selected {
             rgb(pal.text_dim)
         } else {
             rgb(pal.text)
         };
-        let sub_color = if selected {
-            rgba(pal.on_accent_dim)
-        } else {
-            rgb(pal.text_dim)
-        };
+        let sub_color = rgb(pal.text_dim);
 
         let base = div()
             .id(SharedString::from(format!("row-{index}")))
@@ -155,6 +157,9 @@ impl LauncherView {
             .mx_2()
             .px_3()
             .rounded_xl()
+            // A hairline that only shows when selected, so selecting never shifts the row.
+            .border_1()
+            .border_color(gpui::transparent_black())
             .cursor_pointer()
             .on_click(cx.listener(move |this, _event, window, cx| {
                 this.selected = index;
@@ -199,7 +204,16 @@ impl LauncherView {
         };
 
         let base = if selected {
-            base.bg(rgb(if dangerous { pal.danger } else { pal.accent }))
+            base.bg(rgba(if dangerous {
+                pal.row_selected_danger
+            } else {
+                pal.row_selected
+            }))
+            .border_color(rgba(if dangerous {
+                (pal.danger << 8) | 0x59
+            } else {
+                pal.row_selected_edge
+            }))
         } else {
             base.hover(|style| style.bg(rgba(pal.hover)))
         };
@@ -214,7 +228,11 @@ impl LauncherView {
             .gap_2()
             .flex_shrink_0()
             .text_xs()
-            .text_color(sub_color)
+            .text_color(if selected {
+                rgb(pal.text_dim)
+            } else {
+                rgb(pal.text_faint)
+            })
             .child(if selected {
                 if confirming {
                     "Enter again"
@@ -227,16 +245,19 @@ impl LauncherView {
             } else {
                 kind_label
             })
+            // Enter, as a small keycap: what the key does is written beside it.
             .when(selected && !inert, |this| {
-                this.child(self.glyph(
-                    "icons/enter.svg",
-                    14.,
-                    if selected {
-                        pal.on_accent
-                    } else {
-                        pal.text_dim
-                    },
-                ))
+                this.child(
+                    rounded_px(div(), 6.)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(22.))
+                        .bg(rgba(pal.subtle))
+                        .border_1()
+                        .border_color(rgba(pal.keycap_border))
+                        .child(self.glyph("icons/enter.svg", 12., pal.text_dim)),
+                )
             });
 
         if hit.kind == "calculation" {
@@ -349,17 +370,9 @@ impl LauncherView {
                 .justify_center()
                 .size(px(28.))
                 .flex_shrink_0()
-                .bg(rgba(if selected { 0xffffff33 } else { pal.pill }))
+                .bg(rgba(pal.pill))
                 .hover(|style| style.bg(rgba(pal.hover)))
-                .child(self.glyph(
-                    "icons/clipboard.svg",
-                    14.,
-                    if selected {
-                        pal.on_accent
-                    } else {
-                        pal.text_dim
-                    },
-                ))
+                .child(self.glyph("icons/clipboard.svg", 14., pal.text_dim))
                 .on_click(cx.listener(move |this, _event, window, cx| {
                     cx.stop_propagation();
                     this.selected = index;

@@ -139,8 +139,13 @@ impl LauncherView {
             .px_1()
             .py_2()
             .rounded_xl()
+            .border_1()
+            .border_color(gpui::transparent_black())
             .cursor_pointer()
-            .when(selected, |this| this.bg(rgb(pal.accent)))
+            .when(selected, |this| {
+                this.bg(rgba(pal.row_selected))
+                    .border_color(rgba(pal.row_selected_edge))
+            })
             .when(!selected, |this| {
                 this.hover(|style| style.bg(rgba(pal.hover)))
             })
@@ -153,11 +158,7 @@ impl LauncherView {
                     // File names get two lines; an application's name fits on one.
                     .when(is_file, |this| this.line_clamp(2))
                     .when(!is_file, |this| this.truncate())
-                    .text_color(if selected {
-                        rgb(pal.on_accent)
-                    } else {
-                        rgb(pal.text)
-                    })
+                    .text_color(rgb(pal.text))
                     .child(hit.title.clone()),
             )
             .on_click(cx.listener(move |this, _event, window, cx| {

@@ -12,8 +12,14 @@ pub struct Palette {
     pub text_dim: u32,
     /// Fainter than `text_dim`: section titles and trailing labels.
     pub text_faint: u32,
-    /// Selected-row background.
+    /// The accent: buttons, links, focus, the active switch.
     pub accent: u32,
+    /// Selected result, menu item or tile, `0xRRGGBBAA`: a soft accent tint under normal text,
+    /// with `row_selected_edge` as a hairline around it (macOS-like, never a solid slab).
+    pub row_selected: u32,
+    pub row_selected_edge: u32,
+    /// The same for a dangerous item (shut down, delete).
+    pub row_selected_danger: u32,
     pub on_accent: u32,
     pub on_accent_dim: u32,
     /// Highlight behind selected text in the search field, `0xRRGGBBAA`.
@@ -137,39 +143,46 @@ impl Palette {
         let radius = settings.appearance.corner_radius.min(28) as f32;
 
         let mut palette = match settings.appearance.theme {
+            // Neutral graphite, like macOS: no blue cast, so the accent is the only color.
             Theme::Dark => Self {
-                card: 0x14172af6,
-                border: 0xffffff1c,
-                divider: 0xffffff12,
+                card: 0x1e1e21ff,
+                border: 0xffffff17,
+                divider: 0xffffff0f,
                 text: 0xf5f5f7,
-                text_dim: 0xa1a1aa,
-                text_faint: 0x71717a,
+                text_dim: 0x9d9da6,
+                text_faint: 0x6e6e77,
                 accent,
+                row_selected: (accent << 8) | 0x3d,
+                row_selected_edge: (accent << 8) | 0x59,
+                row_selected_danger: 0xff6b8140,
                 on_accent: 0xffffff,
                 on_accent_dim: 0xffffffc4,
                 selection: (accent << 8) | 0x77,
-                hover: 0xffffff10,
-                subtle: 0xffffff0a,
-                keycap_border: 0xffffff22,
+                hover: 0xffffff0d,
+                subtle: 0xffffff08,
+                keycap_border: 0xffffff1a,
                 danger: 0xff6b81,
-                switch_off: 0x4a4a55,
+                switch_off: 0x48484f,
                 positive: 0x34d27b,
                 negative: 0xff6b6b,
-                menu: 0x23273bfa,
-                sidebar: 0xffffff08,
+                menu: 0x2a2a2efc,
+                sidebar: 0xffffff06,
                 accent_soft: (accent << 8) | 0x38,
                 pill: 0xffffff0d,
                 accent_fg: mix_white(accent, 40),
                 radius,
             },
             Theme::Light => Self {
-                card: 0xfafafcf8,
+                card: 0xf8f8faff,
                 border: 0x0000001f,
                 divider: 0x00000012,
                 text: 0x1c1c21,
                 text_dim: 0x62626c,
                 text_faint: 0x8e8e98,
                 accent,
+                row_selected: (accent << 8) | 0x1f,
+                row_selected_edge: (accent << 8) | 0x47,
+                row_selected_danger: 0xd1264a2e,
                 on_accent: 0xffffff,
                 on_accent_dim: 0xffffffd0,
                 selection: (accent << 8) | 0x55,
@@ -189,10 +202,36 @@ impl Palette {
             },
         };
 
-        // Opacity only affects the big translucent surfaces; text and controls stay crisp.
+        // Opacity only affects the big surfaces; text and controls stay crisp. At 100 % the card is
+        // solid: without the desktop blurring what is behind (GNOME does not), see-through text
+        // under the results looks muddy, not glassy.
+        // Where the desktop blurs behind the window, a translucent card reads as glass.
+        if settings.appearance.blur {
+            palette.card = with_alpha(palette.card, 0xd6);
+        }
+
         palette.card = scale_alpha(palette.card, opacity);
         palette.menu = scale_alpha(palette.menu, (opacity + 4).min(100));
 
         palette
     }
+}
+
+/// The interface typeface: the first of these that is installed (Inter is the closest open
+/// relative of Apple's San Francisco), else `None` for the system default. Looked up once.
+pub fn ui_font(cx: &gpui::App) -> Option<gpui::SharedString> {
+    use std::sync::OnceLock;
+
+    const PREFERRED: [&str; 4] = ["Inter", "SF Pro Text", "Inter Variable", "Cantarell"];
+    static FONT: OnceLock<Option<&'static str>> = OnceLock::new();
+
+    let font = FONT.get_or_init(|| {
+        let installed = cx.text_system().all_font_names();
+
+        PREFERRED
+            .into_iter()
+            .find(|family| installed.iter().any(|name| name == family))
+    });
+
+    font.map(gpui::SharedString::new_static)
 }

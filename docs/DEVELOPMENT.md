@@ -237,6 +237,7 @@ If the UI does not reconnect after the daemon restarts (the reconnect check in
 | `AUJAR_DEBUG`, `AUJAR_IPC_TRACE`, `AUJAR_LOG_FILE` | debug messages / one line per IPC request / also log to a file (see [Logs and diagnostics](#logs-and-diagnostics)) |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME` | where settings (`aujar/settings.toml`) and state (`state.toml`, the Mouse Borders key and audit log) live |
 | `AUJAR_DEV_HOME` | base directory for `just dev-isolated` (default `/tmp/aujar-dev-home`) |
+| `AUJAR_DEV_QUERY_FILE` | debug builds only: the launcher types this file's text each time it opens (for screenshots of a search) |
 | `AUJAR_LAB_DIR`, `AUJAR_LAB_PORT_A`, `AUJAR_LAB_PORT_B` | the Mouse Borders lab (below) |
 
 ## Offline lookups (fixtures)

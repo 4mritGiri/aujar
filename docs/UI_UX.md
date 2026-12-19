@@ -50,7 +50,21 @@ Status: design only. Framework decision: [ADR 0002](adr/0002-ui-framework-gpui.m
 
 All of these require protocol v2 or additive variants; document in CHANGELOG when added.
 
-## Visual direction (to be refined with mockups)
+## Visual direction
 
-Dark-first, high-contrast, 8 px grid, one accent colour from the system, a single icon set
-(freedesktop symbolic icons), 150 ms ease-out transitions that honour reduced motion.
+Dark-first, 8 px grid, one accent colour, a single icon set (freedesktop symbolic icons), 150 ms
+ease-out transitions that honour reduced motion. The launcher follows the macOS Spotlight/Raycast
+pattern:
+
+- **One panel.** Search field, results and footer share one rounded card, split by hairline
+  dividers; there is no second floating card under the search bar.
+- **Graphite, not black.** Dark card `#1e1e21`, light `#f8f8fa`, both opaque at 100 % opacity:
+  GNOME does not blur behind windows, so see-through text behind the results reads as noise. With
+  `appearance.blur` (a compositor that blurs) the card turns translucent glass.
+- **Soft selection.** The selected row keeps its normal text on a faint accent tint with a 1 px
+  accent edge; dangerous rows tint red. Only menus use a solid accent highlight, as on macOS.
+- **Calm while typing.** The quick buttons (grid, folders, windows, clipboard, settings) show only
+  while the search is empty.
+- **Quiet footer.** Right: the Enter action and *Actions Ctrl+K*. Left: at most two faint
+  secondary hints (or search examples while empty). The full list lives in Settings > General.
+- **Type.** Inter, then SF Pro Text, then Cantarell, whichever is installed (`theme::ui_font`).

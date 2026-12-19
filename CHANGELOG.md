@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Changed
+- **A calmer, macOS-style launcher:** the search field, results and footer are now one graphite
+  panel with hairline dividers; the selected row is a soft accent tint instead of a solid block;
+  the toolbar buttons step aside while you type; the footer shows just what Enter does and
+  *Actions Ctrl+K*, with at most two other hints; text uses Inter when it is installed.
 - **New app icon:** the hexagon logo (`assets/logo.png`), with a transparent background, in
   every package and at the top of the README.
 
