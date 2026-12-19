@@ -4,7 +4,9 @@
 //                                                dev.aujar.Windows)
 //   Wait(u serial) -> s  JSON {serial, entries: [{text | image, app}]}: the copies after
 //                        `serial`, waiting up to 30 s for one. `Wait(0)` answers at once with
-//                        the current number only.
+//                        the current number only. A `serial` above the current number is from
+//                        before this extension restarted (the screen lock restarts extensions):
+//                        it answers at once with every copy kept.
 //
 // GNOME lets no ordinary program watch the clipboard on Wayland; the shell sees every copy.
 // This keeps the last few in memory for Aujar's UI to collect, which stores the history.
@@ -50,7 +52,9 @@ const PICTURES = [['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'w
 export class ClipboardService {
     constructor(extension) {
         this._extension = extension;
-        this._serial = 0;
+        // Counted from the clock, so the numbers keep going up across restarts and Aujar's UI,
+        // still holding the last number it saw, takes the copies made since.
+        this._serial = Math.floor(Date.now() / 1000);
         this._entries = [];
         this._waiting = [];
         this._button = null;
@@ -188,9 +192,10 @@ export class ClipboardService {
                 return;
             }
 
-            const ready = serial === 0 ? [] : this._after(serial);
+            const restarted = serial > this._serial;
+            const ready = serial === 0 ? [] : this._after(restarted ? 0 : serial);
 
-            if (serial === 0 || ready.length > 0) {
+            if (serial === 0 || restarted || ready.length > 0) {
                 this._answer({invocation}, ready);
                 return;
             }

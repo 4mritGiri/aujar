@@ -1,5 +1,6 @@
 //! One row of the results list: its icon, text, shortcut hint and actions.
 
+use super::clip_list::clip_index;
 use super::drag::{DragGhost, DraggedFile, begin_external_drag};
 use super::launcher_view::LauncherView;
 use super::preview::action_label_for;
@@ -354,30 +355,73 @@ impl LauncherView {
             hit.subtitle.clone()
         };
 
-        // Clipboard rows get a copy button, like Spotlight's: on the selected row, and on the
-        // row under the pointer.
+        // Clipboard rows get Pin, Copy and Remove buttons on the selected row and on the row
+        // under the pointer. A pinned row keeps its lit pin in view, so the state shows.
         let row_group = SharedString::from(format!("clip-row-{index}"));
-        let copy_button = (hit.kind == "clip").then(|| {
-            rounded_px(div(), 14.)
-                .id(SharedString::from(format!("clip-copy-{index}")))
-                .when(!selected, |this| {
-                    this.opacity(0.)
-                        .group_hover(row_group.clone(), |style| style.opacity(1.))
-                })
-                .tooltip(self.hover_tip("Copy"))
+        let clip_buttons = (hit.kind == "clip").then(|| {
+            let pinned = clip_index(hit)
+                .and_then(|index| self.clips.get(index))
+                .is_some_and(|clip| clip.pinned);
+            let pin_hit = hit.clone();
+            let remove_hit = hit.clone();
+
+            div()
                 .flex()
+                .flex_row()
                 .items_center()
-                .justify_center()
-                .size(px(28.))
+                .gap_1()
                 .flex_shrink_0()
-                .bg(rgba(pal.pill))
-                .hover(|style| style.bg(rgba(pal.hover)))
-                .child(self.glyph("icons/clipboard.svg", 14., pal.text_dim))
-                .on_click(cx.listener(move |this, _event, window, cx| {
-                    cx.stop_propagation();
-                    this.selected = index;
-                    this.launch_selected(false, window, cx);
-                }))
+                .child(
+                    self.clip_button(
+                        index,
+                        "pin",
+                        "icons/pin.svg",
+                        if pinned { "Unpin" } else { "Pin to top" },
+                        if pinned { pal.accent } else { pal.text_dim },
+                        pal.hover,
+                        selected || pinned,
+                        &row_group,
+                    )
+                    .when(pinned, |this| this.bg(rgba(pal.accent_soft)))
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        cx.stop_propagation();
+                        this.toggle_pin(&pin_hit, cx);
+                    })),
+                )
+                .child(
+                    self.clip_button(
+                        index,
+                        "copy",
+                        "icons/copy.svg",
+                        "Copy",
+                        pal.text_dim,
+                        pal.hover,
+                        selected,
+                        &row_group,
+                    )
+                    .on_click(cx.listener(move |this, _event, window, cx| {
+                        cx.stop_propagation();
+                        this.selected = index;
+                        this.launch_selected(false, window, cx);
+                    })),
+                )
+                .child(
+                    // Red, and a red wash on hover: it deletes (after asking).
+                    self.clip_button(
+                        index,
+                        "remove",
+                        "icons/trash.svg",
+                        "Remove from history",
+                        pal.danger,
+                        (pal.danger << 8) | 0x2e,
+                        selected,
+                        &row_group,
+                    )
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        cx.stop_propagation();
+                        this.ask_remove_clip(&remove_hit, cx);
+                    })),
+                )
         });
 
         base.py_2()
@@ -406,8 +450,40 @@ impl LauncherView {
                         )
                     }),
             )
-            .child(trailing)
-            .when_some(copy_button, |this, button| this.child(button))
+            // A clipboard row's buttons replace "Copy ↵" (the footer still says it).
+            .when(clip_buttons.is_none(), |this| this.child(trailing))
+            .when_some(clip_buttons, |this, buttons| this.child(buttons))
             .into_any_element()
+    }
+
+    /// One small round button of a clipboard row: shown on the selected row, on the row under
+    /// the pointer, or always when `visible`.
+    #[allow(clippy::too_many_arguments)]
+    fn clip_button(
+        &self,
+        index: usize,
+        name: &str,
+        icon: &'static str,
+        tip: &'static str,
+        color: u32,
+        hover: u32,
+        visible: bool,
+        row_group: &SharedString,
+    ) -> gpui::Stateful<gpui::Div> {
+        rounded_px(div(), 14.)
+            .id(SharedString::from(format!("clip-{name}-{index}")))
+            .when(!visible, |this| {
+                this.opacity(0.)
+                    .group_hover(row_group.clone(), |style| style.opacity(1.))
+            })
+            .tooltip(self.hover_tip(tip))
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(28.))
+            .flex_shrink_0()
+            .cursor_pointer()
+            .hover(move |style| style.bg(rgba(hover)))
+            .child(self.glyph(icon, 14., color))
     }
 }

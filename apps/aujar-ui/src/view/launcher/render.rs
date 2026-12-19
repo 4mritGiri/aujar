@@ -23,11 +23,16 @@ impl Render for LauncherView {
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut last_section: Option<Section> = None;
         let grid = self.grid_active();
+        // The clipboard view has its own "Clipboard" header: no section heading repeating it.
+        let clip_view = self.clip_filter().is_some();
 
         for index in 0..(if grid { 0 } else { self.results.len() }) {
             let section = self.sections.get(index).copied().unwrap_or(Section::Web);
 
-            if last_section != Some(section) {
+            if last_section != Some(section) && clip_view && section == Section::Clipboard {
+                rows.push(div().h(px(6.)).into_any_element());
+                last_section = Some(section);
+            } else if last_section != Some(section) {
                 rows.push(
                     div()
                         .px_5()

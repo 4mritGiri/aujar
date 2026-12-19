@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Changed
+- **Clipboard rows have Pin, Copy and Remove buttons** on hover and on the selected row; a
+  pinned entry keeps its lit pin in view, and Remove (red) asks first.
 - **A calmer, macOS-style launcher:** the search field, results and footer are now one graphite
   panel with hairline dividers; the selected row is a soft accent tint instead of a solid block;
   the toolbar buttons step aside while you type; the footer shows just what Enter does and
@@ -13,6 +15,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   every package and at the top of the README.
 
 ### Fixed
+- **Clipboard history missed copies on GNOME:** the Aujar Shell extension answers only Aujar's
+  UI, but the UI asked it through `busctl`, so it was always refused and copies (Ctrl+C,
+  Ctrl+Shift+C in a terminal, a menu's Copy) never arrived. The UI now asks it directly. Opening
+  the launcher no longer reads a stale clipboard (GNOME only lets a focused window read it) and
+  moves an old entry back to the top. An open clipboard view shows new copies at once, and copies
+  made just after the screen lock are no longer lost. Run `aujar gnome-extension install` once
+  after updating.
 - **Releases never published:** the Mac builds asked for build machines GitHub has retired
   (`macos-13`, `macos-14`), so the run waited a day and was cancelled before uploading anything.
   Both Macs now build on `macos-latest` (Intel cross-compiled), every job has a time limit, and

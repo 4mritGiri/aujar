@@ -28,6 +28,11 @@ enum Tone {
     Danger,
 }
 
+/// The history index a clipboard row (`clip:<index>`) stands for.
+pub fn clip_index(hit: &SearchHit) -> Option<usize> {
+    hit.id.strip_prefix("clip:")?.parse().ok()
+}
+
 impl LauncherView {
     /// `clip foo` / `cb foo`: the text after the keyword, when clipboard history is on.
     pub fn clip_filter(&self) -> Option<String> {
@@ -185,10 +190,7 @@ impl LauncherView {
 
     /// What goes on the clipboard for a history row: the picture itself for a picture, else text.
     pub fn clipboard_item_for(&self, hit: &SearchHit) -> ClipboardItem {
-        let image = hit
-            .id
-            .strip_prefix("clip:")
-            .and_then(|index| index.parse::<usize>().ok())
+        let image = clip_index(hit)
             .and_then(|index| self.clips.get(index))
             .and_then(|clip| clip.image.as_ref());
 
@@ -199,11 +201,7 @@ impl LauncherView {
 
     /// The file a history row stands for: a saved picture, or the first of the copied files.
     pub fn clip_path(&self, hit: &SearchHit) -> Option<PathBuf> {
-        let clip = hit
-            .id
-            .strip_prefix("clip:")
-            .and_then(|index| index.parse::<usize>().ok())
-            .and_then(|index| self.clips.get(index))?;
+        let clip = clip_index(hit).and_then(|index| self.clips.get(index))?;
 
         match clip_view(clip) {
             ClipView::Image(image) => Some(image.file.clone()),
@@ -238,14 +236,27 @@ impl LauncherView {
         self.install(hits, sections);
     }
 
+    /// The history changed while the launcher is open (something was copied): show it. The
+    /// list is left alone while a menu or a delete confirmation refers to one of its rows.
+    pub fn update_clips(&mut self, clips: Vec<ClipEntry>, cx: &mut Context<Self>) {
+        self.clips = clips;
+
+        if self.menu.is_some() || self.pending_delete.is_some() {
+            return;
+        }
+
+        if let Some(filter) = self.clip_filter() {
+            self.notice = None;
+            self.show_clips(&filter);
+            self.selected = 0;
+            self.refresh_preview();
+            cx.notify();
+        }
+    }
+
     /// "Remove from History" on one clipboard entry: ask first (`confirm`).
     pub fn ask_remove_clip(&mut self, hit: &SearchHit, cx: &mut Context<Self>) {
-        let Some(clip) = hit
-            .id
-            .strip_prefix("clip:")
-            .and_then(|index| index.parse::<usize>().ok())
-            .and_then(|index| self.clips.get(index))
-        else {
+        let Some(clip) = clip_index(hit).and_then(|index| self.clips.get(index)) else {
             return;
         };
 
@@ -277,12 +288,7 @@ impl LauncherView {
 
     /// "Pin" / "Unpin" on a clipboard entry, here and in the app.
     pub fn toggle_pin(&mut self, hit: &SearchHit, cx: &mut Context<Self>) {
-        let Some(clip) = hit
-            .id
-            .strip_prefix("clip:")
-            .and_then(|index| index.parse::<usize>().ok())
-            .and_then(|index| self.clips.get_mut(index))
-        else {
+        let Some(clip) = clip_index(hit).and_then(|index| self.clips.get_mut(index)) else {
             return;
         };
 
@@ -426,3 +432,11 @@ impl LauncherView {
             .child(self.glyph(icon, 15., color))
     }
 }
+
+// region:    --- Tests
+
+#[cfg(test)]
+#[path = "clip_list_tests.rs"]
+mod tests;
+
+// endregion: --- Tests

@@ -121,6 +121,14 @@ pub fn background_for(settings: &Settings) -> WindowBackgroundAppearance {
     }
 }
 
+/// A copy arrived: an open launcher shows the history as it is now.
+fn show_new_clips(state: &UiState, cx: &mut App) {
+    if let Some(handle) = state.launcher.as_ref() {
+        let snapshot = state.clips.snapshot();
+        let _ = handle.update(cx, |view, _, cx| view.update_clips(snapshot, cx));
+    }
+}
+
 /// Open the launcher. GPUI opens windows on the next turn of the loop: until then
 /// `state.launcher_opening` is set and [`with_launcher`] queues what should happen to it.
 fn open_launcher(
@@ -141,7 +149,7 @@ fn open_launcher(
 
     // Best effort: whatever is on the clipboard now joins the history (on GNOME/Wayland the
     // background watcher cannot see the clipboard, so this is how entries get captured).
-    if settings.plugins.clipboard {
+    if settings.plugins.clipboard && !crate::bridge::shell_clipboard::LIVE.load(Ordering::Relaxed) {
         if let Some(item) = cx.read_from_clipboard() {
             clips.capture(&item);
         }
@@ -548,7 +556,10 @@ fn handle_message(
                 });
             }
         }
-        UiMessage::Clipboard(text) => state.clips.add_text(text, None),
+        UiMessage::Clipboard(text) => {
+            state.clips.add_text(text, None);
+            show_new_clips(state, cx);
+        }
         UiMessage::ShellClip { text, image, app } => {
             match (text, image) {
                 (Some(text), _) => state.clips.add_text(text, app),
@@ -564,6 +575,8 @@ fn handle_message(
                 }
                 (None, None) => {}
             }
+
+            show_new_clips(state, cx);
         }
         UiMessage::ClearClips => state.clips.clear(),
         UiMessage::RemoveClip(text) => state.clips.remove(&text),

@@ -6,7 +6,7 @@
 mod clipboard;
 mod daemon;
 mod message;
-mod shell_clipboard;
+pub(crate) mod shell_clipboard;
 
 pub use clipboard::spawn_clipboard_watcher;
 pub use daemon::{socket_path, spawn_bridge};
