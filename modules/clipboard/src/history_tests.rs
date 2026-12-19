@@ -196,3 +196,50 @@ fn an_older_file_without_the_new_fields_still_reads() {
 
     assert_eq!(history.entries[0], Entry::text("hi".into(), 5, None));
 }
+
+#[test]
+fn an_entry_can_be_edited_by_hand() {
+    let mut history = History::default();
+
+    history.add(Entry::text("a".into(), NOW, None), Limits::default(), NOW);
+    history.add(Entry::text("b".into(), NOW, None), Limits::default(), NOW);
+    history.set_pinned("a", true);
+
+    // "b" becomes "c" in place.
+    assert!(history.replace_text("b", " c "));
+    assert_eq!(texts(&history), ["c", "a"]);
+
+    // Becoming another entry's text: that one makes way and passes on its pin.
+    assert!(history.replace_text("c", "a"));
+    assert_eq!(texts(&history), ["a"]);
+    assert!(history.entries[0].pinned);
+
+    // Nothing to change, or nothing left.
+    assert!(!history.replace_text("missing", "x"));
+    assert!(!history.replace_text("a", "   "));
+    assert!(!history.replace_text("a", "a"));
+}
+
+#[test]
+fn an_entry_can_be_named() {
+    let mut history = History::default();
+
+    history.add(
+        Entry::text("long text".into(), NOW, None),
+        Limits::default(),
+        NOW,
+    );
+
+    assert!(history.set_title("long text", " Build log "));
+    assert_eq!(history.entries[0].title.as_deref(), Some("Build log"));
+
+    // An empty name takes it off; a name is not written when there is none.
+    assert!(history.set_title("long text", ""));
+    assert_eq!(history.entries[0].title, None);
+    assert!(
+        !serde_json::to_string(&history)
+            .expect("json")
+            .contains("title")
+    );
+    assert!(!history.set_title("missing", "x"));
+}

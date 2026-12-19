@@ -18,6 +18,7 @@ use std::time::Duration;
 impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.track_weather();
+        self.sync_preview_text(window, cx);
         let pal = self.palette;
 
         let mut rows: Vec<AnyElement> = Vec::new();

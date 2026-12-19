@@ -162,10 +162,23 @@ impl LauncherView {
             .border_1()
             .border_color(gpui::transparent_black())
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _event, window, cx| {
-                this.selected = index;
-                this.launch_selected(false, window, cx);
-            }))
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    let modifiers = event.modifiers();
+
+                    // Clipboard rows: Ctrl+click marks one, Shift+click a range (to delete
+                    // together); a plain click with rows marked marks or unmarks it too.
+                    if this.clip_filter().is_some()
+                        && (modifiers.control || modifiers.shift || !this.clip_marks.is_empty())
+                    {
+                        this.mark_clip(index, modifiers.shift, cx);
+                        return;
+                    }
+
+                    this.selected = index;
+                    this.launch_selected(false, window, cx);
+                }),
+            )
             // Right-click: the actions menu at the pointer.
             .on_mouse_down(
                 MouseButton::Right,
@@ -424,8 +437,29 @@ impl LauncherView {
                 )
         });
 
+        // With rows marked, every clipboard row shows whether it is one of them.
+        let marked = hit.kind == "clip" && self.is_clip_marked(index);
+        let checkbox = (hit.kind == "clip" && !self.clip_marks.is_empty()).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(18.))
+                .flex_shrink_0()
+                .rounded_full()
+                .border_1()
+                .when(marked, |this| {
+                    this.bg(rgb(pal.accent))
+                        .border_color(rgb(pal.accent))
+                        .child(self.glyph("icons/check.svg", 11., pal.on_accent))
+                })
+                .when(!marked, |this| this.border_color(rgba(pal.keycap_border)))
+        });
+
         base.py_2()
             .when(hit.kind == "clip", |this| this.group(row_group.clone()))
+            .when(marked && !selected, |this| this.bg(rgba(pal.accent_soft)))
+            .children(checkbox)
             .child(self.leading(hit, 32.))
             .child(
                 div()

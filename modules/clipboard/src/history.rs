@@ -30,6 +30,9 @@ pub struct Entry {
     pub app: Option<String>,
     #[serde(default)]
     pub image: Option<Picture>,
+    /// A name given to the entry; its first line is shown when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 impl Entry {
@@ -40,6 +43,7 @@ impl Entry {
             pinned: false,
             app,
             image: None,
+            title: None,
         }
     }
 
@@ -50,6 +54,7 @@ impl Entry {
             pinned: false,
             app,
             image: Some(picture),
+            title: None,
         }
     }
 }
@@ -111,6 +116,56 @@ impl History {
         match self.entries.iter_mut().find(|entry| entry.text == text) {
             Some(entry) => {
                 entry.pinned = pinned;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The entry with text `old` now holds `new` (edited by hand). An entry that already held
+    /// `new` makes way, passing on its pin. Returns whether there was an entry to change;
+    /// an empty or too long text changes nothing.
+    pub fn replace_text(&mut self, old: &str, new: &str) -> bool {
+        let new = new.trim();
+
+        if new.is_empty() || new.chars().count() > MAX_TEXT_CHARS || old == new {
+            return false;
+        }
+
+        let Some(index) = self
+            .entries
+            .iter()
+            .position(|entry| entry.text == old && entry.image.is_none())
+        else {
+            return false;
+        };
+
+        let mut pinned = false;
+
+        if let Some(other) = self.entries.iter().position(|entry| entry.text == new) {
+            pinned = self.entries.remove(other).pinned;
+        }
+
+        let index = self
+            .entries
+            .iter()
+            .position(|entry| entry.text == old)
+            .unwrap_or(index);
+        let entry = &mut self.entries[index];
+
+        entry.text = new.to_owned();
+        entry.pinned |= pinned;
+        true
+    }
+
+    /// Name the entry with this text (an empty name takes the name off). Returns whether there
+    /// was one.
+    pub fn set_title(&mut self, text: &str, title: &str) -> bool {
+        match self.entries.iter_mut().find(|entry| entry.text == text) {
+            Some(entry) => {
+                let title = title.trim();
+
+                entry.title = (!title.is_empty()).then(|| title.to_owned());
                 true
             }
             None => false,

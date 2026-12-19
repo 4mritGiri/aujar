@@ -12,6 +12,8 @@ pub enum PendingDelete {
     ClearClips,
     /// "Remove from History" on one clipboard entry, known by its text.
     RemoveClip(String),
+    /// Several marked clipboard entries, known by their texts.
+    RemoveClips(Vec<String>),
     /// The ✕ of a Patro event or note: its id and title.
     RemoveNote { id: String, title: String },
 }
@@ -25,6 +27,10 @@ impl PendingDelete {
                 Some(name) => format!("Remove {name} from history?"),
                 None => "Remove this entry from history?".to_owned(),
             },
+            Self::RemoveClips(texts) => match texts.as_slice() {
+                [one] => Self::RemoveClip(one.clone()).question(),
+                many => format!("Remove {} entries from history?", many.len()),
+            },
             Self::RemoveNote { title, .. } => match quoted(title) {
                 Some(name) => format!("Delete {name}?"),
                 None => "Delete this note?".to_owned(),
@@ -36,7 +42,7 @@ impl PendingDelete {
     pub fn verb(&self) -> &'static str {
         match self {
             Self::ClearClips => "Clear",
-            Self::RemoveClip(_) => "Remove",
+            Self::RemoveClip(_) | Self::RemoveClips(_) => "Remove",
             Self::RemoveNote { .. } => "Delete",
         }
     }
@@ -66,6 +72,7 @@ impl LauncherView {
         match pending {
             PendingDelete::ClearClips => self.clear_clips(cx),
             PendingDelete::RemoveClip(text) => self.remove_clip_text(&text, cx),
+            PendingDelete::RemoveClips(texts) => self.remove_clip_texts(&texts, cx),
             PendingDelete::RemoveNote { id, .. } => self.remove_note(&id, cx),
         }
 

@@ -581,6 +581,8 @@ fn handle_message(
         UiMessage::ClearClips => state.clips.clear(),
         UiMessage::RemoveClip(text) => state.clips.remove(&text),
         UiMessage::PinClip(text, pinned) => state.clips.set_pinned(&text, pinned),
+        UiMessage::EditClip { old, new } => state.clips.replace_text(&old, &new),
+        UiMessage::RenameClip { text, title } => state.clips.set_title(&text, &title),
         UiMessage::RecentFiles(files) => {
             if let Some(handle) = state.launcher.as_ref() {
                 let _ = handle.update(cx, |view, _, cx| {

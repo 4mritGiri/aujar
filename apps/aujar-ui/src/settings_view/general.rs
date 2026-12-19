@@ -32,6 +32,8 @@ impl SettingsView {
                     self.row("Actions menu", "Also: right-click a row", self.keycap("Ctrl+K").into_any_element()),
                     self.row("Look up a word", "Define the selected text or the query", self.keycap("Ctrl+L").into_any_element()),
                     self.row("Copy", "Copy the path, URL or answer of the selected row", self.keycap("Ctrl+C").into_any_element()),
+                    self.row("Find in the preview", "Search the text of a clipboard entry, text file, PDF or picture", self.keycap("Ctrl+F").into_any_element()),
+                    self.row("Select clipboard entries", "To remove several at once; Delete removes them", self.keycap("Ctrl/Shift+click").into_any_element()),
                     self.row("Launch row 1 to 9", "Skip the arrow keys", self.keycap("Alt+1\u{2026}9").into_any_element()),
                     self.row("Settings", "Show settings in the launcher; press again to go back", self.keycap("Ctrl+,").into_any_element()),
                     self.row("Close", "First press clears the search, the second closes", self.keycap("Esc").into_any_element()),

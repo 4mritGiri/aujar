@@ -12,8 +12,8 @@ use crate::pdf_pages::{PAGES_AT_ONCE, Rendered};
 use crate::view::LauncherView;
 use aujar_market::NewsItem;
 use gpui::{
-    AnyElement, Context, FontWeight, MouseButton, Pixels, Point, div, img, point, prelude::*, px,
-    rgb, rgba,
+    AnyElement, Context, FontWeight, MouseButton, Pixels, Point, div, point, prelude::*, px, rgb,
+    rgba,
 };
 use std::path::Path;
 
@@ -326,7 +326,7 @@ impl LauncherView {
                                     .border_1()
                                     .border_color(rgba(pal.border))
                                     .bg(rgb(0xffffff))
-                                    .child(img(page.clone()).w_full()),
+                                    .child(crate::theme::picture_full_width(page.clone())),
                             )
                             .child(
                                 div()

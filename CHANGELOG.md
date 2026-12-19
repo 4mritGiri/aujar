@@ -4,6 +4,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Added
+- **Select and edit text in the preview:** a clipboard entry's text and its name can be edited
+  in place (saved as you type); a text file's lines can be selected and copied. Mouse drag,
+  double-click (word), triple-click (line), Shift+arrows, Ctrl+A/C. A copy button sits in the
+  corner of every text box.
+- **Find in the preview (Ctrl+F):** highlights every match with "3 of 12", Enter or Down for the
+  next, Up for the previous.
+- **PDFs and pictures as text:** "Pages | Text" (or "Picture | Text") shows the text layer, or
+  OCR for a scan or picture, to select and search.
+- **Edit in Snip:** a picture file or a copied picture opens in the Snip editor (preview button
+  and Ctrl+K).
+- **Remove several clipboard entries at once:** Ctrl+click or Shift+click rows (or the Select
+  button, or Shift+Up/Down), then Delete or the red button; it asks first.
+
 ### Changed
 - **Clipboard rows have Pin, Copy and Remove buttons** on hover and on the selected row; a
   pinned entry keeps its lit pin in view, and Remove (red) asks first.
@@ -22,6 +36,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   moves an old entry back to the top. An open clipboard view shows new copies at once, and copies
   made just after the screen lock are no longer lost. Run `aujar gnome-extension install` once
   after updating.
+- **Empty band above pictures and PDF pages in the preview:** a picture at the pane's width was
+  laid out at its full pixel height. It now takes exactly the height its proportions need.
+- **Aujar's dock icon was a generic gear:** the local install wrote `TryExec=aujar`, and GNOME
+  Shell's PATH has no `~/.local/bin`, so it ignored the whole desktop file. Exec and TryExec now
+  name the full path; run `scripts/install-local.sh` again.
 - **Releases never published:** the Mac builds asked for build machines GitHub has retired
   (`macos-13`, `macos-14`), so the run waited a day and was cancelled before uploading anything.
   Both Macs now build on `macos-latest` (Intel cross-compiled), every job has a time limit, and

@@ -13,10 +13,18 @@ install -Dm755 target/release/aujar "$HOME/.local/bin/aujar"
 install -Dm755 target/release/aujar-ui "$HOME/.local/bin/aujar-ui"
 # -C: leave the file (and its timestamp) alone when unchanged, so re-running this script does
 # not make GNOME Shell rescan its applications and redraw the dash.
-install -C -Dm644 packaging/desktop/dev.aujar.Aujar.desktop \
-    "$HOME/.local/share/applications/dev.aujar.Aujar.desktop"
-install -C -Dm644 packaging/desktop/aujar.desktop \
-    "$HOME/.local/share/applications/aujar.desktop"
+# Exec and TryExec name the program by its full path: GNOME Shell's PATH usually lacks
+# ~/.local/bin, and a TryExec it cannot find makes it ignore the whole file. The launcher's
+# window then matched no application and the dock showed a generic icon instead of Aujar's.
+desktop_tmp=$(mktemp -d)
+trap 'rm -rf "$desktop_tmp"' EXIT
+for entry in dev.aujar.Aujar aujar; do
+    sed -e "s#^Exec=aujar #Exec=$HOME/.local/bin/aujar #" \
+        -e "s#^TryExec=aujar\$#TryExec=$HOME/.local/bin/aujar#" \
+        "packaging/desktop/$entry.desktop" > "$desktop_tmp/$entry.desktop"
+    install -C -Dm644 "$desktop_tmp/$entry.desktop" \
+        "$HOME/.local/share/applications/$entry.desktop"
+done
 for size in 256x256 128x128 48x48; do
     install -C -Dm644 "packaging/icons/hicolor/$size/apps/aujar.png" \
         "$HOME/.local/share/icons/hicolor/$size/apps/aujar.png"

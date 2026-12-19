@@ -52,4 +52,5 @@ in flight the window ignores focus loss, and closes itself 30 s after the drag l
 ## Actions menu
 
 Right-click a result, or press Ctrl+K / Shift+F10: Open (Enter), Show in Folder (Ctrl+Enter),
-Copy (Ctrl+C), Look Up (Ctrl+L), Search the Web (Ctrl+B).
+Copy (Ctrl+C), Look Up (Ctrl+L), Search the Web (Ctrl+B). Pictures (files and copied ones) also
+offer Edit in Snip.

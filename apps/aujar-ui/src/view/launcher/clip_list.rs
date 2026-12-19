@@ -146,6 +146,11 @@ impl LauncherView {
             }
         }
 
+        // A name given in the preview replaces the first line.
+        if let Some(title) = clip.title.as_deref() {
+            hit.title = first_chars(title, 90);
+        }
+
         // The menu looks for "Pinned" at the start.
         if clip.pinned {
             if let Some(subtitle) = hit.subtitle.as_mut() {
@@ -210,6 +215,48 @@ impl LauncherView {
         }
     }
 
+    /// The picture a result stands for: a picture file, or a copied picture.
+    pub fn picture_path(&self, hit: &SearchHit) -> Option<PathBuf> {
+        if crate::model::is_picture_file(hit) {
+            return hit.id.strip_prefix("files:open:").map(PathBuf::from);
+        }
+
+        (hit.kind == "clip" && hit.detail.as_deref() == Some("image"))
+            .then(|| self.clip_path(hit))
+            .flatten()
+    }
+
+    /// "Edit in Snip": open the picture in the Snip editor (markup, crop, redact, copy, save)
+    /// and close the launcher. The file is read off the UI thread; the original is not changed
+    /// until the editor saves.
+    pub fn edit_picture(
+        &mut self,
+        hit: &SearchHit,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.picture_path(hit) else {
+            return;
+        };
+
+        self.close(window, cx);
+
+        cx.spawn(async move |_this, cx| {
+            let picture = cx
+                .background_executor()
+                .spawn(async move { image::open(&path).map(|picture| picture.to_rgba8()) })
+                .await;
+
+            match picture {
+                Ok(picture) => {
+                    cx.update(|cx| crate::snip_result::open(cx, picture));
+                }
+                Err(error) => tracing::warn!(%error, "could not open the picture for editing"),
+            }
+        })
+        .detach();
+    }
+
     pub fn show_clips(&mut self, filter: &str) {
         let filter = filter.to_lowercase();
         let now = now_secs();
@@ -219,7 +266,14 @@ impl LauncherView {
             .clips
             .iter()
             .enumerate()
-            .filter(|(_, clip)| filter.is_empty() || clip.text.to_lowercase().contains(&filter))
+            .filter(|(_, clip)| {
+                filter.is_empty()
+                    || clip.text.to_lowercase().contains(&filter)
+                    || clip
+                        .title
+                        .as_ref()
+                        .is_some_and(|title| title.to_lowercase().contains(&filter))
+            })
             .take(20)
             .map(|(index, clip)| self.clip_hit(index, clip, now, now_stamp))
             .collect();
@@ -286,6 +340,109 @@ impl LauncherView {
         cx.notify();
     }
 
+    /// Remove several entries at once (the marked ones), once confirmed.
+    pub(super) fn remove_clip_texts(&mut self, texts: &[String], cx: &mut Context<Self>) {
+        self.clips.retain(|clip| !texts.contains(&clip.text));
+        self.clip_marks.clear();
+
+        if let Some(sender) = UI_SENDER.get() {
+            for text in texts {
+                let _ = sender.try_send(UiMessage::RemoveClip(text.clone()));
+            }
+        }
+
+        let keep = self.selected;
+
+        self.request_search();
+        self.selected = keep.min(self.results.len().saturating_sub(1));
+        self.refresh_preview();
+        cx.notify();
+    }
+
+    /// The entry text of clipboard row `index`, when it is one.
+    fn clip_text_at(&self, index: usize) -> Option<String> {
+        let hit = self.results.get(index)?;
+
+        clip_index(hit)
+            .and_then(|clip| self.clips.get(clip))
+            .map(|clip| clip.text.clone())
+    }
+
+    /// Whether clipboard row `index` is marked for a group delete.
+    pub fn is_clip_marked(&self, index: usize) -> bool {
+        !self.clip_marks.is_empty()
+            && self
+                .clip_text_at(index)
+                .is_some_and(|text| self.clip_marks.contains(&text))
+    }
+
+    /// Ctrl+click: mark or unmark one row. Shift+click: mark every row from the selected one
+    /// to this one. The selection moves to the clicked row.
+    pub fn mark_clip(&mut self, index: usize, range: bool, cx: &mut Context<Self>) {
+        let rows: Vec<usize> = if range {
+            let (from, to) = (self.selected.min(index), self.selected.max(index));
+
+            (from..=to).collect()
+        } else {
+            vec![index]
+        };
+
+        // A single Ctrl+click on a marked row unmarks it; a range only adds.
+        if !range {
+            if let Some(text) = self.clip_text_at(index) {
+                if let Some(at) = self.clip_marks.iter().position(|mark| *mark == text) {
+                    self.clip_marks.remove(at);
+                } else {
+                    self.clip_marks.push(text);
+                }
+            }
+        } else {
+            for row in rows {
+                if let Some(text) = self.clip_text_at(row) {
+                    if !self.clip_marks.contains(&text) {
+                        self.clip_marks.push(text);
+                    }
+                }
+            }
+        }
+
+        self.selected = index.min(self.results.len().saturating_sub(1));
+        self.refresh_preview();
+        cx.notify();
+    }
+
+    /// Shift+Up/Down in the clipboard view: mark the row and the next one, moving to it.
+    pub fn extend_clip_marks(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if let Some(text) = self.clip_text_at(self.selected) {
+            if !self.clip_marks.contains(&text) {
+                self.clip_marks.push(text);
+            }
+        }
+
+        let last = self.results.len().saturating_sub(1) as isize;
+        let next = (self.selected as isize + delta).clamp(0, last) as usize;
+
+        self.mark_clip(next, true, cx);
+    }
+
+    /// Delete with rows marked: ask to remove them all.
+    pub fn ask_remove_marked(&mut self, cx: &mut Context<Self>) {
+        if !self.clip_marks.is_empty() {
+            self.ask_delete(PendingDelete::RemoveClips(self.clip_marks.clone()), cx);
+        }
+    }
+
+    /// Esc with rows marked: unmark them (before Esc does anything else).
+    pub fn clear_clip_marks(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.clip_marks.is_empty() {
+            return false;
+        }
+
+        self.clip_marks.clear();
+        cx.notify();
+        true
+    }
+
     /// "Pin" / "Unpin" on a clipboard entry, here and in the app.
     pub fn toggle_pin(&mut self, hit: &SearchHit, cx: &mut Context<Self>) {
         let Some(clip) = clip_index(hit).and_then(|index| self.clips.get_mut(index)) else {
@@ -339,6 +496,64 @@ impl LauncherView {
         let pal = self.palette;
         let paused = clips::paused();
 
+        // Rows marked: the header is about them.
+        if !self.clip_marks.is_empty() {
+            let count = self.clip_marks.len();
+
+            return Some(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_5()
+                    .pt_4()
+                    .pb_2()
+                    .child(self.glyph("icons/check.svg", 16., pal.accent))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_base()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(pal.text))
+                            .child(format!("{count} selected")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(pal.text_faint))
+                            .child("Shift+click a range \u{b7} Ctrl+click one"),
+                    )
+                    .child(
+                        self.header_icon(
+                            "clip-remove-marked",
+                            "icons/trash.svg",
+                            "Remove selected (Delete)",
+                            Tone::Danger,
+                        )
+                        .on_click(cx.listener(
+                            |this, _event, _window, cx| {
+                                this.ask_remove_marked(cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        self.header_icon(
+                            "clip-unmark",
+                            "icons/x.svg",
+                            "Clear selection (Esc)",
+                            Tone::Plain,
+                        )
+                        .on_click(cx.listener(
+                            |this, _event, _window, cx| {
+                                this.clear_clip_marks(cx);
+                            },
+                        )),
+                    )
+                    .into_any_element(),
+            );
+        }
+
         Some(
             div()
                 .flex()
@@ -361,6 +576,24 @@ impl LauncherView {
                             "Clipboard"
                         }),
                 )
+                // Start marking rows to remove several at once.
+                .when(!self.results.is_empty(), |this| {
+                    this.child(
+                        self.header_icon(
+                            "clip-select",
+                            "icons/square.svg",
+                            "Select several (Ctrl+click, Shift+click)",
+                            Tone::Plain,
+                        )
+                        .on_click(cx.listener(
+                            |this, _event, _window, cx| {
+                                let index = this.selected;
+
+                                this.mark_clip(index, false, cx);
+                            },
+                        )),
+                    )
+                })
                 // Stop recording for a while (until resumed, or the UI restarts).
                 .child(
                     self.header_icon(

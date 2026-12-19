@@ -3,13 +3,13 @@
 //! width, a PDF's pages, a text file's lines, a folder's names) and its details last. The pane
 //! scrolls (wheel, PgUp/PgDn), and the full-width button gives it the whole window.
 
-use super::file_view::{CopyText, Pages, has_text_to_copy};
+use super::file_view::{CopyText, DocText, Pages, has_text_to_copy};
 use super::launcher_view::LauncherView;
 use super::preview::Preview;
 use crate::model::kind_meta;
-use crate::theme::rounded_px;
+use crate::theme::{picture_full_width, rounded_px};
 use aujar_ipc::SearchHit;
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, img, prelude::*, px, rgb, rgba};
+use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px, rgb, rgba};
 use std::path::PathBuf;
 
 /// A monospace font every desktop has.
@@ -28,6 +28,7 @@ enum Action {
     Reveal,
     CopyText,
     MorePages,
+    EditPicture,
 }
 
 impl LauncherView {
@@ -40,6 +41,11 @@ impl LauncherView {
         let pal = self.palette;
 
         self.start_file_pages(cx);
+
+        let title_area = self
+            .preview_text
+            .as_ref()
+            .and_then(|text| text.title.clone());
 
         let header = div()
             .flex()
@@ -54,14 +60,24 @@ impl LauncherView {
                     .flex_1()
                     .min_w(px(0.))
                     .gap_0p5()
-                    .child(
-                        div()
+                    // A clipboard entry's name can be edited in place.
+                    .child(match title_area {
+                        Some(area) => div()
+                            .id("clip-title")
+                            .w_full()
+                            .rounded_md()
+                            .hover(|style| style.bg(rgba(pal.hover)))
+                            .tooltip(self.hover_tip("Rename (Enter when done)"))
+                            .child(area)
+                            .into_any_element(),
+                        None => div()
                             .text_base()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(pal.text))
                             .line_clamp(2)
-                            .child(preview.title.clone()),
-                    )
+                            .child(preview.title.clone())
+                            .into_any_element(),
+                    })
                     .child(
                         div()
                             .text_xs()
@@ -79,7 +95,8 @@ impl LauncherView {
             .filter(|view| preview.file.as_ref() == Some(&view.path));
         let copyable = file_view.is_some_and(|view| has_text_to_copy(&view.path));
 
-        let actions = launchable.then(|| {
+        let editable = self.picture_path(hit).is_some();
+        let actions = (launchable || editable).then(|| {
             let copy_label = match file_view.map(|view| &view.copy) {
                 Some(CopyText::Working) => "Reading text\u{2026}",
                 _ => "Copy text",
@@ -90,14 +107,26 @@ impl LauncherView {
                 .flex_row()
                 .flex_wrap()
                 .gap_2()
-                .child(self.pane_button(
-                    "pane-open",
-                    kind_meta(&hit.kind).1,
-                    Some("icons/enter.svg"),
-                    true,
-                    Action::Open,
-                    cx,
-                ))
+                .when(launchable, |this| {
+                    this.child(self.pane_button(
+                        "pane-open",
+                        kind_meta(&hit.kind).1,
+                        Some("icons/enter.svg"),
+                        true,
+                        Action::Open,
+                        cx,
+                    ))
+                })
+                .when(editable, |this| {
+                    this.child(self.pane_button(
+                        "pane-edit-picture",
+                        "Edit in Snip",
+                        Some("icons/pen.svg"),
+                        false,
+                        Action::EditPicture,
+                        cx,
+                    ))
+                })
                 .when(is_file, |this| {
                     this.child(self.pane_button(
                         "pane-reveal",
@@ -107,6 +136,11 @@ impl LauncherView {
                         Action::Reveal,
                         cx,
                     ))
+                })
+                .when(copyable, |this| {
+                    this.child(
+                        self.render_view_switch(file_view.is_some_and(|view| view.show_text), cx),
+                    )
                 })
                 .when(copyable, |this| {
                     this.child(self.pane_button(
@@ -167,6 +201,8 @@ impl LauncherView {
             .map(|view| (&view.pages, view.loading_more));
         let mut out: Vec<AnyElement> = Vec::new();
 
+        out.extend(self.render_find_bar(cx));
+
         let caption = |text: String| {
             div()
                 .w_full()
@@ -176,6 +212,29 @@ impl LauncherView {
                 .child(text)
                 .into_any_element()
         };
+
+        // "Text": the file's text instead of its pages.
+        let shown_text = self
+            .file_view
+            .as_ref()
+            .filter(|view| view.show_text && preview.file.as_ref() == Some(&view.path))
+            .map(|view| view.text.clone());
+
+        match shown_text {
+            Some(DocText::Ready(text)) => {
+                out.push(self.render_text_box(&text, cx));
+                return out;
+            }
+            Some(DocText::Loading | DocText::Idle) => {
+                out.push(caption("Reading the text\u{2026}".to_owned()));
+                return out;
+            }
+            Some(DocText::Failed(reason)) => {
+                out.push(caption(reason));
+                return out;
+            }
+            None => {}
+        }
 
         match pages {
             Some((Pages::Ready(rendered), loading_more)) => {
@@ -241,30 +300,11 @@ impl LauncherView {
                     .border_1()
                     .border_color(rgba(pal.border))
                     .bg(rgba(pal.subtle))
-                    .child(img(path).w_full())
+                    .child(picture_full_width(path))
                     .into_any_element(),
             );
         } else if let Some(text) = preview.text.as_deref() {
-            out.push(
-                rounded_px(div(), 10.)
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    .p_3()
-                    .border_1()
-                    .border_color(rgba(pal.border))
-                    .bg(rgba(pal.subtle))
-                    .font_family(MONO)
-                    .text_xs()
-                    .text_color(rgb(pal.text))
-                    .children(text.lines().map(|line| {
-                        // An empty line keeps its height.
-                        div()
-                            .min_h(px(14.))
-                            .child(SharedString::from(line.to_owned()))
-                    }))
-                    .into_any_element(),
-            );
+            out.push(self.render_text_box(text, cx));
         }
 
         if !preview.entries.is_empty() {
@@ -288,6 +328,193 @@ impl LauncherView {
         out
     }
 
+    /// A text box: selectable text (editable for a clipboard entry) with a copy button in its
+    /// corner. Until its text area is made (the next frame), the plain lines of `text`.
+    fn render_text_box(&self, text: &str, cx: &mut Context<Self>) -> AnyElement {
+        let pal = self.palette;
+        let area = self.preview_text.as_ref().map(|text| text.body.clone());
+        let editable = area
+            .as_ref()
+            .is_some_and(|area| area.read(cx).is_editable());
+        let copied = text.to_owned();
+
+        rounded_px(div(), 10.)
+            .relative()
+            .flex()
+            .flex_col()
+            .w_full()
+            .p_3()
+            .pr_10()
+            .border_1()
+            .border_color(rgba(pal.border))
+            .bg(rgba(pal.subtle))
+            .when(editable, |this| {
+                this.hover(|style| style.border_color(rgba(pal.row_selected_edge)))
+            })
+            .font_family(MONO)
+            .text_xs()
+            .text_color(rgb(pal.text))
+            .when_some(area.clone(), |this, area| this.child(area))
+            .when(area.is_none(), |this| {
+                this.children(text.lines().map(|line| {
+                    // An empty line keeps its height.
+                    div()
+                        .min_h(px(14.))
+                        .child(SharedString::from(line.to_owned()))
+                }))
+            })
+            .child(
+                rounded_px(div(), 7.)
+                    .id("preview-copy-text")
+                    .absolute()
+                    .top(px(8.))
+                    .right(px(8.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(26.))
+                    .cursor_pointer()
+                    .bg(rgba(pal.pill))
+                    .hover(|style| style.bg(rgba(pal.hover)))
+                    .tooltip(self.hover_tip("Copy text"))
+                    .child(self.glyph("icons/copy.svg", 13., pal.text_dim))
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        // What the box holds now (edited or not), else what it showed.
+                        let text = this
+                            .preview_text
+                            .as_ref()
+                            .map(|text| text.body.read(cx).text().to_owned())
+                            .unwrap_or_else(|| copied.clone());
+
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                        this.status = Some("Copied".to_owned());
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// "Pages | Text" for a PDF (or "Picture | Text"): its pages, or its text to select and
+    /// search (Ctrl+F).
+    fn render_view_switch(&self, text: bool, cx: &mut Context<Self>) -> AnyElement {
+        let pal = self.palette;
+        let picture = self
+            .file_view
+            .as_ref()
+            .is_some_and(|view| crate::thumbs::extension_of(&view.path) != "pdf");
+        let segment = |id: &'static str, label: &'static str, on: bool, show_text: bool| {
+            rounded_px(div(), 6.)
+                .id(id)
+                .flex()
+                .items_center()
+                .h(px(24.))
+                .px_2p5()
+                .text_sm()
+                .cursor_pointer()
+                .text_color(rgb(if on { pal.text } else { pal.text_dim }))
+                .when(on, |this| this.bg(rgba(pal.hover)))
+                .when(!on, |this| this.hover(|style| style.bg(rgba(pal.subtle))))
+                .child(label)
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.show_file_text(show_text, cx);
+                }))
+        };
+
+        rounded_px(div(), 8.)
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_0p5()
+            .h(px(30.))
+            .px(px(3.))
+            .border_1()
+            .border_color(rgba(pal.border))
+            .bg(rgba(pal.subtle))
+            .child(segment(
+                "pane-show-pages",
+                if picture { "Picture" } else { "Pages" },
+                !text,
+                false,
+            ))
+            .child(segment("pane-show-text", "Text", text, true))
+            .into_any_element()
+    }
+
+    /// Ctrl+F's bar over the text: the field, "3 of 12", previous / next, close.
+    fn render_find_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let find = self.find.as_ref()?;
+        let pal = self.palette;
+        let (current, count) = self.find_position(cx);
+        let typed = !find.area.read(cx).text().trim().is_empty();
+        let label = match (typed, current) {
+            (false, _) => String::new(),
+            (true, Some(current)) => format!("{current} of {count}"),
+            (true, None) => "No matches".to_owned(),
+        };
+        let button = |id: &'static str, icon: &'static str, tip: &'static str| {
+            rounded_px(div(), 6.)
+                .id(id)
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(24.))
+                .flex_shrink_0()
+                .cursor_pointer()
+                .hover(|style| style.bg(rgba(pal.hover)))
+                .tooltip(self.hover_tip(tip))
+                .child(self.glyph(icon, 13., pal.text_dim))
+        };
+
+        Some(
+            rounded_px(div(), 8.)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .w_full()
+                .h(px(34.))
+                .px_2()
+                .border_1()
+                .border_color(rgba(pal.row_selected_edge))
+                .bg(rgba(pal.subtle))
+                .child(self.glyph("icons/search.svg", 13., pal.text_faint))
+                .child(div().flex_1().min_w_0().child(find.area.clone()))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_xs()
+                        .text_color(rgb(if typed && count == 0 {
+                            pal.danger
+                        } else {
+                            pal.text_faint
+                        }))
+                        .child(label),
+                )
+                .child(
+                    button(
+                        "find-previous",
+                        "icons/chevron-up.svg",
+                        "Previous match (Up)",
+                    )
+                    .on_click(cx.listener(|this, _event, _window, cx| this.find_next(true, cx))),
+                )
+                .child(
+                    button(
+                        "find-next",
+                        "icons/chevron-down.svg",
+                        "Next match (Enter, Down)",
+                    )
+                    .on_click(cx.listener(|this, _event, _window, cx| this.find_next(false, cx))),
+                )
+                .child(
+                    button("find-close", "icons/x.svg", "Close (Esc)").on_click(
+                        cx.listener(|this, _event, window, cx| this.close_find(window, cx)),
+                    ),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// A page of a document: white, edged, at the pane's width.
     fn paper(&self, page: PathBuf) -> AnyElement {
         div()
@@ -297,7 +524,7 @@ impl LauncherView {
             .border_1()
             .border_color(rgba(self.palette.border))
             .bg(rgb(0xffffff))
-            .child(img(page).w_full())
+            .child(picture_full_width(page))
             .into_any_element()
     }
 
@@ -386,6 +613,11 @@ impl LauncherView {
                 Action::Reveal => this.launch_selected(true, window, cx),
                 Action::CopyText => this.copy_file_text(cx),
                 Action::MorePages => this.more_file_pages(cx),
+                Action::EditPicture => {
+                    if let Some(hit) = this.results.get(this.selected).cloned() {
+                        this.edit_picture(&hit, window, cx);
+                    }
+                }
             }))
             .into_any_element()
     }

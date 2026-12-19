@@ -38,6 +38,15 @@ pub(crate) enum CopyText {
     Failed(String),
 }
 
+/// The text of a PDF or picture, shown in the preview instead of its pages ("Text").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DocText {
+    Idle,
+    Loading,
+    Ready(String),
+    Failed(String),
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct FileView {
     pub path: PathBuf,
@@ -49,6 +58,9 @@ pub(crate) struct FileView {
     /// More pages are being drawn (those already drawn stay in view).
     pub loading_more: bool,
     pub copy: CopyText,
+    /// "Text" is chosen over "Pages", and the text read so far.
+    pub show_text: bool,
+    pub text: DocText,
 }
 
 /// Whether "Copy text" is offered for a file: PDFs and pictures.
@@ -80,6 +92,8 @@ impl LauncherView {
                 requested: Cell::new(0),
                 loading_more: false,
                 copy: CopyText::Idle,
+                show_text: false,
+                text: DocText::Idle,
             }
         });
     }
@@ -153,6 +167,58 @@ impl LauncherView {
         cx.notify();
     }
 
+    /// "Pages" / "Text": show the file's text (read the first time) or its pages again.
+    pub(super) fn show_file_text(&mut self, on: bool, cx: &mut Context<Self>) {
+        let Some(view) = self.file_view.as_mut() else {
+            return;
+        };
+
+        if !has_text_to_copy(&view.path) {
+            return;
+        }
+
+        view.show_text = on;
+        cx.notify();
+
+        if !on || view.text != DocText::Idle {
+            return;
+        }
+
+        view.text = DocText::Loading;
+
+        let path = view.path.clone();
+        let options = extractor_options();
+
+        cx.spawn(async move |this, cx| {
+            let file = path.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { read_text(&file, &options) })
+                .await;
+
+            let _ = this.update(cx, |this, cx| {
+                if let Some(view) = this.file_view.as_mut().filter(|view| view.path == path) {
+                    view.text = match result {
+                        Ok((text, _)) => DocText::Ready(text),
+                        Err(reason) => DocText::Failed(reason),
+                    };
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The file's text when "Text" is chosen and it has been read.
+    pub(super) fn file_text_shown(&self) -> Option<(&Path, &str)> {
+        let view = self.file_view.as_ref().filter(|view| view.show_text)?;
+
+        match &view.text {
+            DocText::Ready(text) => Some((view.path.as_path(), text.as_str())),
+            _ => None,
+        }
+    }
+
     /// Read the text of the selected PDF or picture and put it on the clipboard.
     pub(super) fn copy_file_text(&mut self, cx: &mut Context<Self>) {
         let Some(view) = self.file_view.as_mut() else {
@@ -167,13 +233,7 @@ impl LauncherView {
         cx.notify();
 
         let path = view.path.clone();
-        let settings = aujar_config::Settings::load_or_default().text_extractor;
-        let options = aujar_text_extractor::Options {
-            engine: settings.engine.parse().unwrap_or_default(),
-            languages: settings.languages,
-            single_line: false,
-            backend: aujar_text_extractor::Backend::Auto,
-        };
+        let options = extractor_options();
 
         cx.spawn(async move |this, cx| {
             let file = path.clone();
@@ -201,6 +261,18 @@ impl LauncherView {
             });
         })
         .detach();
+    }
+}
+
+/// How text is read from pictures, as the Text Extractor settings say.
+fn extractor_options() -> aujar_text_extractor::Options {
+    let settings = aujar_config::Settings::load_or_default().text_extractor;
+
+    aujar_text_extractor::Options {
+        engine: settings.engine.parse().unwrap_or_default(),
+        languages: settings.languages,
+        single_line: false,
+        backend: aujar_text_extractor::Backend::Auto,
     }
 }
 

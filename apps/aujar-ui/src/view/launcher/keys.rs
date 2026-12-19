@@ -41,6 +41,23 @@ impl LauncherView {
             return;
         }
 
+        // The clipboard view's marked rows: Shift+Up/Down marks more, Delete removes them
+        // (after asking), Esc unmarks them first.
+        if !self.clip_marks.is_empty() || (shift && self.clip_filter().is_some()) {
+            match key {
+                "escape" if !ctrl && !alt && self.clear_clip_marks(cx) => return,
+                "delete" if !ctrl && !alt && !self.clip_marks.is_empty() => {
+                    self.ask_remove_marked(cx);
+                    return;
+                }
+                "up" | "down" if shift && !ctrl && !alt && self.clip_filter().is_some() => {
+                    self.extend_clip_marks(if key == "up" { -1 } else { 1 }, cx);
+                    return;
+                }
+                _ => {}
+            }
+        }
+
         // A news detail screen: Esc, or Backspace in an empty field, goes back to the card.
         if self.news_detail.is_some()
             && !ctrl
@@ -48,6 +65,11 @@ impl LauncherView {
             && (key == "escape" || (key == "backspace" && self.query.is_empty()))
             && self.close_news(cx)
         {
+            return;
+        }
+
+        // Ctrl+F: find in the preview's text (a PDF's or picture's too).
+        if ctrl && !alt && key == "f" && self.open_find(window, cx) {
             return;
         }
 

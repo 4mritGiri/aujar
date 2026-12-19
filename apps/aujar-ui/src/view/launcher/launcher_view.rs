@@ -198,6 +198,10 @@ pub struct LauncherView {
     /// A delete waiting for its confirmation on the red bar (`confirm`).
     pub pending_delete: Option<super::confirm::PendingDelete>,
     pub preview: Option<Preview>,
+    /// The preview's text as selectable (and for a clipboard entry editable) text areas.
+    pub preview_text: Option<super::preview_text::PreviewText>,
+    /// Ctrl+F: the find bar over the preview's text.
+    pub find: Option<super::preview_text::Find>,
     pub menu: Option<ContextMenu>,
     pub settings: Settings,
     pub palette: Palette,
@@ -206,6 +210,9 @@ pub struct LauncherView {
     pub recent_files: Vec<SearchHit>,
     /// Snapshot of the clipboard history taken when the launcher opened (newest first).
     pub clips: Vec<ClipEntry>,
+    /// Clipboard entries marked for a group delete (Ctrl/Shift+click, Shift+Up/Down), by text:
+    /// indices move when the list changes.
+    pub clip_marks: Vec<String>,
     pub requests: async_channel::Sender<UiRequest>,
     pub focus_handle: FocusHandle,
     /// Window position when the launcher opened, and the latest one (whole pixels), used to
@@ -302,12 +309,15 @@ impl LauncherView {
             confirming: None,
             pending_delete: None,
             preview: None,
+            preview_text: None,
+            find: None,
             menu: None,
             palette: Palette::from_settings(&settings),
             history: History::load_or_default(),
             recent_files: Vec::new(),
             settings,
             clips,
+            clip_marks: Vec::new(),
             requests,
             focus_handle: cx.focus_handle(),
             first_origin: None,
@@ -329,6 +339,7 @@ impl LauncherView {
         let query = self.search_text();
 
         if query.trim().is_empty() {
+            self.clip_marks.clear();
             self.chip = None;
             self.show_empty_state();
             return;
@@ -338,6 +349,9 @@ impl LauncherView {
             self.show_clips(&filter);
             return;
         }
+
+        // Marks belong to the clipboard view.
+        self.clip_marks.clear();
 
         let _ = self
             .requests

@@ -181,6 +181,11 @@ Super+Shift+V (`aujar clipboard shortcut-install`), or the clipboard icon in GNO
 - **Kept:** `max_entries` (200) entries, `max_images` (30) of them pictures, for `keep_days` (30;
   0 means until the list is full). **Pinned** entries (Pin in the entry's menu, Ctrl+K) stay on top
   and are never trimmed, expired or cleared by "Clear history".
+- **In the clipboard view:** hovering a row (or selecting it) shows Pin, Copy and Remove. The
+  preview's text and the entry's name (its title) can be edited in place and are saved as you
+  type; Esc leaves the field. Ctrl+click or Shift+click rows (or the Select button, or
+  Shift+Up/Down) to mark several, then Delete removes them after asking. A copied picture can be
+  opened in the Snip editor (Edit in Snip).
 - **Where:** with `remember = true` (the default) in `~/.local/state/aujar/clipboard/`
   (`history.json` and `images/`, readable by you alone), so the history survives logging out.
   `remember = false` keeps it in memory only and deletes the saved one when the UI restarts.
@@ -225,6 +230,11 @@ Ctrl+Shift+Left/Right select words; Ctrl+A selects all; Ctrl+C/X/V copy, cut, pa
 nothing selected copies the selected result); Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y undo and redo.
 With the mouse: click to place the caret, drag to select, double-click a word, triple-click
 everything. Ctrl+B searches the web for the query, Ctrl+, shows settings, Esc clears then closes.
+
+The preview's text (a clipboard entry, a text file, a PDF or picture under "Text") is selectable
+the same way: drag, double-click a word, triple-click a line, Shift+arrows, Ctrl+A, Ctrl+C. Ctrl+F
+finds in it: every match is highlighted, Enter or Down goes to the next, Up to the previous, Esc
+closes the bar. A PDF shown as pages switches to its text for the search.
 
 Keys: Left/Right/Home/End/Delete edit the query (Ctrl+E end);
 Up/Down/Tab/Shift+Tab or Ctrl+N/P/J/K move; Enter runs; Alt+1..9 runs that row;

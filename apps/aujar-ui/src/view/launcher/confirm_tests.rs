@@ -52,3 +52,19 @@ fn each_delete_has_its_own_verb() {
         "Delete"
     );
 }
+
+#[test]
+fn several_clipboard_entries_are_counted() {
+    let many = PendingDelete::RemoveClips(vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]);
+
+    assert_eq!(many.question(), "Remove 3 entries from history?");
+    assert_eq!(many.verb(), "Remove");
+
+    // One marked entry is named, as a single remove is.
+    let one = PendingDelete::RemoveClips(vec!["hello world".to_owned()]);
+
+    assert_eq!(
+        one.question(),
+        PendingDelete::RemoveClip("hello world".to_owned()).question()
+    );
+}

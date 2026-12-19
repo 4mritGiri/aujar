@@ -15,17 +15,7 @@ use std::{
 };
 
 /// Whether a file name is a picture the grid can show as its own thumbnail.
-pub fn is_image_name(name: &str) -> bool {
-    Path::new(name)
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            matches!(
-                ext.to_ascii_lowercase().as_str(),
-                "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"
-            )
-        })
-}
+pub use crate::support::files::is_image_name;
 
 /// Where each tile of the Files grid sits among the list's children: a "Suggestions" header and
 /// its rows (when there are suggestions), then a "Recents" header and its rows.

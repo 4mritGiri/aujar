@@ -150,6 +150,20 @@ impl ClipHistory {
         }
     }
 
+    /// The entry with text `old` edited by hand to `new`.
+    pub fn replace_text(&mut self, old: &str, new: &str) {
+        if self.history.replace_text(old, new) {
+            self.save();
+        }
+    }
+
+    /// Name the entry with this text (empty: no name).
+    pub fn set_title(&mut self, text: &str, title: &str) {
+        if self.history.set_title(text, title) {
+            self.save();
+        }
+    }
+
     /// "Clear history": everything but the pinned entries.
     pub fn clear(&mut self) {
         let gone = self.history.clear(true);

@@ -43,6 +43,16 @@ pub enum UiMessage {
     ClearClips,
     /// "Remove from History" on one clipboard entry (by its text).
     RemoveClip(String),
+    /// A clipboard entry's text edited in the launcher: the old text, the new one.
+    EditClip {
+        old: String,
+        new: String,
+    },
+    /// A clipboard entry (by text) named in the launcher; empty takes the name off.
+    RenameClip {
+        text: String,
+        title: String,
+    },
     /// Recently used files (file history) for the empty launcher.
     RecentFiles(Vec<SearchHit>),
     /// A thumbnail (PDF page, video frame, ...) was made; redraw the preview and the tiles.

@@ -27,6 +27,7 @@ mod settings_view;
 mod snip;
 mod snip_result;
 mod support;
+mod text_area;
 mod theme;
 mod thumbs;
 mod view;

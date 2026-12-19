@@ -235,3 +235,54 @@ pub fn ui_font(cx: &gpui::App) -> Option<gpui::SharedString> {
 
     font.map(gpui::SharedString::new_static)
 }
+
+/// A picture as wide as its container and exactly as tall as its proportions need.
+///
+/// `img(path).w_full()` alone is not enough: GPUI then lays the image out at its full pixel
+/// height, so a 1920x1080 screenshot in a 500 px pane left a tall empty band above it. The
+/// proportions come from the file's header (read once per file, kept for the session).
+pub fn picture_full_width(path: std::path::PathBuf) -> gpui::AnyElement {
+    use gpui::{IntoElement, ParentElement, Styled};
+
+    match picture_ratio(&path) {
+        Some(ratio) => gpui::div()
+            .w_full()
+            .aspect_ratio(ratio)
+            .child(gpui::img(path).size_full())
+            .into_any_element(),
+        None => gpui::img(path).w_full().into_any_element(),
+    }
+}
+
+/// Width over height of the picture at `path`, when its header can be read.
+fn picture_ratio(path: &std::path::Path) -> Option<f32> {
+    use std::{cell::RefCell, collections::HashMap, path::PathBuf};
+
+    thread_local! {
+        static RATIOS: RefCell<HashMap<PathBuf, Option<f32>>> = RefCell::new(HashMap::new());
+    }
+
+    RATIOS.with(|ratios| {
+        let mut ratios = ratios.borrow_mut();
+
+        if let Some(ratio) = ratios.get(path) {
+            return *ratio;
+        }
+
+        // A picture still being written reads as nothing: do not remember that.
+        let ratio = image::image_dimensions(path)
+            .ok()
+            .filter(|(width, height)| *width > 0 && *height > 0)
+            .map(|(width, height)| width as f32 / height as f32);
+
+        if ratio.is_some() {
+            if ratios.len() > 512 {
+                ratios.clear();
+            }
+
+            ratios.insert(path.to_path_buf(), ratio);
+        }
+
+        ratio
+    })
+}

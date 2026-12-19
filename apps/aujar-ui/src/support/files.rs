@@ -260,6 +260,19 @@ pub fn open_path(path: &Path) {
     }
 }
 
+/// Whether a file name is a picture Aujar shows and edits (PNG, JPEG, GIF, WebP, BMP).
+pub fn is_image_name(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"
+            )
+        })
+}
+
 // region:    --- Tests
 
 #[cfg(test)]

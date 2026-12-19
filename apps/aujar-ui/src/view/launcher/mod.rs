@@ -33,6 +33,7 @@ mod nepali_calendar;
 mod patro_day;
 mod patro_jump;
 mod preview;
+mod preview_text;
 mod query;
 mod quick;
 mod render;

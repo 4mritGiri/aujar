@@ -260,6 +260,8 @@ pub enum Action {
     RemoveClip,
     /// Open a copied picture or file with its default program.
     OpenClip,
+    /// Open a picture (a file or a copied one) in the Snip editor.
+    EditPicture,
 }
 
 impl Action {
@@ -301,6 +303,15 @@ pub fn is_pinned_clip(hit: &SearchHit) -> bool {
 }
 
 /// The right-click menu for a result. `can_look_up` says whether a dictionary word is available.
+/// A file result that is a picture (`files:open:<path>` with a picture's extension).
+pub fn is_picture_file(hit: &SearchHit) -> bool {
+    hit.kind == "file"
+        && hit
+            .id
+            .strip_prefix("files:open:")
+            .is_some_and(crate::support::files::is_image_name)
+}
+
 pub fn menu_items(hit: &SearchHit, can_look_up: bool) -> Vec<MenuItem> {
     let (_, primary) = kind_meta(&hit.kind);
     let mut items = Vec::new();
@@ -314,6 +325,11 @@ pub fn menu_items(hit: &SearchHit, can_look_up: bool) -> Vec<MenuItem> {
     match hit.kind.as_str() {
         "file" | "folder" => {
             items.push(item(Action::Reveal, "Show in Folder", "Ctrl+Enter"));
+
+            if is_picture_file(hit) {
+                items.push(item(Action::EditPicture, "Edit in Snip", ""));
+            }
+
             items.push(item(Action::Copy, "Copy Path", "Ctrl+C"));
         }
         "web" => items.push(item(Action::Copy, "Copy Link", "Ctrl+C")),
@@ -324,7 +340,10 @@ pub fn menu_items(hit: &SearchHit, can_look_up: bool) -> Vec<MenuItem> {
         "clip" => {
             match hit.detail.as_deref() {
                 // A copied picture, or files copied in the file manager.
-                Some("image") => items.push(item(Action::OpenClip, "Open", "")),
+                Some("image") => {
+                    items.push(item(Action::OpenClip, "Open", ""));
+                    items.push(item(Action::EditPicture, "Edit in Snip", ""));
+                }
                 Some("file") => {
                     items.push(item(Action::OpenClip, "Open", ""));
                     items.push(item(Action::Reveal, "Show in Folder", ""));
@@ -560,6 +579,16 @@ mod tests {
             ]
         );
 
+        // A picture file can be edited in Snip; another file cannot.
+        let has_edit = |id: &str| {
+            menu_items(&hit("file", id), false)
+                .iter()
+                .any(|item| item.action == Action::EditPicture)
+        };
+
+        assert!(has_edit("files:open:/tmp/shot.PNG"));
+        assert!(!has_edit("files:open:/tmp/notes.txt"));
+
         let app = menu_items(&hit("application", "apps:x"), false);
 
         assert_eq!(app.len(), 2);
@@ -596,6 +625,7 @@ mod tests {
             [
                 Action::Primary,
                 Action::OpenClip,
+                Action::EditPicture,
                 Action::PinClip,
                 Action::RemoveClip,
                 Action::WebSearch
