@@ -8,13 +8,15 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    sync::OnceLock,
     time::Duration,
 };
 
 use aujar_adb::{AdbError, AdbModule, QrPairing};
 
+// Run through a per-test symlink, so `$0`'s folder is that test's phone.
 const SCRIPT: &str = r#"#!/bin/sh
-D="__DIR__"
+D="${0%/*}"
 case "$1" in
 version)
   echo "Android Debug Bridge version 1.0.41"
@@ -66,13 +68,32 @@ struct Phone {
     module: AdbModule,
 }
 
+/// The fake `adb`, written once before any test runs it. A script written per test fails at
+/// random with "Text file busy" (ETXTBSY): while one test still has its script open for writing,
+/// another test's fork can inherit that descriptor, and Linux refuses to run a file someone may
+/// be writing. Each test links to this one instead, and a symlink never opens it for writing.
+fn shared_script() -> &'static Path {
+    static SCRIPT_PATH: OnceLock<PathBuf> = OnceLock::new();
+
+    SCRIPT_PATH.get_or_init(|| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        let path = dir.join("aujar-fake-adb.sh");
+        // Written aside and renamed into place: a run still using the old file keeps its copy.
+        let fresh = dir.join(format!("aujar-fake-adb.{}.tmp", std::process::id()));
+
+        fs::write(&fresh, SCRIPT).unwrap();
+        fs::set_permissions(&fresh, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::rename(&fresh, &path).unwrap();
+        path
+    })
+}
+
 fn phone() -> Phone {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().to_path_buf();
     let script = dir.join("adb");
 
-    fs::write(&script, SCRIPT.replace("__DIR__", dir.to_str().unwrap())).unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink(shared_script(), &script).unwrap();
 
     Phone {
         module: AdbModule::with_binary(Some(script), Duration::from_millis(20)),
