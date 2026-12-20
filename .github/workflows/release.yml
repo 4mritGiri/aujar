@@ -188,19 +188,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Staged outside dist/: only the archive is uploaded (a folder there breaks the checksums).
           name="aujar-mwb-${TAG}-${{ matrix.platform }}-${{ matrix.arch }}"
-          mkdir -p "dist/${name}"
+          mkdir -p dist "$name"
           cp "target/${{ matrix.target }}/release/aujar-mwb" LICENSE config/mouse-borders.example.toml \
-            packaging/mwb/README.md "dist/${name}/"
-          (cd dist && tar -czf "${name}.tar.gz" "$name")
+            packaging/mwb/README.md "${name}/"
+          tar -czf "dist/${name}.tar.gz" "$name"
 
       - name: Create Windows archive
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $name = "aujar-mwb-$env:TAG-windows-x86_64"
-          $stage = Join-Path "dist" $name
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          $stage = $name
+          New-Item -ItemType Directory -Force -Path "dist", $stage | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/aujar-mwb.exe", LICENSE, config/mouse-borders.example.toml, packaging/mwb/README.md -Destination $stage
           Compress-Archive -Path $stage -DestinationPath "dist/$name.zip"
 
@@ -280,8 +281,9 @@ jobs:
           pattern: "*"
           merge-multiple: true
           path: dist
+      # Files only: the release is the archives and packages, never a folder.
       - name: Checksums
-        run: cd dist && sha256sum * > SHA256SUMS
+        run: cd dist && find . -maxdepth 1 -type f -printf '%f\0' | sort -z | xargs -0 sha256sum > SHA256SUMS
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.prepare.outputs.tag }}
