@@ -10,7 +10,7 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 aujar-core = { workspace = true }
-aujar-mouse-borders = { path = "../../modules/mouse-borders", version = "0.2.0", default-features = false }
+aujar-mouse-borders = { path = "../../modules/mouse-borders", version = "0.2.1", default-features = false }
 aujar-awake = { workspace = true }
 aujar-adb = { workspace = true }
 aujar-nexdesk = { workspace = true }

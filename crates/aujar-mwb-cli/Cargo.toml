@@ -13,7 +13,7 @@ workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 aujar-config = { workspace = true }
-aujar-mouse-borders = { path = "../../modules/mouse-borders", version = "0.2.0", default-features = false }
+aujar-mouse-borders = { path = "../../modules/mouse-borders", version = "0.2.1", default-features = false }
 clap.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

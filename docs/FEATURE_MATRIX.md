@@ -14,7 +14,7 @@ Microsoft PowerToys. It is an independent project and is not affiliated with Mic
 | ❌ | Not possible with current Linux protocols |
 | — | Not applicable |
 
-Status reflects the repository at **v0.2.0**. Linux has no single API for windows, hotkeys
+Status reflects the repository at **v0.2.1**. Linux has no single API for windows, hotkeys
 or screen capture, so each feature lists its backend per session type. Run `aujar platform` for
 the current target's machine-readable feature support report.
 
