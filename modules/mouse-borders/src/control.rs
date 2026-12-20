@@ -555,22 +555,28 @@ mod tests {
             async move { serve(&endpoint, Arc::new(Script::default()), shutdown).await }
         });
 
-        for _ in 0..100 {
-            if request(&endpoint, &MouseBordersRequest::LockAll)
-                .await
-                .is_ok()
-            {
-                break;
+        // Shared CI runners (macOS especially) can take well over a second to get the server up,
+        // so wait generously, and say why when it never answers instead of just "not ok".
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+
+        loop {
+            match request(&endpoint, &MouseBordersRequest::LockAll).await {
+                Ok(_) => break,
+                Err(error) => {
+                    assert!(
+                        !server.is_finished(),
+                        "the server stopped instead of replacing the stale socket: {:?}",
+                        server.await
+                    );
+                    assert!(
+                        tokio::time::Instant::now() < deadline,
+                        "no answer on the replaced socket within 5 s: {error}"
+                    );
+                }
             }
 
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-
-        assert!(
-            request(&endpoint, &MouseBordersRequest::LockAll)
-                .await
-                .is_ok()
-        );
 
         stop.send(true).unwrap();
         server.await.unwrap().unwrap();
