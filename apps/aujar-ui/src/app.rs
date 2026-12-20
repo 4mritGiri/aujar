@@ -186,14 +186,35 @@ fn open_launcher(
 
         // Development builds only: each new launcher types the text of the file named by
         // AUJAR_DEV_QUERY_FILE, so a design change can be looked at (and captured) on a given
-        // result without a keyboard. Change the file, show the launcher again.
+        // result without a keyboard. Change the file, show the launcher again. `@folder <path>`
+        // browses a folder instead; a following `@menu` or `@openwith` line opens the first
+        // row's actions menu (or its "Open With" list) once the results are in.
         #[cfg(debug_assertions)]
-        if let Some(query) = std::env::var_os("AUJAR_DEV_QUERY_FILE")
+        if let Some(text) = std::env::var_os("AUJAR_DEV_QUERY_FILE")
             .and_then(|path| std::fs::read_to_string(path).ok())
             .map(|text| text.trim().to_owned())
             .filter(|query| !query.is_empty())
         {
-            view.update(cx, |view, cx| view.set_query(&query, cx));
+            let mut lines = text.lines();
+            let first = lines.next().unwrap_or_default().trim().to_owned();
+            let menu = lines.next().map(|line| line.trim().to_owned());
+
+            view.update(cx, |view, cx| match first.strip_prefix("@folder ") {
+                Some(folder) => view.enter_folder(folder.trim().into(), cx),
+                None => view.set_query(&first, cx),
+            });
+
+            if let Some(menu) = menu.filter(|line| matches!(line.as_str(), "@menu" | "@openwith")) {
+                let view = view.downgrade();
+
+                cx.spawn(async move |cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(900))
+                        .await;
+                    let _ = view.update(cx, |view, cx| view.dev_open_menu(menu == "@openwith", cx));
+                })
+                .detach();
+            }
         }
 
         view.update(cx, |_view, cx| {

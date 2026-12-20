@@ -151,10 +151,17 @@ impl LauncherView {
                     .text_color(rgb(pal.text))
                     .child(hit.title.clone()),
             )
-            .on_click(cx.listener(move |this, _event, window, cx| {
-                this.selected = index;
-                this.launch_selected(false, window, cx);
-            }))
+            // One click selects, a double-click opens (a folder opens right here).
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    if event.click_count() >= 2 {
+                        this.selected = index;
+                        this.launch_selected(false, window, cx);
+                    } else {
+                        this.select_row(index, cx);
+                    }
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
@@ -202,7 +209,7 @@ impl LauncherView {
     fn push_grid_section(
         &self,
         rows: &mut Vec<AnyElement>,
-        title: &'static str,
+        title: &str,
         range: std::ops::Range<usize>,
         cx: &mut Context<Self>,
     ) {
@@ -217,7 +224,7 @@ impl LauncherView {
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(pal.text_faint))
-                .child(title)
+                .child(title.to_owned())
                 .into_any_element(),
         );
 
@@ -241,7 +248,18 @@ impl LauncherView {
     pub fn render_grid(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut rows: Vec<AnyElement> = Vec::new();
 
-        if self.is_files_grid(&self.results) {
+        if let Some(folder) = self
+            .folder
+            .as_deref()
+            .filter(|_| self.is_files_grid(&self.results))
+        {
+            let name = folder.file_name().map_or_else(
+                || folder.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            );
+
+            self.push_grid_section(&mut rows, &name, 0..self.results.len(), cx);
+        } else if self.is_files_grid(&self.results) {
             let suggested = self.suggested.min(self.results.len());
 
             if suggested > 0 {

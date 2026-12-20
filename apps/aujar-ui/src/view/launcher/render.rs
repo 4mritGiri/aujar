@@ -405,7 +405,7 @@ impl LauncherView {
     /// A tooltip builder in the current palette.
     pub fn hover_tip(
         &self,
-        text: &'static str,
+        text: impl Into<gpui::SharedString>,
     ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
         let pal = self.palette;
 
@@ -420,7 +420,11 @@ impl LauncherView {
         let mut secondary: Vec<(&'static str, &'static str)> = Vec::new();
         let mut examples: Vec<&'static str> = Vec::new();
 
-        if (self.scope.is_some() || self.keyword.is_some()) && self.query.is_empty() {
+        // Inside a folder Backspace goes up a level instead (hinted below).
+        if (self.scope.is_some() || self.keyword.is_some())
+            && self.query.is_empty()
+            && self.folder.is_none()
+        {
             secondary.push(("Backspace", "Back"));
         }
 
@@ -449,7 +453,9 @@ impl LauncherView {
                 );
 
                 match hit.kind.as_str() {
-                    "file" | "folder" => {
+                    // Enter goes into a folder here; the file manager is Shift+Enter.
+                    "folder" => secondary.insert(0, ("Shift+Enter", "File manager")),
+                    "file" => {
                         secondary.push(("Ctrl+Enter", "Show in folder"));
                         secondary.push(("Drag", "Share"));
                     }
@@ -475,6 +481,11 @@ impl LauncherView {
                 examples.extend(["nba", "< name"]);
                 primary.push(("Close", "Esc"));
             }
+        }
+
+        // Inside a folder, the way back up matters most.
+        if self.folder.is_some() {
+            secondary.insert(0, ("Backspace", "Up"));
         }
 
         secondary.truncate(2);

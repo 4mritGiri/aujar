@@ -175,8 +175,14 @@ impl LauncherView {
                         return;
                     }
 
-                    this.selected = index;
-                    this.launch_selected(false, window, cx);
+                    // Like Finder and Spotlight: one click selects (and previews), a double-click
+                    // opens; a folder opens right here.
+                    if event.click_count() >= 2 {
+                        this.selected = index;
+                        this.launch_selected(false, window, cx);
+                    } else {
+                        this.select_row(index, cx);
+                    }
                 }),
             )
             // Right-click: the actions menu at the pointer.

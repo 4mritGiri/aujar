@@ -145,6 +145,8 @@ The rules behind the panel (pages, groups, filtering, badges, Esc and Backspace)
 | `kind:pdf`, `kind:pdf invoice`, `kind:image`, `kind:folder`, `ext:rs` | Filter files by type (newest first when you type no name). Also `document`, `audio`, `video`, `archive`, `code`, and `file` (everything). A search with a `kind:` filter lists up to 40 results; each file row shows its kind, size, age and folder |
 | `kind:recent` | Your file history, from the desktop's recently-used list (the empty launcher shows it as "Recent Files") |
 | `report` | Files and folders by name (Ctrl+Enter shows the file in its folder, Ctrl+C copies the path) |
+| A folder: Enter or double-click | Browse it inside the launcher, like a file manager: folders first, then A to Z (hidden files left out), with the folder as a token in the search bar; type to narrow it, use the file-type chips, and go deeper. Backspace on the empty field, Alt+Up or a click on the token goes up a level (not above the indexed roots, `files.roots`). Shift+Enter opens it in the file manager. The query sent is `in:<folder>` (the path percent-encoded) |
+| Any setting's name or keyword: `android`, `adb`, `appearance`, `patro`, `backup` | Opens that settings page in the launcher, so every Aujar utility is reachable from the search field |
 | `lock`, `sleep`, `restart`, `shut down`, `log out` | System commands (restart, shut down and log out ask for a second Enter) |
 | `> ls -la` | Run a shell command (off by default, enable in Settings -> Search plugins) |
 | `github.com/rust-lang` | Open a URL |
@@ -224,6 +226,10 @@ it does.
 The "..." button in the search bar offers the grid/list switch for Applications, **Tips & shortcuts**
 (also F1 or Ctrl+/) and Settings. In the Files view, the chips under the bar (Documents, PDFs, Images,
 Videos, Audio, Archives, Code, Folders) are the same as typing `kind:pdf` and so on.
+
+One click on a row or tile selects it and shows its preview; a double-click opens it (Finder and
+Spotlight do the same). On a file or folder, Delete moves it to the Trash after asking (only when
+the caret is at the end of the query, so editing the text is unaffected).
 
 Editing the query: Shift+Left/Right/Home/End select; Ctrl+Left/Right jump words and
 Ctrl+Shift+Left/Right select words; Ctrl+A selects all; Ctrl+C/X/V copy, cut, paste (Ctrl+C with

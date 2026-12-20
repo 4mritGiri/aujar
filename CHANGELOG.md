@@ -15,10 +15,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   OCR for a scan or picture, to select and search.
 - **Edit in Snip:** a picture file or a copied picture opens in the Snip editor (preview button
   and Ctrl+K).
+- **Browse folders in the launcher:** Enter or a double-click on a folder shows its contents
+  (folders first, A to Z), with the folder as a token in the search bar; type to narrow it.
+  Backspace in the empty field, Alt+Up or a click on the token goes up a level.
+- **Open With** (right-click a file or folder, Linux): the applications that open it, the
+  default first. **Open in File Manager** (Shift+Enter) for folders.
+- **Move to Trash** (Delete or the red menu item) for files and folders, after asking.
+- **Every settings page from the search field:** `android`, `adb`, `appearance`, `patro`... open
+  that page in the launcher.
 - **Remove several clipboard entries at once:** Ctrl+click or Shift+click rows (or the Select
   button, or Shift+Up/Down), then Delete or the red button; it asks first.
 
 ### Changed
+- **One click selects, a double-click opens** (rows and tiles), like Finder and Spotlight; the
+  preview follows the click.
+- **Results no longer show files that have been deleted or moved** since the last index.
 - **Clipboard rows have Pin, Copy and Remove buttons** on hover and on the selected row; a
   pinned entry keeps its lit pin in view, and Remove (red) asks first.
 - **A calmer, macOS-style launcher:** the search field, results and footer are now one graphite

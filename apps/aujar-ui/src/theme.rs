@@ -111,16 +111,18 @@ impl gpui::Render for HoverTip {
 /// A `.tooltip(..)` builder showing `text` with background `bg` and border `border`
 /// (`0xRRGGBBAA`) and text colour `fg` (`0xRRGGBB`).
 pub fn tooltip(
-    text: &'static str,
+    text: impl Into<gpui::SharedString>,
     bg: u32,
     fg: u32,
     border: u32,
 ) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
+    let text: gpui::SharedString = text.into();
+
     move |_window, cx| {
         use gpui::AppContext;
 
         cx.new(|_| HoverTip {
-            text: text.into(),
+            text: text.clone(),
             bg,
             fg,
             border,

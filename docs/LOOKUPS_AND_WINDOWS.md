@@ -54,3 +54,18 @@ in flight the window ignores focus loss, and closes itself 30 s after the drag l
 Right-click a result, or press Ctrl+K / Shift+F10: Open (Enter), Show in Folder (Ctrl+Enter),
 Copy (Ctrl+C), Look Up (Ctrl+L), Search the Web (Ctrl+B). Pictures (files and copied ones) also
 offer Edit in Snip.
+
+Files and folders add what a file manager offers:
+
+- **Open With ›** (Linux) lists the applications that open the file, the desktop's default first
+  (from `mimeapps.list`), then your added associations and every application whose `.desktop`
+  file declares the type or a broader one (`text/x-rust` → plain text). → opens the list, ← goes
+  back. Terminal programs are left out.
+- **Open in File Manager** (Shift+Enter) for a folder, since Enter and a double-click go into it
+  right in the launcher.
+- **Move to Trash** (Delete, in red, last) asks on the red bar first, then uses `gio trash`
+  (or `trash-put`), so it can be restored. Your home folder and `/` are refused. On macOS it asks
+  Finder, on Windows it uses the Recycle Bin.
+
+With the mouse, one click selects a row or tile and shows its preview; a double-click opens it,
+like Finder and Spotlight.

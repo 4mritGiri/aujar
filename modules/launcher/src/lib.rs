@@ -31,7 +31,7 @@ pub use calculator::{CalculatorProvider, evaluate};
 pub use commands::CommandsProvider;
 pub use currency::CurrencyProvider;
 pub use dictionary::DictionaryProvider;
-pub use files::FilesProvider;
+pub use files::{FilesProvider, folder_token};
 pub use icons::resolve_icon;
 pub use launcher::{Launcher, LauncherQuery};
 pub use model::{LaunchSpec, Provider, ResultKind, SearchResult};

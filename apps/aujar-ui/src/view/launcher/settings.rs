@@ -87,6 +87,7 @@ impl LauncherView {
         self.chip = None;
         self.group = None;
         self.file_kind = None;
+        self.folder = None;
         self.menu = None;
         self.notice = None;
         self.status = None;

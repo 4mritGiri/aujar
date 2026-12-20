@@ -262,14 +262,32 @@ pub enum Action {
     OpenClip,
     /// Open a picture (a file or a copied one) in the Snip editor.
     EditPicture,
+    /// "Open With ›": the applications that can open the file, in place of the menu.
+    OpenWith,
+    /// One application of the "Open With" list (its position in it).
+    OpenWithApp(usize),
+    /// Back from the "Open With" list to the menu.
+    MenuBack,
+    /// A folder in the file manager rather than inside the launcher.
+    OpenInFileManager,
+    /// Move a file or folder to the Trash (after asking).
+    MoveToTrash,
 }
 
 impl Action {
     /// It deletes something: drawn in red.
     pub fn is_destructive(self) -> bool {
-        matches!(self, Action::RemoveClip)
+        matches!(self, Action::RemoveClip | Action::MoveToTrash)
+    }
+
+    /// It opens a list of its own rather than doing something: drawn with a chevron.
+    pub fn opens_submenu(self) -> bool {
+        matches!(self, Action::OpenWith)
     }
 }
+
+/// "Open With" is offered where the desktop says which applications open what (Linux).
+pub const HAS_OPEN_WITH: bool = cfg!(target_os = "linux");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuItem {
@@ -314,6 +332,12 @@ pub fn is_picture_file(hit: &SearchHit) -> bool {
 
 pub fn menu_items(hit: &SearchHit, can_look_up: bool) -> Vec<MenuItem> {
     let (_, primary) = kind_meta(&hit.kind);
+    // A settings page opens in the launcher; nothing is run.
+    let primary = if hit.id.starts_with("tool:settings:") {
+        "Open"
+    } else {
+        primary
+    };
     let mut items = Vec::new();
 
     if is_inert(&hit.kind) {
@@ -324,6 +348,19 @@ pub fn menu_items(hit: &SearchHit, can_look_up: bool) -> Vec<MenuItem> {
 
     match hit.kind.as_str() {
         "file" | "folder" => {
+            // Enter goes into a folder here; the file manager is one key further.
+            if hit.kind == "folder" {
+                items.push(item(
+                    Action::OpenInFileManager,
+                    "Open in File Manager",
+                    "Shift+Enter",
+                ));
+            }
+
+            if HAS_OPEN_WITH {
+                items.push(item(Action::OpenWith, "Open With", ""));
+            }
+
             items.push(item(Action::Reveal, "Show in Folder", "Ctrl+Enter"));
 
             if is_picture_file(hit) {
@@ -366,6 +403,11 @@ pub fn menu_items(hit: &SearchHit, can_look_up: bool) -> Vec<MenuItem> {
     }
 
     items.push(item(Action::WebSearch, "Search the Web", "Ctrl+B"));
+
+    // Last and red, as in a file manager; the red bar asks before anything goes.
+    if matches!(hit.kind.as_str(), "file" | "folder") {
+        items.push(item(Action::MoveToTrash, "Move to Trash", "Delete"));
+    }
 
     items
 }
@@ -568,16 +610,28 @@ mod tests {
         let file = menu_items(&hit("file", "files:open:/x"), true);
         let labels: Vec<&str> = file.iter().map(|item| item.label.as_str()).collect();
 
-        assert_eq!(
-            labels,
-            [
-                "Open",
-                "Show in Folder",
-                "Copy Path",
-                "Look Up in Dictionary",
-                "Search the Web"
-            ]
-        );
+        let mut expected = vec!["Open"];
+
+        if HAS_OPEN_WITH {
+            expected.push("Open With");
+        }
+
+        expected.extend([
+            "Show in Folder",
+            "Copy Path",
+            "Look Up in Dictionary",
+            "Search the Web",
+            "Move to Trash",
+        ]);
+        assert_eq!(labels, expected);
+        assert!(file.last().unwrap().action.is_destructive());
+
+        // A folder opens here; the file manager is offered right after.
+        let folder = menu_items(&hit("folder", "files:open:/home/u/Docs"), false);
+
+        assert_eq!(folder[0].action, Action::Primary);
+        assert_eq!(folder[1].action, Action::OpenInFileManager);
+        assert_eq!(folder.last().unwrap().action, Action::MoveToTrash);
 
         // A picture file can be edited in Snip; another file cannot.
         let has_edit = |id: &str| {

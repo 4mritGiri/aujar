@@ -85,7 +85,9 @@ impl LauncherView {
     pub fn search_text(&self) -> String {
         match &self.keyword {
             Some(keyword) => keyword.query(&self.query),
-            None => scoped_query(self.scope, self.file_kind, &self.query),
+            None => self
+                .folder_query()
+                .unwrap_or_else(|| scoped_query(self.scope, self.file_kind, &self.query)),
         }
     }
 
@@ -162,6 +164,7 @@ impl LauncherView {
         self.chip = None;
         self.group = None;
         self.file_kind = None;
+        self.folder = None;
         self.edited(cx);
     }
 
@@ -170,6 +173,7 @@ impl LauncherView {
         self.chip = None;
         self.group = None;
         self.file_kind = None;
+        self.folder = None;
         self.edited(cx);
     }
 
@@ -311,6 +315,11 @@ impl LauncherView {
     /// Backspace on an empty field removes the token first (the chip goes back to "All"), then
     /// the scope. `false` when there was no token.
     pub fn remove_token(&mut self, cx: &mut Context<Self>) -> bool {
+        // Inside a folder the file-type chip goes first, then each step goes up a folder.
+        if self.scope == Some(Quick::Files) && self.file_kind.is_none() && self.folder_up(cx) {
+            return true;
+        }
+
         if self.scope == Some(Quick::Files) && self.file_kind.is_some() {
             self.select_file_kind(None, cx);
             return true;

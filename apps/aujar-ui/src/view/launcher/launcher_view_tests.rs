@@ -333,3 +333,26 @@ fn only_power_actions_need_confirmation() {
     assert!(!is_dangerous("system:lock"));
     assert!(!is_dangerous("apps:firefox.desktop"));
 }
+
+#[test]
+fn settings_pages_answer_to_their_names_and_keywords() {
+    let keys = |query: &str| -> Vec<&str> {
+        settings_pages_for(query)
+            .into_iter()
+            .map(|page| page.key())
+            .collect()
+    };
+
+    assert_eq!(keys("android"), ["android"]);
+    assert_eq!(keys("adb"), ["android"]);
+    assert_eq!(keys("android settings"), ["android"]);
+    assert_eq!(keys("appear"), ["appearance"]);
+    assert_eq!(keys("patro"), ["patro"]);
+    assert_eq!(keys("nexdesk"), ["nexdesk"]);
+    // Too short, or words that name no page: nothing.
+    assert!(keys("an").is_empty());
+    assert!(keys("settings").is_empty());
+    assert!(keys("firefox").is_empty());
+    // Never more than two pages, so a search is not swamped.
+    assert!(keys("backup").len() <= 2);
+}

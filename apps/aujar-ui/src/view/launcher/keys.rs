@@ -90,6 +90,35 @@ impl LauncherView {
             return;
         }
 
+        // Delete on a file or folder, with nothing after the caret to delete: Move to Trash
+        // (the red bar asks first), as in a file manager.
+        if key == "delete"
+            && !ctrl
+            && !alt
+            && !shift
+            && !self.has_selection()
+            && self.cursor >= self.query.len()
+            && let Some(hit) = self.results.get(self.selected).cloned()
+            && self.ask_trash(&hit, cx)
+        {
+            return;
+        }
+
+        // Folders: Alt+Up goes up a level, Alt+Down into the selected folder (a file manager's
+        // keys; Backspace in the empty field goes up too).
+        if alt && !ctrl && !shift && matches!(key, "up" | "down") {
+            if key == "up" && self.folder_up(cx) {
+                return;
+            }
+
+            if key == "down"
+                && let Some(hit) = self.results.get(self.selected).cloned()
+                && self.open_folder_hit(&hit, cx)
+            {
+                return;
+            }
+        }
+
         // Backspace on an empty field takes the scope off (Spotlight's behaviour). With text in
         // the field, typing and deleting edit the text and search inside the scope.
         if self.scope.is_some()
@@ -318,7 +347,17 @@ impl LauncherView {
                 return;
             }
             "enter" => {
-                self.launch_selected(false, window, cx);
+                // Shift+Enter: a folder in the file manager rather than in here.
+                let external = self
+                    .results
+                    .get(self.selected)
+                    .filter(|hit| shift && super::folders::file_path(hit).is_some())
+                    .cloned();
+
+                match external {
+                    Some(hit) => self.open_externally(&hit, window, cx),
+                    None => self.launch_selected(false, window, cx),
+                }
                 return;
             }
             "down" => {

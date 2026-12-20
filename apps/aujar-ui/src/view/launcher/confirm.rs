@@ -16,6 +16,12 @@ pub enum PendingDelete {
     RemoveClips(Vec<String>),
     /// The ✕ of a Patro event or note: its id and title.
     RemoveNote { id: String, title: String },
+    /// "Move to Trash" (Delete) on a file or folder: it can be restored from the Trash.
+    Trash {
+        path: std::path::PathBuf,
+        name: String,
+        folder: bool,
+    },
 }
 
 impl PendingDelete {
@@ -35,6 +41,15 @@ impl PendingDelete {
                 Some(name) => format!("Delete {name}?"),
                 None => "Delete this note?".to_owned(),
             },
+            Self::Trash { name, folder, .. } => {
+                let name = quoted(name).unwrap_or_else(|| "this item".to_owned());
+
+                if *folder {
+                    format!("Move the folder {name} and everything in it to the Trash?")
+                } else {
+                    format!("Move {name} to the Trash?")
+                }
+            }
         }
     }
 
@@ -44,6 +59,7 @@ impl PendingDelete {
             Self::ClearClips => "Clear",
             Self::RemoveClip(_) | Self::RemoveClips(_) => "Remove",
             Self::RemoveNote { .. } => "Delete",
+            Self::Trash { .. } => "Move to Trash",
         }
     }
 }
@@ -74,6 +90,7 @@ impl LauncherView {
             PendingDelete::RemoveClip(text) => self.remove_clip_text(&text, cx),
             PendingDelete::RemoveClips(texts) => self.remove_clip_texts(&texts, cx),
             PendingDelete::RemoveNote { id, .. } => self.remove_note(&id, cx),
+            PendingDelete::Trash { path, name, .. } => self.trash(path, name, cx),
         }
 
         cx.notify();

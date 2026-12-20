@@ -126,6 +126,10 @@ pub struct LauncherView {
     pub scope: Option<Quick>,
     /// The file-type chip of the Files view (`pdf`, `image`, ...); `None` is "All".
     pub file_kind: Option<&'static str>,
+    /// The folder being browsed (a double-click on a folder); the Files view lists its contents.
+    pub folder: Option<std::path::PathBuf>,
+    /// A result to select once the next results arrive (the folder you just came up from).
+    pub reselect: Option<String>,
     /// How many tiles at the front of the Files grid are "Suggestions".
     pub suggested: usize,
     /// The launcher is fading out; its window goes when the fade is done.
@@ -273,6 +277,8 @@ impl LauncherView {
             group: None,
             scope: None,
             file_kind: None,
+            folder: None,
+            reselect: None,
             suggested: 0,
             closing: false,
             window_h: opening_height(&settings),
@@ -408,26 +414,28 @@ impl LauncherView {
 
         // The Files grid leads with the recent files you open most from here ("Suggestions").
         let files_grid = self.is_files_grid(&self.all_hits);
-        let (hits, sections, suggested): (Vec<SearchHit>, Vec<Section>, usize) = if files_grid {
-            let count = |index: usize| self.history.count_of(&hits[index].id);
-            let mut leading: Vec<usize> =
-                (0..hits.len()).filter(|&index| count(index) > 0).collect();
+        // A folder's contents stay A to Z, folders first: no "Suggestions" up front.
+        let (hits, sections, suggested): (Vec<SearchHit>, Vec<Section>, usize) =
+            if files_grid && self.folder.is_none() {
+                let count = |index: usize| self.history.count_of(&hits[index].id);
+                let mut leading: Vec<usize> =
+                    (0..hits.len()).filter(|&index| count(index) > 0).collect();
 
-            leading.sort_by_key(|&index| std::cmp::Reverse(count(index)));
-            leading.truncate(SUGGESTIONS_MAX);
+                leading.sort_by_key(|&index| std::cmp::Reverse(count(index)));
+                leading.truncate(SUGGESTIONS_MAX);
 
-            let mut order = leading.clone();
+                let mut order = leading.clone();
 
-            order.extend((0..hits.len()).filter(|index| !leading.contains(index)));
+                order.extend((0..hits.len()).filter(|index| !leading.contains(index)));
 
-            (
-                order.iter().map(|&index| hits[index].clone()).collect(),
-                order.iter().map(|&index| sections[index]).collect(),
-                leading.len(),
-            )
-        } else {
-            (hits, sections, 0)
-        };
+                (
+                    order.iter().map(|&index| hits[index].clone()).collect(),
+                    order.iter().map(|&index| sections[index]).collect(),
+                    leading.len(),
+                )
+            } else {
+                (hits, sections, 0)
+            };
 
         self.suggested = suggested;
 
@@ -459,6 +467,14 @@ impl LauncherView {
         self.sections = sections;
         self.row_index = row_index;
         self.selected = 0;
+
+        // Coming up out of a folder selects that folder.
+        if let Some(id) = self.reselect.take()
+            && let Some(index) = self.results.iter().position(|hit| hit.id == id)
+        {
+            self.selected = index;
+        }
+
         self.confirming = None;
         self.refresh_preview();
         self.scroll_to_selected();
@@ -512,6 +528,48 @@ impl LauncherView {
 
         if let Some(scope) = self.scope {
             hits.retain(|hit| scope_keeps(scope, &hit.kind));
+        }
+
+        // Files deleted or moved since the daemon last indexed them are not offered.
+        hits.retain(|hit| {
+            super::folders::file_path(hit).is_none_or(|path| path.symlink_metadata().is_ok())
+        });
+
+        // An empty folder (or nothing in it matching) says so instead of a blank card.
+        if self.folder.is_some() && hits.is_empty() {
+            let filtered = !self.query.trim().is_empty() || self.file_kind.is_some();
+
+            self.notice = Some(
+                if filtered {
+                    "Nothing in this folder matches"
+                } else {
+                    "This folder is empty (hidden files aren't shown)"
+                }
+                .to_owned(),
+            );
+        }
+
+        // Every settings page answers to its name and keywords (`android`, `appearance`).
+        if !is_shell && !listing && self.keyword.is_none() {
+            for page in settings_pages_for(&lower) {
+                let id = format!("tool:settings:{}", page.key());
+
+                if !hits.iter().any(|hit| hit.id == id) {
+                    let meta = page.meta();
+
+                    hits.push(SearchHit {
+                        id,
+                        title: format!("{} settings", meta.title),
+                        subtitle: Some(meta.blurb.to_owned()),
+                        kind: "tool".to_owned(),
+                        score: 1500,
+                        icon: None,
+                        detail: None,
+                        weather: None,
+                        quote: None,
+                    });
+                }
+            }
         }
 
         if !is_shell && lower.len() >= 3 && "aujar settings preferences".contains(&lower) {
@@ -651,6 +709,21 @@ impl LauncherView {
 
         self.install(hits, sections);
         self.status = None;
+    }
+
+    /// A single click on a row or tile: select it and show its preview; nothing opens.
+    pub fn select_row(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index >= self.results.len() {
+            return;
+        }
+
+        if self.selected != index {
+            self.selected = index;
+            self.confirming = None;
+            self.refresh_preview();
+        }
+
+        cx.notify();
     }
 
     pub fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -846,6 +919,8 @@ impl LauncherView {
                 self.enter_settings(None, window, cx);
                 return;
             }
+            // A folder opens right here, like in a file manager (Shift+Enter: the file manager).
+            "folder" if !reveal && self.open_folder_hit(&hit, cx) => return,
             "file" | "folder" if reveal => {
                 if let Some(path) = hit.id.strip_prefix("files:open:") {
                     let _ = self
@@ -888,6 +963,45 @@ impl LauncherView {
         })
         .detach();
     }
+}
+
+/// The settings pages a search names, at most two: pages whose title the query starts
+/// (`appear`), else pages that have every word of it among their keywords (`adb`, `phone`).
+/// "settings" itself is ignored, so `android settings` works too.
+pub fn settings_pages_for(lower: &str) -> Vec<PageId> {
+    let words: Vec<&str> = lower
+        .split_whitespace()
+        .filter(|word| !matches!(*word, "settings" | "setting" | "preferences"))
+        .collect();
+    let phrase = words.join(" ");
+
+    if phrase.chars().count() < 3 {
+        return Vec::new();
+    }
+
+    let by_title: Vec<PageId> = PageId::ALL
+        .into_iter()
+        .filter(|page| page.meta().title.to_lowercase().starts_with(&phrase))
+        .collect();
+
+    // A page named by its title wins outright (`nexdesk` is also a Search page keyword).
+    if !by_title.is_empty() {
+        return by_title.into_iter().take(2).collect();
+    }
+
+    PageId::ALL
+        .into_iter()
+        .filter(|page| {
+            let keywords: Vec<&str> = page.meta().keywords.split_whitespace().collect();
+
+            words.iter().all(|word| {
+                keywords.iter().any(|keyword| {
+                    *keyword == *word || (word.len() >= 4 && keyword.starts_with(word))
+                })
+            })
+        })
+        .take(2)
+        .collect()
 }
 
 impl Focusable for LauncherView {

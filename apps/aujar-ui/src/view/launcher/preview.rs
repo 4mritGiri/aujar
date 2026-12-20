@@ -58,6 +58,9 @@ pub fn action_label_for(hit: &SearchHit) -> &'static str {
         "Remove alert"
     } else if hit.id.starts_with("nepse:") {
         "Open NEPSE site"
+    } else if hit.id.starts_with("tool:settings:") {
+        // A settings page opens in the launcher; nothing is run.
+        "Open"
     } else {
         kind_meta(&hit.kind).1
     }

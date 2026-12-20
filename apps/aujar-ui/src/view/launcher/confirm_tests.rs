@@ -68,3 +68,27 @@ fn several_clipboard_entries_are_counted() {
         PendingDelete::RemoveClip("hello world".to_owned()).question()
     );
 }
+
+#[test]
+fn moving_to_the_trash_names_the_file_or_folder() {
+    let file = PendingDelete::Trash {
+        path: "/home/u/report.pdf".into(),
+        name: "report.pdf".to_owned(),
+        folder: false,
+    };
+    let folder = PendingDelete::Trash {
+        path: "/home/u/Old".into(),
+        name: "Old".to_owned(),
+        folder: true,
+    };
+
+    assert_eq!(
+        file.question(),
+        "Move \u{201c}report.pdf\u{201d} to the Trash?"
+    );
+    assert_eq!(
+        folder.question(),
+        "Move the folder \u{201c}Old\u{201d} and everything in it to the Trash?"
+    );
+    assert_eq!(file.verb(), "Move to Trash");
+}

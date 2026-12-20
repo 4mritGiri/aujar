@@ -4,8 +4,12 @@
 //! so these work: `report`, `kind:pdf`, `kind:pdf invoice`, `kind:image`, `ext:rs`,
 //! `kind:folder`, and `kind:recent` (your file history).
 //!
-//! Only paths that are in the index can be opened, so a result id can never be forged
-//! into "open an arbitrary path".
+//! `in:<folder>` lists one folder's contents instead (the launcher's folder browsing), read
+//! afresh from the disk; the other filters and the text narrow it. The folder is encoded by
+//! [`folder_token`] so the query stays one word.
+//!
+//! Only paths in the index or inside the indexed roots can be opened, so a result id can never
+//! be forged into "open an arbitrary path".
 
 use crate::{
     model::{LaunchSpec, Provider, ResultKind, SearchResult},
@@ -14,7 +18,7 @@ use crate::{
 use std::{
     collections::HashMap,
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{Arc, RwLock},
     time::{Duration, UNIX_EPOCH},
 };
@@ -28,6 +32,9 @@ const MAX_RESULTS: usize = 8;
 
 /// A search with a `kind:` filter is a listing (the Files view): it may fill the UI's list.
 const LIST_MAX: usize = 40;
+
+/// Most entries one folder listing (`in:<folder>`) returns.
+const FOLDER_MAX: usize = 500;
 
 const SKIPPED_DIRS: [&str; 8] = [
     "node_modules",
@@ -75,6 +82,55 @@ enum Filter {
     /// `kind:file`: every file and folder (so a typed name is searched with a longer list).
     Any,
     Extensions(Vec<String>),
+    /// `in:<folder>`: that folder's contents.
+    In(PathBuf),
+}
+
+/// The `in:` token for `folder`: `%`, whitespace and control characters are percent-encoded so
+/// a path with spaces stays one word of the query.
+pub fn folder_token(folder: &Path) -> String {
+    let text = folder.to_string_lossy();
+    let mut token = String::with_capacity(text.len() + 3);
+
+    token.push_str("in:");
+
+    for c in text.chars() {
+        if c == '%' || c.is_whitespace() || c.is_control() {
+            let mut bytes = [0u8; 4];
+
+            for byte in c.encode_utf8(&mut bytes).bytes() {
+                token.push_str(&format!("%{byte:02X}"));
+            }
+        } else {
+            token.push(c);
+        }
+    }
+
+    token
+}
+
+/// The folder an `in:` token names (the part after `in:`), or `None` when it is not a
+/// well-formed absolute path.
+fn decode_folder(encoded: &str) -> Option<PathBuf> {
+    let raw = encoded.as_bytes();
+    let mut bytes = Vec::with_capacity(raw.len());
+    let mut index = 0;
+
+    while index < raw.len() {
+        if raw[index] == b'%' {
+            let hex = encoded.get(index + 1..index + 3)?;
+
+            bytes.push(u8::from_str_radix(hex, 16).ok()?);
+            index += 3;
+        } else {
+            bytes.push(raw[index]);
+            index += 1;
+        }
+    }
+
+    let path = PathBuf::from(String::from_utf8(bytes).ok()?);
+
+    path.is_absolute().then_some(path)
 }
 
 fn extensions(list: &[&str]) -> Filter {
@@ -111,6 +167,14 @@ fn parse_query(query: &str) -> (String, Vec<Filter>) {
     let mut filters = Vec::new();
 
     for token in query.split_whitespace() {
+        // The folder keeps its case; a malformed one lists nothing rather than everything.
+        if let Some(encoded) = token.strip_prefix("in:") {
+            filters.push(Filter::In(
+                decode_folder(encoded).unwrap_or_else(|| PathBuf::from("/nonexistent/")),
+            ));
+            continue;
+        }
+
         let lower = token.to_lowercase();
 
         match lower
@@ -133,6 +197,8 @@ fn matches_filters(entry: &Entry, filters: &[Filter]) -> bool {
     for filter in filters {
         match filter {
             Filter::Recent => wants_recent = true,
+            // Where the entry is was settled by the listing itself.
+            Filter::In(_) => {}
             other => kinds.push(other),
         }
     }
@@ -146,12 +212,14 @@ fn matches_filters(entry: &Entry, filters: &[Filter]) -> bool {
         || kinds.iter().any(|kind| match kind {
             Filter::Folder => entry.is_dir,
             Filter::Extensions(list) => list.iter().any(|ext| ext == entry.extension()),
-            Filter::Any | Filter::Recent => true,
+            Filter::Any | Filter::Recent | Filter::In(_) => true,
         })
 }
 
 pub struct FilesProvider {
     index: Arc<RwLock<Vec<Entry>>>,
+    /// The indexed roots: folders inside them may be browsed and their files opened.
+    roots: Vec<PathBuf>,
 }
 
 fn expand_home(root: &str) -> Option<PathBuf> {
@@ -270,12 +338,13 @@ impl FilesProvider {
         let roots: Vec<PathBuf> = roots.iter().filter_map(|root| expand_home(root)).collect();
         let index = Arc::new(RwLock::new(Vec::new()));
         let shared = Arc::clone(&index);
+        let scanned = roots.clone();
 
         let _ = std::thread::Builder::new()
             .name("aujar-files-index".into())
             .spawn(move || {
                 loop {
-                    let mut entries = scan(&roots, max_depth);
+                    let mut entries = scan(&scanned, max_depth);
 
                     merge_recent(&mut entries);
 
@@ -298,14 +367,110 @@ impl FilesProvider {
                 }
             });
 
-        Self { index }
+        Self { index, roots }
     }
 
     #[cfg(test)]
     fn from_entries(entries: Vec<Entry>) -> Self {
+        Self::with_roots(entries, vec![PathBuf::from("/home/u")])
+    }
+
+    #[cfg(test)]
+    fn with_roots(entries: Vec<Entry>, roots: Vec<PathBuf>) -> Self {
         Self {
             index: Arc::new(RwLock::new(entries)),
+            roots,
         }
+    }
+
+    /// Whether `path` lies inside one of the indexed roots (whole components; no `..`).
+    fn in_roots(&self, path: &Path) -> bool {
+        path.is_absolute()
+            && path
+                .components()
+                .all(|part| !matches!(part, Component::ParentDir | Component::CurDir))
+            && self.roots.iter().any(|root| path.starts_with(root))
+    }
+
+    /// One folder's contents for `in:<folder>`: folders first, then A to Z, hidden files left
+    /// out. Read from the disk each time, so it is never stale.
+    fn list_folder(&self, folder: &Path, text: &str, filters: &[Filter]) -> Vec<SearchResult> {
+        if !self.in_roots(folder) {
+            return Vec::new();
+        }
+
+        let Ok(read_dir) = fs::read_dir(folder) else {
+            return Vec::new();
+        };
+
+        let mut entries: Vec<Entry> = read_dir
+            .flatten()
+            .filter_map(|item| {
+                let name = item.file_name().to_string_lossy().into_owned();
+
+                if name.starts_with('.') {
+                    return None;
+                }
+
+                // Followed, so a link to a folder opens as a folder; broken links are left out.
+                let meta = fs::metadata(item.path()).ok()?;
+                let modified = meta
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                    .map_or(0, |elapsed| elapsed.as_secs());
+
+                Some(make_entry(item.path(), name, meta.is_dir(), modified))
+            })
+            .filter(|entry| matches_filters(entry, filters))
+            .filter(|entry| text.is_empty() || entry.name_lower.contains(text))
+            .collect();
+
+        entries.sort_by(|a, b| {
+            b.is_dir
+                .cmp(&a.is_dir)
+                .then_with(|| a.name_lower.cmp(&b.name_lower))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        entries.truncate(FOLDER_MAX);
+
+        let count = entries.len() as u32;
+
+        entries
+            .iter()
+            .enumerate()
+            .map(|(order, entry)| to_result(entry, 560 + (count - order as u32)))
+            .collect()
+    }
+}
+
+/// The result for `entry`, with its size and date for the UI's subtitle ("57 KB, 3 days ago").
+fn to_result(entry: &Entry, score: u32) -> SearchResult {
+    let meta = fs::metadata(&entry.path).ok();
+    let size = match &meta {
+        Some(meta) if !entry.is_dir => meta.len(),
+        _ => 0,
+    };
+    let modified = meta
+        .as_ref()
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map_or(entry.modified, |elapsed| elapsed.as_secs());
+
+    SearchResult {
+        id: format!("files:open:{}", entry.path.display()),
+        title: entry.name.clone(),
+        subtitle: Some(pretty_parent(&entry.path)),
+        kind: if entry.is_dir {
+            ResultKind::Folder
+        } else {
+            ResultKind::File
+        },
+        score,
+        icon: None,
+        detail: Some(format!("meta:{size}:{modified}")),
+        weather: None,
+        quote: None,
     }
 }
 
@@ -330,6 +495,13 @@ impl Provider for FilesProvider {
 
     fn search(&self, query: &str) -> Vec<SearchResult> {
         let (text, filters) = parse_query(query);
+
+        if let Some(folder) = filters.iter().find_map(|filter| match filter {
+            Filter::In(folder) => Some(folder.clone()),
+            _ => None,
+        }) {
+            return self.list_folder(&folder, &text, &filters);
+        }
 
         // Plain searches need two characters (and never fire for `10 km to mi`);
         // filters like `kind:pdf` may stand alone.
@@ -391,40 +563,9 @@ impl Provider for FilesProvider {
 
         hits.into_iter()
             .enumerate()
-            .map(|(order, (_, position))| {
-                let entry = &index[position];
-
-                // Size and date for the row's subtitle, which the UI words ("57 KB, 3 days
-                // ago"). Only the few results shown are looked at.
-                let meta = fs::metadata(&entry.path).ok();
-                let size = match &meta {
-                    Some(meta) if !entry.is_dir => meta.len(),
-                    _ => 0,
-                };
-                let modified = meta
-                    .as_ref()
-                    .and_then(|meta| meta.modified().ok())
-                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                    .map_or(entry.modified, |elapsed| elapsed.as_secs());
-
-                SearchResult {
-                    id: format!("files:open:{}", entry.path.display()),
-                    title: entry.name.clone(),
-                    subtitle: Some(pretty_parent(&entry.path)),
-                    kind: if entry.is_dir {
-                        ResultKind::Folder
-                    } else {
-                        ResultKind::File
-                    },
-                    // Results are already ordered; the score only has to keep that order and
-                    // stay below applications for plain searches.
-                    score: 560 + (count - order as u32),
-                    icon: None,
-                    detail: Some(format!("meta:{size}:{modified}")),
-                    weather: None,
-                    quote: None,
-                }
-            })
+            // Results are already ordered; the score only has to keep that order and stay below
+            // applications for plain searches. Only the few results shown are looked at.
+            .map(|(order, (_, position))| to_result(&index[position], 560 + (count - order as u32)))
             .collect()
     }
 
@@ -436,17 +577,30 @@ impl Provider for FilesProvider {
         };
 
         let path = PathBuf::from(path);
-        let index = self.index.read().ok()?;
-        let entry = index.iter().find(|entry| entry.path == path)?;
+        let indexed = self
+            .index
+            .read()
+            .ok()?
+            .iter()
+            .any(|entry| entry.path == path);
 
+        // A folder listing shows what is on the disk now, beyond the index's depth too.
+        if !indexed && !(self.in_roots(&path) && fs::symlink_metadata(&path).is_ok()) {
+            return None;
+        }
+
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
         let target = if reveal {
-            entry.path.parent().unwrap_or(&entry.path).to_path_buf()
+            path.parent().unwrap_or(&path).to_path_buf()
         } else {
-            entry.path.clone()
+            path.clone()
         };
 
         Some(Ok(LaunchSpec {
-            title: entry.name.clone(),
+            title: name,
             program: "xdg-open".to_owned(),
             args: vec![target.to_string_lossy().into_owned()],
         }))
@@ -620,6 +774,102 @@ mod tests {
                 .windows(2)
                 .all(|pair| pair[0].score >= pair[1].score)
         );
+    }
+
+    /// A fresh folder under the temp dir, removed by the caller.
+    fn temp_folder(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "aujar-files-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn folder_token_round_trips_spaces_and_percents() {
+        let folder = Path::new("/home/u/My Files/100% done\ttab");
+        let token = folder_token(folder);
+
+        assert_eq!(token, "in:/home/u/My%20Files/100%25%20done%09tab");
+        assert_eq!(token.split_whitespace().count(), 1);
+        assert_eq!(
+            decode_folder(token.strip_prefix("in:").unwrap()).as_deref(),
+            Some(folder)
+        );
+
+        // Not absolute, or broken escapes: nothing.
+        assert!(decode_folder("relative").is_none());
+        assert!(decode_folder("/a%2").is_none());
+        assert!(decode_folder("/a%zz").is_none());
+    }
+
+    #[test]
+    fn lists_a_folder_folders_first_then_a_to_z() {
+        let dir = temp_folder("list");
+        let inner = dir.join("Big Folder");
+
+        fs::create_dir_all(inner.join("deep")).unwrap();
+        fs::write(dir.join("b.txt"), "b").unwrap();
+        fs::write(dir.join("A.pdf"), "a").unwrap();
+        fs::write(dir.join(".hidden"), "h").unwrap();
+        fs::create_dir_all(dir.join("zeta")).unwrap();
+
+        let provider = FilesProvider::with_roots(Vec::new(), vec![dir.clone()]);
+        let titles = |query: String| -> Vec<String> {
+            provider
+                .search(&query)
+                .into_iter()
+                .map(|result| result.title)
+                .collect()
+        };
+        let here = folder_token(&dir);
+
+        assert_eq!(
+            titles(here.clone()),
+            ["Big Folder", "zeta", "A.pdf", "b.txt"]
+        );
+        // Text and kinds narrow it; a one-letter filter is fine inside a folder.
+        assert_eq!(titles(format!("{here} b")), ["Big Folder", "b.txt"]);
+        assert_eq!(titles(format!("{here} kind:pdf")), ["A.pdf"]);
+        // A folder with a space in its name, beyond the (empty) index.
+        assert_eq!(titles(folder_token(&inner)), ["deep"]);
+
+        // Kinds and ids say what can be opened, and it resolves although it is not indexed.
+        let results = provider.search(&here);
+        assert_eq!(results[0].kind, ResultKind::Folder);
+        assert!(
+            provider
+                .resolve(&format!("files:open:{}", dir.join("b.txt").display()))
+                .is_some()
+        );
+
+        // Outside the roots: nothing listed, nothing opened.
+        let elsewhere = FilesProvider::with_roots(Vec::new(), vec![PathBuf::from("/home/u")]);
+        assert!(elsewhere.search(&here).is_empty());
+        assert!(
+            elsewhere
+                .resolve(&format!("files:open:{}", dir.join("b.txt").display()))
+                .is_none()
+        );
+        assert!(provider.search("in:/etc").is_empty());
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn roots_are_whole_components_without_dot_dot() {
+        let provider = FilesProvider::with_roots(Vec::new(), vec![PathBuf::from("/home/u")]);
+
+        assert!(provider.in_roots(Path::new("/home/u/Documents")));
+        assert!(provider.in_roots(Path::new("/home/u")));
+        assert!(!provider.in_roots(Path::new("/home/u2/Documents")));
+        assert!(!provider.in_roots(Path::new("/home/u/../root")));
+        assert!(!provider.in_roots(Path::new("home/u/x")));
     }
 
     #[test]

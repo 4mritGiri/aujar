@@ -331,7 +331,7 @@ impl LauncherView {
                 this.mouse_drag_to(end, event.pressed_button == Some(MouseButton::Left), cx);
             }));
 
-        let token = self.scope_token();
+        let token = self.folder_token(cx).or_else(|| self.scope_token());
 
         // "Applications" waits in the empty field, like a placeholder, until you type; once a
         // chip is picked, its token stands in front of the caret instead.

@@ -273,11 +273,152 @@ pub fn is_image_name(name: &str) -> bool {
         })
 }
 
+/// The query word that lists `folder` in the launcher: `in:` and the path with `%`,
+/// whitespace and control characters percent-encoded, so it stays one word. The daemon reads
+/// it back (`aujar_launcher`'s `files::folder_token`; a test on each side pins the format).
+pub fn folder_token(folder: &Path) -> String {
+    let text = folder.to_string_lossy();
+    let mut token = String::with_capacity(text.len() + 3);
+
+    token.push_str("in:");
+
+    for c in text.chars() {
+        if c == '%' || c.is_whitespace() || c.is_control() {
+            let mut bytes = [0u8; 4];
+
+            for byte in c.encode_utf8(&mut bytes).bytes() {
+                token.push_str(&format!("%{byte:02X}"));
+            }
+        } else {
+            token.push(c);
+        }
+    }
+
+    token
+}
+
+/// Folders that must never go to the Trash from a click: the file system root and home.
+pub fn is_protected_folder(path: &Path) -> bool {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+
+    path.parent().is_none() || home.as_deref() == Some(path)
+}
+
+/// Move `path` (a file or a whole folder) to the desktop's Trash, where it can be restored.
+/// Blocking: run it off the UI thread. The error is a short sentence for the status line.
+pub fn move_to_trash(path: &Path) -> Result<(), String> {
+    if is_protected_folder(path) {
+        return Err("That folder can't go to the Trash".to_owned());
+    }
+
+    if fs::symlink_metadata(path).is_err() {
+        return Err("It's no longer there".to_owned());
+    }
+
+    trash_command(path)
+}
+
+#[cfg(target_os = "linux")]
+fn trash_command(path: &Path) -> Result<(), String> {
+    // GLib's `gio` is on nearly every desktop; `trash-put` (trash-cli) is the fallback.
+    for (program, args) in [("gio", &["trash", "--"][..]), ("trash-put", &["--"][..])] {
+        match Command::new(program).args(args).arg(path).output() {
+            Ok(output) if output.status.success() => return Ok(()),
+            Ok(output) => return Err(first_error_line(&output.stderr)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+
+    Err("No Trash tool found: install gio (libglib2.0-bin) or trash-cli".to_owned())
+}
+
+#[cfg(target_os = "macos")]
+fn trash_command(path: &Path) -> Result<(), String> {
+    let output = Command::new("osascript")
+        .args([
+            "-e",
+            "on run argv",
+            "-e",
+            "tell application \"Finder\" to delete (POSIX file (item 1 of argv) as alias)",
+            "-e",
+            "end run",
+        ])
+        .arg(path)
+        .output()
+        .map_err(|error| error.to_string())?;
+
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(first_error_line(&output.stderr))
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn trash_command(path: &Path) -> Result<(), String> {
+    // The path travels in the environment, never inside the script text.
+    let script = "Add-Type -AssemblyName Microsoft.VisualBasic; $p = $env:AUJAR_TRASH_PATH; \
+                  if (Test-Path -LiteralPath $p -PathType Container) { \
+                  [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin') \
+                  } else { \
+                  [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin') }";
+    let output = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("AUJAR_TRASH_PATH", path)
+        .output()
+        .map_err(|error| error.to_string())?;
+
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(first_error_line(&output.stderr))
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn trash_command(_path: &Path) -> Result<(), String> {
+    Err("Moving to the Trash isn't supported here".to_owned())
+}
+
+/// The first non-empty line a tool printed on failure, or a generic sentence.
+fn first_error_line(stderr: &[u8]) -> String {
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map_or_else(|| "Couldn't move it to the Trash".to_owned(), str::to_owned)
+}
+
 // region:    --- Tests
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_token_matches_the_daemons_format() {
+        // Same expectation as aujar_launcher's files tests: keep the two in step.
+        let folder = Path::new("/home/u/My Files/100% done\ttab");
+
+        assert_eq!(
+            folder_token(folder),
+            "in:/home/u/My%20Files/100%25%20done%09tab"
+        );
+    }
+
+    #[test]
+    fn root_and_home_never_go_to_the_trash() {
+        assert!(is_protected_folder(Path::new("/")));
+
+        if let Some(home) = std::env::var_os("HOME") {
+            assert!(is_protected_folder(Path::new(&home)));
+        }
+
+        assert!(!is_protected_folder(Path::new("/tmp/aujar-some-file.txt")));
+        assert!(move_to_trash(Path::new("/")).is_err());
+        assert!(move_to_trash(Path::new("/definitely/not/here.txt")).is_err());
+    }
 
     #[test]
     fn file_details_become_a_readable_subtitle() {
