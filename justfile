@@ -41,15 +41,26 @@ _audit-if-installed:
 # ---- releasing ----
 
 # CI bumps the version everywhere, dates the changelog, tags, builds and publishes the pre-release.
-# Publish a pre-release from master's last green commit:  just publish minor  (patch|minor|major)
+# This checks first what would stop it (CI on master, the tag, the changelog), as publish-dry does.
+# Publish from master's last green commit:  just publish minor  (patch|minor|major)
 publish bump="patch":
-    gh workflow run release.yml --ref master -f bump={{bump}}
-    @echo "Started. Follow it with: gh run watch"
+    scripts/publish.sh run {{ bump }}
+
+# What `just publish` would release and whether it can: nothing is started
+publish-dry bump="patch":
+    scripts/publish.sh dry {{ bump }}
 
 # Build and publish a tag that already exists (its run failed), without a new version
 publish-tag tag:
-    gh workflow run release.yml --ref master -f tag={{tag}}
-    @echo "Started. Follow it with: gh run watch"
+    scripts/publish.sh tag {{ tag }}
+
+# Delete a tag that has no GitHub release, here and on GitHub (asks first):  just publish-clean v0.2.1
+publish-clean tag:
+    scripts/publish.sh clean {{ tag }}
+
+# The latest release runs
+publish-status:
+    scripts/publish.sh status
 
 # ---- daily loop ----
 
@@ -74,7 +85,7 @@ dev-offline:
 # Record real answers of the online lookups into dev/fixtures (needs the network once).
 # Your own queries:  just record-fixtures "define ephemeral" "weather oslo"
 record-fixtures *QUERIES:
-    ./scripts/record-fixtures.sh {{QUERIES}}
+    ./scripts/record-fixtures.sh {{ QUERIES }}
 
 # Re-run `cargo check` for the platform crates on every save (fast feedback in a terminal).
 watch:
@@ -82,11 +93,11 @@ watch:
 
 # Re-run the tests of one crate on every save:  just watch-test aujar-rename
 watch-test crate:
-    cargo watch -q -c -x 'test -p {{crate}}'
+    cargo watch -q -c -x 'test -p {{ crate }}'
 
 # Tests of one crate:  just test-crate aujar-rename
 test-crate crate *ARGS:
-    cargo test -p {{crate}} {{ARGS}}
+    cargo test -p {{ crate }} {{ ARGS }}
 
 # The test suite with cargo-nextest: parallel, readable failures (cargo install cargo-nextest).
 nextest:
@@ -128,7 +139,7 @@ lab-down:
 
 # Run an aujar command as one of the lab machines:  just lab a mwb status
 lab side *ARGS:
-    ./scripts/mwb-lab.sh {{side}} {{ARGS}}
+    ./scripts/mwb-lab.sh {{ side }} {{ ARGS }}
 
 # ---- code quality ----
 
