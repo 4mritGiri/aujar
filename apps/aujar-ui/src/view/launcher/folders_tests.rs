@@ -48,7 +48,7 @@ fn going_up_stops_at_the_roots() {
 
 #[test]
 fn roots_expand_home_and_skip_relative_ones() {
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+    if let Some(home) = aujar_config::platform::home_dir() {
         assert_eq!(expand("~"), Some(home.clone()));
         assert_eq!(expand("~/Documents"), Some(home.join("Documents")));
     }

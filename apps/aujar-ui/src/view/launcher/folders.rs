@@ -22,9 +22,10 @@ pub fn file_path(hit: &SearchHit) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// `~` and absolute roots from the settings, as paths.
+/// `~` and absolute roots from the settings, as paths. `~` is the user's home: `HOME`, or
+/// `USERPROFILE` on Windows (as the daemon expands it, so both agree on the roots).
 fn expand(root: &str) -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = aujar_config::platform::home_dir();
 
     match root.strip_prefix('~') {
         Some("") => home,

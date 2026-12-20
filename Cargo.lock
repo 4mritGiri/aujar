@@ -708,6 +708,7 @@ dependencies = [
 name = "aujar-launcher"
 version = "0.2.0"
 dependencies = [
+ "aujar-config",
  "aujar-market",
  "aujar-nepali-date",
  "aujar-nexdesk",

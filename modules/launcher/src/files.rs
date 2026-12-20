@@ -222,13 +222,14 @@ pub struct FilesProvider {
     roots: Vec<PathBuf>,
 }
 
+/// `~` is the user's home: `HOME`, or `USERPROFILE` on Windows.
 fn expand_home(root: &str) -> Option<PathBuf> {
     if root == "~" {
-        return std::env::var_os("HOME").map(PathBuf::from);
+        return aujar_config::platform::home_dir();
     }
 
     if let Some(rest) = root.strip_prefix("~/") {
-        return std::env::var_os("HOME").map(|home| PathBuf::from(home).join(rest));
+        return aujar_config::platform::home_dir().map(|home| home.join(rest));
     }
 
     let path = PathBuf::from(root);
@@ -875,6 +876,7 @@ mod tests {
     #[test]
     fn expands_home() {
         assert!(expand_home("relative/path").is_none());
-        assert_eq!(expand_home("/abs"), Some(PathBuf::from("/abs")));
+        let absolute = if cfg!(windows) { r"C:\abs" } else { "/abs" };
+        assert_eq!(expand_home(absolute), Some(PathBuf::from(absolute)));
     }
 }

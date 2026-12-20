@@ -8,6 +8,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+aujar-config = { workspace = true }
 aujar-nexdesk = { workspace = true }
 aujar-market = { workspace = true }
 aujar-nepali-date = { workspace = true }
