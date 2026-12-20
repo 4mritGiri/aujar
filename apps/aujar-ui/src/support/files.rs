@@ -174,7 +174,7 @@ pub fn file_kind(path: &Path, is_dir: bool) -> String {
 
 /// `~/Downloads` for `/home/me/Downloads`.
 pub fn pretty_folder(dir: &Path) -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = aujar_config::platform::home_dir();
 
     pretty_folder_in(dir, home.as_deref())
 }
@@ -299,7 +299,7 @@ pub fn folder_token(folder: &Path) -> String {
 
 /// Folders that must never go to the Trash from a click: the file system root and home.
 pub fn is_protected_folder(path: &Path) -> bool {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = aujar_config::platform::home_dir();
 
     path.parent().is_none() || home.as_deref() == Some(path)
 }
@@ -411,8 +411,8 @@ mod tests {
     fn root_and_home_never_go_to_the_trash() {
         assert!(is_protected_folder(Path::new("/")));
 
-        if let Some(home) = std::env::var_os("HOME") {
-            assert!(is_protected_folder(Path::new(&home)));
+        if let Some(home) = aujar_config::platform::home_dir() {
+            assert!(is_protected_folder(&home));
         }
 
         assert!(!is_protected_folder(Path::new("/tmp/aujar-some-file.txt")));
