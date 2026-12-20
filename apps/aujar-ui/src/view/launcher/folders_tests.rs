@@ -53,7 +53,9 @@ fn roots_expand_home_and_skip_relative_ones() {
         assert_eq!(expand("~/Documents"), Some(home.join("Documents")));
     }
 
-    assert_eq!(expand("/data"), Some(PathBuf::from("/data")));
+    // What counts as absolute is per platform: `/data` is only rooted on Windows, not absolute.
+    let absolute = if cfg!(windows) { r"C:\data" } else { "/data" };
+    assert_eq!(expand(absolute), Some(PathBuf::from(absolute)));
     assert_eq!(expand("relative"), None);
     assert_eq!(expand("~other"), None);
 }
