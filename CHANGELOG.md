@@ -25,6 +25,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   that page in the launcher.
 - **Remove several clipboard entries at once:** Ctrl+click or Shift+click rows (or the Select
   button, or Shift+Up/Down), then Delete or the red button; it asks first.
+- **Release tasks:** `just publish-dry` shows what a release would be and whether it can run
+  (CI on master, the tag, the changelog); `just publish` checks the same before starting;
+  `just publish-clean vX.Y.Z` deletes a tag that has no release; `just publish-status`.
 
 ### Changed
 - **One click selects, a double-click opens** (rows and tiles), like Finder and Spotlight; the
@@ -56,6 +59,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   (`macos-13`, `macos-14`), so the run waited a day and was cancelled before uploading anything.
   Both Macs now build on `macos-latest` (Intel cross-compiled), every job has a time limit, and
   a tag whose run failed can be published again with `just publish-tag vX.Y.Z`.
+- **The release step failed after every build passed:** Mouse Borders left its staging folders
+  among the files to publish, and the checksums stopped at them. Only the archives are published
+  now, and `SHA256SUMS` no longer lists itself, so `sha256sum -c SHA256SUMS` checks clean.
+- **Windows: `~` in folder roots, and the home folder in the Trash:** Windows has `USERPROFILE`,
+  not `HOME`, so `~` roots were dropped, folders were not shown as `~/...`, and the home folder was
+  not protected from Move to Trash. Both the launcher and the UI now use the platform's home.
 
 ## [0.2.0] - 2026-12-15
 
