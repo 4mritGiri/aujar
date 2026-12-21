@@ -388,13 +388,10 @@ Size=48
 
         let chain = vec![load_theme("Mine", &[dir.path().to_path_buf()]).unwrap()];
 
+        // Compared as paths: on Windows the theme's "places/scalable" keeps its `/`.
         assert_eq!(
-            find_in(&chain, "folder"),
-            Some(
-                root.join("places/scalable/folder.svg")
-                    .to_string_lossy()
-                    .into_owned()
-            )
+            find_in(&chain, "folder").map(PathBuf::from),
+            Some(root.join("places").join("scalable").join("folder.svg"))
         );
         assert_eq!(find_in(&chain, "folder-music"), None);
         assert!(load_theme("../etc", &[dir.path().to_path_buf()]).is_none());

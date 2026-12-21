@@ -423,6 +423,8 @@ mod tests {
         assert_eq!(reason_from("", "ftp://x"), "it did not say why");
     }
 
+    // gio and gvfs exist only on Unix desktops, where `/run/...` is an absolute path.
+    #[cfg(unix)]
     #[test]
     fn gio_info_names_the_local_folder() {
         let info = "display name: media on nas\nuri: smb://nas/media/\n\
