@@ -17,7 +17,7 @@ pub fn cycle_index(count: usize, current: usize, delta: isize) -> usize {
 
 /// The file-type chips of the Files view: label, the `kind:` word the daemon understands, and
 /// the icon on the chip and on the token in the search bar.
-pub const FILE_KINDS: [(&str, &str, &str); 8] = [
+pub const FILE_KINDS: [(&str, &str, &str); 9] = [
     ("Documents", "document", "icons/file-text.svg"),
     ("PDFs", "pdf", "icons/pdf.svg"),
     ("Images", "image", "icons/image.svg"),
@@ -26,6 +26,8 @@ pub const FILE_KINDS: [(&str, &str, &str); 8] = [
     ("Archives", "archive", "icons/archive.svg"),
     ("Code", "code", "icons/code.svg"),
     ("Folders", "folder", "icons/folder.svg"),
+    // Not a file type: the file servers to connect to (see `network_page`).
+    ("Network", "network", "icons/server.svg"),
 ];
 
 /// The icon of an Applications group chip.

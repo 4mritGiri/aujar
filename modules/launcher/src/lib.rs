@@ -14,7 +14,6 @@ mod nepse;
 mod nexdesk;
 mod options;
 mod panels;
-mod places;
 mod ranking;
 mod recent;
 mod shell;

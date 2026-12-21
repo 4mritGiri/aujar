@@ -1,4 +1,5 @@
 mod history;
+pub mod icon_theme;
 pub mod platform;
 mod settings;
 mod state;

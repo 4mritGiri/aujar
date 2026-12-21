@@ -389,7 +389,9 @@ impl LauncherView {
     }
 
     /// The "..." menu under the search bar: view options of the current view, tips, settings.
-    pub fn render_more(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The "..." menu, opening upward from its button at the end of the footer; `card_bottom`
+    /// is where the card (and so the footer) ends.
+    pub fn render_more(&self, card_bottom: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.more {
             return None;
         }
@@ -405,6 +407,9 @@ impl LauncherView {
         items.push((MoreAction::Tips, "Tips & shortcuts", false));
         items.push((MoreAction::Settings, "Settings", false));
 
+        // Above the footer (36 high) with a little air; never above the window's top.
+        let menu_h = items.len() as f32 * MENU_ROW_H + 10.0;
+        let top = (card_bottom - 36.0 - 6.0 - menu_h).max(6.0);
         let rows: Vec<AnyElement> = items
             .into_iter()
             .enumerate()
@@ -452,7 +457,7 @@ impl LauncherView {
                 .top_0()
                 .left_0()
                 .w_full()
-                .h(px(self.window_h.max(WINDOW_H)))
+                .h(px(card_bottom.max(top + menu_h)))
                 .child(
                     div()
                         .absolute()
@@ -465,8 +470,8 @@ impl LauncherView {
                 .child(
                     div()
                         .absolute()
-                        .top(px(60.))
-                        .right(px(256.))
+                        .top(px(top))
+                        .right(px(10.))
                         .w(px(MENU_W))
                         .py_1()
                         .rounded_lg()

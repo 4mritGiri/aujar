@@ -1,9 +1,11 @@
-//! Folder icons from the desktop's icon theme (`places/folder`, `folder-documents`, ...), so a
-//! folder looks the way it does in the file manager: Yaru's orange, WhiteSur's blue, and so on.
+//! Place icons from the desktop's icon theme (`folder`, `folder-documents`, `folder-remote`,
+//! `network-server`, ...), so folders and servers look the way they do in the file manager:
+//! Yaru's orange folders, WhiteSur's blue ones, and so on. Shared by the daemon (folder results)
+//! and the UI (the network page).
 //!
-//! Unlike [`crate::icons`], which probes fixed paths for application icons, this follows the
-//! theme's own `index.theme`: themes lay their folders out differently (`256x256/places/` in
-//! Yaru, `places/scalable/` in WhiteSur), and a theme may inherit its folders from another.
+//! This follows the theme's own `index.theme`: themes lay their icons out differently
+//! (`256x256/places/` in Yaru, `places/scalable/` in WhiteSur), and a theme may inherit its
+//! icons from another. The theme is read once per process.
 
 use std::{
     collections::HashMap,
@@ -11,7 +13,7 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-/// Themes tried after the desktop's own (and what it inherits), as `icons.rs` does.
+/// Themes tried after the desktop's own (and what it inherits).
 const FALLBACK_THEMES: [&str; 5] = ["Yaru", "Adwaita", "Papirus", "breeze", "hicolor"];
 
 /// How deep `Inherits=` is followed (themes can form cycles).
@@ -225,22 +227,36 @@ fn find_in(chain: &[PlaceDirs], name: &str) -> Option<String> {
     })
 }
 
-/// The theme's picture for the place icon `name`, or for a plain folder when the theme has no
-/// such icon. Looked up once per name.
-fn place_icon(name: &str) -> Option<String> {
+/// The theme's picture for the first of `names` it has (`["folder-remote-smb",
+/// "folder-remote"]`). Looked up once per list.
+pub fn place_icon(names: &[&str]) -> Option<String> {
     static FOUND: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
 
     let found = FOUND.get_or_init(Mutex::default);
+    let key = names.join(",");
 
-    if let Some(icon) = found.lock().ok()?.get(name) {
+    if let Some(icon) = found.lock().ok()?.get(&key) {
         return icon.clone();
     }
 
     let chain = theme_chain();
-    let icon = find_in(chain, name).or_else(|| find_in(chain, "folder"));
+    let icon = names.iter().find_map(|name| find_in(chain, name));
 
-    found.lock().ok()?.insert(name.to_owned(), icon.clone());
+    found.lock().ok()?.insert(key, icon.clone());
     icon
+}
+
+/// The icon names for a server of protocol `scheme` (`smb`, `sftp`, ...), most specific first.
+pub fn server_icon_names(scheme: &str) -> [&'static str; 3] {
+    let specific = match scheme {
+        "smb" => "folder-remote-smb",
+        "sftp" | "ssh" => "folder-remote-ssh",
+        "ftp" | "ftps" => "folder-remote-ftp",
+        "nfs" => "folder-remote-nfs",
+        _ => "folder-remote",
+    };
+
+    [specific, "folder-remote", "network-server"]
 }
 
 /// The icon name for `folder`: the home folder and its standard folders have their own, as do
@@ -275,11 +291,24 @@ fn icon_name(folder: &Path, home: Option<&Path>, network: Option<&Path>) -> &'st
     }
 }
 
-/// The picture for `folder` in the desktop's icon theme, when it has one.
+/// The picture for `folder` in the desktop's icon theme, when it has one. A connected network
+/// location (a folder in `network`, gvfs's) gets its protocol's server icon.
 pub fn folder_icon(folder: &Path, network: Option<&Path>) -> Option<String> {
-    let home = aujar_config::platform::home_dir();
+    let home = crate::platform::home_dir();
+    let name = icon_name(folder, home.as_deref(), network);
 
-    place_icon(icon_name(folder, home.as_deref(), network))
+    if name == "folder-remote" {
+        let scheme = folder
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.split([':', '-']).next())
+            .unwrap_or_default();
+        let [specific, remote, server] = server_icon_names(scheme);
+
+        return place_icon(&[specific, remote, server, "folder"]);
+    }
+
+    place_icon(&[name, "folder"])
 }
 
 #[cfg(test)]
@@ -402,5 +431,15 @@ Size=48
             Some("WhiteSur-dark".to_owned())
         );
         assert_eq!(ini_value("[Icons]\nTheme=\n", "Theme"), None);
+    }
+
+    #[test]
+    fn servers_get_their_protocols_icon_first() {
+        assert_eq!(server_icon_names("smb")[0], "folder-remote-smb");
+        assert_eq!(server_icon_names("ssh")[0], "folder-remote-ssh");
+        assert_eq!(
+            server_icon_names("dav"),
+            ["folder-remote", "folder-remote", "network-server"]
+        );
     }
 }

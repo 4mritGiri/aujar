@@ -537,7 +537,7 @@ fn to_result(
         },
         score,
         icon: if entry.is_dir {
-            crate::places::folder_icon(&entry.path, network)
+            aujar_config::icon_theme::folder_icon(&entry.path, network)
         } else {
             None
         },

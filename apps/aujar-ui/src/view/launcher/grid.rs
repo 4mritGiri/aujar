@@ -20,18 +20,19 @@ pub use crate::support::files::is_image_name;
 /// Where each tile of the Files grid sits among the list's children: a "Suggestions" header and
 /// its rows (when there are suggestions), then a "Recents" header and its rows.
 pub fn files_grid_rows(suggested: usize, total: usize) -> Vec<usize> {
-    let mut rows = Vec::with_capacity(total);
+    sections_grid_rows(&[suggested, total.saturating_sub(suggested)])
+}
+
+/// Where each tile sits among the list's children when the grid has sections of `lengths`
+/// tiles, each under its header (empty sections are left out).
+pub fn sections_grid_rows(lengths: &[usize]) -> Vec<usize> {
+    let mut rows = Vec::with_capacity(lengths.iter().sum());
     let mut child = 0;
 
-    if suggested > 0 {
+    for &length in lengths.iter().filter(|length| **length > 0) {
         child += 1;
-        rows.extend((0..suggested).map(|index| child + index / GRID_COLS));
-        child += suggested.div_ceil(GRID_COLS);
-    }
-
-    if total > suggested {
-        child += 1;
-        rows.extend((0..total - suggested).map(|index| child + index / GRID_COLS));
+        rows.extend((0..length).map(|index| child + index / GRID_COLS));
+        child += length.div_ceil(GRID_COLS);
     }
 
     rows
@@ -93,10 +94,13 @@ impl LauncherView {
                 .all(|hit| matches!(hit.kind.as_str(), "file" | "folder"))
     }
 
-    /// Results are drawn as a grid of tiles (Applications, or the recent files), not as a list
-    /// ("View as List" in the "..." menu turns the grids off).
+    /// Results are drawn as a grid of tiles (Applications, the recent files, the network page),
+    /// not as a list ("View as List" in the "..." menu turns the grids off).
     pub fn grid_active(&self) -> bool {
-        !apps_as_list() && (self.is_grid_list(&self.results) || self.is_files_grid(&self.results))
+        !apps_as_list()
+            && (self.is_grid_list(&self.results)
+                || self.is_files_grid(&self.results)
+                || self.is_network_grid(&self.results))
     }
 
     /// Move the selection across (`+-1`) or down (`+-GRID_COLS`) the tiles, without wrapping.
@@ -116,7 +120,7 @@ impl LauncherView {
     fn render_tile(&self, index: usize, hit: &SearchHit, cx: &mut Context<Self>) -> AnyElement {
         let pal = self.palette;
         let selected = index == self.selected;
-        let is_file = matches!(hit.kind.as_str(), "file" | "folder");
+        let is_file = matches!(hit.kind.as_str(), "file" | "folder" | "network");
 
         div()
             .id(SharedString::from(format!("tile-{index}")))
@@ -213,7 +217,7 @@ impl LauncherView {
 
         self.leading(
             hit,
-            if matches!(hit.kind.as_str(), "file" | "folder") {
+            if matches!(hit.kind.as_str(), "file" | "folder" | "network") {
                 52.
             } else {
                 48.
@@ -264,7 +268,11 @@ impl LauncherView {
     pub fn render_grid(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut rows: Vec<AnyElement> = Vec::new();
 
-        if let Some(folder) = self
+        if self.is_network_grid(&self.results) {
+            for (title, range) in self.network_sections() {
+                self.push_grid_section(&mut rows, title, range, cx);
+            }
+        } else if let Some(folder) = self
             .folder
             .as_deref()
             .filter(|_| self.is_files_grid(&self.results))

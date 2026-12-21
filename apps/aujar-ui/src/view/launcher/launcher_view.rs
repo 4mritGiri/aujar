@@ -11,7 +11,7 @@
 //! keys, compose) work in the search field; see `ime.rs`.
 
 use super::chips::{app_group, is_listing_query, scope_keeps};
-use super::grid::{GRID_COLS, apps_as_list, files_grid_rows};
+use super::grid::{GRID_COLS, apps_as_list, files_grid_rows, sections_grid_rows};
 use super::menu::ContextMenu;
 use super::preview::Preview;
 use super::scope::Quick;
@@ -451,6 +451,8 @@ impl LauncherView {
 
         if files_grid {
             row_index.extend(files_grid_rows(suggested, sections.len()));
+        } else if self.is_network_grid(&hits) {
+            row_index.extend(sections_grid_rows(&self.network_section_lengths(&hits)));
         } else if grid && !apps_as_list() {
             row_index.extend((0..sections.len()).map(|index| 1 + index / GRID_COLS));
         } else {
@@ -564,6 +566,14 @@ impl LauncherView {
                 "Network location \u{b7} {}",
                 network::protocol_name(network::scheme_of(&name).unwrap_or_default())
             ));
+        }
+
+        // The Network chip: the page's own tiles, and a hint for what to type.
+        if self.on_network_page() {
+            let (page, hint) = self.network_page_hits();
+
+            hits = page;
+            self.notice = hint;
         }
 
         // An empty folder (or nothing in it matching) says so instead of a blank card.
@@ -1014,6 +1024,9 @@ impl LauncherView {
             "network" => {
                 if let Some(address) = crate::support::network::address_of(&hit) {
                     self.connect_network(address.to_owned(), cx);
+                } else if let Some(prefix) = super::network_page::new_connection_prefix(&hit) {
+                    // A protocol tile: its prefix in the field, the server is typed after it.
+                    self.set_query(prefix, cx);
                 }
 
                 return;

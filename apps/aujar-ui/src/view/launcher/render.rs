@@ -86,7 +86,6 @@ impl Render for LauncherView {
                 .or_else(|| self.render_clip_header(cx))
         };
         let tips_panel = tips_on.then(|| self.render_tips(cx));
-        let more_menu = self.render_more(cx);
         let movable = self.settings.appearance.launcher_movable;
 
         // Like Spotlight: with nothing to show, only the search field and its buttons remain.
@@ -113,11 +112,39 @@ impl Render for LauncherView {
         // height setting is the most it grows (and what dragging its bottom edge changes).
         let fits =
             !settings_mode && !tips_on && !rows_empty && !has_preview && self.resize.is_none();
+        // What the card shows; the fitted height settles once for it (selection and hover are
+        // left out on purpose, so they never resize the card).
+        let fit_key = {
+            use std::hash::{Hash, Hasher};
+
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+
+            for hit in &self.results {
+                hit.id.hash(&mut hasher);
+                hit.subtitle.hash(&mut hasher);
+            }
+
+            (
+                grid,
+                &self.folder,
+                self.file_kind,
+                self.chip.map(|chip| chip as u8),
+                &self.group,
+                &self.notice,
+                &self.status,
+                chips.is_some(),
+                clip_header.is_some(),
+                show_footer,
+            )
+                .hash(&mut hasher);
+            hasher.finish()
+        };
         let card_h = match settings_card_h {
             Some(height) => height,
-            None if !rows_empty || tips_on => self
-                .fit
-                .height(self.settings.appearance.height as f32, fits),
+            None if !rows_empty || tips_on => {
+                self.fit
+                    .height(self.settings.appearance.height as f32, fits, fit_key)
+            }
             None => {
                 self.fit.card_h = None;
                 CARD_SHORT_H
@@ -126,15 +153,14 @@ impl Render for LauncherView {
 
         // Fit the window to what is drawn: the search row alone, or the row and the card. The
         // "..." menu hangs below the row and needs some room even when nothing else shows.
-        let mut want_h = if has_card {
+        let want_h = if has_card {
             ROW_H + ROW_GAP + card_h
         } else {
             ROW_H
         };
 
-        if self.more {
-            want_h = want_h.max(ROW_H + ROW_GAP + 150.0);
-        }
+        // The "..." menu opens upward from the footer, at the card's bottom.
+        let more_menu = self.render_more(want_h, cx);
 
         // Settings mode may need a wider window than the configured launcher width, and the
         // Width slider changes it live. One place sizes the window, so the two never race.
@@ -211,45 +237,9 @@ impl Render for LauncherView {
                         ),
                 )
             })
-            // "...": view options, tips and settings, so nothing has to be remembered. It and the
-            // quick buttons step aside while you type, so the bar is about what you search.
-            .when(!typing || self.more, |this| {
-                this.child(
-                    div()
-                        .id("more")
-                        .tooltip(self.hover_tip("More"))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(30.))
-                        .flex_shrink_0()
-                        .rounded_full()
-                        .cursor_pointer()
-                        .when(self.more, |this| this.bg(rgba(pal.accent_soft)))
-                        .when(!self.more, |this| {
-                            this.hover(|style| style.bg(rgba(pal.hover)))
-                        })
-                        .child(self.glyph(
-                            "icons/more.svg",
-                            18.,
-                            if self.more {
-                                pal.accent_fg
-                            } else {
-                                pal.text_dim
-                            },
-                        ))
-                        // The bar moves the window on mouse-down; this button must not.
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _event, _window, cx| {
-                                cx.stop_propagation();
-                                this.more = !this.more;
-                                cx.notify();
-                            }),
-                        ),
-                )
-            })
-            // The scope buttons and the gear sit inside the bar, after a hairline.
+            // The scope buttons and the gear sit inside the bar, after a hairline; they step
+            // aside while you type, so the bar is about what you search. ("..." is in the footer,
+            // next to Actions.)
             .when(!typing, |this| this.child(self.render_quick_buttons(cx)));
 
         let search_row = div()
@@ -288,7 +278,7 @@ impl Render for LauncherView {
                         .when(!full_preview, |this| {
                             this.child(
                                 self.fit
-                                    .measure(div(), &self.scroll, inner_h)
+                                    .measure(div(), &self.scroll, inner_h, fit_key)
                                     .id("results")
                                     .flex()
                                     .flex_col()
@@ -572,6 +562,44 @@ impl LauncherView {
                                 this.child(div().w(px(1.)).h(px(12.)).bg(rgba(pal.divider)))
                             })
                     }),
+            );
+
+        // "...": view options, tips and settings, at the end of the footer next to Actions.
+        let right = right
+            .child(div().w(px(1.)).h(px(12.)).bg(rgba(pal.divider)))
+            .child(
+                div()
+                    .id("more")
+                    .tooltip(self.hover_tip("More"))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(24.))
+                    .flex_shrink_0()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .when(self.more, |this| this.bg(rgba(pal.accent_soft)))
+                    .when(!self.more, |this| {
+                        this.hover(|style| style.bg(rgba(pal.hover)))
+                    })
+                    .child(self.glyph(
+                        "icons/more.svg",
+                        15.,
+                        if self.more {
+                            pal.accent_fg
+                        } else {
+                            pal.text_dim
+                        },
+                    ))
+                    // The footer moves the window on mouse-down; this button must not.
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _event, _window, cx| {
+                            cx.stop_propagation();
+                            this.more = !this.more;
+                            cx.notify();
+                        }),
+                    ),
             );
 
         div()

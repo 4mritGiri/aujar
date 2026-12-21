@@ -105,6 +105,7 @@ impl LauncherView {
 
                 match connected {
                     Ok(folder) => {
+                        this.remember_server(&address);
                         this.enter_folder(folder, cx);
                         return;
                     }
@@ -139,6 +140,11 @@ impl LauncherView {
         let Some(folder) = self.folder.clone() else {
             return false;
         };
+
+        if self.leave_location(&folder) {
+            self.edited(cx);
+            return true;
+        }
 
         match parent_within(&folder, &self.browse_roots()) {
             Some(parent) => {
