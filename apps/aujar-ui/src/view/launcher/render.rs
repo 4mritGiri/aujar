@@ -60,6 +60,7 @@ impl Render for LauncherView {
 
         let show_footer = self.settings.appearance.show_footer;
         let preview = if grid { None } else { self.render_preview(cx) };
+        let has_preview = preview.is_some();
         // A full-width pane hides the list (and so the divider).
         let full_preview = self.preview_full && preview.is_some();
         // The pane goes left or right of the list, with the draggable divider between them.
@@ -108,10 +109,19 @@ impl Render for LauncherView {
             || show_try;
         // Only the full card resizes at its bottom edge; the short one fits its few lines.
         let full_card = settings_mode || !rows_empty || tips_on;
+        // With a few results and no preview pane, the card is only as tall as they need; the
+        // height setting is the most it grows (and what dragging its bottom edge changes).
+        let fits =
+            !settings_mode && !tips_on && !rows_empty && !has_preview && self.resize.is_none();
         let card_h = match settings_card_h {
             Some(height) => height,
-            None if !rows_empty || tips_on => self.settings.appearance.height as f32,
-            None => CARD_SHORT_H,
+            None if !rows_empty || tips_on => self
+                .fit
+                .height(self.settings.appearance.height as f32, fits),
+            None => {
+                self.fit.card_h = None;
+                CARD_SHORT_H
+            }
         };
 
         // Fit the window to what is drawn: the search row alone, or the row and the card. The
@@ -277,7 +287,8 @@ impl Render for LauncherView {
                         })
                         .when(!full_preview, |this| {
                             this.child(
-                                div()
+                                self.fit
+                                    .measure(div(), &self.scroll, inner_h)
                                     .id("results")
                                     .flex()
                                     .flex_col()

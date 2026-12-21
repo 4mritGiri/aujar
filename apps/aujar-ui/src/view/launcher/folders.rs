@@ -4,11 +4,15 @@
 //!
 //! The listing itself is the daemon's: the query carries `in:<folder>` (see
 //! [`folder_token`]), and typing narrows the folder's contents.
+//!
+//! Network locations (`smb://nas/media`, `sftp://pi`, ...) are connected through gvfs (see
+//! `support::network`) and browsed the same way, from the folder gvfs shows them as.
 
 use super::confirm::PendingDelete;
 use super::launcher_view::LauncherView;
 use super::scope::Quick;
 use crate::support::files::{folder_token, is_protected_folder, move_to_trash, open_path};
+use crate::support::network::{self, ConnectError};
 use crate::theme::rounded_px;
 use aujar_ipc::SearchHit;
 use gpui::{AnyElement, Context, MouseButton, Window, div, prelude::*, px, rgb, rgba};
@@ -36,6 +40,25 @@ fn expand(root: &str) -> Option<PathBuf> {
     }
 }
 
+/// What a folder is called in the bar and above its tiles: its name, or for a network location
+/// a readable one ("media on nas" for gvfs's `smb-share:server=nas,share=media`).
+pub fn folder_label(folder: &Path) -> String {
+    let name = folder.file_name().map_or_else(
+        || folder.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+
+    if network::mounts_dir().as_deref() == Some(folder) {
+        return "Network Locations".to_owned();
+    }
+
+    if network::is_location(folder) {
+        return network::display_name(&name).unwrap_or(name);
+    }
+
+    name
+}
+
 /// The folder a step up from `folder` leads to, or `None` when `folder` is a root itself (the
 /// daemon lists nothing above the indexed roots).
 pub fn parent_within(folder: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
@@ -48,14 +71,54 @@ pub fn parent_within(folder: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
 }
 
 impl LauncherView {
-    /// The folders the daemon indexes (Settings › Files); only inside them can you browse.
+    /// The folders the daemon indexes (Settings › Files), and the network locations gvfs has
+    /// connected; only inside them can you browse.
     fn browse_roots(&self) -> Vec<PathBuf> {
         self.settings
             .files
             .roots
             .iter()
             .filter_map(|root| expand(root))
+            .chain(network::mounts_dir())
             .collect()
+    }
+
+    /// Enter on "Connect to smb://nas/media": connect in the background, then browse it here.
+    /// A server that wants a password opens in the file manager, which asks for it.
+    pub fn connect_network(&mut self, address: String, cx: &mut Context<Self>) {
+        self.status = None;
+        self.notice = Some(format!("Connecting to {address}\u{2026}"));
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let connected = cx
+                .background_executor()
+                .spawn({
+                    let address = address.clone();
+
+                    async move { network::connect(&address) }
+                })
+                .await;
+
+            let _ = this.update(cx, |this, cx| {
+                this.notice = None;
+
+                match connected {
+                    Ok(folder) => {
+                        this.enter_folder(folder, cx);
+                        return;
+                    }
+                    Err(error @ ConnectError::SignIn(_)) => {
+                        network::open_in_file_manager(&address);
+                        this.status = Some(format!("{}, then connect again here", error.message()));
+                    }
+                    Err(error) => this.status = Some(error.message()),
+                }
+
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Show `folder`'s contents: the Files view, with the folder as the token in the bar.
@@ -133,6 +196,9 @@ impl LauncherView {
         if let Some(path) = file_path(hit) {
             open_path(&path);
             self.close(window, cx);
+        } else if let Some(address) = network::address_of(hit) {
+            network::open_in_file_manager(address);
+            self.close(window, cx);
         }
     }
 
@@ -209,18 +275,9 @@ impl LauncherView {
     pub fn folder_token(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let folder = self.folder.as_deref()?;
         let pal = self.palette;
-        let name = folder.file_name().map_or_else(
-            || folder.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
+        let name = folder_label(folder);
         let up = match parent_within(folder, &self.browse_roots()) {
-            Some(parent) => format!(
-                "Up to {} (Backspace)",
-                parent.file_name().map_or_else(
-                    || parent.display().to_string(),
-                    |n| n.to_string_lossy().into_owned()
-                )
-            ),
+            Some(parent) => format!("Up to {} (Backspace)", folder_label(&parent)),
             None => "Back to Recent Files (Backspace)".to_owned(),
         };
 

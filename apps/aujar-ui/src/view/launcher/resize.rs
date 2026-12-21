@@ -50,10 +50,12 @@ fn limits(settings_mode: bool) -> Result<SizeLimits, ModelError> {
 }
 
 impl LauncherView {
-    /// The size drawn right now (the settings panel may be larger than the setting).
+    /// The size drawn right now (the settings panel may be larger than the setting, a card
+    /// fitted to a few results smaller).
     fn drawn_size(&self, cx: &App) -> LauncherSize {
         let height = self
             .settings_card_height(cx)
+            .or(self.fit.card_h)
             .unwrap_or(self.settings.appearance.height as f32);
 
         LauncherSize {
@@ -77,13 +79,16 @@ impl LauncherView {
             }
         };
         let pointer = (f32::from(event.position.x), f32::from(event.position.y));
+        let drawn = self.drawn_size(cx);
 
-        self.resize = Some(ResizeDrag::begin(
-            edge,
-            pointer,
-            self.drawn_size(cx),
-            limits,
-        ));
+        // A card fitted to its results is dragged from where it is drawn, not from the taller
+        // height setting; a click that does not move puts the setting back (`end_resize`).
+        if edge.moves_height() && self.fit.card_h.is_some() {
+            self.fit.drag_from = Some((self.settings.appearance.height, drawn.height));
+            self.settings.appearance.height = drawn.height;
+        }
+
+        self.resize = Some(ResizeDrag::begin(edge, pointer, drawn, limits));
         cx.notify();
     }
 
@@ -113,9 +118,20 @@ impl LauncherView {
 
     /// The button was released: keep the size.
     fn end_resize(&mut self, cx: &mut Context<Self>) {
-        if self.resize.take().is_some() {
-            self.save_size(cx);
+        if self.resize.take().is_none() {
+            return;
         }
+
+        if let Some((before, start)) = self.fit.drag_from.take() {
+            if self.settings.appearance.height == start {
+                // Pressed and let go: nothing was resized.
+                self.settings.appearance.height = before;
+                cx.notify();
+                return;
+            }
+        }
+
+        self.save_size(cx);
     }
 
     /// Double-click on an edge: back to the default size.

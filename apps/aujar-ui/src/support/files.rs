@@ -187,11 +187,33 @@ pub fn pretty_folder_in(dir: &Path, home: Option<&Path>) -> String {
     }
 }
 
-/// `meta:<size>:<modified>` from the daemon: a file's size in bytes and modification time.
-pub fn parse_file_meta(detail: &str) -> Option<(u64, u64)> {
-    let (size, modified) = detail.strip_prefix("meta:")?.split_once(':')?;
+/// `meta:<size>:<modified>[:<items>]` from the daemon: a file's size in bytes and modification
+/// time, and for a listed folder how many items it holds.
+pub fn parse_file_meta(detail: &str) -> Option<(u64, u64, Option<u64>)> {
+    let mut parts = detail.strip_prefix("meta:")?.splitn(3, ':');
+    let size = parts.next()?.parse().ok()?;
+    let modified = parts.next()?.parse().ok()?;
+    let items = match parts.next() {
+        Some(items) => Some(items.parse().ok()?),
+        None => None,
+    };
 
-    Some((size.parse().ok()?, modified.parse().ok()?))
+    Some((size, modified, items))
+}
+
+/// `1 item`, `8 items`; the daemon stops counting at 9,999.
+pub fn items_label(items: u64) -> String {
+    match items {
+        1 => "1 item".to_owned(),
+        9_999.. => "9,999+ items".to_owned(),
+        _ => format!("{items} items"),
+    }
+}
+
+/// The short line under a file's or folder's tile ("8 items", "57 KB"), which
+/// [`describe_files`] keeps in the hit's `detail` as `caption:<text>`.
+pub fn tile_caption(hit: &SearchHit) -> Option<&str> {
+    hit.detail.as_deref()?.strip_prefix("caption:")
 }
 
 /// Word the daemon's file details for the row: "PDF document \u{b7} 57 KB \u{b7} yesterday 9:05 PM
@@ -204,15 +226,20 @@ pub fn describe_files(hits: &mut [SearchHit]) {
         .iter_mut()
         .filter(|hit| matches!(hit.kind.as_str(), "file" | "folder"))
     {
-        let Some((size, modified)) = hit.detail.as_deref().and_then(parse_file_meta) else {
+        let Some((size, modified, items)) = hit.detail.as_deref().and_then(parse_file_meta) else {
             continue;
         };
 
         let is_dir = hit.kind == "folder";
         let mut parts = vec![file_kind(Path::new(&hit.title), is_dir)];
+        let caption = if is_dir {
+            items.map(items_label)
+        } else {
+            Some(human_size(size))
+        };
 
-        if !is_dir {
-            parts.push(human_size(size));
+        if let Some(caption) = &caption {
+            parts.push(caption.clone());
         }
 
         if modified > 0 {
@@ -226,7 +253,7 @@ pub fn describe_files(hits: &mut [SearchHit]) {
         }
 
         hit.subtitle = Some(parts.join(" \u{b7} "));
-        hit.detail = None;
+        hit.detail = caption.map(|caption| format!("caption:{caption}"));
     }
 }
 
@@ -422,9 +449,14 @@ mod tests {
 
     #[test]
     fn file_details_become_a_readable_subtitle() {
-        assert_eq!(parse_file_meta("meta:1234:99"), Some((1234, 99)));
+        assert_eq!(parse_file_meta("meta:1234:99"), Some((1234, 99, None)));
         assert_eq!(parse_file_meta("meta:x:99"), None);
         assert_eq!(parse_file_meta("group:Internet"), None);
+        assert_eq!(parse_file_meta("meta:0:99:8"), Some((0, 99, Some(8))));
+        assert_eq!(parse_file_meta("meta:0:99:x"), None);
+        assert_eq!(items_label(1), "1 item");
+        assert_eq!(items_label(0), "0 items");
+        assert_eq!(items_label(9_999), "9,999+ items");
 
         let hit = |kind: &str, title: &str, detail: Option<&str>| SearchHit {
             id: format!("files:open:/home/u/Downloads/{title}"),
@@ -441,6 +473,7 @@ mod tests {
         let mut hits = vec![
             hit("file", "invoice.pdf", Some("meta:58368:0")),
             hit("folder", "Receipts", Some("meta:0:0")),
+            hit("folder", "Albums", Some("meta:0:0:8")),
             hit("file", "old.txt", None),
             hit("application", "Firefox", Some("meta:1:1")),
         ];
@@ -452,15 +485,22 @@ mod tests {
             hits[0].subtitle.as_deref(),
             Some("PDF document \u{b7} 57.0 KB \u{b7} ~/Downloads")
         );
-        assert_eq!(hits[0].detail, None);
+        assert_eq!(tile_caption(&hits[0]), Some("57.0 KB"));
         assert_eq!(
             hits[1].subtitle.as_deref(),
             Some("Folder \u{b7} ~/Downloads")
         );
+        assert_eq!(tile_caption(&hits[1]), None);
+        // A listed folder says how many items it holds, in the row and under its tile.
+        assert_eq!(
+            hits[2].subtitle.as_deref(),
+            Some("Folder \u{b7} 8 items \u{b7} ~/Downloads")
+        );
+        assert_eq!(tile_caption(&hits[2]), Some("8 items"));
 
         // Without details (an older daemon) or for other kinds, nothing changes.
-        assert_eq!(hits[2].subtitle.as_deref(), Some("~/Downloads"));
-        assert_eq!(hits[3].detail.as_deref(), Some("meta:1:1"));
+        assert_eq!(hits[3].subtitle.as_deref(), Some("~/Downloads"));
+        assert_eq!(hits[4].detail.as_deref(), Some("meta:1:1"));
 
         // A recent file gets a date in words.
         let mut recent = vec![hit(

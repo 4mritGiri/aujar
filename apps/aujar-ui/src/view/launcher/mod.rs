@@ -14,7 +14,7 @@
 //! - `folders`: browsing folders, and the file manager's actions (Open in File Manager, Trash);
 //! - `confirm`: the red bar that asks before anything is deleted;
 //! - `drag`: dragging files out, and moving the window;
-//! - `render`: drawing the whole window;
+//! - `render`: drawing the whole window; `fit`: the results card's height, fitted to them;
 //! - `quick`, `resize`, `split`, `settings`: quick settings, resizing, the preview divider and
 //!   settings mode.
 
@@ -25,6 +25,7 @@ mod clip_list;
 mod confirm;
 mod drag;
 mod file_view;
+mod fit;
 mod folders;
 mod grid;
 mod item_pane;

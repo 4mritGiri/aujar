@@ -351,7 +351,11 @@ impl LauncherView {
                 let external = self
                     .results
                     .get(self.selected)
-                    .filter(|hit| shift && super::folders::file_path(hit).is_some())
+                    .filter(|hit| {
+                        shift
+                            && (super::folders::file_path(hit).is_some()
+                                || crate::support::network::address_of(hit).is_some())
+                    })
                     .cloned();
 
                 match external {

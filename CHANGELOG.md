@@ -4,6 +4,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Added
+- **Network locations:** type a server address (`smb://`, `sftp://` or `ssh://`, `ftp://`,
+  `ftps://`, `nfs://`, `afp://`, `dav://`, `davs://`) and Enter connects to it through the
+  desktop's gvfs and browses it right in the launcher. `network` or `server` lists those
+  addresses and the locations connected now. A server that wants a password opens in the file
+  manager, which asks for it; Shift+Enter always opens it there. Needs `gio` and gvfs (on GNOME,
+  `libglib2.0-bin` and `gvfs-backends`); nothing new is linked into Aujar.
+- **Folders say how many items they hold:** "8 items" under each folder's tile and in its row,
+  as in the file manager (not on network locations, where counting would be slow).
+
+### Changed
+- **The results card fits its contents:** a folder with one row of tiles, or a few results, gets
+  a short card instead of the full height with empty space below. The height setting (drag the
+  card's bottom edge) is the most it grows; a card with a preview keeps the full height.
+- **Folders look like they do in the file manager:** their icons come from your icon theme
+  (WhiteSur's blue folders, Yaru's orange ones), with the theme's own icons for Documents,
+  Downloads, Music, Pictures, Videos, the home folder and network locations.
+
 ## [0.2.1] - 2026-12-20
 
 ### Added

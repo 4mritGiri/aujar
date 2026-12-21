@@ -23,6 +23,7 @@ use crate::model::{
 };
 use crate::settings_view::SettingsView;
 use crate::support::files::open_path;
+use crate::support::network;
 use crate::support::time::now_ms;
 use crate::support::web::{is_web_url, percent_encode, url_from_query, web_hit};
 use crate::theme::Palette;
@@ -144,6 +145,8 @@ pub struct LauncherView {
     pub settings_events: Option<Subscription>,
     /// An edge of the launcher is being dragged to resize it.
     pub resize: Option<aujar_settings_model::ResizeDrag>,
+    /// The results card's height, fitted to what it shows (see `fit`).
+    pub fit: super::fit::CardFit,
     /// Previews of suggestions (`weather Pokhara`), searched in the background.
     pub lookahead: lookahead::Lookahead,
     /// A keyword typed as a token (`weather `): its word is not in the field any more.
@@ -286,6 +289,7 @@ impl LauncherView {
             settings_panel: None,
             settings_events: None,
             resize: None,
+            fit: super::fit::CardFit::default(),
             lookahead: lookahead::Lookahead::new(LOOKAHEAD_CAPACITY),
             keyword: None,
             weather_since: None,
@@ -530,10 +534,37 @@ impl LauncherView {
             hits.retain(|hit| scope_keeps(scope, &hit.kind));
         }
 
-        // Files deleted or moved since the daemon last indexed them are not offered.
+        // Files deleted or moved since the daemon last indexed them are not offered. Not
+        // checked on a network location: the daemon has just listed it, and every check there
+        // would wait on the network.
+        let mounts = network::mounts_dir();
+
         hits.retain(|hit| {
-            super::folders::file_path(hit).is_none_or(|path| path.symlink_metadata().is_ok())
+            super::folders::file_path(hit).is_none_or(|path| {
+                mounts.as_deref().is_some_and(|root| path.starts_with(root))
+                    || path.symlink_metadata().is_ok()
+            })
         });
+
+        // Network locations by a readable name ("media on nas") and their protocol.
+        for hit in hits.iter_mut().filter(|hit| hit.kind == "folder") {
+            let Some(path) =
+                super::folders::file_path(hit).filter(|path| network::is_location(path))
+            else {
+                continue;
+            };
+
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+
+            hit.title = super::folders::folder_label(&path);
+            hit.subtitle = Some(format!(
+                "Network location \u{b7} {}",
+                network::protocol_name(network::scheme_of(&name).unwrap_or_default())
+            ));
+        }
 
         // An empty folder (or nothing in it matching) says so instead of a blank card.
         if self.folder.is_some() && hits.is_empty() {
@@ -569,6 +600,60 @@ impl LauncherView {
                         quote: None,
                     });
                 }
+            }
+        }
+
+        // A server address (`smb://nas/media`, `sftp://pi`): connect, then browse it here.
+        if !is_shell
+            && !listing
+            && let Some((address, protocol)) = network::server_address(&query)
+        {
+            hits.push(network::connect_hit(&address, protocol));
+        }
+
+        // `network`, `server`: the addresses to type (as the file manager lists them), and the
+        // locations connected now.
+        if !is_shell
+            && !listing
+            && lower.len() >= 3
+            && ["network", "servers", "connect to server"]
+                .iter()
+                .any(|word| word.starts_with(&lower))
+        {
+            let connected = network::connected();
+
+            if let Some(mounts) = network::mounts_dir().filter(|_| !connected.is_empty()) {
+                hits.push(SearchHit {
+                    id: format!("files:open:{}", mounts.display()),
+                    title: "Network Locations".to_owned(),
+                    subtitle: Some(match connected.len() {
+                        1 => "1 connected".to_owned(),
+                        count => format!("{count} connected"),
+                    }),
+                    kind: "folder".to_owned(),
+                    score: 1_600,
+                    icon: None,
+                    detail: Some(format!(
+                        "caption:{}",
+                        crate::support::files::items_label(connected.len() as u64)
+                    )),
+                    weather: None,
+                    quote: None,
+                });
+            }
+
+            for scheme in network::OFFERED {
+                hits.push(SearchHit {
+                    id: format!("suggest:server:{scheme}://"),
+                    title: format!("Connect to {}", network::protocol_name(scheme)),
+                    subtitle: Some(format!("{scheme}://")),
+                    kind: "suggestion".to_owned(),
+                    score: 1_000,
+                    icon: None,
+                    detail: None,
+                    weather: None,
+                    quote: None,
+                });
             }
         }
 
@@ -748,6 +833,10 @@ impl LauncherView {
             return url.to_owned();
         }
 
+        if let Some(address) = network::address_of(hit) {
+            return address.to_owned();
+        }
+
         if let Some(clip) = hit
             .id
             .strip_prefix("clip:")
@@ -921,6 +1010,14 @@ impl LauncherView {
             }
             // A folder opens right here, like in a file manager (Shift+Enter: the file manager).
             "folder" if !reveal && self.open_folder_hit(&hit, cx) => return,
+            // A server address: connected, then browsed right here.
+            "network" => {
+                if let Some(address) = crate::support::network::address_of(&hit) {
+                    self.connect_network(address.to_owned(), cx);
+                }
+
+                return;
+            }
             "file" | "folder" if reveal => {
                 if let Some(path) = hit.id.strip_prefix("files:open:") {
                     let _ = self

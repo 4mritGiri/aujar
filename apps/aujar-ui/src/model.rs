@@ -37,7 +37,7 @@ pub fn section_of(kind: &str) -> Section {
         "application" => Section::Applications,
         "window" => Section::Windows,
         "system" | "command" | "action" | "tool" => Section::Commands,
-        "file" | "folder" => Section::Files,
+        "file" | "folder" | "network" => Section::Files,
         _ => Section::Web,
     }
 }
@@ -68,6 +68,7 @@ pub fn kind_meta(kind: &str) -> (&'static str, &'static str) {
         "clip" => ("Clipboard", "Copy"),
         "file" => ("File", "Open"),
         "folder" => ("Folder", "Open"),
+        "network" => ("Server", "Connect"),
         "system" => ("System", "Run"),
         "command" => ("Command", "Run"),
         "action" => ("Aujar", "Open"),
@@ -112,6 +113,7 @@ pub fn has_loading(hits: &[SearchHit]) -> bool {
 pub fn icon_for_kind(kind: &str, id: &str) -> &'static str {
     match kind {
         "folder" => "icons/folder.svg",
+        "network" => "icons/globe.svg",
         "file" => "icons/file.svg",
         "application" => "icons/app.svg",
         "calculation" => "icons/calculator.svg",
@@ -153,6 +155,7 @@ pub fn tool_settings_page(id: &str) -> Option<&str> {
 pub fn suggestion_icon(id: &str) -> &'static str {
     match id.split(':').nth(1).unwrap_or("") {
         "place" => "icons/map-pin.svg",
+        "server" => "icons/globe.svg",
         _ => "icons/search.svg",
     }
 }
@@ -183,6 +186,7 @@ pub fn weather_icon(id: &str) -> &'static str {
 pub fn tile_color(kind: &str, id: &str, accent: u32) -> u32 {
     match kind {
         "folder" => 0xe0a526,
+        "network" => 0x2f8fd8,
         "file" => 0x6f7f95,
         "system" => 0xd8434f,
         "command" => 0x3f3f4a,
@@ -369,6 +373,15 @@ pub fn menu_items(hit: &SearchHit, can_look_up: bool) -> Vec<MenuItem> {
 
             items.push(item(Action::Copy, "Copy Path", "Ctrl+C"));
         }
+        // Connected and browsed here; the file manager can ask for a password.
+        "network" => {
+            items.push(item(
+                Action::OpenInFileManager,
+                "Open in File Manager",
+                "Shift+Enter",
+            ));
+            items.push(item(Action::Copy, "Copy Address", "Ctrl+C"));
+        }
         "web" => items.push(item(Action::Copy, "Copy Link", "Ctrl+C")),
         "calculation" => items.push(item(Action::Copy, "Copy Answer", "Ctrl+C")),
         "definition" => items.push(item(Action::Copy, "Copy Definition", "Ctrl+C")),
@@ -532,6 +545,7 @@ mod tests {
             "suggestion",
             "tool",
             "web",
+            "network",
         ] {
             let _ = section_of(kind);
             assert!(icon_for_kind(kind, "x:y:z").starts_with("icons/"));

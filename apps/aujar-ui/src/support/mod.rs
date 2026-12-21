@@ -4,6 +4,7 @@
 // region:    --- Modules
 
 pub mod files;
+pub mod network;
 pub mod open_with;
 pub mod text;
 pub mod time;

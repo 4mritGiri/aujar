@@ -2,7 +2,7 @@
 
 use super::launcher_view::LauncherView;
 use super::scope::Quick;
-use crate::support::files::thumb_prefix;
+use crate::support::files::{thumb_prefix, tile_caption};
 use crate::thumbs;
 use aujar_ipc::SearchHit;
 use gpui::{
@@ -151,6 +151,22 @@ impl LauncherView {
                     .text_color(rgb(pal.text))
                     .child(hit.title.clone()),
             )
+            // Under a file or folder, as in a file manager: "8 items", "57 KB".
+            .when_some(tile_caption(hit).filter(|_| is_file), |this, caption| {
+                this.child(
+                    div()
+                        .w_full()
+                        .text_center()
+                        .truncate()
+                        .text_size(px(11.))
+                        .text_color(rgb(if selected {
+                            pal.text_dim
+                        } else {
+                            pal.text_faint
+                        }))
+                        .child(caption.to_owned()),
+                )
+            })
             // One click selects, a double-click opens (a folder opens right here).
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
@@ -253,10 +269,7 @@ impl LauncherView {
             .as_deref()
             .filter(|_| self.is_files_grid(&self.results))
         {
-            let name = folder.file_name().map_or_else(
-                || folder.display().to_string(),
-                |name| name.to_string_lossy().into_owned(),
-            );
+            let name = super::folders::folder_label(folder);
 
             self.push_grid_section(&mut rows, &name, 0..self.results.len(), cx);
         } else if self.is_files_grid(&self.results) {

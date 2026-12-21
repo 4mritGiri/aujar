@@ -220,6 +220,38 @@ pub struct FilesProvider {
     index: Arc<RwLock<Vec<Entry>>>,
     /// The indexed roots: folders inside them may be browsed and their files opened.
     roots: Vec<PathBuf>,
+    /// Where GNOME's gvfs shows connected network locations (`smb://`, `sftp://`, ...) as
+    /// folders: browsable and openable like a root, never indexed.
+    network: Option<PathBuf>,
+}
+
+/// Most items counted in one folder for its "N items" caption; beyond that the count stops.
+pub const ITEMS_COUNT_MAX: usize = 9_999;
+
+/// `$XDG_RUNTIME_DIR/gvfs`, where gvfs mounts network locations for every program to use.
+pub fn network_root() -> Option<PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("gvfs"))
+}
+
+/// How many items `folder` shows when browsed (hidden ones left out, as the listing does), up
+/// to [`ITEMS_COUNT_MAX`]; `None` when it cannot be read.
+fn count_items(folder: &Path) -> Option<usize> {
+    let read_dir = fs::read_dir(folder).ok()?;
+
+    Some(
+        read_dir
+            .flatten()
+            .filter(|item| !item.file_name().to_string_lossy().starts_with('.'))
+            .take(ITEMS_COUNT_MAX)
+            .count(),
+    )
 }
 
 /// `~` is the user's home: `HOME`, or `USERPROFILE` on Windows.
@@ -368,7 +400,11 @@ impl FilesProvider {
                 }
             });
 
-        Self { index, roots }
+        Self {
+            index,
+            roots,
+            network: network_root(),
+        }
     }
 
     #[cfg(test)]
@@ -381,6 +417,7 @@ impl FilesProvider {
         Self {
             index: Arc::new(RwLock::new(entries)),
             roots,
+            network: None,
         }
     }
 
@@ -390,7 +427,17 @@ impl FilesProvider {
             && path
                 .components()
                 .all(|part| !matches!(part, Component::ParentDir | Component::CurDir))
-            && self.roots.iter().any(|root| path.starts_with(root))
+            && (self.roots.iter().any(|root| path.starts_with(root))
+                || self
+                    .network
+                    .as_deref()
+                    .is_some_and(|root| path.starts_with(root)))
+    }
+
+    fn on_network(&self, path: &Path) -> bool {
+        self.network
+            .as_deref()
+            .is_some_and(|root| path.starts_with(root))
     }
 
     /// One folder's contents for `in:<folder>`: folders first, then A to Z, hidden files left
@@ -436,17 +483,38 @@ impl FilesProvider {
         entries.truncate(FOLDER_MAX);
 
         let count = entries.len() as u32;
+        // Every folder says how many items it holds ("8 items"), as in a file manager; not on
+        // a network location, where reading each folder would be slow.
+        let count_inside = !self.on_network(folder);
 
         entries
             .iter()
             .enumerate()
-            .map(|(order, entry)| to_result(entry, 560 + (count - order as u32)))
+            .map(|(order, entry)| {
+                let items = (entry.is_dir && count_inside)
+                    .then(|| count_items(&entry.path))
+                    .flatten();
+
+                to_result(
+                    entry,
+                    560 + (count - order as u32),
+                    items,
+                    self.network.as_deref(),
+                )
+            })
             .collect()
     }
 }
 
-/// The result for `entry`, with its size and date for the UI's subtitle ("57 KB, 3 days ago").
-fn to_result(entry: &Entry, score: u32) -> SearchResult {
+/// The result for `entry`, with its size and date for the UI's subtitle ("57 KB, 3 days ago"):
+/// `meta:<size>:<modified>`, and `:<items>` for a folder whose items were counted. A folder gets
+/// its picture from the desktop's icon theme.
+fn to_result(
+    entry: &Entry,
+    score: u32,
+    items: Option<usize>,
+    network: Option<&Path>,
+) -> SearchResult {
     let meta = fs::metadata(&entry.path).ok();
     let size = match &meta {
         Some(meta) if !entry.is_dir => meta.len(),
@@ -468,8 +536,15 @@ fn to_result(entry: &Entry, score: u32) -> SearchResult {
             ResultKind::File
         },
         score,
-        icon: None,
-        detail: Some(format!("meta:{size}:{modified}")),
+        icon: if entry.is_dir {
+            crate::places::folder_icon(&entry.path, network)
+        } else {
+            None
+        },
+        detail: Some(match items {
+            Some(items) => format!("meta:{size}:{modified}:{items}"),
+            None => format!("meta:{size}:{modified}"),
+        }),
         weather: None,
         quote: None,
     }
@@ -566,7 +641,14 @@ impl Provider for FilesProvider {
             .enumerate()
             // Results are already ordered; the score only has to keep that order and stay below
             // applications for plain searches. Only the few results shown are looked at.
-            .map(|(order, (_, position))| to_result(&index[position], 560 + (count - order as u32)))
+            .map(|(order, (_, position))| {
+                to_result(
+                    &index[position],
+                    560 + (count - order as u32),
+                    None,
+                    self.network.as_deref(),
+                )
+            })
             .collect()
     }
 
@@ -860,6 +942,67 @@ mod tests {
         assert!(provider.search("in:/etc").is_empty());
 
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn listed_folders_say_how_many_items_they_hold() {
+        let dir = temp_folder("items");
+
+        fs::create_dir_all(dir.join("three/sub")).unwrap();
+        fs::write(dir.join("three/a.txt"), "a").unwrap();
+        fs::write(dir.join("three/b.txt"), "b").unwrap();
+        // Hidden items are not listed, so not counted either.
+        fs::write(dir.join("three/.hidden"), "h").unwrap();
+        fs::create_dir_all(dir.join("empty")).unwrap();
+        fs::write(dir.join("file.txt"), "f").unwrap();
+
+        let provider = FilesProvider::with_roots(Vec::new(), vec![dir.clone()]);
+        let detail = |title: &str| {
+            provider
+                .search(&folder_token(&dir))
+                .into_iter()
+                .find(|result| result.title == title)
+                .and_then(|result| result.detail)
+                .unwrap()
+        };
+
+        assert!(detail("three").ends_with(":3"), "{}", detail("three"));
+        assert!(detail("empty").ends_with(":0"), "{}", detail("empty"));
+        // A file has no count: `meta:<size>:<modified>` only.
+        assert_eq!(detail("file.txt").matches(':').count(), 2);
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn network_locations_can_be_browsed_but_are_not_counted() {
+        let network = temp_folder("gvfs");
+        let share = network.join("ftp:host=nas");
+
+        fs::create_dir_all(share.join("Music/album")).unwrap();
+
+        let mut provider = FilesProvider::with_roots(Vec::new(), vec![PathBuf::from("/home/u")]);
+
+        assert!(provider.search(&folder_token(&share)).is_empty());
+
+        provider.network = Some(network.clone());
+
+        let results = provider.search(&folder_token(&share));
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].title, "Music");
+        // Reading every folder of a remote share would make browsing it slow.
+        assert_eq!(
+            results[0].detail.as_deref().unwrap().matches(':').count(),
+            2
+        );
+        assert!(
+            provider
+                .resolve(&format!("files:open:{}", share.join("Music").display()))
+                .is_some()
+        );
+
+        fs::remove_dir_all(network).unwrap();
     }
 
     #[test]
