@@ -1,6 +1,5 @@
 //! Keyboard handling for the launcher's search mode.
 
-use super::grid::GRID_COLS;
 use super::launcher_view::LauncherView;
 use gpui::{ClipboardItem, Context, KeyDownEvent, Window};
 
@@ -38,6 +37,11 @@ impl LauncherView {
 
         // The red "Delete …?" bar: Enter deletes, Esc keeps; any other key cancels it.
         if self.on_delete_key(key, cx) {
+            return;
+        }
+
+        // "Allow Clipboard History?": Enter allows, Esc is Not Now.
+        if !ctrl && !alt && !shift && self.on_consent_key(key, cx) {
             return;
         }
 
@@ -136,17 +140,11 @@ impl LauncherView {
 
         // The Applications grid: arrows move across and down the tiles.
         if self.grid_active() && !ctrl && !alt && !shift {
-            let step = match key {
-                "left" => Some(-1),
-                "right" => Some(1),
-                "up" => Some(-(GRID_COLS as isize)),
-                "down" => Some(GRID_COLS as isize),
-                _ => None,
-            };
-
-            if let Some(step) = step {
-                self.move_grid_selection(step, cx);
-                return;
+            match key {
+                "left" => return self.move_grid_selection(-1, cx),
+                "right" => return self.move_grid_selection(1, cx),
+                "up" | "down" => return self.move_grid_row(key == "down", cx),
+                _ => {}
             }
         }
 

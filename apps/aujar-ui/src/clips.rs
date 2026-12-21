@@ -7,6 +7,8 @@
 //!   history is remembered, `~/.cache/aujar/clips` (emptied at start) when it is not.
 //! * Files copied in the file manager also put their paths on the clipboard as text. When every
 //!   line of a text names something that exists, the entry is shown as those files.
+//! * Nothing is recorded until the user has allowed it (asked the first time the clipboard
+//!   view opens; someone who already has a saved history counts as having allowed it).
 //! * Nothing is recorded while recording is paused, from an excluded application, or (through
 //!   the GNOME Shell extension) when a password manager marks the copy as secret.
 
@@ -36,6 +38,17 @@ pub fn set_paused(paused: bool) {
     PAUSED.store(paused, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Save the answer to "Allow Clipboard History?" (touching nothing else in the settings).
+pub fn allow_recording(allowed: bool) {
+    let mut settings = Settings::load_or_default();
+
+    settings.clipboard.allowed = Some(allowed);
+
+    if let Err(error) = settings.save() {
+        tracing::warn!(%error, "could not save the clipboard permission");
+    }
+}
+
 /// The history and where it is kept.
 pub struct ClipHistory {
     history: History,
@@ -54,7 +67,8 @@ impl ClipHistory {
     /// The history as the settings say: read back from disk when remembered, else empty (and
     /// the pictures of an earlier session deleted).
     pub fn open() -> Self {
-        let remember = Settings::load_or_default().clipboard.remember;
+        let settings = Settings::load_or_default();
+        let remember = settings.clipboard.remember;
 
         if remember {
             let store = Store::new(remembered_dir());
@@ -63,6 +77,11 @@ impl ClipHistory {
 
             store.forget(&gone);
             store.forget_unused(&history);
+
+            // A history from before Aujar asked: whoever built it allowed it already.
+            if settings.clipboard.allowed.is_none() && history.shown().next().is_some() {
+                allow_recording(true);
+            }
 
             Self {
                 history,
@@ -124,7 +143,13 @@ impl ClipHistory {
     }
 
     fn refuses(&self, app: Option<&str>) -> bool {
-        paused() || app.is_some_and(|app| Settings::load_or_default().clipboard.excludes(app))
+        if paused() {
+            return true;
+        }
+
+        let clipboard = Settings::load_or_default().clipboard;
+
+        !clipboard.allowed() || app.is_some_and(|app| clipboard.excludes(app))
     }
 
     fn add(&mut self, entry: Entry) {

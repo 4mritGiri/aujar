@@ -247,27 +247,6 @@ impl LauncherView {
         sections
     }
 
-    /// Lengths of the page's sections, for where each tile sits among the list's children.
-    pub fn network_section_lengths(&self, hits: &[SearchHit]) -> Vec<usize> {
-        let mut lengths: Vec<usize> = Vec::new();
-        let mut last = None;
-
-        for hit in hits {
-            let band = hit.score / 1_000;
-
-            if last == Some(band) {
-                if let Some(length) = lengths.last_mut() {
-                    *length += 1;
-                }
-            } else {
-                lengths.push(1);
-                last = Some(band);
-            }
-        }
-
-        lengths
-    }
-
     /// Remember a server that connected, for the page's "Recent servers".
     pub fn remember_server(&mut self, address: &str) {
         self.history.record(

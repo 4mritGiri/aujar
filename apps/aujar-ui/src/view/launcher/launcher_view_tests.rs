@@ -4,7 +4,7 @@ use crate::view::launcher::chips::{
     APP_GROUPS, FILE_KINDS, app_group, chip_label, cycle_index, group_icon, is_listing_query,
     scope_keeps, scoped_query,
 };
-use crate::view::launcher::grid::{files_grid_rows, is_image_name};
+use crate::view::launcher::grid::{grid_columns, grid_rows, grid_step, is_image_name};
 use crate::view::launcher::query::ghost_text;
 use crate::view::launcher::scope::Quick;
 use crate::view::launcher::tips::TIPS;
@@ -42,16 +42,51 @@ fn every_chip_and_token_icon_is_built_in_and_the_types_differ() {
 }
 
 #[test]
-fn the_files_grid_has_suggestions_then_recents() {
+#[allow(clippy::single_range_in_vec_init)]
+fn grid_sections_count_their_header_and_rows() {
     // Only recents: a header, then rows of five.
-    assert_eq!(files_grid_rows(0, 7), [1, 1, 1, 1, 1, 2, 2]);
+    assert_eq!(grid_rows(&[0..7], 5, true), [1, 1, 1, 1, 1, 2, 2]);
     // Three suggestions, five more recents: header 0, one row, header 2, one row.
-    assert_eq!(files_grid_rows(3, 8), [1, 1, 1, 3, 3, 3, 3, 3]);
+    assert_eq!(grid_rows(&[0..3, 3..8], 5, true), [1, 1, 1, 3, 3, 3, 3, 3]);
     // Five suggestions fill a row; recents start after their own header.
-    assert_eq!(files_grid_rows(5, 7), [1, 1, 1, 1, 1, 3, 3]);
-    // Only suggestions.
-    assert_eq!(files_grid_rows(2, 2), [1, 1]);
-    assert!(files_grid_rows(0, 0).is_empty());
+    assert_eq!(grid_rows(&[0..5, 5..7], 5, true), [1, 1, 1, 1, 1, 3, 3]);
+    assert!(grid_rows(&[], 5, true).is_empty());
+    // Applications: no headers; the most used row, the hairline, then all of them.
+    assert_eq!(grid_rows(&[0..2, 2..7], 4, false), [0, 0, 2, 2, 2, 2, 3]);
+    assert_eq!(grid_rows(&[0..5], 4, false), [0, 0, 0, 0, 1]);
+}
+
+#[test]
+fn up_and_down_keep_the_column_across_sections() {
+    // A short row of three on top, then nine tiles four to a row.
+    let sections = [0..3, 3..12];
+
+    // Down from the top row into the same column below.
+    assert_eq!(grid_step(&sections, 4, 1, true), 4);
+    // Down within a section.
+    assert_eq!(grid_step(&sections, 4, 4, true), 8);
+    // The last row is short: the last tile.
+    assert_eq!(grid_step(&sections, 4, 10, true), 11);
+    assert_eq!(grid_step(&sections, 4, 8, true), 11);
+    // The bottom stays put.
+    assert_eq!(grid_step(&sections, 4, 11, true), 11);
+    // Up from the fourth column of the big section: the short row has no fourth tile.
+    assert_eq!(grid_step(&sections, 4, 6, false), 2);
+    assert_eq!(grid_step(&sections, 4, 8, false), 4);
+    // The top stays put.
+    assert_eq!(grid_step(&sections, 4, 1, false), 1);
+    // Up into a section that ends in a short row: that row, same column.
+    assert_eq!(grid_step(&[0..6, 6..10], 4, 7, false), 5);
+    assert_eq!(grid_step(&[0..6, 6..10], 4, 6, false), 4);
+}
+
+#[test]
+fn wider_cards_fit_more_tiles() {
+    assert_eq!(grid_columns(720), 7);
+    assert_eq!(grid_columns(560), 5);
+    // Never fewer than four or more than eight.
+    assert_eq!(grid_columns(200), 4);
+    assert_eq!(grid_columns(2000), 8);
 }
 
 #[test]

@@ -258,6 +258,12 @@ impl LauncherView {
     }
 
     pub fn show_clips(&mut self, filter: &str) {
+        // Not allowed yet: the card asks first (see `clip_consent`), with nothing listed.
+        if !self.settings.clipboard.allowed() {
+            self.install(Vec::new(), Vec::new());
+            return;
+        }
+
         let filter = filter.to_lowercase();
         let now = now_secs();
         let now_stamp = local_stamp(now);
@@ -492,6 +498,10 @@ impl LauncherView {
     /// (named in a tooltip on hover): pause or resume recording, and clear the history.
     pub fn render_clip_header(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.clip_filter()?;
+
+        if self.asking_clips() {
+            return None;
+        }
 
         let pal = self.palette;
         let paused = clips::paused();

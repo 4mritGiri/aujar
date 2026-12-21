@@ -10,6 +10,7 @@ use gpui::{
     prelude::*, px, rgb, rgba,
 };
 use std::{
+    ops::Range,
     path::{Path, PathBuf},
     sync::atomic::Ordering,
 };
@@ -17,29 +18,72 @@ use std::{
 /// Whether a file name is a picture the grid can show as its own thumbnail.
 pub use crate::support::files::is_image_name;
 
-/// Where each tile of the Files grid sits among the list's children: a "Suggestions" header and
-/// its rows (when there are suggestions), then a "Recents" header and its rows.
-pub fn files_grid_rows(suggested: usize, total: usize) -> Vec<usize> {
-    sections_grid_rows(&[suggested, total.saturating_sub(suggested)])
-}
-
-/// Where each tile sits among the list's children when the grid has sections of `lengths`
-/// tiles, each under its header (empty sections are left out).
-pub fn sections_grid_rows(lengths: &[usize]) -> Vec<usize> {
-    let mut rows = Vec::with_capacity(lengths.iter().sum());
+/// Where each tile sits among the list's children, for grid `sections` (ranges of the
+/// results, in order, none empty) drawn `cols` to a row. Every section after the first has
+/// one child before its rows (its header, or the hairline between them); the first has one
+/// only when the sections have `headers`.
+pub fn grid_rows(sections: &[Range<usize>], cols: usize, headers: bool) -> Vec<usize> {
+    let cols = cols.max(1);
+    let mut rows = Vec::with_capacity(sections.last().map_or(0, |last| last.end));
     let mut child = 0;
 
-    for &length in lengths.iter().filter(|length| **length > 0) {
-        child += 1;
-        rows.extend((0..length).map(|index| child + index / GRID_COLS));
-        child += length.div_ceil(GRID_COLS);
+    for (number, section) in sections.iter().enumerate() {
+        if headers || number > 0 {
+            child += 1;
+        }
+
+        rows.extend((0..section.len()).map(|index| child + index / cols));
+        child += section.len().div_ceil(cols);
     }
 
     rows
 }
 
-/// Applications per row in the Applications grid.
-pub const GRID_COLS: usize = 5;
+/// Where Up (`down` false) or Down moves from tile `selected` in grid `sections` drawn `cols`
+/// to a row: the tile above or below in the same column, crossing into the section above or
+/// below; the last tile when that row is shorter. It stays put at the top and bottom.
+pub fn grid_step(sections: &[Range<usize>], cols: usize, selected: usize, down: bool) -> usize {
+    let cols = cols.max(1);
+    let Some(at) = sections
+        .iter()
+        .position(|section| section.contains(&selected))
+    else {
+        return selected;
+    };
+    let section = &sections[at];
+    let row = (selected - section.start) / cols;
+    let col = (selected - section.start) % cols;
+    let in_row = |section: &Range<usize>, row: usize| {
+        (section.start + row * cols + col).min(section.end - 1)
+    };
+
+    if down {
+        if section.start + (row + 1) * cols < section.end {
+            in_row(section, row + 1)
+        } else {
+            sections
+                .get(at + 1)
+                .map_or(selected, |next| in_row(next, 0))
+        }
+    } else if row > 0 {
+        in_row(section, row - 1)
+    } else {
+        at.checked_sub(1).map_or(selected, |above| {
+            let above = &sections[above];
+
+            in_row(above, (above.len() - 1) / cols)
+        })
+    }
+}
+
+/// Tiles per row for a card `width` pixels wide: about 96 pixels each, 4 to 8 of them.
+pub fn grid_columns(width: u32) -> usize {
+    (width.saturating_sub(GRID_PADDING) / TILE_WIDTH).clamp(4, 8) as usize
+}
+
+/// The width a tile is given, and the grid's padding left and right together.
+const TILE_WIDTH: u32 = 96;
+const GRID_PADDING: u32 = 24;
 
 /// "View as List" in the "..." menu. The UI process outlives the launcher window, so the choice
 /// lasts until the UI is restarted.
@@ -103,17 +147,79 @@ impl LauncherView {
                 || self.is_network_grid(&self.results))
     }
 
-    /// Move the selection across (`+-1`) or down (`+-GRID_COLS`) the tiles, without wrapping.
+    /// Tiles per row at the card's width now.
+    pub fn grid_cols(&self) -> usize {
+        grid_columns(self.settings.appearance.width)
+    }
+
+    /// The grid's sections over the results, none empty, each with its header (`None`: no
+    /// header; a hairline separates it from the section above). The Applications grid has
+    /// no headers: your most used applications on top, then all of them.
+    pub fn grid_sections(&self) -> Vec<(Option<String>, Range<usize>)> {
+        let total = self.results.len();
+        let suggested = self.suggested.min(total);
+
+        let sections = if self.is_network_grid(&self.results) {
+            self.network_sections()
+                .into_iter()
+                .map(|(title, range)| (Some(title.to_owned()), range))
+                .collect()
+        } else if self.is_files_grid(&self.results) {
+            match self.folder.as_deref() {
+                Some(folder) => vec![(Some(super::folders::folder_label(folder)), 0..total)],
+                None => vec![
+                    (Some("Suggestions".to_owned()), 0..suggested),
+                    (Some("Recents".to_owned()), suggested..total),
+                ],
+            }
+        } else {
+            vec![(None, 0..suggested), (None, suggested..total)]
+        };
+
+        sections
+            .into_iter()
+            .filter(|(_, range)| !range.is_empty())
+            .collect()
+    }
+
+    /// Where each tile sits among the list's children, at the card's width now.
+    pub fn grid_layout_rows(&self) -> Vec<usize> {
+        let sections = self.grid_sections();
+        let headers = sections.first().is_some_and(|(title, _)| title.is_some());
+        let ranges: Vec<Range<usize>> = sections.into_iter().map(|(_, range)| range).collect();
+
+        grid_rows(&ranges, self.grid_cols(), headers)
+    }
+
+    /// Move the selection across (`+-1`) the tiles, without wrapping.
     pub fn move_grid_selection(&mut self, step: isize, cx: &mut Context<Self>) {
         let last = self.results.len() as isize - 1;
 
         if last >= 0 {
-            self.selected = (self.selected as isize + step).clamp(0, last) as usize;
-            self.confirming = None;
-            self.refresh_preview();
-            self.scroll_to_selected();
-            cx.notify();
+            self.select_tile((self.selected as isize + step).clamp(0, last) as usize, cx);
         }
+    }
+
+    /// Move the selection to the tile above or below (see [`grid_step`]).
+    pub fn move_grid_row(&mut self, down: bool, cx: &mut Context<Self>) {
+        let ranges: Vec<Range<usize>> = self
+            .grid_sections()
+            .into_iter()
+            .map(|(_, range)| range)
+            .collect();
+
+        self.select_tile(
+            grid_step(&ranges, self.grid_cols(), self.selected, down),
+            cx,
+        );
+    }
+
+    fn select_tile(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.selected = index;
+        self.confirming = None;
+        self.refresh_preview();
+        self.scroll_to_selected();
+        cx.notify();
     }
 
     /// One application of the grid: its icon above its name.
@@ -127,19 +233,16 @@ impl LauncherView {
             .flex()
             .flex_col()
             .items_center()
-            .gap_1()
+            .gap(px(6.))
             .flex_1()
             .min_w(px(0.))
             .px_1()
-            .py_2()
+            .pt(px(10.))
+            .pb_2()
             .rounded_xl()
-            .border_1()
-            .border_color(gpui::transparent_black())
             .cursor_pointer()
-            .when(selected, |this| {
-                this.bg(rgba(pal.row_selected))
-                    .border_color(rgba(pal.row_selected_edge))
-            })
+            // A soft tint, no outline: the tile is picked out, not boxed in.
+            .when(selected, |this| this.bg(rgba(pal.row_selected)))
             .when(!selected, |this| {
                 this.hover(|style| style.bg(rgba(pal.hover)))
             })
@@ -220,43 +323,36 @@ impl LauncherView {
             if matches!(hit.kind.as_str(), "file" | "folder" | "network") {
                 52.
             } else {
-                48.
+                56.
             },
         )
     }
 
-    /// A titled block of tiles, `GRID_COLS` to a row: the results `range` of the list.
-    fn push_grid_section(
+    /// The tiles of the results `range`, `cols` to a row.
+    fn push_tile_rows(
         &self,
         rows: &mut Vec<AnyElement>,
-        title: &str,
-        range: std::ops::Range<usize>,
+        range: Range<usize>,
+        cols: usize,
+        first: bool,
         cx: &mut Context<Self>,
     ) {
-        let pal = self.palette;
         let start = range.start;
 
-        rows.push(
-            div()
-                .px_5()
-                .pt_3()
-                .pb_1()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(pal.text_faint))
-                .child(title.to_owned())
-                .into_any_element(),
-        );
-
-        for (row, chunk) in self.results[range].chunks(GRID_COLS).enumerate() {
-            let mut line = div().flex().flex_row().gap_1().px_3();
+        for (row, chunk) in self.results[range].chunks(cols).enumerate() {
+            let mut line = div()
+                .flex()
+                .flex_row()
+                .gap_1()
+                .px_3()
+                .when(first && row == 0, |this| this.pt_2());
 
             for (offset, hit) in chunk.iter().enumerate() {
-                line = line.child(self.render_tile(start + row * GRID_COLS + offset, hit, cx));
+                line = line.child(self.render_tile(start + row * cols + offset, hit, cx));
             }
 
             // Keep the last row's tiles the same width as the others.
-            for _ in chunk.len()..GRID_COLS {
+            for _ in chunk.len()..cols {
                 line = line.child(div().flex_1().min_w(px(0.)));
             }
 
@@ -264,34 +360,42 @@ impl LauncherView {
         }
     }
 
-    /// The grids: all the applications, or the recent files in "Suggestions" and "Recents".
+    /// The grids: the applications (most used on top), the recent files in "Suggestions"
+    /// and "Recents", a folder, or the network page. One child per header or hairline, then
+    /// one per row of tiles (as [`grid_rows`] counts them).
     pub fn render_grid(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let pal = self.palette;
+        let cols = self.grid_cols();
         let mut rows: Vec<AnyElement> = Vec::new();
 
-        if self.is_network_grid(&self.results) {
-            for (title, range) in self.network_sections() {
-                self.push_grid_section(&mut rows, title, range, cx);
-            }
-        } else if let Some(folder) = self
-            .folder
-            .as_deref()
-            .filter(|_| self.is_files_grid(&self.results))
-        {
-            let name = super::folders::folder_label(folder);
+        for (number, (title, range)) in self.grid_sections().into_iter().enumerate() {
+            // Without a header above it, the first row needs a little room of its own.
+            let first = number == 0 && title.is_none();
 
-            self.push_grid_section(&mut rows, &name, 0..self.results.len(), cx);
-        } else if self.is_files_grid(&self.results) {
-            let suggested = self.suggested.min(self.results.len());
-
-            if suggested > 0 {
-                self.push_grid_section(&mut rows, "Suggestions", 0..suggested, cx);
+            match title {
+                Some(title) => rows.push(
+                    div()
+                        .px_5()
+                        .pt_3()
+                        .pb_1()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(pal.text_faint))
+                        .child(title)
+                        .into_any_element(),
+                ),
+                None if number > 0 => rows.push(
+                    div()
+                        .mx_5()
+                        .my_2()
+                        .h(px(1.))
+                        .bg(rgba(pal.divider))
+                        .into_any_element(),
+                ),
+                None => {}
             }
 
-            if self.results.len() > suggested {
-                self.push_grid_section(&mut rows, "Recents", suggested..self.results.len(), cx);
-            }
-        } else {
-            self.push_grid_section(&mut rows, "Applications", 0..self.results.len(), cx);
+            self.push_tile_rows(&mut rows, range, cols, first, cx);
         }
 
         rows

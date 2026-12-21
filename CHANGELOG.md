@@ -15,10 +15,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   the address you are typing, the locations connected now, your recent servers, and one tile per
   protocol (Samba, SSH, FTP, NFS, AppleTalk, WebDAV) that starts the address for you. Backspace
   inside a server comes back to the page.
+- **Clipboard history asks first:** the first time the clipboard view opens, "Allow Clipboard
+  History?" explains what is kept and offers Not Now (Esc) or Allow (Enter). Nothing is
+  recorded until you allow it; if you already have a saved history, it counts as allowed and
+  you are not asked. The answer is `clipboard.allowed` in the settings.
 - **Folders say how many items they hold:** "8 items" under each folder's tile and in its row,
   as in the file manager (not on network locations, where counting would be slow).
 
 ### Changed
+- **The Applications grid looks like Spotlight's:** the apps you open most form the top row,
+  with a hairline under them and then all your apps (no headers). Rows hold as many tiles as the
+  card's width fits (4 to 8, 7 at the default width) instead of always 5. Icons are bigger, the
+  selected tile gets a soft tint with no outline, and the category chips are plain text. The
+  Files and Network grids share the new tiles. Up and Down keep their column when they cross
+  from one section into the next.
 - **The results card fits its contents:** a folder with one row of tiles, or a few results, gets
   a short card instead of the full height with empty space below. The height setting (drag the
   card's bottom edge) is the most it grows; a card with a preview keeps the full height. It

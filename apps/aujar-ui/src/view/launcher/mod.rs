@@ -11,6 +11,7 @@
 //! - `nepali_calendar`, `patro_day`, `patro_jump`: the month calendar of a Nepali date
 //!   answer, the picked day's events and notes, and going to a BS or AD date;
 //! - `tips`, `clip_list`: the empty state, and clipboard history;
+//! - `clip_consent`: "Allow Clipboard History?", asked before anything is recorded;
 //! - `folders`: browsing folders, and the file manager's actions (Open in File Manager, Trash);
 //!   `network_page`: the Files view's Network chip (file servers to connect to);
 //! - `confirm`: the red bar that asks before anything is deleted;
@@ -22,6 +23,7 @@
 // region:    --- Modules
 
 mod chips;
+mod clip_consent;
 mod clip_list;
 mod confirm;
 mod drag;

@@ -4,7 +4,7 @@ use super::launcher_view::LauncherView;
 use super::scope::Quick;
 use crate::model::{Section, section_of};
 use aujar_ipc::SearchHit;
-use gpui::{AnyElement, Context, SharedString, div, prelude::*, rgb, rgba};
+use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px, rgb, rgba};
 
 /// Step through `count` chip positions (0 is "All") from `current`, wrapping at both ends.
 pub fn cycle_index(count: usize, current: usize, delta: isize) -> usize {
@@ -265,30 +265,23 @@ impl LauncherView {
             .into_iter()
             .map(|(group, label)| {
                 let on = self.group.as_deref() == group;
-                let tint = if on { pal.accent_fg } else { pal.text_dim };
 
+                // Text only, quiet until chosen (Spotlight's category filters).
                 div()
                     .id(SharedString::from(format!("group-{label}")))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .px_3()
-                    .py_1()
+                    .px(px(10.))
+                    .py(px(3.))
                     .rounded_full()
-                    .text_sm()
+                    .text_size(px(12.5))
                     .cursor_pointer()
                     .when(on, |this| {
                         this.bg(rgba(pal.accent_soft))
                             .text_color(rgb(pal.accent_fg))
+                            .font_weight(FontWeight::MEDIUM)
                     })
                     .when(!on, |this| {
-                        this.bg(rgba(pal.pill))
-                            .text_color(rgb(pal.text_dim))
-                            .hover(|style| style.bg(rgba(pal.hover)))
-                    })
-                    .when_some(group, |this, group| {
-                        this.child(self.glyph(group_icon(group), 14., tint))
+                        this.text_color(rgb(pal.text_dim))
+                            .hover(|style| style.bg(rgba(pal.hover)).text_color(rgb(pal.text)))
                     })
                     .child(label)
                     .on_click(cx.listener(move |this, _event, _window, cx| {

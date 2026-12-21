@@ -11,7 +11,7 @@
 //! keys, compose) work in the search field; see `ime.rs`.
 
 use super::chips::{app_group, is_listing_query, scope_keeps};
-use super::grid::{GRID_COLS, apps_as_list, files_grid_rows, sections_grid_rows};
+use super::grid::apps_as_list;
 use super::menu::ContextMenu;
 use super::preview::Preview;
 use super::scope::Quick;
@@ -418,60 +418,76 @@ impl LauncherView {
 
         // The Files grid leads with the recent files you open most from here ("Suggestions").
         let files_grid = self.is_files_grid(&self.all_hits);
+        // The Applications grid, like Spotlight's, has a row of the ones you open most above
+        // all of them (they stay in the full list too), while nothing narrows it down.
+        let frequent_apps = grid
+            && !apps_as_list()
+            && self.group.is_none()
+            && self.query.trim().is_empty()
+            && !hits.is_empty();
         // A folder's contents stay A to Z, folders first: no "Suggestions" up front.
-        let (hits, sections, suggested): (Vec<SearchHit>, Vec<Section>, usize) =
-            if files_grid && self.folder.is_none() {
-                let count = |index: usize| self.history.count_of(&hits[index].id);
-                let mut leading: Vec<usize> =
-                    (0..hits.len()).filter(|&index| count(index) > 0).collect();
+        let (hits, sections, suggested): (Vec<SearchHit>, Vec<Section>, usize) = if frequent_apps {
+            let count = |index: usize| self.history.count_of(&hits[index].id);
+            let mut leading: Vec<usize> =
+                (0..hits.len()).filter(|&index| count(index) > 0).collect();
 
-                leading.sort_by_key(|&index| std::cmp::Reverse(count(index)));
-                leading.truncate(SUGGESTIONS_MAX);
+            leading.sort_by_key(|&index| std::cmp::Reverse(count(index)));
+            leading.truncate(self.grid_cols());
 
-                let mut order = leading.clone();
+            let order: Vec<usize> = leading.iter().copied().chain(0..hits.len()).collect();
 
-                order.extend((0..hits.len()).filter(|index| !leading.contains(index)));
+            (
+                order.iter().map(|&index| hits[index].clone()).collect(),
+                order.iter().map(|&index| sections[index]).collect(),
+                leading.len(),
+            )
+        } else if files_grid && self.folder.is_none() {
+            let count = |index: usize| self.history.count_of(&hits[index].id);
+            let mut leading: Vec<usize> =
+                (0..hits.len()).filter(|&index| count(index) > 0).collect();
 
-                (
-                    order.iter().map(|&index| hits[index].clone()).collect(),
-                    order.iter().map(|&index| sections[index]).collect(),
-                    leading.len(),
-                )
-            } else {
-                (hits, sections, 0)
-            };
+            leading.sort_by_key(|&index| std::cmp::Reverse(count(index)));
+            leading.truncate(SUGGESTIONS_MAX);
+
+            let mut order = leading.clone();
+
+            order.extend((0..hits.len()).filter(|index| !leading.contains(index)));
+
+            (
+                order.iter().map(|&index| hits[index].clone()).collect(),
+                order.iter().map(|&index| sections[index]).collect(),
+                leading.len(),
+            )
+        } else {
+            (hits, sections, 0)
+        };
 
         self.suggested = suggested;
 
         self.request_file_thumbs(&hits);
 
-        // Where each result sits among the list's children. In the list, a header precedes
-        // each section; in the grid, one header precedes rows of `GRID_COLS` tiles.
+        // Where each result sits among the list's children: a header precedes each section of
+        // the list. The grids count their own rows (see `grid_layout_rows`).
         let mut row_index = Vec::with_capacity(sections.len());
+        let mut headers = 0;
+        let mut previous = None;
 
-        if files_grid {
-            row_index.extend(files_grid_rows(suggested, sections.len()));
-        } else if self.is_network_grid(&hits) {
-            row_index.extend(sections_grid_rows(&self.network_section_lengths(&hits)));
-        } else if grid && !apps_as_list() {
-            row_index.extend((0..sections.len()).map(|index| 1 + index / GRID_COLS));
-        } else {
-            let mut headers = 0;
-            let mut previous = None;
-
-            for (index, section) in sections.iter().enumerate() {
-                if previous != Some(*section) {
-                    headers += 1;
-                    previous = Some(*section);
-                }
-
-                row_index.push(index + headers);
+        for (index, section) in sections.iter().enumerate() {
+            if previous != Some(*section) {
+                headers += 1;
+                previous = Some(*section);
             }
+
+            row_index.push(index + headers);
         }
 
         self.results = hits;
         self.sections = sections;
         self.row_index = row_index;
+
+        if self.grid_active() {
+            self.sync_grid_rows();
+        }
         self.selected = 0;
 
         // Coming up out of a folder selects that folder.
@@ -520,6 +536,15 @@ impl LauncherView {
             let _ = self
                 .requests
                 .try_send(UiRequest::Lookahead { query, attempt: 0 });
+        }
+    }
+
+    /// Count the grid's rows again (after new results, or a resize changed the columns).
+    pub fn sync_grid_rows(&mut self) {
+        let rows = self.grid_layout_rows();
+
+        if rows != self.row_index {
+            self.row_index = rows;
         }
     }
 

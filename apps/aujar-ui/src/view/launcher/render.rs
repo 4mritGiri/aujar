@@ -24,6 +24,12 @@ impl Render for LauncherView {
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut last_section: Option<Section> = None;
         let grid = self.grid_active();
+
+        // Resizing the card changes how many tiles fit in a row, and so the grid's rows.
+        if grid {
+            self.sync_grid_rows();
+        }
+
         // The clipboard view has its own "Clipboard" header: no section heading repeating it.
         let clip_view = self.clip_filter().is_some();
 
@@ -86,6 +92,12 @@ impl Render for LauncherView {
                 .or_else(|| self.render_clip_header(cx))
         };
         let tips_panel = tips_on.then(|| self.render_tips(cx));
+        let clip_consent = if tips_on || settings_mode {
+            None
+        } else {
+            self.render_clip_consent(cx)
+        };
+        let asking_clips = clip_consent.is_some();
         let movable = self.settings.appearance.launcher_movable;
 
         // Like Spotlight: with nothing to show, only the search field and its buttons remain.
@@ -94,6 +106,7 @@ impl Render for LauncherView {
         let rows_empty = rows.is_empty();
         let files_view = self.scope == Some(Quick::Files);
         let show_try = rows_empty
+            && !asking_clips
             && self.query.is_empty()
             && self.scope.is_none()
             && !tips_on
@@ -105,6 +118,7 @@ impl Render for LauncherView {
             || self.status.is_some()
             || tips_on
             || files_view
+            || asking_clips
             || show_try;
         // Only the full card resizes at its bottom edge; the short one fits its few lines.
         let full_card = settings_mode || !rows_empty || tips_on;
@@ -147,7 +161,12 @@ impl Render for LauncherView {
             }
             None => {
                 self.fit.card_h = None;
-                CARD_SHORT_H
+
+                if asking_clips {
+                    super::clip_consent::CONSENT_H
+                } else {
+                    CARD_SHORT_H
+                }
             }
         };
 
@@ -318,6 +337,7 @@ impl Render for LauncherView {
                         .child(status),
                 )
             })
+            .when_some(clip_consent, |this, consent| this.child(consent))
             .when_some(tips_panel, |this, panel| this.child(panel))
             .when(show_try, |this| this.child(self.render_try(cx)))
             .when(show_footer && !rows_empty && !tips_on, |this| {

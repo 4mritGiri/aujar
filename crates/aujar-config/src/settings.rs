@@ -729,12 +729,21 @@ pub struct Clipboard {
     pub excluded_apps: Vec<String>,
     /// Keys for `aujar clipboard shortcut-install` (opens the clipboard history).
     pub shortcut: String,
+    /// The answer to "Allow Clipboard History?", asked the first time the clipboard view
+    /// opens. Unset until then; nothing is recorded unless it is `true`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<bool>,
 }
 
 impl Clipboard {
     pub const MAX_ENTRIES_RANGE: std::ops::RangeInclusive<u32> = 10..=2000;
     pub const MAX_IMAGES_RANGE: std::ops::RangeInclusive<u32> = 0..=200;
     pub const KEEP_DAYS_MAX: u32 = 3650;
+
+    /// Whether copies may be recorded: only once the user has allowed it.
+    pub fn allowed(&self) -> bool {
+        self.allowed == Some(true)
+    }
 
     /// Whether a copy made in `app` (a desktop id such as `org.keepassxc.KeePassXC.desktop`, or
     /// a name) must not be recorded.
@@ -769,6 +778,7 @@ impl Default for Clipboard {
             .map(str::to_owned)
             .to_vec(),
             shortcut: "SUPER+SHIFT+V".to_owned(),
+            allowed: None,
         }
     }
 }
@@ -1206,6 +1216,29 @@ mod tests {
         // A name matches the last part of an id, not any substring.
         assert!(clipboard.excludes("flatpak.1password"));
         assert!(!clipboard.excludes("not1password"));
+    }
+
+    #[test]
+    fn clipboard_history_waits_to_be_allowed() {
+        let unasked: Clipboard = toml::from_str("remember = true").unwrap();
+
+        assert_eq!(unasked.allowed, None);
+        assert!(!unasked.allowed());
+        // Not written until the user has answered.
+        assert!(!toml::to_string(&unasked).unwrap().contains("allowed"));
+
+        let declined: Clipboard = toml::from_str("allowed = false").unwrap();
+
+        assert!(!declined.allowed());
+
+        let allowed: Clipboard = toml::from_str("allowed = true").unwrap();
+
+        assert!(allowed.allowed());
+        assert!(
+            toml::to_string(&allowed)
+                .unwrap()
+                .contains("allowed = true")
+        );
     }
 
     #[test]
