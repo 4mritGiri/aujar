@@ -6,7 +6,10 @@
 // Win32 and GDI FFI. Every `unsafe` block carries a `SAFETY:` comment.
 #![allow(unsafe_code)]
 
-use crate::{Monitor, Screen, windows::WindowRect};
+use crate::{
+    Monitor, Screen,
+    windows::{AppWindow, WindowRect},
+};
 use anyhow::{Result, bail};
 use std::{ffi::c_void, mem::size_of};
 use windows_sys::Win32::{
@@ -30,9 +33,10 @@ use windows_sys::Win32::{
             SetThreadDpiAwarenessContext,
         },
         WindowsAndMessaging::{
-            EnumWindows, GWL_EXSTYLE, GetSystemMetrics, GetWindowLongW, GetWindowTextLengthW,
-            GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-            SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+            EnumWindows, GW_OWNER, GWL_EXSTYLE, GetSystemMetrics, GetWindow, GetWindowLongW,
+            GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
+            IsWindowVisible, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN, SW_RESTORE, SetForegroundWindow, ShowWindow, SwitchToThisWindow,
             WS_EX_TOOLWINDOW,
         },
     },
@@ -370,6 +374,86 @@ pub(crate) fn visible_windows() -> Vec<WindowRect> {
     }
 
     collect.windows
+}
+
+/// A top-level window Alt+Tab would show: visible (minimized is fine), not owned by another
+/// window, not a tool window, not cloaked (other virtual desktops, suspended UWP frames), with
+/// a title.
+unsafe extern "system" fn collect_app_window(hwnd: HWND, data: LPARAM) -> BOOL {
+    // SAFETY: `data` is the Vec passed by `app_windows`.
+    let windows = unsafe { &mut *(data as *mut Vec<AppWindow>) };
+
+    // SAFETY: read-only window queries.
+    unsafe {
+        if IsWindowVisible(hwnd) == 0 || !GetWindow(hwnd, GW_OWNER).is_null() {
+            return TRUE;
+        }
+
+        if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0 {
+            return TRUE;
+        }
+
+        let mut cloaked = 0u32;
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED as u32,
+            &mut cloaked as *mut u32 as *mut c_void,
+            size_of::<u32>() as u32,
+        );
+
+        if cloaked != 0 {
+            return TRUE;
+        }
+    }
+
+    let title = window_text(hwnd);
+
+    if !title.is_empty() {
+        windows.push(AppWindow {
+            id: (hwnd as usize).to_string(),
+            title,
+            app: window_app(hwnd),
+        });
+    }
+
+    TRUE
+}
+
+pub(crate) fn app_windows() -> Vec<AppWindow> {
+    let mut windows: Vec<AppWindow> = Vec::new();
+
+    // SAFETY: the callback only writes into `windows`, which outlives the call.
+    unsafe {
+        EnumWindows(
+            Some(collect_app_window),
+            &mut windows as *mut Vec<AppWindow> as LPARAM,
+        );
+    }
+
+    windows
+}
+
+/// Restore the window if it is minimized, then switch to it the way Alt+Tab does (a plain
+/// `SetForegroundWindow` from a background process only flashes the taskbar button).
+pub(crate) fn activate(id: &str) -> Result<(), String> {
+    let handle: usize = id.parse().map_err(|_| format!("not a window: {id}"))?;
+    let hwnd = handle as HWND;
+
+    // SAFETY: `IsWindow` checks the handle before anything uses it.
+    unsafe {
+        if IsWindow(hwnd) == 0 {
+            return Err("that window has closed".to_owned());
+        }
+
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+
+        SwitchToThisWindow(hwnd, TRUE);
+        SetForegroundWindow(hwnd);
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]

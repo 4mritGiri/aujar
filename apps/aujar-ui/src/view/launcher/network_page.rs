@@ -134,12 +134,8 @@ impl LauncherView {
         let mounts = network::mounts_dir();
 
         for (order, path) in network::connected().iter().enumerate() {
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
             let title = super::folders::folder_label(path);
-            let protocol = network::scheme_of(&name).unwrap_or_default();
+            let protocol = network::location_scheme(path);
 
             if !matches(&[&title, protocol]) {
                 continue;
@@ -184,7 +180,7 @@ impl LauncherView {
 
         // A new connection: the protocols, until an address is being typed.
         if typed.is_none() {
-            for (order, scheme) in network::OFFERED.iter().enumerate() {
+            for (order, scheme) in network::offered().iter().enumerate() {
                 let prefix = format!("{scheme}://");
 
                 if !matches(&[tile_name(scheme), network::protocol_name(scheme), &prefix])

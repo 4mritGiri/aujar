@@ -22,5 +22,8 @@ tracing.workspace = true
 # so it disappears by itself if the daemon dies.
 ashpd = { workspace = true, features = ["inhibit"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_System_Power"] }
+
 [dev-dependencies]
 serde_json.workspace = true

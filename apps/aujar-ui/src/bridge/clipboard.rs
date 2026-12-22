@@ -1,5 +1,6 @@
 //! The clipboard watcher: feeds the clipboard history from a background thread where the
-//! desktop allows it.
+//! desktop allows it (X11, wlroots and KDE Wayland, Windows, macOS; GNOME Wayland goes through
+//! the Aujar Shell extension instead).
 
 use std::{
     fs,
@@ -42,9 +43,9 @@ pub fn background_clipboard_is_safe(
 /// GNOME's Wayland session does not allow background clipboard reads, so there the watcher
 /// does not run at all and history only gets what is on the clipboard when the launcher opens.
 pub fn spawn_clipboard_watcher(tx: async_channel::Sender<UiMessage>) {
-    // The watcher reads the clipboard with `wl-paste` / `xclip`; elsewhere the history still
-    // gains what is on the clipboard each time the launcher opens.
+    // Windows and macOS: the system's own clipboard, through its change counter.
     if !cfg!(target_os = "linux") {
+        spawn_system_watcher(tx);
         return;
     }
 
@@ -128,6 +129,65 @@ pub fn spawn_clipboard_watcher(tx: async_channel::Sender<UiMessage>) {
                         return;
                     }
                 }
+            }
+        }
+    });
+}
+
+/// Windows and macOS: look at the clipboard's change counter often (it costs nothing) and read
+/// the text only when it moved. Copies a password manager marks as secret are skipped.
+fn spawn_system_watcher(tx: async_channel::Sender<UiMessage>) {
+    use aujar_clipboard::system::{SystemClip, change_count, read};
+
+    if change_count().is_none() {
+        return;
+    }
+
+    std::thread::spawn(move || {
+        // What is on the clipboard at start was copied before; the launcher's first open is
+        // not the moment to record it.
+        let mut seen = change_count();
+        let mut enabled = false;
+        let mut settings_stamp: Option<SystemTime> = None;
+        let mut ticks = 0u32;
+
+        loop {
+            std::thread::sleep(Duration::from_millis(700));
+
+            if ticks % 8 == 0 {
+                let stamp = fs::metadata(Settings::path())
+                    .and_then(|meta| meta.modified())
+                    .ok();
+
+                if stamp != settings_stamp || ticks == 0 {
+                    settings_stamp = stamp;
+                    enabled = Settings::load_or_default().plugins.clipboard;
+                }
+            }
+
+            ticks = ticks.wrapping_add(1);
+
+            let count = change_count();
+
+            if count == seen {
+                continue;
+            }
+
+            seen = count;
+
+            if !enabled {
+                continue;
+            }
+
+            match read() {
+                // Huge copies (a file's contents) are not history material.
+                SystemClip::Text(text) if !text.trim().is_empty() && text.len() <= 64 * 1024 => {
+                    if tx.send_blocking(UiMessage::Clipboard(text)).is_err() {
+                        return;
+                    }
+                }
+                SystemClip::Secret => debug("clipboard: a copy marked secret was skipped"),
+                _ => {}
             }
         }
     });

@@ -76,6 +76,7 @@ jobs:
       # pipe (Windows), and the Start Menu / .app application index.
       - run: cargo test -p aujar-daemon --test protocol_version --test windows_pipe
       - run: cargo test -p aujar-launcher native_apps
+      - run: cargo test -p aujar-awake -p aujar-clipboard
       - run: cargo build --release -p aujar-mwb
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

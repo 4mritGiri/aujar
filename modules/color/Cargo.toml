@@ -10,8 +10,9 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
-tokio.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# The portal call runs on a blocking thread with its own runtime.
+tokio.workspace = true
 # Portal bindings (same ashpd pin/backend as aujar-hotkeys).
 ashpd = { workspace = true, features = ["screenshot"] }

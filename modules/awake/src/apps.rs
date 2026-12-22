@@ -122,8 +122,93 @@ fn programs() -> Vec<Program> {
         .collect()
 }
 
-/// Not looked at yet on other systems.
-#[cfg(not(target_os = "linux"))]
+/// Your running programs, from `tasklist` (Windows lists only your own session's).
+#[cfg(windows)]
+fn programs() -> Vec<Program> {
+    use std::os::windows::process::CommandExt;
+
+    /// No console window flashing up.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let Ok(output) = std::process::Command::new("tasklist")
+        .args(["/fo", "csv", "/nh"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
+        return Vec::new();
+    };
+
+    parse_tasklist(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// `"chrome.exe","1234",...` lines: the image name is the program (`chrome`, or `chrome.exe`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn parse_tasklist(csv: &str) -> Vec<Program> {
+    csv.lines()
+        .filter_map(|line| {
+            let image = line.trim().strip_prefix('"')?.split('"').next()?.trim();
+
+            if image.is_empty() {
+                return None;
+            }
+
+            let name = image
+                .strip_suffix(".exe")
+                .or_else(|| image.strip_suffix(".EXE"))
+                .unwrap_or(image);
+
+            Some(Program {
+                comm: name.chars().take(15).collect(),
+                exe: image.to_owned(),
+                args: vec![name.to_owned()],
+            })
+        })
+        .collect()
+}
+
+/// Your running programs, from `ps` (their executables), each also known by its `.app`'s name.
+#[cfg(target_os = "macos")]
+fn programs() -> Vec<Program> {
+    let Ok(output) = std::process::Command::new("ps")
+        .args(["-x", "-ww", "-o", "comm="])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+    else {
+        return Vec::new();
+    };
+
+    parse_ps(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// One executable path per line: `/Applications/zoom.us.app/Contents/MacOS/zoom.us` is
+/// `zoom.us`, and also the app `zoom.us` (`Visual Studio Code.app` is "Visual Studio Code").
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn parse_ps(output: &str) -> Vec<Program> {
+    output
+        .lines()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(|path| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            let bundle = path
+                .split('/')
+                .find_map(|part| part.strip_suffix(".app"))
+                .map(str::to_owned);
+
+            Program {
+                comm: name.chars().take(15).collect(),
+                exe: path.to_owned(),
+                args: bundle.into_iter().collect(),
+            }
+        })
+        .collect()
+}
+
+/// Not looked at on other systems.
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 fn programs() -> Vec<Program> {
     Vec::new()
 }

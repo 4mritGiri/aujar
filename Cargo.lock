@@ -584,6 +584,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -602,9 +603,13 @@ dependencies = [
 name = "aujar-clipboard"
 version = "0.2.1"
 dependencies = [
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "serde",
  "serde_json",
  "tempfile",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -713,6 +718,7 @@ dependencies = [
  "aujar-market",
  "aujar-nepali-date",
  "aujar-nexdesk",
+ "aujar-screen",
  "aujar-weather",
  "serde",
  "serde_json",
@@ -742,6 +748,7 @@ dependencies = [
  "aujar-nepali-date",
  "aujar-platform",
  "aujar-rename",
+ "aujar-screen",
  "aujar-text-extractor",
  "clap",
  "clap_complete",
@@ -908,6 +915,7 @@ dependencies = [
  "core-graphics 0.25.0",
  "image",
  "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
@@ -4074,6 +4082,7 @@ checksum = "d49e936b501e5c5bf01fda3a9452ff86dc3ea98ad5f283e1455153142d97518c"
 dependencies = [
  "bitflags 2.13.2",
  "block2 0.6.2",
+ "libc",
  "objc2 0.6.5",
  "objc2-core-foundation",
  "objc2-core-graphics",

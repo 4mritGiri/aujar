@@ -10,6 +10,26 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   the Start Menu does; macOS lists the `.app` bundles in the Applications folders and opens
   them with `open -a`, filed under the App Store category. Icons are made once in the
   background (PowerShell on Windows, `sips` on macOS) and kept in Aujar's state folder.
+- **Windows and macOS: every global shortcut.** The daemon now also binds the clipboard history
+  and color picker keys there (GNOME gets them as custom shortcuts). macOS defaults avoid the
+  system's own keys: the launcher is Option+Space (Ctrl+Option+Space is "next input source"),
+  the clipboard Ctrl+Shift+V and the color picker Ctrl+Shift+C.
+- **Windows and macOS: Awake.** Windows keeps the computer (and the screen, if chosen) awake with
+  `SetThreadExecutionState`, macOS with `caffeinate`; both end with the daemon, so a crash never
+  leaves the computer unable to sleep. "While these apps are open" sees your programs there too.
+- **Windows and macOS: clipboard history follows every copy.** A watcher polls the system's
+  change counter and reads only new copies; copies a password manager marks as secret
+  (`ExcludeClipboardContentFromMonitorProcessing` on Windows, `org.nspasteboard.ConcealedType`
+  on macOS) are never recorded. The capture when the launcher opens, which could not tell those
+  apart, is now Linux-only.
+- **Windows and macOS: the color picker.** It opens Aujar Snip's frozen screen with the Color
+  tool (and its magnifier); the picked color is copied, remembered and shown in the editor as on
+  Linux.
+- **Windows and macOS: window switching** (`< name`). All application windows, minimized ones
+  and other Spaces included, from the system's window list; Enter brings one to the front.
+- **Windows and macOS: network locations.** Windows opens `smb://` (and WebDAV) addresses as
+  `\\server\share` paths and lists `net use` connections; macOS has Finder mount the address and
+  browses it under `/Volumes`. Protocols the system cannot open by itself are not offered.
 - **Windows and macOS: system actions.** Lock, Sleep, Restart, Shut Down, Log Out, Dark and
   Light Mode and Settings use each system's own tools (on macOS also Mute).
 - **Network locations:** type a server address (`smb://`, `sftp://` or `ssh://`, `ftp://`,

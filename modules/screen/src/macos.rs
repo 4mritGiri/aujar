@@ -10,7 +10,10 @@
 // CoreGraphics FFI. Every `unsafe` block carries a `SAFETY:` comment.
 #![allow(unsafe_code)]
 
-use crate::{Monitor, Screen, windows::WindowRect};
+use crate::{
+    Monitor, Screen,
+    windows::{AppWindow, WindowRect},
+};
 use anyhow::{Result, bail};
 use core_foundation::{
     array::CFArray,
@@ -23,8 +26,9 @@ use core_graphics::{
     display::CGDisplay,
     window::{
         copy_window_info, kCGNullWindowID, kCGWindowBounds, kCGWindowLayer,
-        kCGWindowListExcludeDesktopElements, kCGWindowListOptionOnScreenOnly, kCGWindowName,
-        kCGWindowOwnerName,
+        kCGWindowListExcludeDesktopElements, kCGWindowListOptionAll,
+        kCGWindowListOptionOnScreenOnly, kCGWindowName, kCGWindowNumber, kCGWindowOwnerName,
+        kCGWindowOwnerPID,
     },
 };
 
@@ -228,4 +232,81 @@ pub(crate) fn visible_windows() -> Vec<WindowRect> {
     }
 
     out
+}
+
+/// Every normal window (layer 0) on every Space, minimized ones included, front to back.
+/// Without the Screen Recording permission macOS hides window titles; the app's name stands in.
+pub(crate) fn app_windows() -> Vec<AppWindow> {
+    let Some(list) = copy_window_info(
+        kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements,
+        kCGNullWindowID,
+    ) else {
+        return Vec::new();
+    };
+
+    // SAFETY: the window server's keys are valid static CFStrings.
+    let (layer_key, owner_key, name_key, pid_key, number_key) = unsafe {
+        (
+            CFString::wrap_under_get_rule(kCGWindowLayer),
+            CFString::wrap_under_get_rule(kCGWindowOwnerName),
+            CFString::wrap_under_get_rule(kCGWindowName),
+            CFString::wrap_under_get_rule(kCGWindowOwnerPID),
+            CFString::wrap_under_get_rule(kCGWindowNumber),
+        )
+    };
+
+    let list: CFArray<CFDictionary<CFString, CFType>> =
+        // SAFETY: the window list is an array of dictionaries keyed by CFString.
+        unsafe { CFArray::wrap_under_get_rule(list.as_concrete_TypeRef()) };
+    let mut out = Vec::new();
+
+    for window in list.iter() {
+        if number(&window, &layer_key) != Some(0.0) {
+            continue;
+        }
+
+        let (Some(pid), Some(window_number)) =
+            (number(&window, &pid_key), number(&window, &number_key))
+        else {
+            continue;
+        };
+        let app = string(&window, &owner_key);
+        let title = string(&window, &name_key);
+
+        // Untitled helper windows of an app that has titled ones add nothing.
+        if app.is_empty() || (title.is_empty() && out.iter().any(|w: &AppWindow| w.app == app)) {
+            continue;
+        }
+
+        out.push(AppWindow {
+            id: format!("{}:{}", pid as i64, window_number as i64),
+            title: if title.is_empty() { app.clone() } else { title },
+            app,
+        });
+    }
+
+    out
+}
+
+/// Bring the window's application to the front, with all its windows.
+pub(crate) fn activate(id: &str) -> Result<(), String> {
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+
+    let pid: i32 = id
+        .split(':')
+        .next()
+        .and_then(|pid| pid.parse().ok())
+        .ok_or_else(|| format!("not a window: {id}"))?;
+
+    let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .ok_or_else(|| "that application has quit".to_owned())?;
+
+    #[allow(deprecated)]
+    let activated = app.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+
+    if activated {
+        Ok(())
+    } else {
+        Err("macOS did not bring the application to the front".to_owned())
+    }
 }

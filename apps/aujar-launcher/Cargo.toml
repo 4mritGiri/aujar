@@ -23,6 +23,7 @@ aujar-adb = { workspace = true }
 aujar-awake = { workspace = true }
 aujar-backup = { workspace = true }
 aujar-config = { workspace = true }
+aujar-screen = { workspace = true }
 aujar-core = { workspace = true }
 aujar-color = { workspace = true }
 aujar-daemon = { workspace = true }

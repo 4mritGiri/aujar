@@ -63,6 +63,9 @@ pub(crate) enum Mode {
     Picture,
     /// Started for text (`aujar text`): OCR Extract is on, and the text is copied on release.
     Text,
+    /// Started to pick a color (the color picker on Windows and macOS): the Color tool is on,
+    /// and the picked color goes to the color picker (copied, remembered, shown in its editor).
+    Color,
 }
 
 /// How an area is chosen.
@@ -737,7 +740,11 @@ pub(crate) fn open(
     let live = shot.pixels.is_none();
 
     let session = cx.new(|_| Session {
-        tool: Tool::Selection,
+        tool: if shot.mode == Mode::Color {
+            Tool::Color
+        } else {
+            Tool::Selection
+        },
         ocr: shot.mode == Mode::Text,
         active: primary,
         owner: None,
@@ -978,6 +985,8 @@ pub(crate) struct SnipView {
     ocr: bool,
     /// Started for text: copy the text as soon as an area is chosen.
     text_mode: bool,
+    /// Started to pick a color: the color goes to the color picker, not just the clipboard.
+    color_mode: bool,
     pointer: (f32, f32),
     selection: Option<Rect>,
     drag: Drag,
@@ -1186,9 +1195,14 @@ impl SnipView {
             monitors: shot.monitors.clone(),
             focus_handle: cx.focus_handle(),
             view: None,
-            tool: Tool::Selection,
+            tool: if shot.mode == Mode::Color {
+                Tool::Color
+            } else {
+                Tool::Selection
+            },
             ocr: text_mode,
             text_mode,
+            color_mode: shot.mode == Mode::Color,
             pointer: (-1000.0, -1000.0),
             selection: None,
             drag: Drag::None,
@@ -1497,6 +1511,13 @@ impl SnipView {
         );
         let [r, g, b, _] = shot.get_pixel(point.x, point.y).0;
         let color = aujar_color::Rgb::new(r, g, b);
+
+        // The color picker's own flow: copied in its format, remembered, shown in its editor.
+        if self.color_mode {
+            send_to_ui(UiMessage::ColorPicked(color));
+            self.close(window, cx);
+            return;
+        }
         let text =
             crate::color_picker::default_text(&aujar_config::Settings::load_or_default(), color);
 

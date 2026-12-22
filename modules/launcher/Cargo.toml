@@ -12,6 +12,7 @@ aujar-config = { workspace = true }
 aujar-nexdesk = { workspace = true }
 aujar-market = { workspace = true }
 aujar-nepali-date = { workspace = true }
+aujar-screen = { workspace = true }
 aujar-weather = { workspace = true }
 serde.workspace = true
 serde_json.workspace = true

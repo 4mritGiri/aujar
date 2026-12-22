@@ -5,6 +5,7 @@
 
 pub mod files;
 pub mod network;
+pub mod network_native;
 pub mod open_with;
 pub mod text;
 pub mod time;

@@ -148,8 +148,13 @@ fn open_launcher(
     let bounds = launcher_bounds(&settings, cx);
 
     // Best effort: whatever is on the clipboard now joins the history (on GNOME/Wayland the
-    // background watcher cannot see the clipboard, so this is how entries get captured).
-    if settings.plugins.clipboard && !crate::bridge::shell_clipboard::LIVE.load(Ordering::Relaxed) {
+    // background watcher cannot see the clipboard, so this is how entries get captured). Not on
+    // Windows and macOS: their watcher sees every copy, and skips the ones marked secret, which
+    // this read could not tell apart.
+    if cfg!(target_os = "linux")
+        && settings.plugins.clipboard
+        && !crate::bridge::shell_clipboard::LIVE.load(Ordering::Relaxed)
+    {
         if let Some(item) = cx.read_from_clipboard() {
             clips.capture(&item);
         }
@@ -393,6 +398,50 @@ pub struct UiState {
     clips: ClipHistory,
 }
 
+/// Pick a color from the screen: Linux asks the desktop's own picker; Windows and macOS pick on
+/// Aujar Snip's frozen screen, with its magnifier.
+fn pick_color(cx: &mut App, state: &mut UiState) {
+    if cfg!(target_os = "linux") {
+        color_picker::start_pick(cx);
+    } else if Settings::load_or_default().color_picker.enabled {
+        start_snip(cx, state, snip::Mode::Color);
+    }
+}
+
+/// Open Aujar Snip in `mode` (unless it is already up), out of the launcher's way.
+fn start_snip(cx: &mut App, state: &mut UiState, mode: snip::Mode) {
+    let open = state
+        .snip
+        .iter()
+        .any(|handle| handle.update(cx, |_, _, _| ()).is_ok());
+
+    // A second press while the overlay is up does nothing.
+    if open {
+        return;
+    }
+
+    // The launcher must not be over the screen being snipped.
+    if let Some(handle) = state.launcher.take() {
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
+    } else if state.launcher_opening {
+        state
+            .launcher_then
+            .push(Box::new(|_, window, _| window.remove_window()));
+    }
+
+    // Picking a color always uses Aujar's overlay; the desktop's selection has no color tool.
+    if mode == snip::Mode::Color
+        || aujar_config::Settings::load_or_default()
+            .snip
+            .uses_overlay()
+    {
+        snip::start(cx, mode);
+    } else {
+        // The desktop's own selection (GNOME by default): its tools show at once.
+        snip::start_desktop(cx, mode);
+    }
+}
+
 fn handle_message(
     cx: &mut App,
     shared: &SharedState,
@@ -432,9 +481,7 @@ fn handle_message(
 
             if settings.color_picker.enabled {
                 match settings.color_picker.activation_behavior {
-                    aujar_config::ColorPickerActivation::PickColorFirst => {
-                        color_picker::start_pick(cx)
-                    }
+                    aujar_config::ColorPickerActivation::PickColorFirst => pick_color(cx, state),
                     aujar_config::ColorPickerActivation::OpenEditor => {
                         color_picker::open_editor(cx, shared, state)
                     }
@@ -445,38 +492,13 @@ fn handle_message(
             color_picker::open_editor(cx, shared, state)
         }
         UiMessage::Launcher(command @ (LauncherCommand::Snip | LauncherCommand::SnipText)) => {
-            let open = state
-                .snip
-                .iter()
-                .any(|handle| handle.update(cx, |_, _, _| ()).is_ok());
+            let mode = if command == LauncherCommand::SnipText {
+                snip::Mode::Text
+            } else {
+                snip::Mode::Picture
+            };
 
-            // A second press while the overlay is up does nothing.
-            if !open {
-                // The launcher must not be over the screen being snipped.
-                if let Some(handle) = state.launcher.take() {
-                    let _ = handle.update(cx, |_, window, _| window.remove_window());
-                } else if state.launcher_opening {
-                    state
-                        .launcher_then
-                        .push(Box::new(|_, window, _| window.remove_window()));
-                }
-
-                let mode = if command == LauncherCommand::SnipText {
-                    snip::Mode::Text
-                } else {
-                    snip::Mode::Picture
-                };
-
-                if aujar_config::Settings::load_or_default()
-                    .snip
-                    .uses_overlay()
-                {
-                    snip::start(cx, mode);
-                } else {
-                    // The desktop's own selection (GNOME by default): its tools show at once.
-                    snip::start_desktop(cx, mode);
-                }
-            }
+            start_snip(cx, state, mode);
         }
         UiMessage::SnipReady(shot) => {
             let shared = Rc::clone(shared);
@@ -485,7 +507,7 @@ fn handle_message(
                 shared.borrow_mut().snip = overlays;
             });
         }
-        UiMessage::ColorPick => color_picker::start_pick(cx),
+        UiMessage::ColorPick => pick_color(cx, state),
         UiMessage::ColorPicked(color) => color_picker::picked(cx, shared, state, color),
         UiMessage::Launcher(command) => {
             let is_open = state.launcher.is_some() || state.launcher_opening;

@@ -9,11 +9,24 @@ pub(crate) const LAUNCHER: &str = "toggle-launcher";
 pub(crate) const SNIP: &str = "snip";
 pub(crate) const TEXT: &str = "text-extractor";
 
-/// The launcher's key (the portal treats it as a suggestion on Linux).
-const LAUNCHER_KEYS: &str = "CTRL+ALT+space";
+pub(crate) const CLIPBOARD: &str = "clipboard";
+pub(crate) const COLOR_PICKER: &str = "color-picker";
+
+/// The launcher's key (the portal treats it as a suggestion on Linux). On macOS Ctrl+Option+
+/// Space is the system's "next input source", so Option+Space, as Alfred and Raycast use.
+const LAUNCHER_KEYS: &str = if cfg!(target_os = "macos") {
+    "ALT+space"
+} else {
+    "CTRL+ALT+space"
+};
+
+/// Whether the daemon binds the clipboard and color picker keys itself. GNOME gets them as
+/// custom shortcuts (`aujar clipboard shortcut-install`, `aujar color shortcut-install`);
+/// Windows and macOS have nothing like that, so the daemon does it.
+const BINDS_TOOL_KEYS: bool = cfg!(any(windows, target_os = "macos"));
 
 pub(crate) fn specs(settings: &Settings) -> Vec<ShortcutSpec> {
-    vec![
+    let mut specs = vec![
         ShortcutSpec {
             id: LAUNCHER.to_owned(),
             description: "Show or hide the Aujar launcher".to_owned(),
@@ -29,7 +42,25 @@ pub(crate) fn specs(settings: &Settings) -> Vec<ShortcutSpec> {
             description: "Text Extractor: copy the text in part of the screen".to_owned(),
             trigger: settings.text_extractor.shortcut.clone(),
         },
-    ]
+    ];
+
+    if BINDS_TOOL_KEYS {
+        if settings.plugins.clipboard {
+            specs.push(ShortcutSpec {
+                id: CLIPBOARD.to_owned(),
+                description: "Show the clipboard history".to_owned(),
+                trigger: settings.clipboard.shortcut.clone(),
+            });
+        }
+
+        specs.push(ShortcutSpec {
+            id: COLOR_PICKER.to_owned(),
+            description: "Pick a color from the screen".to_owned(),
+            trigger: settings.color_picker.shortcut.clone(),
+        });
+    }
+
+    specs
 }
 
 /// The launcher event a shortcut sends.
@@ -38,6 +69,8 @@ pub(crate) fn command(id: &str) -> Option<LauncherCommand> {
         LAUNCHER => Some(LauncherCommand::Toggle),
         SNIP => Some(LauncherCommand::Snip),
         TEXT => Some(LauncherCommand::SnipText),
+        CLIPBOARD => Some(LauncherCommand::Clipboard),
+        COLOR_PICKER => Some(LauncherCommand::ColorPicker),
         _ => None,
     }
 }
@@ -104,6 +137,25 @@ mod tests {
         }
 
         assert_eq!(command("unknown"), None);
+
+        // With clipboard history on, Windows and macOS also bind its key and the color picker's.
+        let mut settings = Settings::default();
+
+        settings.plugins.clipboard = true;
+
+        let ids: Vec<String> = specs(&settings).into_iter().map(|spec| spec.id).collect();
+
+        assert_eq!(ids.contains(&CLIPBOARD.to_owned()), BINDS_TOOL_KEYS);
+        assert_eq!(ids.contains(&COLOR_PICKER.to_owned()), BINDS_TOOL_KEYS);
+
+        for spec in specs(&settings) {
+            assert!(command(&spec.id).is_some(), "{}", spec.id);
+            assert!(
+                spec.trigger.parse::<aujar_hotkeys::Trigger>().is_ok(),
+                "{}",
+                spec.trigger
+            );
+        }
     }
 
     #[test]

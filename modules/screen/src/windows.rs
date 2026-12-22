@@ -32,6 +32,45 @@ pub struct WindowRect {
     pub stack: i32,
 }
 
+/// An application window to switch to (the launcher's `< name`), on Windows and macOS.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppWindow {
+    /// What [`activate`] takes: the window handle on Windows, `pid:number` on macOS.
+    pub id: String,
+    pub title: String,
+    /// The program's name (`firefox`, `Safari`).
+    pub app: String,
+}
+
+/// Every application window you could switch to, minimized and on other Spaces included,
+/// topmost first; Aujar's own are left out. Empty on Linux (the launcher asks the desktop).
+pub fn app_windows() -> Vec<AppWindow> {
+    #[cfg(windows)]
+    let windows = crate::win::app_windows();
+    #[cfg(target_os = "macos")]
+    let windows = crate::macos::app_windows();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let windows: Vec<AppWindow> = Vec::new();
+
+    windows
+        .into_iter()
+        .filter(|window| !window.app.to_lowercase().contains("aujar"))
+        .collect()
+}
+
+/// Bring the window `id` (from [`app_windows`]) to the front.
+pub fn activate(id: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    return crate::win::activate(id);
+    #[cfg(target_os = "macos")]
+    return crate::macos::activate(id);
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = id;
+        Err("on Linux windows are raised through the desktop".to_owned())
+    }
+}
+
 /// Visible windows, topmost first. Aujar's own windows are left out.
 pub fn visible_windows() -> Vec<WindowRect> {
     #[cfg(windows)]

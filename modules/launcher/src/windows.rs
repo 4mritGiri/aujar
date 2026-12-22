@@ -9,6 +9,7 @@
 //! | Sway | `swaymsg` |
 //! | Hyprland | `hyprctl` |
 //! | Any X11 window manager | `wmctrl` |
+//! | Windows, macOS | the system's window list (`aujar_screen::windows::app_windows`); a result runs `aujar focus-window` |
 //!
 //! Listing windows runs a helper process, so it only happens for the trigger forms above, never
 //! for ordinary queries, and the list is cached for a moment while you type.
@@ -42,6 +43,8 @@ enum Backend {
     Sway,
     Hyprland,
     X11,
+    /// Windows and macOS: the system's own window list.
+    Native,
 }
 
 impl Backend {
@@ -51,13 +54,20 @@ impl Backend {
             Self::Sway => "sway",
             Self::Hyprland => "hyprland",
             Self::X11 => "x11",
+            Self::Native => "native",
         }
     }
 
     fn from_key(key: &str) -> Option<Self> {
-        [Self::Gnome, Self::Sway, Self::Hyprland, Self::X11]
-            .into_iter()
-            .find(|backend| backend.key() == key)
+        [
+            Self::Gnome,
+            Self::Sway,
+            Self::Hyprland,
+            Self::X11,
+            Self::Native,
+        ]
+        .into_iter()
+        .find(|backend| backend.key() == key)
     }
 
     /// Whether `token` has the shape this backend's window ids have. Ids come from clients, so
@@ -66,6 +76,14 @@ impl Backend {
         match self {
             Self::Gnome => token.parse::<u32>().is_ok(),
             Self::Sway => token.parse::<u64>().is_ok(),
+            // A window handle (Windows) or `pid:number` (macOS).
+            Self::Native => {
+                let mut parts = token.split(':');
+
+                parts.next().is_some_and(|part| part.parse::<u64>().is_ok())
+                    && parts.next().is_none_or(|part| part.parse::<u64>().is_ok())
+                    && parts.next().is_none()
+            }
             Self::Hyprland | Self::X11 => token.strip_prefix("0x").is_some_and(|hex| {
                 !hex.is_empty() && hex.len() <= 16 && hex.chars().all(|c| c.is_ascii_hexdigit())
             }),
@@ -331,11 +349,32 @@ fn list_backend(backend: Backend) -> Result<Vec<WindowInfo>, String> {
         Backend::Hyprland => run("hyprctl", &["clients", "-j"])
             .and_then(|out| parse_hyprland(&out).ok_or_else(unexpected)),
         Backend::X11 => run("wmctrl", &["-lx"]).map(|out| parse_wmctrl(&out)),
+        Backend::Native => Ok(native_windows()),
     }
+}
+
+/// Windows and macOS: the system's list, topmost first (the first one has the focus).
+fn native_windows() -> Vec<WindowInfo> {
+    aujar_screen::windows::app_windows()
+        .into_iter()
+        .enumerate()
+        .map(|(index, window)| WindowInfo {
+            id: window.id,
+            title: window.title,
+            app: window.app,
+            icon_hint: None,
+            workspace: None,
+            focused: index == 0,
+        })
+        .collect()
 }
 
 /// Backends worth trying in this session, best first.
 fn candidates() -> Vec<Backend> {
+    if cfg!(any(windows, target_os = "macos")) {
+        return vec![Backend::Native];
+    }
+
     let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
     let mut found = Vec::new();
 
@@ -391,6 +430,16 @@ fn activation(backend: Backend, id: &str) -> Option<LaunchSpec> {
             ],
         ),
         Backend::X11 => ("wmctrl", vec!["-ia".to_owned(), id.to_owned()]),
+        // The `aujar` command itself raises it (`aujar focus-window`).
+        Backend::Native => {
+            let program = std::env::current_exe().ok()?;
+
+            return Some(LaunchSpec {
+                title: "window".to_owned(),
+                program: program.to_string_lossy().into_owned(),
+                args: vec!["focus-window".to_owned(), id.to_owned()],
+            });
+        }
     };
 
     Some(LaunchSpec {
@@ -457,7 +506,7 @@ impl WindowsProvider {
 
         if candidates.is_empty() {
             return Err(
-                "Window switching works on GNOME (with the Aujar extension), Sway, Hyprland and X11 (wmctrl)."
+                "Window switching works on Windows, macOS, GNOME (with the Aujar extension), Sway, Hyprland and X11 (wmctrl)."
                     .to_owned(),
             );
         }
@@ -616,6 +665,21 @@ impl Provider for WindowsProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_window_ids_are_handles_or_pid_and_number() {
+        assert!(Backend::Native.valid_token("132456"));
+        assert!(Backend::Native.valid_token("812:4031"));
+        assert!(!Backend::Native.valid_token("812:4031:9"));
+        assert!(!Backend::Native.valid_token("12; rm -rf ~"));
+        assert!(!Backend::Native.valid_token("--help"));
+        assert!(!Backend::Native.valid_token(""));
+
+        let spec = activation(Backend::Native, "812:4031").unwrap();
+
+        assert_eq!(spec.args, ["focus-window", "812:4031"]);
+        assert!(activation(Backend::Native, "-x").is_none());
+    }
 
     #[test]
     fn recognises_trigger_forms() {

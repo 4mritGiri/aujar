@@ -145,6 +145,10 @@ pub async fn run() -> Result<()> {
 
         Command::Doctor { dev } => doctor(dev).await?,
 
+        Command::FocusWindow { id } => {
+            aujar_screen::windows::activate(&id).map_err(|error| anyhow::anyhow!(error))?;
+        }
+
         Command::Clipboard {
             action: ClipboardAction::ShortcutInstall { keys },
         } => {

@@ -163,6 +163,11 @@ pub enum Command {
         action: LauncherAction,
     },
 
+    /// Bring a window to the front (Windows and macOS; what the launcher's `< name` results
+    /// run). The id comes from the window list.
+    #[command(hide = true)]
+    FocusWindow { id: String },
+
     /// Diagnose the daemon, UI connection and global shortcut.
     Doctor {
         /// Also show developer details: which socket this program uses and why, the

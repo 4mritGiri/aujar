@@ -8,12 +8,16 @@
 
 pub mod api;
 pub mod apps;
+#[cfg(target_os = "macos")]
+mod caffeinate;
 mod core;
 mod module;
 #[cfg(target_os = "linux")]
 mod portal;
 mod settings_watch;
 mod system;
+#[cfg(windows)]
+mod windows_power;
 
 pub use self::core::{Awake, AwakeStatus, Inhibitor};
 pub use aujar_config::AwakeMode;

@@ -727,7 +727,8 @@ pub struct Clipboard {
     /// without regard to case, e.g. `org.keepassxc.KeePassXC`). Password managers that mark
     /// their copies as secret are skipped anyway.
     pub excluded_apps: Vec<String>,
-    /// Keys for `aujar clipboard shortcut-install` (opens the clipboard history).
+    /// Keys that open the clipboard history: bound by the daemon on Windows and macOS, by
+    /// `aujar clipboard shortcut-install` on GNOME.
     pub shortcut: String,
     /// The answer to "Allow Clipboard History?", asked the first time the clipboard view
     /// opens. Unset until then; nothing is recorded unless it is `true`.
@@ -777,7 +778,13 @@ impl Default for Clipboard {
             ]
             .map(str::to_owned)
             .to_vec(),
-            shortcut: "SUPER+SHIFT+V".to_owned(),
+            // macOS: Cmd+Shift+V is Paste and Match Style in most apps.
+            shortcut: if cfg!(target_os = "macos") {
+                "CTRL+SHIFT+V"
+            } else {
+                "SUPER+SHIFT+V"
+            }
+            .to_owned(),
             allowed: None,
         }
     }
@@ -931,7 +938,13 @@ impl Default for ColorPicker {
     fn default() -> Self {
         Self {
             enabled: true,
-            shortcut: "SUPER+SHIFT+C".into(),
+            // macOS: Cmd+Shift+C belongs to apps (browsers' element picker, Terminal).
+            shortcut: if cfg!(target_os = "macos") {
+                "CTRL+SHIFT+C"
+            } else {
+                "SUPER+SHIFT+C"
+            }
+            .into(),
             activation_behavior: ColorPickerActivation::OpenEditor,
             default_format: "HEX".into(),
             show_color_name: true,
@@ -1136,11 +1149,13 @@ impl Settings {
             .collect::<String>()
             .trim()
             .to_owned();
-        // Migrate the original default before the shortcut was switched to Super+Shift+C.
-        if self
-            .color_picker
-            .shortcut
-            .eq_ignore_ascii_case("CTRL+SHIFT+C")
+        // Migrate the original default before the shortcut was switched to Super+Shift+C
+        // (on macOS Ctrl+Shift+C is the default).
+        if !cfg!(target_os = "macos")
+            && self
+                .color_picker
+                .shortcut
+                .eq_ignore_ascii_case("CTRL+SHIFT+C")
         {
             self.color_picker.shortcut = "SUPER+SHIFT+C".into();
         }

@@ -581,15 +581,10 @@ impl LauncherView {
                 continue;
             };
 
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
-
             hit.title = super::folders::folder_label(&path);
             hit.subtitle = Some(format!(
                 "Network location \u{b7} {}",
-                network::protocol_name(network::scheme_of(&name).unwrap_or_default())
+                network::protocol_name(network::location_scheme(&path))
             ));
         }
 
@@ -677,7 +672,7 @@ impl LauncherView {
                 });
             }
 
-            for scheme in network::OFFERED {
+            for scheme in network::offered() {
                 hits.push(SearchHit {
                     id: format!("suggest:server:{scheme}://"),
                     title: format!("Connect to {}", network::protocol_name(scheme)),

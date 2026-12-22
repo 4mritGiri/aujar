@@ -19,7 +19,10 @@ const PICK_TIMEOUT: Duration = Duration::from_secs(120);
 /// do not depend on the portal's futures being `Send`.
 pub async fn pick() -> Result<Rgb> {
     #[cfg(not(target_os = "linux"))]
-    anyhow::bail!("the native color picker backend is not implemented for this platform yet");
+    anyhow::bail!(
+        "on this system colors are picked on Aujar Snip's frozen screen: press the color picker \
+         shortcut, or use the Pick button in the color editor (the Aujar UI must be running)"
+    );
 
     #[cfg(target_os = "linux")]
     {

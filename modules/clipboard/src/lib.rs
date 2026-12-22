@@ -12,6 +12,7 @@
 
 mod history;
 mod store;
+pub mod system;
 
 pub use history::{Entry, History, Limits, MAX_TEXT_CHARS, Picture};
 pub use store::{MAX_IMAGE_BYTES, Store, image_name};

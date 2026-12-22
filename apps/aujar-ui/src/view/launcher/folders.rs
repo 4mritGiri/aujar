@@ -53,7 +53,7 @@ pub fn folder_label(folder: &Path) -> String {
     }
 
     if network::is_location(folder) {
-        return network::display_name(&name).unwrap_or(name);
+        return network::location_label(folder).unwrap_or(name);
     }
 
     name

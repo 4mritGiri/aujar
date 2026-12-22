@@ -5,6 +5,9 @@
 //!
 //! A server that wants a password opens in the file manager instead, which asks for it (and can
 //! keep it in the keyring); once connected there, the location can be browsed here too.
+//!
+//! Windows and macOS have no gvfs: there the same functions use the system's own way (UNC
+//! paths, Finder's mounts), in [`super::network_native`].
 
 use aujar_ipc::SearchHit;
 use std::{
@@ -30,6 +33,40 @@ pub const PROTOCOLS: [(&str, &str); 9] = [
 /// The protocols offered when you type "network" or "server" (one name each, as in the file
 /// manager's "Server Addresses" list).
 pub const OFFERED: [&str; 6] = ["smb", "sftp", "ftp", "nfs", "afp", "dav"];
+
+/// The protocols offered on this system.
+pub fn offered() -> &'static [&'static str] {
+    if cfg!(target_os = "linux") {
+        &OFFERED
+    } else {
+        super::network_native::offered()
+    }
+}
+
+/// "media on nas" for a connection's folder.
+pub fn location_label(folder: &Path) -> Option<String> {
+    if !cfg!(target_os = "linux") {
+        return super::network_native::location_label(folder);
+    }
+
+    display_name(&folder.file_name()?.to_string_lossy())
+}
+
+/// The protocol of a connection's folder (`smb`), `""` when unknown.
+pub fn location_scheme(folder: &Path) -> &'static str {
+    if !cfg!(target_os = "linux") {
+        return super::network_native::location_scheme(folder).unwrap_or_default();
+    }
+
+    let name = folder
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+
+    scheme_of(&name)
+        .and_then(|scheme| PROTOCOLS.iter().find(|(known, _)| *known == scheme))
+        .map_or("", |(known, _)| known)
+}
 
 /// How long connecting may take before giving up.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -97,6 +134,10 @@ pub fn mounts_dir() -> Option<PathBuf> {
 
 /// The locations connected now (their folders under [`mounts_dir`]).
 pub fn connected() -> Vec<PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return super::network_native::connected();
+    }
+
     let Some(Ok(read_dir)) = mounts_dir().map(std::fs::read_dir) else {
         return Vec::new();
     };
@@ -277,6 +318,10 @@ fn gio(args: &[&str], timeout: Duration) -> Result<(bool, String, String), Conne
 /// Connect to `address` and return the folder to browse. Blocking (up to a minute): run it off
 /// the UI thread.
 pub fn connect(address: &str) -> Result<PathBuf, ConnectError> {
+    if !cfg!(target_os = "linux") {
+        return super::network_native::connect(address);
+    }
+
     let (mounted, _, stderr) = gio(&["mount", address], CONNECT_TIMEOUT)?;
 
     if !mounted {
@@ -303,6 +348,11 @@ pub fn connect(address: &str) -> Result<PathBuf, ConnectError> {
 
 /// Open `address` in the file manager, which asks for a password when one is needed.
 pub fn open_in_file_manager(address: &str) {
+    if !cfg!(target_os = "linux") {
+        super::network_native::open(address);
+        return;
+    }
+
     let spawned = Command::new("gio")
         .args(["open", address])
         .stdin(Stdio::null())
@@ -328,6 +378,10 @@ pub fn open_in_file_manager(address: &str) {
 
 /// Whether `folder` is one of gvfs's connected locations itself (not a folder inside one).
 pub fn is_location(folder: &Path) -> bool {
+    if !cfg!(target_os = "linux") {
+        return super::network_native::is_location(folder);
+    }
+
     mounts_dir().is_some_and(|root| folder.parent() == Some(root.as_path()))
 }
 
