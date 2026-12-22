@@ -94,10 +94,10 @@ fn fetch_status() -> Result<MouseBordersStatus, String> {
 
         match answer {
             Err(_) => Err("The Aujar daemon did not answer.".to_owned()),
-            Ok(Err(_)) => Err(
-                "The Aujar daemon is not running. Start it with `systemctl --user start aujar`."
-                    .to_owned(),
-            ),
+            Ok(Err(_)) => Err(format!(
+                "The Aujar daemon is not running: {}.",
+                aujar_ipc::START_DAEMON
+            )),
             Ok(Ok(Response::MouseBorders(MouseBordersResponse::Status(status)))) => Ok(*status),
             Ok(Ok(Response::Error(message))) => Err(message),
             Ok(Ok(_)) => Err("The daemon sent an unexpected answer.".to_owned()),

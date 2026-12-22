@@ -24,9 +24,8 @@ use std::path::PathBuf;
 async fn deliver(command: LauncherCommand) -> Result<()> {
     match send(&resolve_socket(), Request::Launcher(command)).await? {
         Response::Delivered { subscribers: 0 } => {
-            eprintln!("No launcher UI is running.");
-            eprintln!("Start it with: systemctl --user start aujar-ui.service");
-            eprintln!("Enable for login: systemctl --user enable aujar-ui.service");
+            eprintln!("No launcher UI is running: {}.", aujar_ipc::START_UI);
+            eprintln!("Open it at every login: aujar autostart enable");
         }
         Response::Delivered { subscribers } => {
             println!("Delivered to {subscribers} subscriber(s).");
@@ -195,8 +194,8 @@ pub async fn run() -> Result<()> {
             match send(&resolve_socket(), Request::Launcher(LauncherCommand::Snip)).await? {
                 Response::Delivered { subscribers } if subscribers > 0 => {}
                 Response::Delivered { .. } => anyhow::bail!(
-                    "Aujar Snip draws its overlay in the Aujar UI, which is not running. Start it \
-                     with `systemctl --user start aujar-ui` (or run `aujar-ui`)."
+                    "Aujar Snip draws its overlay in the Aujar UI, which is not running: {}.",
+                    aujar_ipc::START_UI
                 ),
                 Response::Error(message) => anyhow::bail!(message),
                 other => println!("{other:?}"),
@@ -243,9 +242,9 @@ pub async fn run() -> Result<()> {
                 )
                 .await?
                 {
-                    Response::Delivered { subscribers: 0 } => anyhow::bail!(
-                        "the Aujar UI is not running (try `systemctl --user start aujar-ui.service`)"
-                    ),
+                    Response::Delivered { subscribers: 0 } => {
+                        anyhow::bail!("the Aujar UI is not running ({})", aujar_ipc::START_UI)
+                    }
                     Response::Error(message) => anyhow::bail!(message),
                     _ => {}
                 }

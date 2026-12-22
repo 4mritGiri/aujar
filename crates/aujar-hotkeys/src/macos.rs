@@ -2,14 +2,21 @@
 //! a shortcut are reported and swallowed, so the focused app does not also receive them.
 //!
 //! Swallowing keys needs the *Accessibility* permission (System Settings > Privacy & Security >
-//! Accessibility). Without it macOS refuses the tap; the reason is reported and the system's
-//! prompt is shown once.
+//! Accessibility). Without it the system's prompt is shown (which also lists Aujar there), the
+//! reason is reported, and the shortcuts are bound as soon as the permission is given: no
+//! restart needed.
 
 // Carbon hot-key FFI. Every `unsafe` block carries a `SAFETY:` comment.
 #![allow(unsafe_code)]
 
 use crate::{HotkeyEvent, ShortcutSpec, Trigger};
-use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes, kCFRunLoopDefaultMode};
+use core_foundation::{
+    base::TCFType,
+    boolean::CFBoolean,
+    dictionary::{CFDictionary, CFDictionaryRef},
+    runloop::{CFRunLoop, kCFRunLoopCommonModes, kCFRunLoopDefaultMode},
+    string::{CFString, CFStringRef},
+};
 use core_graphics::event::{
     CGEventFlags, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement,
     CGEventType, CallbackResult, EventField,
@@ -20,6 +27,24 @@ use tokio::sync::mpsc::UnboundedSender;
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> bool;
+    fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> bool;
+    static kAXTrustedCheckOptionPrompt: CFStringRef;
+}
+
+/// How often to look again for the Accessibility permission while waiting for it.
+const PERMISSION_POLL: Duration = Duration::from_secs(2);
+
+/// Whether this process may use Accessibility, showing the system's prompt if not (macOS shows
+/// it once per app; it also adds Aujar, switched off, to the Accessibility list).
+fn trusted_asking_once() -> bool {
+    // SAFETY: `kAXTrustedCheckOptionPrompt` is a constant CFString owned by the framework; the
+    // get rule retains it for the wrapper's lifetime.
+    let key = unsafe { CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt) };
+    let options =
+        CFDictionary::from_CFType_pairs(&[(key.as_CFType(), CFBoolean::true_value().as_CFType())]);
+
+    // SAFETY: `options` is a valid CFDictionary that outlives the call.
+    unsafe { AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef()) }
 }
 
 /// macOS turns a tap off when it is too slow or the user is entering secure input.
@@ -36,21 +61,28 @@ fn matches(trigger: &Trigger, flags: CGEventFlags, keycode: u16) -> bool {
 }
 
 pub(crate) fn start(shortcuts: Vec<(ShortcutSpec, Trigger)>, tx: UnboundedSender<HotkeyEvent>) {
-    // SAFETY: a documented, argument-free query.
-    if !unsafe { AXIsProcessTrusted() } {
-        let _ = tx.send(HotkeyEvent::Unavailable(
-            "allow Aujar under System Settings > Privacy & Security > Accessibility, then \
-             restart it"
-                .to_owned(),
-        ));
-        return;
-    }
-
     // For reporting a thread that could not start; the thread owns `tx`.
     let fallback = tx.clone();
     let spawned = std::thread::Builder::new()
         .name("aujar-hotkeys".into())
         .spawn(move || {
+            if !trusted_asking_once() {
+                let _ = tx.send(HotkeyEvent::Unavailable(
+                    "waiting for Accessibility: switch on Aujar under System Settings > \
+                     Privacy & Security > Accessibility (no restart needed)"
+                        .to_owned(),
+                ));
+
+                // SAFETY: a documented, argument-free query.
+                while !unsafe { AXIsProcessTrusted() } {
+                    if tx.is_closed() {
+                        return;
+                    }
+
+                    std::thread::sleep(PERMISSION_POLL);
+                }
+            }
+
             let callback_tx = tx.clone();
             let triggers: Vec<(String, Trigger)> = shortcuts
                 .iter()

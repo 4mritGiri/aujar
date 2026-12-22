@@ -67,6 +67,7 @@ pub fn launch_agent_plist(ui: &Path) -> String {
          \t<key>ProgramArguments</key>\n\
          \t<array>\n\
          \t\t<string>{}</string>\n\
+         \t\t<string>--background</string>\n\
          \t</array>\n\
          \t<key>RunAtLoad</key>\n\
          \t<true/>\n\
@@ -126,7 +127,8 @@ pub fn plan_enable(os: Os, ui: &Path, env: &dyn Fn(&str) -> Option<OsString>) ->
                     "/t",
                     "REG_SZ",
                     "/d",
-                    &format!("\"{}\"", ui.display()),
+                    // At login the UI stays out of sight until the shortcut.
+                    &format!("\"{}\" --background", ui.display()),
                     "/f",
                 ]
                 .map(str::to_owned)
@@ -205,8 +207,26 @@ fn apply(plan: &Plan, strict: bool) -> Result<()> {
     Ok(())
 }
 
+/// The file that records "do not open Aujar at login" for this account, so the automatic setup
+/// (`aujar setup --auto`) never turns autostart back on after `aujar autostart disable`.
+pub fn opt_out_marker() -> PathBuf {
+    platform::state_dir().join("autostart-off")
+}
+
+/// Whether this account turned autostart off.
+pub fn opted_out() -> bool {
+    opt_out_marker().exists()
+}
+
 /// `aujar autostart enable`.
 pub fn enable() -> Result<String> {
+    let _ = std::fs::remove_file(opt_out_marker());
+
+    register()
+}
+
+/// Register the login item without touching the opt-out (what `aujar setup` uses).
+pub fn register() -> Result<String> {
     let os = Os::current();
     let exe = std::env::current_exe().context("cannot find this program")?;
     let ui = ui_beside(&exe).context("cannot find the folder of this program")?;
@@ -227,6 +247,15 @@ pub fn enable() -> Result<String> {
 
 /// `aujar autostart disable`.
 pub fn disable() -> Result<String> {
+    let marker = opt_out_marker();
+
+    if let Some(parent) = marker.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+
+    std::fs::write(&marker, "Aujar does not open at login: `aujar autostart enable`\n")
+        .with_context(|| format!("cannot write {}", marker.display()))?;
+
     let plan = plan_disable(Os::current(), &|name| std::env::var_os(name))?;
 
     apply(&plan, false)?;
@@ -279,6 +308,7 @@ mod tests {
         );
         assert!(plist.contains("<string>dev.aujar.Aujar</string>"));
         assert!(plist.contains("<string>/Applications/Aujar.app/Contents/MacOS/aujar-ui</string>"));
+        assert!(plist.contains("<string>--background</string>"));
         assert!(plist.contains("<key>RunAtLoad</key>\n\t<true/>"));
         // A second UI exits on purpose (already running): launchd must not restart it.
         assert!(!plist.contains("KeepAlive"));
@@ -306,10 +336,9 @@ mod tests {
         let command = &plan.commands[0];
 
         assert_eq!(command[..3], ["reg", "add", RUN_KEY]);
-        assert!(
-            command
-                .contains(&r#""C:\Users\me\AppData\Local\Programs\Aujar\aujar-ui.exe""#.to_owned())
-        );
+        assert!(command.contains(
+            &r#""C:\Users\me\AppData\Local\Programs\Aujar\aujar-ui.exe" --background"#.to_owned()
+        ));
         assert_eq!(command.last().unwrap(), "/f");
         assert!(plan.write.is_none());
     }

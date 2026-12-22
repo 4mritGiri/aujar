@@ -50,38 +50,97 @@ fn gnome_extensions(args: &[&str]) -> Option<std::process::Output> {
     Command::new("gnome-extensions").args(args).output().ok()
 }
 
-pub fn install() -> Result<()> {
+/// What [`ensure`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ensured {
+    /// Already installed, current and enabled.
+    Current,
+    /// Files written (new or updated); GNOME on Wayland loads them at the next login.
+    Written,
+}
+
+/// Install or update the extension's files and enable it, quietly. Files already as this
+/// version ships them are left alone.
+pub fn ensure() -> Result<Ensured> {
     let dir = target_dir()?;
+    let program = std::env::current_exe().context("could not tell where aujar is")?;
+    let program = program.to_string_lossy().into_owned();
+    let wanted = FILES
+        .iter()
+        .copied()
+        .chain(std::iter::once((PROGRAM_FILE, program.as_str())));
+    let mut written = false;
 
-    std::fs::create_dir_all(&dir).with_context(|| format!("could not create {}", dir.display()))?;
-
-    for (name, contents) in FILES {
+    for (name, contents) in wanted {
         let path = dir.join(name);
 
+        if std::fs::read_to_string(&path).is_ok_and(|current| current == contents) {
+            continue;
+        }
+
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("could not create {}", parent.display()))?;
         }
 
         std::fs::write(&path, contents)
             .with_context(|| format!("could not write {}", path.display()))?;
+        written = true;
     }
+
+    enable();
+
+    Ok(if written {
+        Ensured::Written
+    } else {
+        Ensured::Current
+    })
+}
+
+/// Enable the extension. `gnome-extensions enable` refuses one the shell has not loaded yet
+/// (always the case right after installing on Wayland), so then add it to the list GNOME Shell
+/// reads at login.
+fn enable() {
+    if gnome_extensions(&["enable", UUID]).is_some_and(|output| output.status.success()) {
+        return;
+    }
+
+    let Ok(output) = Command::new("gsettings")
+        .args(["get", "org.gnome.shell", "enabled-extensions"])
+        .output()
+    else {
+        return;
+    };
+
+    if !output.status.success() {
+        return;
+    }
+
+    let mut enabled = crate::shortcut::parse_list(&String::from_utf8_lossy(&output.stdout));
+
+    if !enabled.iter().any(|uuid| uuid == UUID) {
+        enabled.push(UUID.to_owned());
+
+        let _ = Command::new("gsettings")
+            .args([
+                "set",
+                "org.gnome.shell",
+                "enabled-extensions",
+                &crate::shortcut::format_list(&enabled),
+            ])
+            .status();
+    }
+}
+
+pub fn install() -> Result<()> {
+    let dir = target_dir()?;
+
+    ensure()?;
 
     let program = std::env::current_exe().context("could not tell where aujar is")?;
 
-    std::fs::write(dir.join(PROGRAM_FILE), program.to_string_lossy().as_bytes())
-        .with_context(|| format!("could not write {}", dir.join(PROGRAM_FILE).display()))?;
-
     println!("Installed the extension to {}", dir.display());
     println!("It runs {}.", program.display());
-
-    match gnome_extensions(&["enable", UUID]) {
-        Some(output) if output.status.success() => {
-            println!("Enabled {UUID}.");
-        }
-        _ => println!(
-            "Could not enable it yet (GNOME has not seen it); this is normal before the next login."
-        ),
-    }
 
     println!(
         "Log out and back in, then run `aujar gnome-extension status`.\n\

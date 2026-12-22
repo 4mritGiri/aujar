@@ -68,7 +68,7 @@ It installs for your user (no administrator rights), adds Aujar to the Start Men
 
 Download `aujar-<version>-macos-aarch64.zip` (Apple silicon) or `-macos-x86_64.zip` (Intel),
 move **Aujar.app** to Applications and open it (the release is not notarised: run
-`xattr -dr com.apple.quarantine /Applications/Aujar.app` once, or click **Open Anyway** in
+`/usr/bin/xattr -dr com.apple.quarantine /Applications/Aujar.app` once, or click **Open Anyway** in
 System Settings → Privacy & Security). Press **Option+Space** for the launcher, and allow Accessibility and Screen
 Recording when macOS asks. `Aujar.app/Contents/MacOS/aujar autostart enable` opens it at login.
 See [packaging/macos/README.md](packaging/macos/README.md).

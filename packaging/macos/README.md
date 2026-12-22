@@ -10,8 +10,10 @@
    Aujar is free of malware"). Either run once in Terminal:
 
    ```sh
-   xattr -dr com.apple.quarantine /Applications/Aujar.app
+   /usr/bin/xattr -dr com.apple.quarantine /Applications/Aujar.app
    ```
+
+   (The full path matters: the `xattr` that Python's pip installs has no `-r`.)
 
    or try to open it, then go to System Settings → Privacy & Security, scroll down and click
    **Open Anyway** next to the message about Aujar. (Control-click → Open no longer does this

@@ -50,10 +50,10 @@ fn ask(request: AdbRequest, limit: Duration) -> Result<AdbResponse, String> {
 
         match answer {
             Err(_) => Err("The Aujar daemon did not answer in time.".to_owned()),
-            Ok(Err(_)) => Err(
-                "The Aujar daemon is not running. Start it with `systemctl --user start aujar`."
-                    .to_owned(),
-            ),
+            Ok(Err(_)) => Err(format!(
+                "The Aujar daemon is not running: {}.",
+                aujar_ipc::START_DAEMON
+            )),
             Ok(Ok(Response::Adb(response))) => Ok(response),
             Ok(Ok(Response::Error(message))) => Err(message),
             Ok(Ok(_)) => Err("The daemon sent an unexpected answer.".to_owned()),

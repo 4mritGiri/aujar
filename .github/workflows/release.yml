@@ -372,4 +372,3 @@ jobs:
           body_path: notes.md
           # Until v1.0 every release is for testing: GitHub shows it as a pre-release.
           prerelease: ${{ startsWith(needs.prepare.outputs.tag, 'v0.') }}
-

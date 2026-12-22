@@ -63,6 +63,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   as in the file manager (not on network locations, where counting would be slow).
 
 ### Changed
+- **Opening Aujar shows the launcher (Windows and macOS).** It used to start with no window
+  and no Dock icon, so opening it seemed to do nothing until the shortcut worked. Opening it
+  again while it runs also shows the launcher. At login (`aujar autostart`) it starts with
+  `--background` and stays out of sight.
+- **macOS asks for Accessibility itself** and binds the shortcuts as soon as you allow it: no
+  restart needed. Before, Aujar was not even listed under Accessibility.
+- **Hints fit the platform:** "daemon not running", "UI not running" and restart advice no
+  longer tell Windows and macOS users to use `systemctl`. `aujar doctor` on macOS names the
+  Screen Recording permission.
 - **Windows: the launcher opens no console window,** and a second copy exits instead of
   answering every shortcut too (as on Linux and macOS).
 - **Windows and macOS: the daemon and the UI write a log file,** since nothing shows their

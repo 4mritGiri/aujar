@@ -87,6 +87,28 @@ pub fn start_daemon_if_missing(socket: &Path) {
     }
 }
 
+/// Ask the UI that is already running to show its launcher (through the daemon, as the
+/// launcher shortcut does).
+#[cfg(not(target_os = "linux"))]
+pub fn show_running_launcher(socket: &Path) {
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return;
+    };
+
+    runtime.block_on(async {
+        let request = aujar_ipc::Request::Launcher(aujar_ipc::LauncherCommand::Show);
+
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            aujar_ipc::send(socket, request),
+        )
+        .await;
+    });
+}
+
 /// Whether a daemon answers a ping on `socket` within a second.
 #[cfg(not(target_os = "linux"))]
 fn daemon_answers(socket: &Path) -> bool {

@@ -88,7 +88,11 @@ impl Status {
     /// Record an event; `true` when the status text changed.
     pub fn record(&mut self, event: &HotkeyEvent) -> bool {
         match event {
-            HotkeyEvent::Bound { id, trigger } => self.bound.push(format!("{id} = {trigger}")),
+            HotkeyEvent::Bound { id, trigger } => {
+                // Bound after all (macOS: once Accessibility is allowed).
+                self.unavailable = None;
+                self.bound.push(format!("{id} = {trigger}"));
+            }
             HotkeyEvent::Failed { id, reason } => self.failed.push(format!("{id}: {reason}")),
             HotkeyEvent::Unavailable(reason) => self.unavailable = Some(reason.clone()),
             HotkeyEvent::Activated(_) => return false,

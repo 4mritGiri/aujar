@@ -172,10 +172,10 @@ fn ask(request: AwakeRequest) -> Result<AwakeStatus, String> {
 
         match answer {
             Err(_) => Err("The Aujar daemon did not answer.".to_owned()),
-            Ok(Err(_)) => Err(
-                "The Aujar daemon is not running. Start it with `systemctl --user start aujar`."
-                    .to_owned(),
-            ),
+            Ok(Err(_)) => Err(format!(
+                "The Aujar daemon is not running: {}.",
+                aujar_ipc::START_DAEMON
+            )),
             Ok(Ok(Response::Awake(AwakeResponse::Status(status)))) => Ok(status),
             Ok(Ok(Response::Error(message))) => Err(message),
             Ok(Ok(_)) => Err("The daemon sent an unexpected answer.".to_owned()),

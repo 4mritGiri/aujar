@@ -19,18 +19,40 @@ type LocalStream = UnixStream;
 #[cfg(windows)]
 type LocalStream = NamedPipeClient;
 
+/// How to start the daemon, to finish a sentence: systemd on Linux; on Windows and macOS the
+/// launcher (the Aujar app) starts it.
+pub const START_DAEMON: &str = if cfg!(target_os = "linux") {
+    "start it with `systemctl --user start aujar`"
+} else {
+    "open Aujar, which starts it, or run `aujar daemon`"
+};
+
+/// How to restart the daemon (after an upgrade), to finish a sentence.
+pub const RESTART_DAEMON: &str = if cfg!(target_os = "linux") {
+    "`systemctl --user restart aujar`"
+} else {
+    "quit `aujar` (Activity Monitor or Task Manager), then open Aujar"
+};
+
+/// How to start the launcher UI, to finish a sentence.
+pub const START_UI: &str = if cfg!(target_os = "linux") {
+    "start it with `systemctl --user start aujar-ui`"
+} else {
+    "open Aujar"
+};
+
 #[cfg(unix)]
 async fn connect(socket: impl AsRef<Path>) -> Result<LocalStream> {
     UnixStream::connect(socket)
         .await
-        .context("failed to connect to Aujar daemon. Start it with: systemctl --user start aujar")
+        .with_context(|| format!("failed to connect to the Aujar daemon ({START_DAEMON})"))
 }
 
 #[cfg(windows)]
 async fn connect(socket: impl AsRef<Path>) -> Result<LocalStream> {
     ClientOptions::new()
         .open(socket.as_ref())
-        .context("failed to connect to Aujar daemon. Start it with: aujar daemon")
+        .with_context(|| format!("failed to connect to the Aujar daemon ({START_DAEMON})"))
 }
 
 async fn open(socket: impl AsRef<Path>, request: Request) -> Result<LocalStream> {
@@ -47,7 +69,7 @@ async fn read_reply(reader: &mut BufReader<LocalStream>) -> Result<String> {
     if reader.read_line(&mut line).await? == 0 {
         anyhow::bail!(
             "the daemon closed the connection without answering; it may be an older version \
-             (try `systemctl --user restart aujar`)"
+             (restart it: {RESTART_DAEMON})"
         );
     }
 

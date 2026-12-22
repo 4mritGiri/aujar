@@ -36,7 +36,19 @@ pub fn run() {
     // GPUI's own messages arrive through the same path.
     aujar_log::init_desktop("aujar-ui");
 
+    // `--background`: started at login (`aujar autostart`), so stay out of sight until the
+    // shortcut. Without it on Windows and macOS the user opened Aujar, and the launcher shows.
+    #[cfg(not(target_os = "linux"))]
+    let background = std::env::args_os().skip(1).any(|arg| arg == "--background");
+
     let Some(_instance) = ensure_single_instance() else {
+        // Windows: opening Aujar again (Start Menu) shows the running one's launcher. macOS
+        // never starts a second copy of an app; it tells the running one (`on_reopen`).
+        #[cfg(not(target_os = "linux"))]
+        if !background {
+            crate::bridge::show_running_launcher(&socket_path());
+        }
+
         eprintln!("aujar-ui: already running (stop it first: systemctl --user stop aujar-ui)");
 
         // EX_TEMPFAIL, not 0: with `Restart=always` a clean exit would respawn this process
@@ -54,35 +66,53 @@ pub fn run() {
     spawn_clipboard_watcher(message_tx.clone());
 
     // Windows and macOS: the UI is what the user starts, and it brings the daemon with it.
+    // Opened by the user rather than at login, it shows the launcher: an app with no Dock icon
+    // and no window would otherwise seem to do nothing until its shortcut works.
     #[cfg(not(target_os = "linux"))]
-    crate::bridge::start_daemon_if_missing(&socket_path());
+    {
+        crate::bridge::start_daemon_if_missing(&socket_path());
+
+        if !background {
+            let _ = message_tx.try_send(UiMessage::Launcher(LauncherCommand::Show));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    let reopen_tx = message_tx.clone();
 
     spawn_bridge(socket_path(), message_tx, request_rx);
 
     // Closing the launcher window (Esc / Enter) must not end the process: the UI has to
     // stay alive to receive the next toggle. By default GPUI quits with the last window.
-    application()
+    let app = application()
         .with_assets(assets::Assets)
-        .with_quit_mode(gpui::QuitMode::Explicit)
-        .run(move |cx: &mut App| {
-            // Development builds: open the snip window on a picture, to work on it without
-            // taking a screenshot each time.
-            #[cfg(debug_assertions)]
-            if let Some(picture) =
-                std::env::var_os("AUJAR_DEV_SNIP_RESULT").and_then(|path| image::open(path).ok())
-            {
-                crate::snip_result::open(cx, picture.to_rgba8());
+        .with_quit_mode(gpui::QuitMode::Explicit);
+
+    // macOS: opening Aujar.app while it runs (Finder, Spotlight, Launchpad) shows the launcher.
+    #[cfg(target_os = "macos")]
+    app.on_reopen(move |_| {
+        let _ = reopen_tx.try_send(UiMessage::Launcher(LauncherCommand::Show));
+    });
+
+    app.run(move |cx: &mut App| {
+        // Development builds: open the snip window on a picture, to work on it without
+        // taking a screenshot each time.
+        #[cfg(debug_assertions)]
+        if let Some(picture) =
+            std::env::var_os("AUJAR_DEV_SNIP_RESULT").and_then(|path| image::open(path).ok())
+        {
+            crate::snip_result::open(cx, picture.to_rgba8());
+        }
+
+        cx.spawn(async move |cx| {
+            let state: SharedState = Rc::default();
+
+            while let Ok(message) = message_rx.recv().await {
+                cx.update(|cx| handle_message(cx, &state, &request_tx, message));
             }
-
-            cx.spawn(async move |cx| {
-                let state: SharedState = Rc::default();
-
-                while let Ok(message) = message_rx.recv().await {
-                    cx.update(|cx| handle_message(cx, &state, &request_tx, message));
-                }
-            })
-            .detach();
-        });
+        })
+        .detach();
+    });
 }
 
 /// Where the launcher window goes, from the Appearance settings.

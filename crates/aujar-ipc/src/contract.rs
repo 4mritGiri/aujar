@@ -30,8 +30,8 @@ pub(crate) fn version_mismatch(theirs: u16, them: &str) -> String {
 
     format!(
         "Aujar IPC protocol mismatch: the {them} uses v{theirs}, this program supports {ours}. \
-         Install the same Aujar release for both and restart the daemon \
-         (`systemctl --user restart aujar`)"
+         Install the same Aujar release for both and restart the daemon ({})",
+        crate::client::RESTART_DAEMON
     )
 }
 

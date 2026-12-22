@@ -10,11 +10,11 @@ use std::process::Command;
 const SCHEMA: &str = "org.gnome.settings-daemon.plugins.media-keys";
 const LIST_KEY: &str = "custom-keybindings";
 const ENTRY_PATH: &str = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aujar/";
-const COLOR_ENTRY_PATH: &str =
+pub(crate) const COLOR_ENTRY_PATH: &str =
     "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aujar-color/";
 const SNIP_ENTRY_PATH: &str =
     "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aujar-snip/";
-const CLIPBOARD_ENTRY_PATH: &str =
+pub(crate) const CLIPBOARD_ENTRY_PATH: &str =
     "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aujar-clipboard/";
 const TEXT_ENTRY_PATH: &str =
     "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aujar-text/";
@@ -37,6 +37,13 @@ fn gsettings(args: &[&str]) -> Result<String> {
     }
 
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// Whether GNOME's custom shortcut list has the entry at `path` (one of Aujar's).
+pub(crate) fn has_entry(path: &str) -> Result<bool> {
+    Ok(parse_list(&gsettings(&["get", SCHEMA, LIST_KEY])?)
+        .iter()
+        .any(|item| item == path))
 }
 
 /// Parse a GVariant string array as printed by `gsettings get`:

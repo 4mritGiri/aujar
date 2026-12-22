@@ -644,10 +644,10 @@ fn capture() -> Result<CaptureResult, String> {
     let (path, windows, monitors) = match answer {
         Err(_) => return Err("The screen capture took too long.".to_owned()),
         Ok(Err(_)) => {
-            return Err(
-                "The Aujar daemon is not running. Start it with `systemctl --user start aujar`."
-                    .to_owned(),
-            );
+            return Err(format!(
+                "The Aujar daemon is not running: {}.",
+                aujar_ipc::START_DAEMON
+            ));
         }
         Ok(Ok(aujar_ipc::Response::Screen {
             path,
@@ -656,10 +656,10 @@ fn capture() -> Result<CaptureResult, String> {
         })) => (PathBuf::from(path), windows, monitors),
         Ok(Ok(aujar_ipc::Response::Error(message))) => return Err(message),
         Ok(Ok(_)) => {
-            return Err(
-                "The daemon is older than the UI; restart it (`systemctl --user restart aujar`)."
-                    .to_owned(),
-            );
+            return Err(format!(
+                "The daemon is older than the UI; restart it: {}.",
+                aujar_ipc::RESTART_DAEMON
+            ));
         }
     };
 

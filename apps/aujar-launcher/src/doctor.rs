@@ -121,7 +121,7 @@ async fn doctor_report() -> anyhow::Result<()> {
         Ok(other) => anyhow::bail!("unexpected response: {other:?}"),
         Err(error) => {
             println!("daemon:     NOT REACHABLE ({error:#})");
-            println!("\n{START_DAEMON_HINT}");
+            println!("\nThe daemon is not running: {}.", aujar_ipc::START_DAEMON);
 
             return Ok(());
         }
@@ -171,6 +171,10 @@ async fn doctor_report() -> anyhow::Result<()> {
 fn snip_report() -> String {
     match aujar_text_extractor::permission::status() {
         Ok(Some(true)) => "screenshots allowed without asking".to_owned(),
+        Ok(Some(false)) if cfg!(target_os = "macos") => "Screen Recording not allowed yet: \
+             switch on Aujar under System Settings > Privacy & Security > Screen Recording \
+             (macOS asks the first time you snip)"
+            .to_owned(),
         Ok(Some(false)) => "screenshots refused; run `aujar snip allow` to allow them".to_owned(),
         Ok(None) => "screenshots not allowed yet (GNOME); run `aujar snip allow` once".to_owned(),
         Err(error) => format!("could not read the permission ({error:#}); fine outside GNOME"),
@@ -212,20 +216,6 @@ async fn protocol_report(socket: &std::path::Path) -> String {
     }
 }
 
-/// How to start the daemon: systemd on Linux; elsewhere the launcher starts it.
-const START_DAEMON_HINT: &str = if cfg!(target_os = "linux") {
-    "Start it with `systemctl --user start aujar` (or run `aujar daemon`)."
-} else {
-    "Open Aujar (it starts the daemon), or run `aujar daemon`."
-};
-
-/// How to restart both programs after an upgrade.
-const RESTART_HINT: &str = if cfg!(target_os = "linux") {
-    "run `systemctl --user restart aujar aujar-ui`"
-} else {
-    "quit the old daemon and launcher and open Aujar again"
-};
-
 fn describe_protocol(daemon: &aujar_ipc::VersionResponse, ours: u16) -> String {
     let range = if daemon.min_protocol == daemon.protocol {
         format!("v{}", daemon.protocol)
@@ -238,7 +228,8 @@ fn describe_protocol(daemon: &aujar_ipc::VersionResponse, ours: u16) -> String {
     } else {
         format!(
             "MISMATCH: this program speaks v{ours}, the daemon {range}. Install the same Aujar \
-             release for both, then {RESTART_HINT}"
+             release for both, then restart the daemon: {}",
+            aujar_ipc::RESTART_DAEMON
         )
     }
 }
