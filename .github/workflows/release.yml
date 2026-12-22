@@ -154,7 +154,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-latest, platform: macos, arch: x86_64, target: x86_64-apple-darwin }
+          # Intel on GitHub's last Intel image (native, and not held up when Apple-silicon
+          # runners are short); Apple silicon on macos-latest.
+          - { runner: macos-15-intel, platform: macos, arch: x86_64, target: x86_64-apple-darwin }
           - { runner: macos-latest, platform: macos, arch: aarch64, target: aarch64-apple-darwin }
           - { runner: windows-latest, platform: windows, arch: x86_64, target: x86_64-pc-windows-msvc }
     runs-on: ${{ matrix.runner }}
@@ -215,9 +217,9 @@ jobs:
         include:
           - { runner: ubuntu-24.04, platform: linux, arch: x86_64, target: x86_64-unknown-linux-gnu }
           - { runner: ubuntu-24.04-arm, platform: linux, arch: aarch64, target: aarch64-unknown-linux-gnu }
-          # GitHub retired the macos-13 (Intel) and macos-14 images: a job asking for them waits
-          # until it is cancelled. Both Macs build on macos-latest; Intel is cross-compiled.
-          - { runner: macos-latest, platform: macos, arch: x86_64, target: x86_64-apple-darwin }
+          # GitHub retired the macos-13 and macos-14 images: a job asking for them waits until it
+          # is cancelled. Intel builds on macos-15-intel, Apple silicon on macos-latest.
+          - { runner: macos-15-intel, platform: macos, arch: x86_64, target: x86_64-apple-darwin }
           - { runner: macos-latest, platform: macos, arch: aarch64, target: aarch64-apple-darwin }
           - { runner: windows-latest, platform: windows, arch: x86_64, target: x86_64-pc-windows-msvc }
     runs-on: ${{ matrix.runner }}

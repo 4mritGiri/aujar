@@ -6,12 +6,16 @@
 ## Install
 
 1. Unzip the archive and move **Aujar.app** to **Applications**.
-2. The release is not notarised, so macOS refuses the first open. Either Control-click
-   Aujar.app, choose **Open**, then **Open** again, or run once in Terminal:
+2. The release is not notarised, so macOS refuses the first open ("Apple could not verify
+   Aujar is free of malware"). Either run once in Terminal:
 
    ```sh
    xattr -dr com.apple.quarantine /Applications/Aujar.app
    ```
+
+   or try to open it, then go to System Settings → Privacy & Security, scroll down and click
+   **Open Anyway** next to the message about Aujar. (Control-click → Open no longer does this
+   since macOS 15.)
 
    Check the archive against the release's `SHA256SUMS` first (`shasum -a 256 <zip>`).
 3. Open Aujar. It has no Dock icon; press `Option+Space` to open the launcher.
