@@ -30,20 +30,9 @@ const POLL_DELAY: Duration = Duration::from_millis(450);
 /// looks up where you stop.
 const LOOKAHEAD_DEBOUNCE: Duration = Duration::from_millis(160);
 
+/// Where the daemon listens (the same address the `aujar` command uses).
 pub fn socket_path() -> PathBuf {
-    if let Some(socket) = std::env::var_os("AUJAR_SOCKET") {
-        return PathBuf::from(socket);
-    }
-
-    // The daemon's named pipe (see `aujar-daemon`'s Windows transport).
-    if cfg!(windows) {
-        return PathBuf::from(r"\\.\pipe\aujar");
-    }
-
-    match std::env::var_os("XDG_RUNTIME_DIR") {
-        Some(dir) => PathBuf::from(dir).join("aujar.sock"),
-        None => PathBuf::from("/tmp/aujar.sock"),
-    }
+    aujar_config::platform::daemon_socket()
 }
 
 async fn search(socket: &Path, query: &str) -> Result<Vec<SearchHit>> {

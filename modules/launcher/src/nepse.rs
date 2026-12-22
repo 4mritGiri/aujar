@@ -2214,7 +2214,7 @@ impl Provider for NepseProvider {
             return Some(if valid {
                 Ok(LaunchSpec {
                     title: "NEPSE".to_owned(),
-                    program: "xdg-open".to_owned(),
+                    program: aujar_config::platform::opener().to_owned(),
                     args: vec![format!("{SITE}/")],
                 })
             } else {
@@ -2234,7 +2234,7 @@ impl Provider for NepseProvider {
             return Some(match security_id {
                 Some(symbol) if valid_symbol(symbol) => Ok(LaunchSpec {
                     title: symbol.to_owned(),
-                    program: "xdg-open".to_owned(),
+                    program: aujar_config::platform::opener().to_owned(),
                     args: vec![format!("{SITE}/")],
                 }),
                 _ => Err("not a NEPSE symbol".to_owned()),
@@ -2257,7 +2257,7 @@ impl Provider for NepseProvider {
 
         Some(Ok(LaunchSpec {
             title: symbol.to_owned(),
-            program: "xdg-open".to_owned(),
+            program: aujar_config::platform::opener().to_owned(),
             args: vec![url],
         }))
     }
@@ -2642,7 +2642,7 @@ mod tests {
 
         let spec = provider.resolve("nepse:ADBL:397").unwrap().unwrap();
 
-        assert_eq!(spec.program, "xdg-open");
+        assert_eq!(spec.program, aujar_config::platform::opener());
         assert_eq!(
             spec.args,
             vec!["https://nepalstock.com.np/company/detail/397"]

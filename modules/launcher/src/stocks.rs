@@ -397,7 +397,7 @@ impl Provider for StocksProvider {
 
         Some(Ok(LaunchSpec {
             title: symbol.to_owned(),
-            program: "xdg-open".to_owned(),
+            program: aujar_config::platform::opener().to_owned(),
             args: vec![format!(
                 "https://finance.yahoo.com/quote/{}",
                 web::url_encode(symbol)

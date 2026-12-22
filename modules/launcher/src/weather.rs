@@ -320,7 +320,7 @@ impl Provider for WeatherProvider {
 
         Some(Ok(LaunchSpec {
             title: place.to_owned(),
-            program: "xdg-open".to_owned(),
+            program: aujar_config::platform::opener().to_owned(),
             args: vec![format!(
                 "https://duckduckgo.com/?q=weather+{}",
                 web::url_encode(place).replace("%20", "+")
@@ -514,7 +514,7 @@ mod tests {
 
         let spec = provider.resolve(&results[0].id).unwrap().unwrap();
 
-        assert_eq!(spec.program, "xdg-open");
+        assert_eq!(spec.program, aujar_config::platform::opener());
         assert_eq!(spec.args, ["https://duckduckgo.com/?q=weather+Paris"]);
         assert!(provider.resolve("weather:clear:").unwrap().is_err());
     }

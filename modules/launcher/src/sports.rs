@@ -402,7 +402,7 @@ impl Provider for SportsProvider {
 
         Some(Ok(LaunchSpec {
             title: format!("{} game", league.label),
-            program: "xdg-open".to_owned(),
+            program: aujar_config::platform::opener().to_owned(),
             args: vec![format!(
                 "https://www.espn.com/{}/{page}/_/gameId/{game}",
                 league.web_path

@@ -119,10 +119,56 @@ pub fn runtime_dir() -> PathBuf {
     runtime_dir_for(Os::current(), &real_env)
 }
 
+/// Where this user's daemon listens: `AUJAR_SOCKET` when set; else `aujar.sock` in
+/// `$XDG_RUNTIME_DIR` on Linux (`/tmp/aujar.sock` without one), in the private `$TMPDIR` on
+/// macOS, and the named pipe `\\.\pipe\aujar-<user>` on Windows (one per user, so two people
+/// signed in at once each get their own daemon).
+pub fn daemon_socket_for(os: Os, env: Env<'_>) -> PathBuf {
+    if let Some(socket) = var(env, "AUJAR_SOCKET") {
+        return socket;
+    }
+
+    match os {
+        Os::Linux => absolute(env, "XDG_RUNTIME_DIR").map_or_else(
+            || PathBuf::from("/tmp/aujar.sock"),
+            |dir| dir.join("aujar.sock"),
+        ),
+        Os::MacOs => runtime_dir_for(os, env).join("aujar.sock"),
+        Os::Windows => {
+            let user: String = env("USERNAME")
+                .map(|name| name.to_string_lossy().into_owned())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| "user".to_owned())
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                .collect();
+
+            PathBuf::from(format!(r"\\.\pipe\aujar-{user}"))
+        }
+    }
+}
+
+pub fn daemon_socket() -> PathBuf {
+    daemon_socket_for(Os::current(), &real_env)
+}
+
 fn app_dir_name(os: Os) -> &'static str {
     match os {
         Os::Linux => "aujar",
         Os::MacOs | Os::Windows => "Aujar",
+    }
+}
+
+/// The program that opens a file, a folder or a web address in its default application:
+/// `xdg-open` on Linux, `open` on macOS, `explorer.exe` on Windows (which hands web addresses
+/// to the default browser).
+pub fn opener() -> &'static str {
+    if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
     }
 }
 
@@ -137,6 +183,50 @@ pub fn expand_home(path: &Path, home: Option<&Path>) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_user_gets_their_own_daemon_address() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| OsString::from(value))
+            }
+        };
+
+        assert_eq!(
+            daemon_socket_for(Os::Windows, &env(&[("USERNAME", "Amrit Giri")])),
+            PathBuf::from(r"\\.\pipe\aujar-Amrit_Giri")
+        );
+        assert_eq!(
+            daemon_socket_for(Os::Windows, &env(&[])),
+            PathBuf::from(r"\\.\pipe\aujar-user")
+        );
+        // An explicit address wins everywhere.
+        for os in [Os::Linux, Os::MacOs, Os::Windows] {
+            assert_eq!(
+                daemon_socket_for(os, &env(&[("AUJAR_SOCKET", "/x/dev.sock")])),
+                PathBuf::from("/x/dev.sock")
+            );
+        }
+        assert_eq!(
+            daemon_socket_for(Os::MacOs, &env(&[])),
+            std::env::temp_dir().join("aujar.sock")
+        );
+
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                daemon_socket_for(Os::Linux, &env(&[("XDG_RUNTIME_DIR", "/run/user/1000")])),
+                PathBuf::from("/run/user/1000/aujar.sock")
+            );
+            assert_eq!(
+                daemon_socket_for(Os::Linux, &env(&[])),
+                PathBuf::from("/tmp/aujar.sock")
+            );
+        }
+    }
 
     fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> + use<> {
         let pairs = pairs

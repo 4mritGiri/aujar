@@ -5,6 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Windows and macOS: applications in the launcher.** Windows lists the Start Menu's shortcuts
+  (yours and everyone's; uninstallers, help links and Startup items left out) and opens them as
+  the Start Menu does; macOS lists the `.app` bundles in the Applications folders and opens
+  them with `open -a`, filed under the App Store category. Icons are made once in the
+  background (PowerShell on Windows, `sips` on macOS) and kept in Aujar's state folder.
+- **Windows and macOS: system actions.** Lock, Sleep, Restart, Shut Down, Log Out, Dark and
+  Light Mode and Settings use each system's own tools (on macOS also Mute).
 - **Network locations:** type a server address (`smb://`, `sftp://` or `ssh://`, `ftp://`,
   `ftps://`, `nfs://`, `afp://`, `dav://`, `davs://`) and Enter connects to it through the
   desktop's gvfs and browses it right in the launcher. `network` or `server` lists those
@@ -24,6 +31,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   as in the file manager (not on network locations, where counting would be slow).
 
 ### Changed
+- **One daemon on every platform.** Windows used a cut-down daemon that answered only a few
+  requests (no search, no launching); it now runs the same daemon as Linux and macOS, over a
+  named pipe instead of a Unix socket. Launched apps get no console window and outlive the
+  daemon. This also fixes the macOS daemon failing at start: it looked for `/proc/self`, which
+  macOS does not have.
+- **Every user has their own daemon address:** `\\.\pipe\aujar-<user>` on Windows and the private
+  `$TMPDIR` on macOS (both used to be shared by everyone on the computer). The `aujar` command
+  and the UI now find it the same way.
+- **Links open on every platform:** weather, dictionary, stocks, sports, NEPSE and file results
+  use `open` on macOS and `explorer.exe` on Windows instead of `xdg-open`.
 - **A calmer look throughout:** the selected result is a soft tint with no outline, like the
   grid's tiles; the chips under the search bar (All, Applications, Files, file types,
   categories) are quiet text until chosen; notices sit in a soft panel with an icon, and

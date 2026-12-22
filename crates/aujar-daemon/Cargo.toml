@@ -21,18 +21,15 @@ aujar-adb = { workspace = true }
 aujar-nexdesk = { workspace = true }
 aujar-rename = { workspace = true }
 aujar-runtime = { workspace = true }
-serde.workspace = true
-serde_json.workspace = true
-tokio.workspace = true
-tracing.workspace = true
-
-# Used only by the Unix daemon (`src/unix`); the Windows daemon does not need them.
-[target.'cfg(not(windows))'.dependencies]
 aujar-color = { workspace = true }
 aujar-launcher = { workspace = true }
 aujar-log = { workspace = true }
 aujar-platform = { workspace = true }
 aujar-text-extractor = { workspace = true }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 aujar-hotkeys = { workspace = true }

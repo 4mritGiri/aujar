@@ -1,5 +1,6 @@
 use crate::{
     model::{LaunchSpec, Provider, ResultKind, SearchResult},
+    native_apps,
     ranking::score_lowered,
 };
 use std::{
@@ -22,6 +23,8 @@ pub struct DesktopEntry {
     pub icon: Option<String>,
     /// The `Categories=` list, in file order.
     pub categories: Vec<String>,
+    /// A Windows shortcut or macOS bundle to open instead of running `exec`.
+    pub target: Option<PathBuf>,
 }
 
 impl DesktopEntry {
@@ -132,6 +135,7 @@ pub fn parse_desktop_entry(id: &str, content: &str) -> Option<DesktopEntry> {
         terminal,
         icon,
         categories,
+        target: None,
     })
 }
 
@@ -197,8 +201,13 @@ pub fn parse_exec(exec: &str) -> Vec<String> {
     args
 }
 
-/// XDG application directories, highest priority first.
+/// Where the applications are: the XDG application directories on Linux (highest priority
+/// first), the Start Menu on Windows, the Applications folders on macOS.
 pub fn default_dirs() -> Vec<PathBuf> {
+    if cfg!(any(windows, target_os = "macos")) {
+        return crate::native_apps::default_dirs();
+    }
+
     let mut dirs = Vec::new();
     let home = std::env::var_os("HOME").map(PathBuf::from);
 
@@ -242,6 +251,23 @@ fn collect(
 
     for item in read_dir.flatten() {
         let path = item.path();
+
+        // Windows shortcuts and macOS bundles (a bundle is a folder: not looked into).
+        let native = if native_apps::is_bundle(&path) && path.is_dir() {
+            Some(native_apps::bundle_entry(&path, base))
+        } else if native_apps::is_shortcut(&path) && path.is_file() {
+            Some(native_apps::shortcut_entry(&path, base))
+        } else {
+            None
+        };
+
+        if let Some(entry) = native {
+            if let Some(entry) = entry.filter(|entry| seen.insert(entry.id.clone())) {
+                entries.push(entry);
+            }
+
+            continue;
+        }
 
         if path.is_dir() {
             if depth < MAX_DEPTH {
@@ -309,6 +335,14 @@ fn scan_dirs(dirs: &[PathBuf]) -> Snapshot {
     for dir in dirs {
         collect(dir, dir, 0, &mut entries, &mut seen);
     }
+
+    // Windows and macOS icons become PNG files in the background.
+    native_apps::warm_icons(
+        entries
+            .iter()
+            .filter_map(|entry| entry.icon.clone())
+            .collect(),
+    );
 
     let lowered = entries
         .iter()
@@ -407,6 +441,15 @@ impl AppsProvider {
 
     fn icon_for(&self, entry: &DesktopEntry) -> Option<String> {
         let name = entry.icon.as_deref()?;
+
+        // A shortcut's or bundle's icon, once its PNG has been made (not remembered while
+        // missing: it appears a moment after the scan).
+        if native_apps::is_native_icon(name) {
+            let png = native_apps::icon_png(name);
+
+            return png.is_file().then(|| png.to_string_lossy().into_owned());
+        }
+
         let mut cache = self
             .icons
             .lock()
@@ -578,6 +621,16 @@ impl Provider for AppsProvider {
         let key = id.strip_prefix("apps:")?;
         let snapshot = self.read();
         let entry = snapshot.entries.iter().find(|entry| entry.id == key)?;
+
+        if let Some(target) = &entry.target {
+            let (program, args) = native_apps::launch_command(target);
+
+            return Some(Ok(LaunchSpec {
+                title: entry.name.clone(),
+                program,
+                args,
+            }));
+        }
 
         let mut parts = parse_exec(&entry.exec).into_iter();
 

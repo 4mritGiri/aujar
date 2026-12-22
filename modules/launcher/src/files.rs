@@ -684,7 +684,7 @@ impl Provider for FilesProvider {
 
         Some(Ok(LaunchSpec {
             title: name,
-            program: "xdg-open".to_owned(),
+            program: aujar_config::platform::opener().to_owned(),
             args: vec![target.to_string_lossy().into_owned()],
         }))
     }

@@ -1,17 +1,14 @@
-//! Aujar daemon - Cross-platform IPC host
+//! Aujar daemon: the IPC host, the same on Linux, macOS and Windows.
 //!
-//! On Unix platforms, uses Unix domain sockets.
-//! On Windows, uses named pipes.
+//! `core` answers requests and runs the modules; `transport` carries the versioned JSON-line
+//! protocol (a Unix domain socket on Linux and macOS, a named pipe on Windows); `connection`
+//! serves one client over either.
 
+mod connection;
+mod core;
 mod screen;
 mod shortcuts;
+mod transport;
 
-#[cfg(windows)]
-mod windows;
-#[cfg(windows)]
-pub use windows::*;
-
-#[cfg(not(windows))]
-mod unix;
-#[cfg(not(windows))]
-pub use unix::*;
+pub use core::{Options, run, run_with, run_with_awake};
+pub use transport::{AlreadyRunning, EXIT_ALREADY_RUNNING};

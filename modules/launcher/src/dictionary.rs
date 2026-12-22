@@ -265,7 +265,7 @@ impl Provider for DictionaryProvider {
 
         Some(Ok(LaunchSpec {
             title: word.to_owned(),
-            program: "xdg-open".to_owned(),
+            program: aujar_config::platform::opener().to_owned(),
             args: vec![format!(
                 "https://en.wiktionary.org/wiki/{}",
                 web::url_encode(word)
@@ -384,7 +384,7 @@ mod tests {
         let provider = DictionaryProvider::new();
         let spec = provider.resolve("dict:cat:0").unwrap().unwrap();
 
-        assert_eq!(spec.program, "xdg-open");
+        assert_eq!(spec.program, aujar_config::platform::opener());
         assert_eq!(spec.args, ["https://en.wiktionary.org/wiki/cat"]);
         assert!(provider.resolve("dict:../x:0").unwrap().is_err());
         assert!(provider.resolve("apps:x").is_none());

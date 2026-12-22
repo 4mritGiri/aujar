@@ -21,7 +21,6 @@ pub(crate) struct Shared {
     pub(crate) nexdesk: aujar_nexdesk::NexDeskModule,
     pub(crate) adb: aujar_adb::AdbModule,
     pub(crate) awake: Arc<aujar_awake::AwakeModule>,
-    pub(crate) owner_uid: u32,
     pub(crate) denied: HashSet<Capability>,
     pub(crate) events: broadcast::Sender<Event>,
     pub(crate) subscribers: AtomicUsize,

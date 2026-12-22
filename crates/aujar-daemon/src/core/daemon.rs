@@ -6,13 +6,7 @@ use aujar_ipc::Event;
 use aujar_platform::detect_session;
 use aujar_runtime::{ModuleContext, ModuleRegistry};
 use std::sync::atomic::AtomicUsize;
-use std::{
-    os::unix::fs::{MetadataExt, PermissionsExt},
-    path::Path,
-    sync::Arc,
-    time::Duration,
-};
-use tokio::net::UnixListener;
+use std::{path::Path, sync::Arc, time::Duration};
 use tokio::sync::broadcast;
 
 use super::{
@@ -22,10 +16,9 @@ use super::{
     modules::CoreModule,
     mouse_borders,
     policy::load_denied_capabilities,
-    server::run_server,
     shared::Shared,
-    socket::{prepare_socket, remove_socket},
 };
+use crate::transport::Listener;
 
 /// Events buffered per slow subscriber before it starts missing events.
 const EVENT_BUFFER: usize = 64;
@@ -82,18 +75,7 @@ pub async fn run_with_awake(
     // Fail before touching the socket if the policy is invalid.
     let denied = load_denied_capabilities()?;
 
-    prepare_socket(socket_path).await?;
-
-    let listener = UnixListener::bind(socket_path).context("failed to bind Aujar IPC socket")?;
-
-    // Only the owning user may talk to the daemon.
-    std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))
-        .context("failed to restrict Aujar socket permissions")?;
-
-    // Only this user (and root) may use the daemon.
-    let owner_uid = std::fs::metadata("/proc/self")
-        .context("failed to determine daemon uid")?
-        .uid();
+    let listener = Listener::bind(socket_path).await?;
 
     let session = detect_session();
 
@@ -123,12 +105,11 @@ pub async fn run_with_awake(
         nexdesk,
         adb,
         awake,
-        owner_uid,
         denied,
         events: broadcast::channel(EVENT_BUFFER).0,
         subscribers: AtomicUsize::new(0),
         hotkey_status: std::sync::Mutex::new(if options.hotkeys {
-            "waiting for the desktop portal".to_owned()
+            "starting".to_owned()
         } else {
             "disabled by daemon option".to_owned()
         }),
@@ -147,7 +128,7 @@ pub async fn run_with_awake(
     // NEPSE price alerts: a thread that checks saved alerts and shows notifications.
     aujar_launcher::spawn_nepse_alert_watcher(|| current_options().nepse);
 
-    run_server(listener, Arc::clone(&shared)).await?;
+    listener.serve(Arc::clone(&shared)).await?;
 
     // Tell subscribers we are going away, and give their tasks a moment to write it.
     let _ = shared.events.send(Event::Shutdown);
@@ -161,7 +142,7 @@ pub async fn run_with_awake(
         .await
         .context("failed to stop Aujar modules")?;
 
-    remove_socket(socket_path).await?;
+    listener.close().await?;
 
     tracing::info!("Aujar daemon stopped");
 

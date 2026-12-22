@@ -44,56 +44,7 @@ fn on_path(program: &str) -> bool {
 
 impl SystemProvider {
     pub fn new() -> Self {
-        let mut actions = vec![
-            Action {
-                id: "system:lock",
-                title: "Lock Screen",
-                subtitle: "Lock this session",
-                keywords: &["lock", "lock screen"],
-                program: "loginctl",
-                args: vec!["lock-session".into()],
-            },
-            Action {
-                id: "system:sleep",
-                title: "Sleep",
-                subtitle: "Suspend to RAM",
-                keywords: &["sleep", "suspend"],
-                program: "systemctl",
-                args: vec!["suspend".into()],
-            },
-            Action {
-                id: "system:restart",
-                title: "Restart",
-                subtitle: "Reboot the computer",
-                keywords: &["restart", "reboot"],
-                program: "systemctl",
-                args: vec!["reboot".into()],
-            },
-            Action {
-                id: "system:shutdown",
-                title: "Shut Down",
-                subtitle: "Power off the computer",
-                keywords: &["shut down", "shutdown", "power off", "poweroff"],
-                program: "systemctl",
-                args: vec!["poweroff".into()],
-            },
-        ];
-
-        // Ends the whole login session without a prompt, on any systemd desktop.
-        let session = std::env::var("XDG_SESSION_ID")
-            .ok()
-            .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()));
-
-        if let Some(session) = session {
-            actions.push(Action {
-                id: "system:logout",
-                title: "Log Out",
-                subtitle: "End this session",
-                keywords: &["log out", "logout", "sign out"],
-                program: "loginctl",
-                args: vec!["terminate-session".into(), session],
-            });
-        }
+        let mut actions = platform_actions();
 
         if on_path("nmcli") {
             actions.push(action(
@@ -203,6 +154,249 @@ impl SystemProvider {
 
         Self { actions }
     }
+}
+
+/// Lock, sleep, restart, shut down and log out (plus whatever else only this platform offers).
+#[cfg(not(any(windows, target_os = "macos")))]
+fn platform_actions() -> Vec<Action> {
+    let mut actions = vec![
+        action(
+            "system:lock",
+            "Lock Screen",
+            "Lock this session",
+            &["lock", "lock screen"],
+            "loginctl",
+            &["lock-session"],
+        ),
+        action(
+            "system:sleep",
+            "Sleep",
+            "Suspend to RAM",
+            &["sleep", "suspend"],
+            "systemctl",
+            &["suspend"],
+        ),
+        action(
+            "system:restart",
+            "Restart",
+            "Reboot the computer",
+            &["restart", "reboot"],
+            "systemctl",
+            &["reboot"],
+        ),
+        action(
+            "system:shutdown",
+            "Shut Down",
+            "Power off the computer",
+            &["shut down", "shutdown", "power off", "poweroff"],
+            "systemctl",
+            &["poweroff"],
+        ),
+    ];
+
+    // Ends the whole login session without a prompt, on any systemd desktop.
+    let session = std::env::var("XDG_SESSION_ID")
+        .ok()
+        .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()));
+
+    if let Some(session) = session {
+        actions.push(Action {
+            id: "system:logout",
+            title: "Log Out",
+            subtitle: "End this session",
+            keywords: &["log out", "logout", "sign out"],
+            program: "loginctl",
+            args: vec!["terminate-session".into(), session],
+        });
+    }
+
+    actions
+}
+
+/// Windows: the built-in tools, nothing to install.
+#[cfg(windows)]
+fn platform_actions() -> Vec<Action> {
+    const PERSONALIZE: &str = r"HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+
+    // Dark or light for apps and for Windows itself (`0` is dark).
+    let theme = |light: &str| -> Vec<String> {
+        vec![
+            "-NoProfile".into(),
+            "-NonInteractive".into(),
+            "-WindowStyle".into(),
+            "Hidden".into(),
+            "-Command".into(),
+            format!(
+                "$key = '{PERSONALIZE}'; \
+                 Set-ItemProperty -Path $key -Name AppsUseLightTheme -Value {light}; \
+                 Set-ItemProperty -Path $key -Name SystemUsesLightTheme -Value {light}"
+            ),
+        ]
+    };
+
+    vec![
+        action(
+            "system:lock",
+            "Lock Screen",
+            "Lock this computer",
+            &["lock", "lock screen"],
+            "rundll32.exe",
+            &["user32.dll,LockWorkStation"],
+        ),
+        action(
+            "system:sleep",
+            "Sleep",
+            "Put the computer to sleep",
+            &["sleep", "suspend"],
+            "powershell.exe",
+            &[
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                "Add-Type -AssemblyName System.Windows.Forms; \
+                 [System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)",
+            ],
+        ),
+        action(
+            "system:restart",
+            "Restart",
+            "Restart the computer",
+            &["restart", "reboot"],
+            "shutdown.exe",
+            &["/r", "/t", "0"],
+        ),
+        action(
+            "system:shutdown",
+            "Shut Down",
+            "Turn the computer off",
+            &["shut down", "shutdown", "power off", "poweroff"],
+            "shutdown.exe",
+            &["/s", "/t", "0"],
+        ),
+        action(
+            "system:logout",
+            "Sign Out",
+            "End this session",
+            &["log out", "logout", "sign out"],
+            "shutdown.exe",
+            &["/l"],
+        ),
+        Action {
+            id: "system:dark-mode",
+            title: "Dark Mode",
+            subtitle: "Switch Windows and apps to dark",
+            keywords: &["dark mode", "dark theme", "night mode"],
+            program: "powershell.exe",
+            args: theme("0"),
+        },
+        Action {
+            id: "system:light-mode",
+            title: "Light Mode",
+            subtitle: "Switch Windows and apps to light",
+            keywords: &["light mode", "light theme", "day mode"],
+            program: "powershell.exe",
+            args: theme("1"),
+        },
+        action(
+            "system:settings",
+            "Settings",
+            "Open Windows Settings",
+            &["settings", "preferences", "control panel"],
+            "explorer.exe",
+            &["ms-settings:"],
+        ),
+    ]
+}
+
+/// macOS: `pmset` and System Events (the system may ask once to let Aujar control it).
+#[cfg(target_os = "macos")]
+fn platform_actions() -> Vec<Action> {
+    let events = |command: &str| -> Vec<String> {
+        vec![
+            "-e".into(),
+            format!("tell application \"System Events\" to {command}"),
+        ]
+    };
+
+    vec![
+        action(
+            "system:lock",
+            "Lock Screen",
+            "Turn the display off and lock",
+            &["lock", "lock screen"],
+            "pmset",
+            &["displaysleepnow"],
+        ),
+        action(
+            "system:sleep",
+            "Sleep",
+            "Put the Mac to sleep",
+            &["sleep", "suspend"],
+            "pmset",
+            &["sleepnow"],
+        ),
+        Action {
+            id: "system:restart",
+            title: "Restart",
+            subtitle: "Restart the Mac",
+            keywords: &["restart", "reboot"],
+            program: "osascript",
+            args: events("restart"),
+        },
+        Action {
+            id: "system:shutdown",
+            title: "Shut Down",
+            subtitle: "Turn the Mac off",
+            keywords: &["shut down", "shutdown", "power off", "poweroff"],
+            program: "osascript",
+            args: events("shut down"),
+        },
+        Action {
+            id: "system:logout",
+            title: "Log Out",
+            subtitle: "End this session",
+            keywords: &["log out", "logout", "sign out"],
+            program: "osascript",
+            args: events("log out"),
+        },
+        Action {
+            id: "system:dark-mode",
+            title: "Dark Mode",
+            subtitle: "Switch macOS to dark",
+            keywords: &["dark mode", "dark theme", "night mode"],
+            program: "osascript",
+            args: events("tell appearance preferences to set dark mode to true"),
+        },
+        Action {
+            id: "system:light-mode",
+            title: "Light Mode",
+            subtitle: "Switch macOS to light",
+            keywords: &["light mode", "light theme", "day mode"],
+            program: "osascript",
+            args: events("tell appearance preferences to set dark mode to false"),
+        },
+        Action {
+            id: "system:mute",
+            title: "Mute / Unmute Volume",
+            subtitle: "Toggle the sound output",
+            keywords: &["mute", "unmute", "toggle mute", "volume mute"],
+            program: "osascript",
+            args: vec![
+                "-e".into(),
+                "set volume output muted not (output muted of (get volume settings))".into(),
+            ],
+        },
+        action(
+            "system:settings",
+            "System Settings",
+            "Open System Settings",
+            &["settings", "preferences", "control center"],
+            "open",
+            &["-b", "com.apple.systempreferences"],
+        ),
+    ]
 }
 
 impl Default for SystemProvider {

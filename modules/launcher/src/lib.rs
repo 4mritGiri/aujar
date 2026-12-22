@@ -9,6 +9,7 @@ mod files;
 mod icons;
 mod launcher;
 mod model;
+mod native_apps;
 mod nepali_date;
 mod nepse;
 mod nexdesk;
