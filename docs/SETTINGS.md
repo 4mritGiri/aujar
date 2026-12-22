@@ -289,6 +289,8 @@ system = true
 shell = false         # runs arbitrary commands
 nexdesk = true        # `rdp name` lists saved NexDesk connections
 settings_panels = true # `wifi`, `bluetooth`... open that page of GNOME Settings
+emoji = true          # `:fire`, `emoji heart`: emoji and symbols to copy (built in)
+snippets = true       # `;keyword` copies a snippet below
 
 [files]
 roots = ["~"]         # directories to index
@@ -301,4 +303,11 @@ engine = "duckduckgo" # duckduckgo | google | brave | bing | startpage
 keyword = "g"
 name = "Google"
 url = "https://www.google.com/search?q="
+
+# `;sig` in the launcher copies this text. {date}, {time}, {datetime}, {year}, {bs} (today's
+# Nepali date) and {clipboard} are filled in when it is copied.
+[[snippets]]
+keyword = "sig"
+text = """Regards,
+Sita"""
 ```

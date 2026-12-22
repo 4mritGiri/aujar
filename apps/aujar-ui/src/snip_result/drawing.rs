@@ -19,19 +19,27 @@ use gpui::{
 pub(super) enum Draft {
     /// Pen or highlighter: the points so far.
     Line { tool: Tool, points: Vec<Point> },
-    /// Arrow, box, step, hide or crop: from where the drag started to the pointer.
+    /// Arrow, line, box, ellipse, step, magnify, hide or crop: from where the drag started to
+    /// the pointer.
     Drag { tool: Tool, from: Point, to: Point },
     /// Text being typed at a point.
     Text { at: Point, text: String },
 }
 
 impl SnipResult {
+    /// The factor of the chosen size (Thin, Medium, Thick) on mark widths and sizes.
+    pub(super) fn size_factor(&self) -> f32 {
+        markup::SIZES
+            .get(self.size)
+            .map_or(1.0, |(_, factor)| *factor)
+    }
+
     pub(super) fn text_mark(&self, at: Point, text: &str, window: &Window) -> Mark {
         Mark::Text {
             at,
             text: text.to_owned(),
             color: self.color,
-            size: markup::TEXT_SIZE / self.fit_in(window).k,
+            size: markup::TEXT_SIZE * self.size_factor() / self.fit_in(window).k,
         }
     }
 
@@ -81,7 +89,14 @@ impl SnipResult {
                 at: from,
                 text: String::new(),
             },
-            Tool::Arrow | Tool::Box | Tool::Step | Tool::Hide | Tool::Crop => Draft::Drag {
+            Tool::Arrow
+            | Tool::Line
+            | Tool::Box
+            | Tool::Ellipse
+            | Tool::Step
+            | Tool::Magnify
+            | Tool::Hide
+            | Tool::Crop => Draft::Drag {
                 tool,
                 from,
                 to: from,
@@ -187,7 +202,8 @@ impl SnipResult {
             None => return,
         };
         let color = self.color;
-        let width = markup::PEN_WIDTH / k;
+        let factor = self.size_factor();
+        let width = markup::PEN_WIDTH * factor / k;
         // A mark to add, or the area to crop to.
         let finished: Option<Result<Mark, Area>> = match draft {
             Draft::Line {
@@ -195,7 +211,7 @@ impl SnipResult {
                 points,
             } => Some(Ok(Mark::Highlight {
                 points,
-                width: markup::HIGHLIGHT_WIDTH / k,
+                width: markup::HIGHLIGHT_WIDTH * factor / k,
             })),
             Draft::Line { points, .. } => Some(Ok(Mark::Pen {
                 points,
@@ -213,6 +229,16 @@ impl SnipResult {
                 width,
             })),
             Draft::Drag {
+                tool: Tool::Line,
+                from,
+                to,
+            } => ((to.0 - from.0).hypot(to.1 - from.1) * k >= 4.0).then_some(Ok(Mark::Line {
+                from,
+                to,
+                color,
+                width,
+            })),
+            Draft::Drag {
                 tool: Tool::Step,
                 to,
                 ..
@@ -220,12 +246,19 @@ impl SnipResult {
                 at: to,
                 number: self.edits().next_step(),
                 color,
-                radius: markup::STEP_RADIUS / k,
+                radius: markup::STEP_RADIUS * factor / k,
             })),
             Draft::Drag { tool, from, to } => {
                 Area::between(from, to, within).map(|area| match tool {
                     Tool::Crop => Err(area),
                     Tool::Hide => Ok(Mark::Hide(area)),
+                    Tool::Ellipse => Ok(Mark::Ellipse { area, color, width }),
+                    Tool::Magnify => Ok(Mark::Magnify {
+                        area,
+                        zoom: markup::MAGNIFY_ZOOM,
+                        color,
+                        width,
+                    }),
                     _ => Ok(Mark::Box { area, color, width }),
                 })
             }
@@ -321,6 +354,7 @@ impl SnipResult {
         let draft = self.draft.clone();
         let color = Hsla::from(rgb(to_u32(self.color)));
         let hide_style = self.hide_style;
+        let factor = self.size_factor();
         let lines = self
             .text_panel
             .as_ref()
@@ -360,7 +394,7 @@ impl SnipResult {
                     }
 
                     if let Some(draft) = draft {
-                        paint_draft(window, fit, draft, color, hide_style);
+                        paint_draft(window, fit, draft, (color, factor), hide_style);
                     }
                 });
             },
@@ -400,16 +434,25 @@ fn paint_line_box(window: &mut Window, fit: Fit, line: Area) {
     ));
 }
 
-fn paint_draft(window: &mut Window, fit: Fit, draft: Draft, color: Hsla, hide_style: CoverStyle) {
+/// Paint the mark being drawn, in `color` at the size `factor`.
+fn paint_draft(
+    window: &mut Window,
+    fit: Fit,
+    draft: Draft,
+    (color, factor): (Hsla, f32),
+    hide_style: CoverStyle,
+) {
+    let pen = markup::PEN_WIDTH * factor;
+
     match draft {
         Draft::Line { tool, points } => {
             let (width, color) = if tool == Tool::Highlighter {
                 (
-                    markup::HIGHLIGHT_WIDTH,
+                    markup::HIGHLIGHT_WIDTH * factor,
                     Hsla::from(rgb(to_u32(markup::HIGHLIGHT))).opacity(0.45),
                 )
             } else {
-                (markup::PEN_WIDTH, color)
+                (pen, color)
             };
             let mut path = PathBuilder::stroke(px(width));
 
@@ -432,8 +475,8 @@ fn paint_draft(window: &mut Window, fit: Fit, draft: Draft, color: Hsla, hide_st
             from,
             to,
         } => {
-            let head = markup::arrow_head(from, to, markup::PEN_WIDTH / fit.k);
-            let mut shaft = PathBuilder::stroke(px(markup::PEN_WIDTH));
+            let head = markup::arrow_head(from, to, pen / fit.k);
+            let mut shaft = PathBuilder::stroke(px(pen));
 
             shaft.move_to(fit.to_window(from));
             shaft.line_to(
@@ -454,13 +497,26 @@ fn paint_draft(window: &mut Window, fit: Fit, draft: Draft, color: Hsla, hide_st
             }
         }
         Draft::Drag {
+            tool: Tool::Line,
+            from,
+            to,
+        } => {
+            let mut line = PathBuilder::stroke(px(pen));
+
+            line.move_to(fit.to_window(from));
+            line.line_to(fit.to_window(to));
+            if let Ok(path) = line.build() {
+                window.paint_path(path, color);
+            }
+        }
+        Draft::Drag {
             tool: Tool::Step,
             to,
             ..
         } => {
             // The circle where it will land (its number is drawn when it is placed).
             let centre = fit.to_window(to);
-            let r = markup::STEP_RADIUS;
+            let r = markup::STEP_RADIUS * factor;
 
             window.paint_quad(quad(
                 Bounds::new(
@@ -484,8 +540,41 @@ fn paint_draft(window: &mut Window, fit: Fit, draft: Draft, color: Hsla, hide_st
                 Tool::Box => {
                     let mut frame = outline(bounds, color, BorderStyle::Solid);
 
-                    frame.border_widths = px(markup::PEN_WIDTH).into();
+                    frame.border_widths = px(pen).into();
                     window.paint_quad(frame);
+                }
+                Tool::Magnify => {
+                    let mut frame = outline(bounds, color, BorderStyle::Solid);
+
+                    frame.border_widths = px(pen).into();
+                    window.paint_quad(fill(bounds, rgba(0xffffff1f)));
+                    window.paint_quad(frame);
+                }
+                Tool::Ellipse => {
+                    // An ellipse as a closed line of short segments.
+                    let (cx, cy) = (
+                        (bounds.left() + bounds.right()) / 2.0,
+                        (bounds.top() + bounds.bottom()) / 2.0,
+                    );
+                    let (rx, ry) = (
+                        f32::from(bounds.size.width) / 2.0,
+                        f32::from(bounds.size.height) / 2.0,
+                    );
+                    let mut path = PathBuilder::stroke(px(pen));
+
+                    for step in 0..=48 {
+                        let angle = step as f32 / 48.0 * std::f32::consts::TAU;
+                        let at = point(cx + px(rx * angle.cos()), cy + px(ry * angle.sin()));
+
+                        if step == 0 {
+                            path.move_to(at);
+                        } else {
+                            path.line_to(at);
+                        }
+                    }
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, color);
+                    }
                 }
                 Tool::Hide => {
                     let cover = match hide_style {
@@ -519,7 +608,7 @@ fn paint_draft(window: &mut Window, fit: Fit, draft: Draft, color: Hsla, hide_st
         }
         Draft::Text { at, text } => {
             // The text itself is in the picture; this is the caret after it.
-            let text_size = markup::TEXT_SIZE / fit.k;
+            let text_size = markup::TEXT_SIZE * factor / fit.k;
             let (widths, line) = markup::text_extent(&text, text_size);
             let last = widths.len().saturating_sub(1);
             let x = at.0 + widths.last().copied().unwrap_or(0.0);
@@ -528,7 +617,7 @@ fn paint_draft(window: &mut Window, fit: Fit, draft: Draft, color: Hsla, hide_st
             window.paint_quad(fill(
                 Bounds::new(
                     fit.to_window((x, y)),
-                    size(px(2.), px(markup::TEXT_SIZE * 1.2)),
+                    size(px(2.), px(markup::TEXT_SIZE * factor * 1.2)),
                 ),
                 color,
             ));

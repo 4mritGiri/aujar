@@ -1,6 +1,6 @@
 //! The command line: what `aujar` accepts (clap).
 
-use crate::{adb, awake, backup, mouse_borders, nepali_date, nexdesk, shortcut, text};
+use crate::{adb, awake, backup, mouse_borders, nepali_date, nexdesk, shortcut, text, timer};
 use aujar_ipc::LauncherCommand;
 use clap::{Parser, Subcommand};
 use clap_complete::Shell;
@@ -268,6 +268,19 @@ pub enum Command {
         /// Print the resulting state as JSON (for scripts and the GNOME extension).
         #[arg(long, global = true)]
         json: bool,
+    },
+
+    /// Screen Ruler: freeze the screen and measure distances and boxes in pixels.
+    Ruler {
+        /// Wait this many seconds first (to open a menu or hover a tooltip).
+        #[arg(long)]
+        delay: Option<u64>,
+    },
+
+    /// Countdown timers that end with a notification: start, list, cancel.
+    Timer {
+        #[command(subcommand)]
+        action: timer::TimerAction,
     },
 
     /// Nepali (Bikram Sambat) dates: today, a month calendar, BS/AD conversion.

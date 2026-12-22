@@ -5,6 +5,33 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Text Extractor reads Nepali and English together.** The new default language, Auto, reads
+  both at once (Tesseract `eng+nep`), so mixed screens come out whole, including in Snip's OCR
+  Text tab and Auto-Redact. Without Nepali data it reads English as before, and Settings ›
+  Text Extractor, `aujar setup` and `aujar doctor` say how to add Nepali. Settings files still
+  on the old English-only default move to Auto once; choosing English alone afterwards stays.
+  The `.deb` and `.rpm` now install Tesseract with English and Nepali by default (recommended
+  packages), and Windows and macOS find Tesseract in Program Files or Homebrew without `PATH`.
+- **Emoji and symbol picker.** Type `:fire`, `emoji heart` or `symbol arrow` in the launcher;
+  Enter copies the character. All of Unicode 16's emoji plus arrows, math, currency, keyboard
+  keys and Greek letters are built in, with everyday words (`lol`, `ok`, `tick`, `nepal`), so
+  nothing is downloaded. Settings › Search plugins › Emoji & symbols turns it off.
+- **Snippets.** Save text under a keyword in Settings › Search plugins › Snippets, then type
+  `;keyword` in the launcher to copy it. `{date}`, `{time}`, `{datetime}`, `{year}`, `{bs}`
+  (today's Nepali date) and `{clipboard}` are filled in when it is copied; `\n` in the editor
+  is a new line.
+- **Timers.** `timer 5m tea`, `timer 1h30m`, `pomodoro` in the launcher, or `aujar timer start
+  5m tea`. A notification (with a sound) when the time is up, on Linux, Windows and macOS.
+  Typing `timer` lists the running ones with the time left; Enter cancels one. `aujar timer
+  list` and `aujar timer cancel <id|all>` do the same from a terminal.
+- **Screen Ruler.** `ruler` in the launcher, or `aujar ruler`, freezes the screen and measures
+  it in pixels: the distance between the edges around the pointer (across, up-down or both),
+  or a box you drag. Click or Ctrl+C copies the measurement (`120 × 32`). `+`/`-` change how
+  different a color must be to count as an edge, and the arrow keys move one pixel.
+- **Aujar Snip: line, ellipse and magnify tools, and mark sizes.** Magnify enlarges what is in
+  the middle of a box you drag, in place. Thin, Medium and Thick (the dots in the left rail,
+  or `[` and `]`) set the width of new marks and the size of new text and steps. The tool keys
+  are now 1 to 9 in the order shown, 0 for Hide and C for Crop.
 - **Install and open: nothing to type, on every platform.** Aujar checks and finishes its own
   setup: start at login, the daemon and launcher running, the GNOME extension and shortcuts,
   and the screenshot permission. It also diagnoses what it cannot fix (a system permission, an

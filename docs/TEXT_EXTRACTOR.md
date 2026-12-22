@@ -31,18 +31,30 @@ requested language and falls back to Tesseract otherwise (Nepali, for one, is Te
 (`eng`, `deu`, `chi_sim`); Aujar maps them to the built-in engines' tags. Every engine gives each
 word's box, so Auto-Redact works the same everywhere.
 
+## English and Nepali together
+
+The default, `languages = ["auto"]`, reads English and Nepali at once, as they are mixed on
+Nepali screens (a bank statement, a form, a news page): Tesseract with `eng+nep`. Windows OCR
+and Apple Vision cannot read Devanagari, so Nepali always goes to Tesseract.
+
+`auto` never fails for want of Nepali: without Tesseract's Nepali data it reads English (with
+the built-in engine on Windows and macOS), and Settings › Text Extractor and `aujar doctor` say
+how to add it. The `.deb` and `.rpm` install Tesseract with English and Nepali by default
+(recommended packages). Settings › Text Extractor › Languages switches between Auto and
+languages of your own choosing.
+
 ## Install Tesseract
 
-Needed on Linux, and on Windows/macOS for languages the built-in engine does not read.
-Tesseract and at least one language:
+Needed on Linux, and on Windows/macOS for Nepali and other languages the built-in engine does
+not read. Tesseract and at least one language:
 
 | Distribution    | Command                                                                                                  |
 | --------------- | -------------------------------------------------------------------------------------------------------- |
 | Debian / Ubuntu | `sudo apt install tesseract-ocr` (English included), more: `tesseract-ocr-nep`, `tesseract-ocr-deu`, ... |
 | Fedora          | `sudo dnf install tesseract` (more: `tesseract-langpack-nep`, ...)                                       |
 | Arch            | `sudo pacman -S tesseract tesseract-data-eng` (more: `tesseract-data-nep`, ...)                          |
-| Windows         | `winget install UB-Mannheim.TesseractOCR` (add it to `PATH`, or set `AUJAR_TESSERACT_BIN`)               |
-| macOS           | `brew install tesseract tesseract-lang`                                                                  |
+| Windows         | The UB Mannheim installer (`winget install UB-Mannheim.TesseractOCR`), Nepali ticked under Additional language data; found in Program Files without `PATH` |
+| macOS           | `brew install tesseract tesseract-lang` (found in Homebrew's folder without `PATH`)                     |
 
 `aujar doctor` shows whether Tesseract runs and which languages it has.
 
@@ -76,7 +88,7 @@ the GNOME shortcut, and has an _Extract text now_ button. The same settings live
 
 ```toml
 [text_extractor]
-languages = ["eng"]        # each must be installed: `aujar text languages`
+languages = ["auto"]       # English + Nepali; or codes, each installed: `aujar text languages`
 single_line = false
 backend = "auto"           # auto, portal, grim, maim, scrot
 shortcut = "SUPER+SHIFT+T" # used by `aujar text shortcut-install`

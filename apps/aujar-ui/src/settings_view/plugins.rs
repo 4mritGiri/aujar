@@ -1,6 +1,7 @@
 //! Search plugins, grouped by what they touch. Plugins that contact an outside service say so.
 
 use super::{EditTarget, SettingsView, nepse_key_status, save_nepse_key};
+use crate::support::snippets;
 use gpui::{AnyElement, Context, SharedString, div, prelude::*};
 
 impl SettingsView {
@@ -137,8 +138,10 @@ impl SettingsView {
                 vec![
                     toggle_row!(self, cx, "p-calc", "Calculator", "Math: 2*(3+4), 2^10, 10 % 3", plugins.calculator),
                     toggle_row!(self, cx, "p-units", "Unit converter", "10 km to mi, 100 f to c, 2 gb to mb", plugins.units),
+                    toggle_row!(self, cx, "p-emoji", "Emoji & symbols", ":fire, emoji heart, symbol arrow: Enter copies it. The list is built in", plugins.emoji),
                 ],
             ),
+            self.section("Snippets", self.snippet_rows(cx)),
             self.section("Online lookups", online),
             self.section(
                 "Advanced",
@@ -149,5 +152,89 @@ impl SettingsView {
                 )],
             ),
         ]
+    }
+}
+
+impl SettingsView {
+    /// The Snippets section: the switch, each saved snippet (Edit, Remove) and New snippet.
+    fn snippet_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let editing = self.editing.as_ref().map(|edit| edit.target.clone());
+        let hint = "Format: keyword | text. Type \\n for a new line; {date}, {time}, {datetime}, \
+                    {year}, {bs} (Nepali date) and {clipboard} are filled in when copied.";
+        let mut rows: Vec<AnyElement> = vec![toggle_row!(
+            self,
+            cx,
+            "p-snippets",
+            "Snippets",
+            ";keyword in the launcher copies the text you saved under it",
+            plugins.snippets
+        )];
+
+        for (index, snippet) in self.settings.snippets.iter().enumerate() {
+            let line = snippets::line(snippet);
+            let keyword = snippet.keyword.clone();
+            let preview: String = snippet
+                .text
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(60)
+                .collect();
+
+            let controls = div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .child(
+                    self.pill(
+                        SharedString::from(format!("snip-edit-{index}")),
+                        "Edit",
+                        false,
+                    )
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.start_edit(EditTarget::Snippet(Some(index)), line.clone(), cx);
+                    })),
+                )
+                .child(self.confirm_button(
+                    format!("snip-del-{keyword}"),
+                    "Remove",
+                    "Remove?",
+                    cx,
+                    move |this, cx| {
+                        let keyword = keyword.clone();
+
+                        this.editing = None;
+                        this.mutate(cx, move |settings| {
+                            settings.snippets.retain(|item| item.keyword != keyword);
+                        });
+                    },
+                ));
+
+            rows.push(self.row(&format!(";{}", snippet.keyword), &preview, controls));
+
+            if editing == Some(EditTarget::Snippet(Some(index))) {
+                rows.extend(self.editor_row(hint, false, cx));
+            }
+        }
+
+        rows.push(
+            self.row(
+                "New snippet",
+                "For example: sig | Regards,\\nSita",
+                div().child(
+                    self.pill(SharedString::from("snip-add"), "Add snippet", true)
+                        .on_click(cx.listener(|this, _event, _window, cx| {
+                            this.start_edit(EditTarget::Snippet(None), String::new(), cx);
+                        })),
+                ),
+            ),
+        );
+
+        if editing == Some(EditTarget::Snippet(None)) {
+            rows.extend(self.editor_row(hint, false, cx));
+        }
+
+        rows
     }
 }

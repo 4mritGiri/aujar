@@ -2,8 +2,8 @@
 //! default), in a window to mark it up and use it.
 //!
 //! The top bar has the window buttons, the file name, undo/redo and the zoom. The mark-up
-//! tools (arrow, box, pen, highlighter, numbered step, text, hide, crop) and the colours are on
-//! the left. The side panel has three tabs: OCR Text (the text laid out as it looks), Backdrop
+//! tools (arrow, line, box, ellipse, pen, highlighter, numbered step, text, magnify, hide,
+//! crop), the mark size (thin, medium, thick) and the colours are on the left. The side panel has three tabs: OCR Text (the text laid out as it looks), Backdrop
 //! (the picture on a gradient with rounded corners and a shadow, as it is copied and saved) and
 //! Layers (each mark, to turn off or delete). The bottom bar has Copy, Extract Text,
 //! Auto-Redact, Backdrop, Pin and Save, the colour under the pointer, the layers and the size.
@@ -12,7 +12,8 @@
 //!
 //! | Key | Action |
 //! |---|---|
-//! | 1 to 8 | the tools, top to bottom (again: put the tool down) |
+//! | 1 to 9, 0, C | the tools, top to bottom; C is Crop (again: put the tool down) |
+//! | [ / ] | thinner / thicker marks (and smaller / larger text and steps) |
 //! | Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y | undo, redo |
 //! | Ctrl+C, Enter | copy the picture as shown |
 //! | Ctrl+= / Ctrl+- / Ctrl+0 | zoom in, out, fit (also Ctrl+scroll; scroll moves around) |

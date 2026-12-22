@@ -453,18 +453,39 @@ fn check_screen_recording(report: &mut Report) {
 }
 
 fn check_ocr(report: &mut Report, os: Os) {
-    if os != Os::Linux {
-        report.push("Text recognition", State::Ok, "built into the system");
+    let status = aujar_text_extractor::ocr::status();
+    let nepali = status
+        .as_ref()
+        .is_ok_and(|status| status.languages.iter().any(|code| code == "nep"));
 
-        return;
-    }
-
-    match aujar_text_extractor::ocr::status() {
-        Ok(status) => report.push("Text recognition", State::Ok, status.version),
-        Err(_) => report.push(
+    match (os, &status, nepali) {
+        (_, Ok(status), true) => report.push(
+            "Text recognition",
+            State::Ok,
+            format!("English and Nepali ({})", status.version),
+        ),
+        (Os::Linux, Ok(_), false) => report.push(
             "Text recognition",
             State::Skipped,
-            "optional: install Tesseract (tesseract-ocr) to copy text from the screen",
+            "English only; for Nepali install tesseract-ocr-nep (Fedora: tesseract-langpack-nep, \
+             Arch: tesseract-data-nep)",
+        ),
+        (Os::Linux, Err(_), _) => report.push(
+            "Text recognition",
+            State::Skipped,
+            "optional: install tesseract-ocr and tesseract-ocr-nep to copy English and Nepali \
+             text from the screen",
+        ),
+        (Os::MacOs, _, false) => report.push(
+            "Text recognition",
+            State::Ok,
+            "English built in; for Nepali: brew install tesseract tesseract-lang",
+        ),
+        // Windows (Nepali needs Tesseract's data, so without it this is English only).
+        _ => report.push(
+            "Text recognition",
+            State::Ok,
+            "English built in; for Nepali install Tesseract (UB Mannheim) with Nepali ticked",
         ),
     }
 }

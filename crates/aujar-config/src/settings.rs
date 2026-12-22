@@ -314,12 +314,16 @@ pub struct Plugins {
     /// `nepali date`, `bs 2082-08-27`, `ad 2026-12-13`: Bikram Sambat dates, worked out on
     /// this computer.
     pub nepali_date: bool,
+    /// `:fire`, `emoji heart`, `symbol arrow`: emoji and symbols to copy, from a list built in.
+    pub emoji: bool,
+    /// `;sig`: your saved snippets of text to copy (see [`Snippet`]).
+    pub snippets: bool,
 }
 
 impl Plugins {
     /// Every provider switch, in declaration order. Adding a field to [`Plugins`] means adding
     /// it here too, so counts such as [`Plugins::enabled_count`] stay correct.
-    pub const fn flags(&self) -> [bool; 18] {
+    pub const fn flags(&self) -> [bool; 20] {
         [
             self.applications,
             self.calculator,
@@ -339,6 +343,8 @@ impl Plugins {
             self.nexdesk,
             self.settings_panels,
             self.nepali_date,
+            self.emoji,
+            self.snippets,
         ]
     }
 
@@ -371,7 +377,34 @@ impl Default for Plugins {
             nexdesk: true,
             settings_panels: true,
             nepali_date: true,
+            emoji: true,
+            snippets: true,
         }
+    }
+}
+
+/// A piece of text you use often, copied from the launcher by typing `;` and its keyword.
+///
+/// `{date}`, `{time}`, `{datetime}`, `{year}`, `{bs}` (today's Nepali date) and `{clipboard}`
+/// are filled in when it is copied.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snippet {
+    pub keyword: String,
+    pub text: String,
+}
+
+impl Snippet {
+    /// Longest keyword.
+    pub const KEYWORD_MAX: usize = 24;
+    /// Longest text.
+    pub const TEXT_MAX: usize = 2000;
+
+    /// Whether `keyword` can be typed after `;`: letters, digits, `-`, `_`, `.`.
+    pub fn valid_keyword(keyword: &str) -> bool {
+        (1..=Self::KEYWORD_MAX).contains(&keyword.chars().count())
+            && keyword
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
     }
 }
 
@@ -674,6 +707,8 @@ pub struct Settings {
     pub snip: Snip,
     pub clipboard: Clipboard,
     pub patro: Patro,
+    /// Saved text for `;keyword` in the launcher (kept last: TOML writes tables after values).
+    pub snippets: Vec<Snippet>,
 }
 
 /// What the Nepali date in the top bar says.
@@ -904,9 +939,14 @@ fn overlay_for(setting: &str, linux: bool, current_desktop: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TextExtractor {
-    /// Tesseract languages to recognise, e.g. `["eng", "nep"]`. Each must be installed
-    /// (`tesseract --list-langs`). More languages are slower and can confuse similar scripts.
+    /// Languages to recognise: `["auto"]` (English and Nepali together, whichever are
+    /// installed) or Tesseract codes such as `["eng", "nep"]`, each installed (`tesseract
+    /// --list-langs`). More languages are slower and can confuse similar scripts.
     pub languages: Vec<String>,
+    /// 2 once `languages` moved from the old default `["eng"]` to `["auto"]`; files written
+    /// before have none (0), so they move once and a later choice of English alone stays.
+    #[serde(default)]
+    pub languages_version: u32,
     /// Join the recognised text into one line.
     pub single_line: bool,
     /// How the area is selected: `auto`, `portal`, `grim` (with slurp), `maim` or `scrot`.
@@ -921,7 +961,8 @@ pub struct TextExtractor {
 impl Default for TextExtractor {
     fn default() -> Self {
         Self {
-            languages: vec!["eng".to_owned()],
+            languages: vec![TextExtractor::AUTO.to_owned()],
+            languages_version: TextExtractor::LANGUAGES_VERSION,
             single_line: false,
             backend: "auto".to_owned(),
             engine: "auto".to_owned(),
@@ -932,6 +973,23 @@ impl Default for TextExtractor {
                 "SUPER+SHIFT+T"
             }
             .to_owned(),
+        }
+    }
+}
+
+impl TextExtractor {
+    /// English and Nepali together, whichever are installed.
+    pub const AUTO: &str = "auto";
+    const LANGUAGES_VERSION: u32 = 2;
+
+    /// Move the old default (English only) to `auto`, once.
+    fn upgrade_languages(&mut self) {
+        if self.languages_version < Self::LANGUAGES_VERSION {
+            if self.languages.is_empty() || self.languages == ["eng"] {
+                self.languages = vec![Self::AUTO.to_owned()];
+            }
+
+            self.languages_version = Self::LANGUAGES_VERSION;
         }
     }
 }
@@ -1131,6 +1189,8 @@ impl Settings {
 
     /// Clamp values into ranges the UI can render.
     pub fn sanitized(mut self) -> Self {
+        self.text_extractor.upgrade_languages();
+
         let clamp = |value: u32, range: std::ops::RangeInclusive<u32>| {
             value.clamp(*range.start(), *range.end())
         };
@@ -1230,13 +1290,36 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn text_extractor_moves_to_auto_languages_once() {
+        let old: Settings = toml::from_str("[text_extractor]\nlanguages = [\"eng\"]\n")
+            .unwrap_or_else(|error| panic!("{error}"));
+        let old = old.sanitized();
+
+        assert_eq!(old.text_extractor.languages, ["auto"]);
+
+        // English chosen again afterwards stays English.
+        let mut chosen = old.clone();
+        chosen.text_extractor.languages = vec!["eng".to_owned()];
+        let written = toml::to_string(&chosen).unwrap_or_else(|error| panic!("{error}"));
+        let read: Settings = toml::from_str(&written).unwrap_or_else(|error| panic!("{error}"));
+
+        assert_eq!(read.sanitized().text_extractor.languages, ["eng"]);
+
+        // Other choices are left alone.
+        let hindi: Settings = toml::from_str("[text_extractor]\nlanguages = [\"hin\"]\n")
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        assert_eq!(hindi.sanitized().text_extractor.languages, ["hin"]);
+        assert_eq!(Settings::default().text_extractor.languages, ["auto"]);
+    }
 
     #[test]
     fn plugin_count_follows_the_switches() {
         let mut plugins = Plugins::default();
         let (on, total) = plugins.enabled_count();
 
-        assert_eq!(total, 18);
+        assert_eq!(total, 20);
         // currency, clipboard and shell are off by default.
         assert_eq!(on, total - 3);
 

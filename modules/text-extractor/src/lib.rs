@@ -10,6 +10,7 @@
 // region:    --- Modules
 
 pub mod codes;
+pub mod languages;
 pub mod layout;
 pub mod native;
 pub mod ocr;

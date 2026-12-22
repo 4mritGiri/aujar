@@ -345,6 +345,25 @@ pub async fn run() -> Result<()> {
 
         Command::NepaliDate { action, json } => nepali_date::run(action, json)?,
 
+        Command::Timer { action } => crate::timer::run(action)?,
+
+        Command::Ruler { delay } => {
+            if let Some(seconds) = delay.filter(|seconds| (1..=60).contains(seconds)) {
+                eprintln!("Measuring in {seconds} s...");
+                tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
+            }
+
+            match send(&resolve_socket(), Request::Launcher(LauncherCommand::Ruler)).await? {
+                Response::Delivered { subscribers } if subscribers > 0 => {}
+                Response::Delivered { .. } => anyhow::bail!(
+                    "The Screen Ruler draws in the Aujar UI, which is not running: {}.",
+                    aujar_ipc::START_UI
+                ),
+                Response::Error(message) => anyhow::bail!(message),
+                other => println!("{other:?}"),
+            }
+        }
+
         Command::Daemon { socket } => {
             let socket_path = socket.unwrap_or_else(resolve_socket);
             run_daemon(socket_path).await?;

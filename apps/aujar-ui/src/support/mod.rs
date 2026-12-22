@@ -3,11 +3,14 @@
 
 // region:    --- Modules
 
+pub mod emoji;
+mod emoji_data;
 pub mod file_ops;
 pub mod files;
 pub mod network;
 pub mod network_native;
 pub mod open_with;
+pub mod snippets;
 pub mod terminal;
 pub mod text;
 pub mod time;

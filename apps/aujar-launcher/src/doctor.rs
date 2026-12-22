@@ -189,10 +189,18 @@ async fn ocr_report() -> String {
         Err(error) => format!("could not check Tesseract: {error}"),
     };
 
+    // What the `auto` setting reads here (English and Nepali, or English alone).
+    let auto = tokio::task::spawn_blocking(|| {
+        aujar_text_extractor::languages::effective(&[], aujar_text_extractor::Engine::Auto)
+    })
+    .await
+    .map(|languages| languages.join("+"))
+    .unwrap_or_default();
+
     // Windows and macOS read most languages without Tesseract.
     match aujar_text_extractor::native::native_name() {
-        Some(native) => format!("{native} built in; Tesseract: {tesseract}"),
-        None => tesseract,
+        Some(native) => format!("{native} built in; Tesseract: {tesseract}; auto reads {auto}"),
+        None => format!("{tesseract}; auto reads {auto}"),
     }
 }
 

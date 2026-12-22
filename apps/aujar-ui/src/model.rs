@@ -13,6 +13,10 @@ pub enum Section {
     RecentFiles,
     Frequent,
     Answer,
+    /// The emoji and symbol picker (`:fire`).
+    Emoji,
+    /// Your saved snippets (`;sig`).
+    Snippets,
     /// Definitions, weather, quotes, scores, and the placeholders shown while they load.
     Lookup,
     /// Queries to try next (`weather Pokhara`).
@@ -26,11 +30,13 @@ pub enum Section {
     Web,
 }
 
-pub const SECTION_COUNT: usize = 13;
+pub const SECTION_COUNT: usize = 15;
 
 pub fn section_of(kind: &str) -> Section {
     match kind {
         "calculation" => Section::Answer,
+        "emoji" => Section::Emoji,
+        "snippet" => Section::Snippets,
         "definition" | "weather" | "stock" | "sports" | "loading" | "notice" => Section::Lookup,
         "suggestion" => Section::Suggestions,
         "clip" => Section::Clipboard,
@@ -48,6 +54,8 @@ pub fn section_title(section: Section) -> &'static str {
         Section::RecentFiles => "Recent Files",
         Section::Frequent => "Frequently Used",
         Section::Answer => "Answer",
+        Section::Emoji => "Emoji & Symbols",
+        Section::Snippets => "Snippets",
         Section::Lookup => "Lookup",
         Section::Suggestions => "Suggestions",
         Section::TopHit => "Top Hit",
@@ -65,6 +73,8 @@ pub fn kind_meta(kind: &str) -> (&'static str, &'static str) {
     match kind {
         "application" => ("Application", "Open"),
         "calculation" => ("Answer", "Copy"),
+        "emoji" => ("Emoji", "Copy"),
+        "snippet" => ("Snippet", "Copy"),
         "clip" => ("Clipboard", "Copy"),
         "file" => ("File", "Open"),
         "folder" => ("Folder", "Open"),
@@ -117,6 +127,7 @@ pub fn icon_for_kind(kind: &str, id: &str) -> &'static str {
         "file" => "icons/file.svg",
         "application" => "icons/app.svg",
         "calculation" => "icons/calculator.svg",
+        "snippet" => "icons/type.svg",
         "system" => "icons/power.svg",
         "command" => "icons/terminal.svg",
         "clip" => "icons/clipboard.svg",
@@ -169,6 +180,8 @@ pub fn tool_icon(id: &str) -> &'static str {
         "ocr" => "icons/scan-text.svg",
         "pick" => "icons/eyedropper.svg",
         "awake" => "icons/timer.svg",
+        "timer" => "icons/clock.svg",
+        "ruler" => "icons/frame.svg",
         "backup" => "icons/database.svg",
         _ => "icons/settings.svg",
     }
@@ -233,6 +246,7 @@ pub fn tile_color(kind: &str, id: &str, accent: u32) -> u32 {
         "window" => 0x5e5ce6,
         "loading" | "notice" => 0x71717a,
         "tool" => 0x6b5bd6,
+        "snippet" => 0x30a46c,
         _ => 0x2f8fd8,
     }
 }

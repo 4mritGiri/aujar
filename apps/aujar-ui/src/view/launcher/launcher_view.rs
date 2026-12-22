@@ -561,8 +561,15 @@ impl LauncherView {
         let lower = query.to_lowercase();
         let is_shell = query.starts_with('>');
 
+        // `:fire` and `;sig` are pickers of their own: only their results, every one of them.
+        let picker = self.picker_hits(&query);
+
         // Inside a scope the list is the whole point: no web row, no top hit, no section caps.
-        let listing = self.scope.is_some() || is_listing_query(&lower);
+        let listing = self.scope.is_some() || is_listing_query(&lower) || picker.is_some();
+
+        if let Some(picker) = picker {
+            hits = picker;
+        }
 
         if let Some(scope) = self.scope {
             hits.retain(|hit| scope_keeps(scope, &hit.kind));
@@ -781,6 +788,7 @@ impl LauncherView {
             } else {
                 match section {
                     Section::Answer => 2,
+                    Section::Emoji | Section::Snippets => 40,
                     Section::Lookup => 6,
                     Section::Suggestions => 8,
                     Section::Windows => 8,
@@ -831,6 +839,33 @@ impl LauncherView {
 
         self.install(hits, sections);
         self.status = None;
+    }
+
+    /// The emoji picker's or the snippets' results, when the query asks for one of them
+    /// (never inside a folder or a scope, where the query filters what is listed).
+    fn picker_hits(&self, query: &str) -> Option<Vec<SearchHit>> {
+        if self.folder.is_some() || self.scope.is_some() || self.keyword.is_some() {
+            return None;
+        }
+
+        let plugins = &self.settings.plugins;
+
+        if plugins.snippets
+            && let Some(typed) = crate::support::snippets::query(query)
+        {
+            return Some(crate::support::snippets::hits(
+                &self.settings.snippets,
+                typed,
+            ));
+        }
+
+        if plugins.emoji
+            && let Some(term) = crate::support::emoji::query(query)
+        {
+            return Some(crate::support::emoji::hits(term));
+        }
+
+        None
     }
 
     /// A single click on a row or tile: select it and show its preview; nothing opens.
@@ -1029,6 +1064,27 @@ impl LauncherView {
                 let answer = hit.id.strip_prefix("nepdate:").unwrap_or(&hit.title);
 
                 cx.write_to_clipboard(ClipboardItem::new_string(answer.to_owned()));
+            }
+            "emoji" => {
+                if let Some(character) = crate::support::emoji::character(&hit.id) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(character.to_owned()));
+                }
+            }
+            // A snippet: its text, with `{date}`, `{clipboard}`... filled in now.
+            "snippet" => {
+                if let Some(snippet) =
+                    crate::support::snippets::find(&self.settings.snippets, &hit.id)
+                {
+                    let clipboard = cx
+                        .read_from_clipboard()
+                        .and_then(|item| item.text())
+                        .unwrap_or_default();
+                    let fill = crate::support::snippets::Fill::now(clipboard);
+
+                    cx.write_to_clipboard(ClipboardItem::new_string(
+                        crate::support::snippets::expand(&snippet.text, &fill),
+                    ));
+                }
             }
             "clip" => match (reveal, self.clip_path(&hit)) {
                 // "Show in Folder" on a picture or copied files.

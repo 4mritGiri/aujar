@@ -21,6 +21,7 @@ mod shell;
 mod sports;
 mod stocks;
 mod system;
+pub mod timers;
 mod tools;
 mod units;
 mod weather;

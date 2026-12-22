@@ -54,6 +54,8 @@ pub(crate) struct SnipResult {
     pub render: Arc<RenderImage>,
     pub tool: Option<Tool>,
     pub color: Rgb,
+    /// Which of [`markup::SIZES`] new marks are drawn at.
+    pub size: usize,
     pub draft: Option<Draft>,
     /// Copy, Save and Pin put the picture on the backdrop.
     pub backdrop_on: bool,
@@ -139,6 +141,7 @@ pub(crate) fn open(cx: &mut App, picture: RgbaImage) {
             history: History::default(),
             tool: None,
             color: COLORS[0],
+            size: 1,
             draft: None,
             backdrop_on: false,
             backdrop: LAST_BACKDROP
@@ -388,6 +391,17 @@ impl SnipResult {
         cx.notify();
     }
 
+    /// Draw new marks Thin, Medium or Thick (an index into [`markup::SIZES`]).
+    pub fn pick_size(&mut self, size: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.size = size.min(markup::SIZES.len() - 1);
+
+        // Resizes the text being typed.
+        if matches!(self.draft, Some(Draft::Text { .. })) {
+            self.refresh_shown(window);
+        }
+        cx.notify();
+    }
+
     /// Put the picture on the backdrop, or take it off.
     fn toggle_backdrop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_backdrop(!self.backdrop_on, self.backdrop, window, cx);
@@ -629,6 +643,8 @@ impl SnipResult {
             "r" if !ctrl => self.toggle_redact(window, cx),
             "f" if !ctrl => self.toggle_backdrop(window, cx),
             "p" if !ctrl => self.pin(window, cx),
+            "[" if !ctrl => self.pick_size(self.size.saturating_sub(1), window, cx),
+            "]" if !ctrl => self.pick_size(self.size + 1, window, cx),
             _ if !ctrl => {
                 if let Some(tool) = Tool::for_key(key) {
                     self.pick_tool(Some(tool), window, cx);

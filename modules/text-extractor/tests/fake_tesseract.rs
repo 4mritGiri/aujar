@@ -61,8 +61,9 @@ fn extracts_text_from_a_picture_file() {
     )
     .unwrap();
 
-    assert_eq!(joined.languages, ["eng"]);
-    assert_eq!(joined.text, "Hello example eng");
+    // Nothing asked for is `auto`: English and Nepali, both installed here.
+    assert_eq!(joined.languages, ["eng", "nep"]);
+    assert_eq!(joined.text, "Hello example eng+nep");
 
     let missing = extract_from_file(
         &picture,

@@ -67,6 +67,8 @@ pub enum UiMessage {
     ColorEditor,
     /// Aujar Snip has the picture of the screen: open the overlay.
     SnipReady(snip::Shot),
+    /// The Screen Ruler has the picture of the screen: open it.
+    RulerReady(crate::ruler::Shot),
 }
 
 /// UI thread -> bridge thread.

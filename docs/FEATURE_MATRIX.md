@@ -51,7 +51,7 @@ the current target's machine-readable feature support report.
 | Always on top | Always On Top | `modules/window` | 📅 | 📅 (`_NET_WM_STATE_ABOVE`) | ⚠️ (Hyprland pin / Sway sticky) | 📅 (KWin) | ⚠️ (extension) | ❌ on generic Wayland |
 | Clipboard history | Advanced Paste / Win+V | `modules/clipboard` | 🚧 in-memory store | 📅 | 📅 (`wlr-data-control`) | 📅 (`ext-data-control`) | ⚠️ (no data-control; needs extension) | Sensitive-app exclusion planned |
 | Color picker | Color Picker | `modules/color`, `apps/aujar-ui` | 🚧 Desktop color picker (portal) plus a PowerToys-style editor: history, shade bar, fine-tuning, copy per format, export; PowerToys format tokens | 🚧 (portal) | 🚧 (portal) | 🚧 (portal) | 🚧 (portal) | `xdg-desktop-portal` Screenshot |
-| Screen ruler | Screen Ruler | `modules/ruler` | 🚧 stub | 📅 | 📅 (portal screencast) | 📅 | 📅 | Requires screen-capture permission |
+| Screen ruler | Screen Ruler | `apps/aujar-ui` (`ruler.rs`) | 🚧 frozen on a capture: edge spacing (both, across, up-down) and drag-a-box bounds; click copies | 🚧 | 🚧 | 🚧 | 🚧 | Uses the same capture as Aujar Snip; Windows and macOS too |
 | Global hotkeys | (all modules) | `aujar-hotkeys` | 🚧 native portal route fails on GNOME 50 (app id required); `aujar shortcut install` (GNOME) and manual binding work ([HOTKEYS](HOTKEYS.md)) | 📅 (XGrabKey) | 📅 (portal GlobalShortcuts) | 📅 (portal) | 📅 (portal) | |
 | Quick preview | Peek | — | 📅 | 📅 | 📅 | 📅 | 📅 | |
 | Image utilities | Image Resizer | `modules/image-resizer` | ✅ CLI resize engine | ✅ | ✅ | ✅ | ✅ | Pure Rust; also build-checked on macOS and Windows |

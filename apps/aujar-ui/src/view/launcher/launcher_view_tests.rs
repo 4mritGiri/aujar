@@ -355,6 +355,8 @@ fn only_real_result_kinds_get_a_chip() {
         Section::RecentFiles,
         Section::Frequent,
         Section::Answer,
+        Section::Emoji,
+        Section::Snippets,
         Section::Lookup,
         Section::TopHit,
     ] {

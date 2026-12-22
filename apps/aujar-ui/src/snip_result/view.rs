@@ -6,7 +6,7 @@ use super::layout::{BAR_H, RAIL_W, TITLE_H, window_size};
 use super::panel::Tab;
 use super::text_panel::MONO;
 use super::window::{SnipResult, Tone};
-use crate::markup::{COLORS, Rgb, Tool};
+use crate::markup::{self, COLORS, Rgb, Tool};
 use gpui::{
     Bounds, BoxShadow, Context, CursorStyle, ElementId, Hsla, IntoElement, MouseButton,
     SharedString, Stateful, Window, canvas, div, fill, hsla, img, linear_color_stop,
@@ -231,9 +231,41 @@ impl SnipResult {
                     tool.icon(),
                     self.tool == Some(tool),
                 )
+                .tooltip(tip(tool.tip()))
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.pick_tool(Some(tool), window, cx)),
                 ),
+            );
+        }
+
+        // Thin, Medium, Thick: a dot of each size.
+        let mut sizes = div().flex().flex_col().items_center().gap_0p5();
+
+        for (index, (name, _)) in markup::SIZES.into_iter().enumerate() {
+            let selected = self.size == index;
+            let dot = 4.0 + 3.0 * index as f32;
+
+            sizes = sizes.child(
+                div()
+                    .id(SharedString::from(format!("size-{index}")))
+                    .size(px(26.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .cursor(CursorStyle::PointingHand)
+                    .when(selected, |d| d.bg(rgba(0xffffff26)))
+                    .when(!selected, |d| d.hover(|d| d.bg(rgba(0xffffff14))))
+                    .tooltip(tip(name))
+                    .child(div().size(px(dot)).rounded_full().bg(rgb(if selected {
+                        0xffffff
+                    } else {
+                        0xa1a1aa
+                    })))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.pick_size(index, window, cx)),
+                    ),
             );
         }
 
@@ -287,6 +319,8 @@ impl SnipResult {
                     .w_full()
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move()),
             )
+            .child(sizes)
+            .child(div().w(px(24.)).h(px(1.)).my_2().bg(rgba(BORDER)))
             .child(colors)
     }
 

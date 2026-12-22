@@ -70,6 +70,7 @@ fn the_color_shortcut_and_editor_read_nothing_from_the_screen() {
         LauncherCommand::ColorEditor,
         LauncherCommand::Snip,
         LauncherCommand::SnipText,
+        LauncherCommand::Ruler,
     ] {
         assert_eq!(Request::Launcher(command).required_capability(), None);
     }

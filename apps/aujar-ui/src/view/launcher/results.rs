@@ -110,6 +110,22 @@ impl LauncherView {
             return self.thumb_tile(png, tile);
         }
 
+        // An emoji or symbol: the character itself, large.
+        if let Some(character) =
+            crate::support::emoji::character(&hit.id).filter(|_| hit.kind == "emoji")
+        {
+            return div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(tile))
+                .flex_shrink_0()
+                .text_size(px(tile * 0.75))
+                .line_height(px(tile))
+                .child(character.to_owned())
+                .into_any_element();
+        }
+
         // An application without an icon file: its initial on a stable color.
         if hit.kind == "application" {
             const PALETTE: [u32; 6] = [0x5e5ce6, 0x30a46c, 0xe5732d, 0xd6409f, 0x2f8fd8, 0x8e6bd8];

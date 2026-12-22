@@ -156,7 +156,7 @@ impl PageId {
                 keywords: "plugins providers applications apps files folders windows system \
                            clipboard calculator units currency dictionary weather stocks nepse \
                            nepal sports shell online nexdesk rdp wifi bluetooth display sound \
-                           settings pages",
+                           settings pages emoji symbols snippets",
             },
             Self::Web => PageMeta {
                 title: "Web search",

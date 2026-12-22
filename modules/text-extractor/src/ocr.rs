@@ -23,15 +23,63 @@ const MAX_PIXELS: u64 = 24_000_000;
 /// Language used when none is configured, if installed.
 pub const DEFAULT_LANGUAGE: &str = "eng";
 
-/// The Tesseract executable to run.
+/// The Tesseract executable to run: `AUJAR_TESSERACT_BIN`, else `tesseract` on `PATH`, else
+/// where the usual installers put it (Windows' UB Mannheim installer, Homebrew and MacPorts:
+/// apps opened from the Dock or Explorer do not get the shell's `PATH`).
 pub fn program() -> PathBuf {
-    std::env::var_os("AUJAR_TESSERACT_BIN")
-        .filter(|value| !value.is_empty())
-        .map_or_else(|| PathBuf::from("tesseract"), PathBuf::from)
+    if let Some(path) = std::env::var_os("AUJAR_TESSERACT_BIN").filter(|value| !value.is_empty()) {
+        return PathBuf::from(path);
+    }
+
+    let on_path = if cfg!(windows) {
+        "tesseract.exe"
+    } else {
+        "tesseract"
+    };
+
+    if std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(on_path).is_file()))
+    {
+        return PathBuf::from("tesseract");
+    }
+
+    known_locations()
+        .into_iter()
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| PathBuf::from("tesseract"))
 }
 
-const INSTALL_HINT: &str = "install Tesseract (Debian/Ubuntu: `sudo apt install tesseract-ocr`, \
-     Fedora: `sudo dnf install tesseract`, Arch: `sudo pacman -S tesseract tesseract-data-eng`)";
+/// Where Tesseract is installed when it is not on `PATH`.
+fn known_locations() -> Vec<PathBuf> {
+    let mut places = Vec::new();
+
+    if cfg!(windows) {
+        for variable in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+            if let Some(base) = std::env::var_os(variable) {
+                let base = PathBuf::from(base);
+
+                places.push(base.join("Tesseract-OCR").join("tesseract.exe"));
+                places.push(
+                    base.join("Programs")
+                        .join("Tesseract-OCR")
+                        .join("tesseract.exe"),
+                );
+            }
+        }
+    } else if cfg!(target_os = "macos") {
+        places.push(PathBuf::from("/opt/homebrew/bin/tesseract"));
+        places.push(PathBuf::from("/usr/local/bin/tesseract"));
+        places.push(PathBuf::from("/opt/local/bin/tesseract"));
+    }
+
+    places
+}
+
+const INSTALL_HINT: &str = "install Tesseract with English and Nepali (Debian/Ubuntu: `sudo apt \
+     install tesseract-ocr tesseract-ocr-nep`, Fedora: `sudo dnf install tesseract \
+     tesseract-langpack-nep`, Arch: `sudo pacman -S tesseract tesseract-data-eng \
+     tesseract-data-nep`, macOS: `brew install tesseract tesseract-lang`, Windows: the UB \
+     Mannheim installer with Nepali ticked)";
 
 /// What `aujar doctor` reports.
 #[derive(Debug, Clone, PartialEq, Eq)]

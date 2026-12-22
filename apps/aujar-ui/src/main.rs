@@ -28,6 +28,7 @@ mod quote_card;
 mod quote_plot;
 mod quote_resize;
 mod quote_zoom;
+mod ruler;
 mod settings_view;
 mod snip;
 mod snip_result;

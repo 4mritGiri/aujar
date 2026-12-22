@@ -57,6 +57,8 @@ pub fn feature_support(platform: Platform) -> Vec<FeatureSupport> {
             set(ColorPicker, Partial, &mut report);
             // Needs Tesseract and the desktop's area selection (portal, grim/slurp, maim/scrot).
             set(TextExtractor, Partial, &mut report);
+            // Frozen on a capture of the screen, like Snip (needs the desktop's capture).
+            set(ScreenRuler, Partial, &mut report);
             set(ClipboardHistory, Partial, &mut report);
             set(MouseWithoutBorders, Partial, &mut report);
             set(WindowManagement, Partial, &mut report);
@@ -73,6 +75,7 @@ pub fn feature_support(platform: Platform) -> Vec<FeatureSupport> {
                 Launcher,
                 ColorPicker,
                 TextExtractor,
+                ScreenRuler,
                 ClipboardHistory,
                 Awake,
                 MouseWithoutBorders,

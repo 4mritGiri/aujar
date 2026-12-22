@@ -15,11 +15,13 @@ mod gnome_extension;
 mod mouse_borders;
 mod nepali_date;
 mod nexdesk;
+mod notify;
 mod output;
 mod setup;
 mod shortcut;
 mod socket;
 mod text;
+mod timer;
 
 // endregion: --- Modules
 

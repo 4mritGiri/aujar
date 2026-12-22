@@ -97,7 +97,8 @@ async fn extracts_text_and_reports_a_cancelled_selection() {
     match send(&socket, request(false)).await.unwrap() {
         Response::Text(text) => {
             assert!(!text.cancelled);
-            assert_eq!(text.languages, ["eng"]);
+            // The default (`auto`): English and Nepali, both installed here.
+            assert_eq!(text.languages, ["eng", "nep"]);
             assert_eq!(text.text, "Invoice  42\n\nTotal: 1,200");
         }
         other => panic!("unexpected {other:?}"),

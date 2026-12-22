@@ -52,7 +52,8 @@ See [SNIP](SNIP.md) and [TEXT_EXTRACTOR](TEXT_EXTRACTOR.md).
   - [x] Pin to screen; PNG metadata with optional audit fields; clipboard cleared after N minutes
   - [x] Visible watermark footer (`[snip] watermark`, with `{user}`, `{machine}`, `{time}`)
   - [ ] Barcodes besides QR
-- **P2 Annotation Studio:** vector layers (arrow, box, text, steps, marker, blur/redact, zoom),
+- **P2 Annotation Studio:** vector layers (arrow, box, text, steps, marker, blur/redact, zoom;
+  line, ellipse, magnify and mark sizes are in),
   undo/redo, history strip
 - **P3 Screen intelligence:** table to CSV, code formatter, scrolling capture
 - **P4 Recording:** GIF/MP4 up to 60 s with audio
@@ -71,7 +72,7 @@ See [SNIP](SNIP.md) and [TEXT_EXTRACTOR](TEXT_EXTRACTOR.md).
 ## v0.4 — Productivity tools
 - Clipboard service
 - Color picker
-- Screen ruler
+- Screen ruler (first version in: edge spacing and bounds)
 - Power Rename UI
 - Quick preview
 - Image utilities

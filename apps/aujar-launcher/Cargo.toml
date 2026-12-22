@@ -60,11 +60,14 @@ section = "utils"
 maintainer-scripts = "debian"
 priority = "optional"
 depends = "$auto"
+# Installed with Aujar by default (apt installs recommends): Text Extractor reads English and
+# Nepali out of the box. `--no-install-recommends` leaves them out.
+recommends = "tesseract-ocr, tesseract-ocr-eng, tesseract-ocr-nep"
 # Everything optional: remote desktop connections (NexDesk, see docs/NEXDESK.md), video and PDF
 # previews, document previews, the GNOME Settings pages behind `wifi`, `bluetooth`, ..., and
 # Text Extractor (Tesseract, plus grim/slurp on wlroots or maim on X11 for selecting an area), and
 # Android wireless debugging (adb, see docs/ANDROID.md).
-suggests = "adb, nexdesk, ffmpegthumbnailer, poppler-utils, libgsf-bin, gnome-control-center, tesseract-ocr, grim, slurp, maim"
+suggests = "adb, nexdesk, ffmpegthumbnailer, poppler-utils, libgsf-bin, gnome-control-center, grim, slurp, maim"
 assets = [
     ["target/release/aujar", "usr/bin/", "755"],
     ["target/release/aujar-ui", "usr/bin/", "755"],
@@ -140,3 +143,13 @@ if [ "$1" -eq 0 ]; then
   /usr/lib/aujar/aujar-sessions stop || :
 fi
 """
+
+# Installed with Aujar by default (weak dependencies; a missing name is skipped): Text Extractor
+# reads English and Nepali out of the box. Fedora names first, then openSUSE's.
+[package.metadata.generate-rpm.recommends]
+tesseract = "*"
+tesseract-langpack-eng = "*"
+tesseract-langpack-nep = "*"
+tesseract-ocr = "*"
+tesseract-ocr-traineddata-english = "*"
+tesseract-ocr-traineddata-nepali = "*"

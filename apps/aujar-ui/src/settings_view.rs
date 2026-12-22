@@ -34,6 +34,8 @@ enum EditTarget {
     NepseKey,
     /// A web shortcut as `keyword | Name | URL`: `Some(index)` edits one, `None` adds one.
     Shortcut(Option<usize>),
+    /// A snippet as `keyword | text`: `Some(index)` edits one, `None` adds one.
+    Snippet(Option<usize>),
     /// A time for Awake, such as `45m` or `1h30m`.
     AwakeTime,
     /// An application that keeps the computer awake while open (`vlc`, `org.videolan.VLC`).
@@ -568,10 +570,10 @@ impl SettingsView {
         }
 
         // Generous, but bounded.
-        let limit = if edit.target == EditTarget::NepseKey {
-            200
-        } else {
-            600
+        let limit = match edit.target {
+            EditTarget::NepseKey => 200,
+            EditTarget::Snippet(_) => aujar_config::Snippet::TEXT_MAX + 40,
+            _ => 600,
         };
 
         while edit.text.chars().count() > limit {
@@ -713,6 +715,24 @@ impl SettingsView {
                     }
                 }
             },
+            EditTarget::Snippet(index) => {
+                match crate::support::snippets::parse(&edit.text, &self.settings.snippets, index) {
+                    Ok(snippet) => {
+                        self.editing = None;
+                        self.mutate(cx, move |settings| match index {
+                            Some(index) if index < settings.snippets.len() => {
+                                settings.snippets[index] = snippet.clone();
+                            }
+                            _ => settings.snippets.push(snippet.clone()),
+                        });
+                    }
+                    Err(error) => {
+                        if let Some(editing) = self.editing.as_mut() {
+                            editing.error = Some(error);
+                        }
+                    }
+                }
+            }
             EditTarget::Shortcut(index) => {
                 match parse_shortcut(&edit.text, &self.settings.web.shortcuts, index) {
                     Ok(shortcut) => {

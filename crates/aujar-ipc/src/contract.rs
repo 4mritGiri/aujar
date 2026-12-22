@@ -109,6 +109,8 @@ pub enum LauncherCommand {
     SnipText,
     /// Show the clipboard history in the launcher (opening the launcher if needed).
     Clipboard,
+    /// Screen Ruler: freeze the screen and measure it in pixels.
+    Ruler,
 }
 
 /// Messages pushed by the daemon on a subscribed connection.

@@ -1,7 +1,7 @@
 //! Recognising text: from the screen, a file or a picture, with the native engine or
 //! Tesseract.
 
-use crate::{Backend, Engine, capture, layout, native, ocr, redact, tidy};
+use crate::{Backend, Engine, capture, languages as langs, layout, native, ocr, redact, tidy};
 use anyhow::{Context, Result};
 use image::DynamicImage;
 use std::path::Path;
@@ -9,7 +9,8 @@ use std::path::Path;
 /// What to recognise, and how.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Options {
-    /// Tesseract language codes (`eng`, `nep`); empty means English (or the only installed one).
+    /// Tesseract language codes (`eng`, `nep`), or `auto` (English and Nepali, whichever are
+    /// installed; also what empty means).
     pub languages: Vec<String>,
     /// Join the result into one line.
     pub single_line: bool,
@@ -48,6 +49,8 @@ fn words_in(
     languages: &[String],
     engine: Engine,
 ) -> Result<(Vec<ocr::Word>, Vec<String>, &'static str)> {
+    let languages = &langs::effective(languages, engine);
+
     if engine != Engine::Tesseract {
         match native::recognize(picture, languages) {
             Ok(Some((words, used))) => {
@@ -87,6 +90,11 @@ fn words_in(
 
 /// Recognise the text in a picture (blocking).
 pub fn extract_from_image(picture: &DynamicImage, options: &Options) -> Result<Extracted> {
+    let options = &Options {
+        languages: langs::effective(&options.languages, options.engine),
+        ..options.clone()
+    };
+
     if options.engine != Engine::Tesseract {
         match native::recognize(&picture.to_rgba8(), &options.languages) {
             Ok(Some((words, languages))) => {
@@ -178,8 +186,17 @@ pub fn extract_from_file(path: &Path, options: &Options) -> Result<Extracted> {
 /// closes the selection without choosing an area.
 pub async fn extract_from_screen(options: Options) -> Result<Extracted> {
     tokio::task::spawn_blocking(move || {
-        // Fail before the user drags an area that cannot be read afterwards.
-        let languages = ocr::resolve_languages(&options.languages, &ocr::languages()?)?;
+        // Fail before the user drags an area that cannot be read afterwards (the native engine
+        // needs no Tesseract for the languages it reads).
+        let languages = langs::effective(&options.languages, options.engine);
+        let native_reads = options.engine != Engine::Tesseract
+            && native::native_name().is_some()
+            && !langs::needs_tesseract(&languages);
+        let languages = if native_reads {
+            languages
+        } else {
+            ocr::resolve_languages(&languages, &ocr::languages()?)?
+        };
         let picture = capture::select_area(options.backend)?;
 
         extract_from_image(

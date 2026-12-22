@@ -308,6 +308,75 @@ pub(crate) fn to_picture(rect: &Rect, window: (f32, f32), crop: &Crop) -> Crop {
     }
 }
 
+/// A display's bounds in logical pixels: x, y, width, height.
+pub(crate) type DisplayRect = (f32, f32, f32, f32);
+
+/// Every display's bounds (logical pixels), and the one an overlay window of `size` is on: the
+/// one it was `opened` on, else the one GPUI names, else the only one this size.
+pub(crate) fn overlay_display(
+    window: &Window,
+    cx: &App,
+    opened: Option<(f32, f32, f32, f32)>,
+    size: (f32, f32),
+) -> (Vec<DisplayRect>, Option<DisplayRect>) {
+    let rect = |bounds: Bounds<Pixels>| {
+        (
+            f32::from(bounds.origin.x),
+            f32::from(bounds.origin.y),
+            f32::from(bounds.size.width),
+            f32::from(bounds.size.height),
+        )
+    };
+    let displays: Vec<_> = cx
+        .displays()
+        .iter()
+        .map(|display| rect(display.bounds()))
+        .collect();
+    let named = opened.or_else(|| window.display(cx).map(|display| rect(display.bounds())));
+    let sized: Vec<_> = displays
+        .iter()
+        .copied()
+        .filter(|d| (d.2 - size.0).abs() < 2.0 && (d.3 - size.1).abs() < 2.0)
+        .collect();
+    let display = named
+        .or_else(|| (sized.len() == 1).then(|| sized[0]))
+        .or_else(|| (displays.len() == 1).then(|| displays[0]));
+
+    (displays, display)
+}
+
+/// A monitor's part of a picture of `picture` size, as the daemon reported it.
+pub(crate) fn monitor_crop(m: &ScreenMonitor, (width, height): (u32, u32)) -> Crop {
+    Crop {
+        x: m.picture_x.min(width.saturating_sub(1)),
+        y: m.picture_y.min(height.saturating_sub(1)),
+        width: m
+            .picture_width
+            .clamp(1, width.saturating_sub(m.picture_x).max(1)),
+        height: m
+            .picture_height
+            .clamp(1, height.saturating_sub(m.picture_y).max(1)),
+    }
+}
+
+/// The part of the screen picture an overlay window shows (Windows and macOS say where each
+/// monitor is; on Linux the picture is matched to the display layout).
+pub(crate) fn overlay_crop(
+    window: &Window,
+    cx: &App,
+    opened: Option<(f32, f32, f32, f32)>,
+    monitors: &[ScreenMonitor],
+    picture: (u32, u32),
+) -> Crop {
+    let size = SnipView::window_size(window);
+    let (displays, display) = overlay_display(window, cx, opened, size);
+
+    match pick_monitor(monitors, display, size) {
+        Some(index) => monitor_crop(&monitors[index], picture),
+        None => crop_for_display(picture, &displays, display),
+    }
+}
+
 /// Which of the daemon's monitors this overlay covers: the one at the display GPUI names, else
 /// the only one of the overlay's size, else the first of that size.
 pub(crate) fn pick_monitor(
@@ -624,7 +693,7 @@ fn start_frozen(cx: &mut App, mode: Mode) {
     .detach();
 }
 
-fn capture() -> Result<CaptureResult, String> {
+pub(crate) fn capture() -> Result<CaptureResult, String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -674,7 +743,7 @@ fn capture() -> Result<CaptureResult, String> {
         .map_err(|error| format!("Could not read the screen picture: {error}"))
 }
 
-type CaptureResult = (Arc<RgbaImage>, Vec<ScreenWindow>, Vec<ScreenMonitor>);
+pub(crate) type CaptureResult = (Arc<RgbaImage>, Vec<ScreenWindow>, Vec<ScreenMonitor>);
 
 /// Hand the picture of the screen to every overlay, then run what the choosing overlay waits
 /// for; on failure that overlay shows why.
@@ -1214,7 +1283,7 @@ impl SnipView {
         }
     }
 
-    fn window_size(window: &Window) -> (f32, f32) {
+    pub(crate) fn window_size(window: &Window) -> (f32, f32) {
         let viewport = window.viewport_size();
 
         (f32::from(viewport.width), f32::from(viewport.height))
@@ -1235,34 +1304,8 @@ impl SnipView {
             return;
         }
 
-        let rect = |bounds: Bounds<Pixels>| {
-            (
-                f32::from(bounds.origin.x),
-                f32::from(bounds.origin.y),
-                f32::from(bounds.size.width),
-                f32::from(bounds.size.height),
-            )
-        };
-        let displays: Vec<_> = cx
-            .displays()
-            .iter()
-            .map(|display| rect(display.bounds()))
-            .collect();
-
-        // The window's display: the one it was opened on, else the one GPUI names, else the
-        // only one this size.
-        let named = self
-            .display
-            .map(|(_, bounds)| bounds)
-            .or_else(|| window.display(cx).map(|display| rect(display.bounds())));
-        let sized: Vec<_> = displays
-            .iter()
-            .copied()
-            .filter(|d| (d.2 - size.0).abs() < 2.0 && (d.3 - size.1).abs() < 2.0)
-            .collect();
-        let display = named
-            .or_else(|| (sized.len() == 1).then(|| sized[0]))
-            .or_else(|| (displays.len() == 1).then(|| displays[0]));
+        let (displays, display) =
+            overlay_display(window, cx, self.display.map(|(_, bounds)| bounds), size);
 
         // Windows and macOS say exactly where each monitor is in the picture (right also with
         // mixed scale factors); on Linux the picture is matched to the display layout.
@@ -1278,16 +1321,7 @@ impl SnipView {
         let picture = self.shot.as_ref().map(|shot| {
             let (width, height) = (shot.width(), shot.height());
             let crop = match monitor {
-                Some(m) => Crop {
-                    x: m.picture_x.min(width.saturating_sub(1)),
-                    y: m.picture_y.min(height.saturating_sub(1)),
-                    width: m
-                        .picture_width
-                        .clamp(1, width.saturating_sub(m.picture_x).max(1)),
-                    height: m
-                        .picture_height
-                        .clamp(1, height.saturating_sub(m.picture_y).max(1)),
-                },
+                Some(m) => monitor_crop(m, (width, height)),
                 None => crop_for_display((width, height), &displays, display),
             };
             let frame =

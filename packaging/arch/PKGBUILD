@@ -13,7 +13,9 @@ optdepends=('nexdesk: remote desktop manager behind `rdp <name>` and `aujar nexd
             'poppler: PDF previews'
             'libgsf: Office document previews'
             'gnome-control-center: the settings pages behind `wifi`, `bluetooth`, ...'
-            'tesseract: Text Extractor (`aujar text`), with a tesseract-data-* language'
+            'tesseract: Text Extractor (`aujar text`)'
+            'tesseract-data-eng: Text Extractor in English'
+            'tesseract-data-nep: Text Extractor in Nepali (read together with English)'
             'slurp: Text Extractor area selection on Sway/Hyprland (with grim)'
             'grim: Text Extractor capture on Sway/Hyprland (with slurp)'
             'maim: Text Extractor area selection on X11')

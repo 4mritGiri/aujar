@@ -1,4 +1,5 @@
-//! Aujar's own utilities from the launcher: `snip`, `ocr`, `pick`, `awake`, `backup`, `mwb`.
+//! Aujar's own utilities from the launcher: `snip`, `ocr`, `pick`, `awake`, `timer`, `backup`,
+//! `mwb`.
 //!
 //! Each word lists what the utility can do; Enter runs the `aujar` command for it (the daemon
 //! passes in the path of its own executable). Settings pages (`tool:settings:<page>`) are
@@ -8,6 +9,7 @@
 //! id from anywhere can only ever become one of these fixed command lines.
 
 use crate::model::{LaunchSpec, Provider, ResultKind, SearchResult};
+use crate::timers;
 
 /// Seconds a snip waits by default, so the launcher has gone before the screen is taken.
 const SNIP_DELAY: u64 = 1;
@@ -26,6 +28,8 @@ enum Tool {
     Ocr,
     Pick,
     Awake,
+    Timer,
+    Ruler,
     Backup,
     MouseBorders,
 }
@@ -38,6 +42,10 @@ impl Tool {
             "ocr" => Some(Self::Ocr),
             "pick" | "color" | "colour" => Some(Self::Pick),
             "awake" | "caffeine" => Some(Self::Awake),
+            "timer" | "timers" | "countdown" | "remind" | "reminder" | "pomodoro" => {
+                Some(Self::Timer)
+            }
+            "ruler" | "measure" => Some(Self::Ruler),
             "backup" | "backups" => Some(Self::Backup),
             "mwb" | "borders" => Some(Self::MouseBorders),
             _ => None,
@@ -59,6 +67,15 @@ enum Action {
     AwakeOn,
     AwakeOff,
     AwakeFor(String),
+    /// `aujar timer start <time> [label]`.
+    TimerStart {
+        time: String,
+        label: String,
+    },
+    /// `aujar timer cancel <id|all>`.
+    TimerCancel(String),
+    /// `aujar ruler`.
+    Ruler,
     BackupAll,
     BackupJob(String),
     /// Opened by the launcher (`tool:settings:<page>`), not run.
@@ -104,6 +121,9 @@ impl Action {
             Self::AwakeOn => "tool:awake:on".to_owned(),
             Self::AwakeOff => "tool:awake:off".to_owned(),
             Self::AwakeFor(time) => format!("tool:awake:for:{time}"),
+            Self::TimerStart { time, label } => format!("tool:timer:start:{time}:{label}"),
+            Self::TimerCancel(id) => format!("tool:timer:cancel:{id}"),
+            Self::Ruler => "tool:ruler:screen".to_owned(),
             Self::BackupAll => "tool:backup:all".to_owned(),
             Self::BackupJob(name) => format!("tool:backup:job:{name}"),
             Self::Settings(page) => format!("tool:settings:{page}"),
@@ -131,6 +151,21 @@ impl Action {
                 .strip_prefix("for:")
                 .filter(|time| valid_duration(time))
                 .map(|time| Self::AwakeFor(time.to_owned())),
+            ("timer", detail) => {
+                if let Some(id) = detail.strip_prefix("cancel:") {
+                    return (id == "all" || timers::valid_id(id))
+                        .then(|| Self::TimerCancel(id.to_owned()));
+                }
+
+                let (time, label) = detail.strip_prefix("start:")?.split_once(':')?;
+
+                (timers::parse_duration(time).is_some() && timers::clean_label(label) == label)
+                    .then(|| Self::TimerStart {
+                        time: time.to_owned(),
+                        label: label.to_owned(),
+                    })
+            }
+            ("ruler", "screen") => Some(Self::Ruler),
             ("backup", "all") => Some(Self::BackupAll),
             ("backup", detail) => detail
                 .strip_prefix("job:")
@@ -157,6 +192,19 @@ impl Action {
             Self::AwakeOn => vec!["awake", "on"],
             Self::AwakeOff => vec!["awake", "off"],
             Self::AwakeFor(time) => return Some(vec!["awake".into(), "for".into(), time.clone()]),
+            Self::TimerStart { time, label } => {
+                let mut args = vec!["timer".into(), "start".into(), time.clone()];
+
+                if !label.is_empty() {
+                    args.push(label.clone());
+                }
+
+                return Some(args);
+            }
+            Self::TimerCancel(id) => {
+                return Some(vec!["timer".into(), "cancel".into(), id.clone()]);
+            }
+            Self::Ruler => vec!["ruler"],
             Self::BackupAll => vec!["backup", "run", "--all"],
             Self::BackupJob(name) => {
                 return Some(vec!["backup".into(), "run".into(), name.clone()]);
@@ -302,6 +350,13 @@ fn offers(tool: Tool, rest: &str) -> Vec<SearchResult> {
                 }
             }
         }
+        Tool::Timer => timer_offers(rest, timers::list(), timers::now()),
+        Tool::Ruler => vec![result(
+            Action::Ruler,
+            "Measure the screen",
+            "Screen Ruler: distances between edges and boxes, in pixels; click copies",
+            0,
+        )],
         Tool::Backup => {
             if valid_job(rest) {
                 return vec![result(
@@ -334,6 +389,122 @@ fn offers(tool: Tool, rest: &str) -> Vec<SearchResult> {
             0,
         )],
     }
+}
+
+/// Timers offered when nothing (or only a label) is typed: (time, words).
+const TIMER_PRESETS: [(&str, &str); 4] = [
+    ("5m", "5 minutes"),
+    ("10m", "10 minutes"),
+    ("25m", "25 minutes (a Pomodoro)"),
+    ("1h", "1 hour"),
+];
+
+/// `5m tea`, `5 min tea`, `tea` → (the time typed, if any; the label).
+fn split_timer(rest: &str) -> (Option<String>, String) {
+    let mut words = rest.split_whitespace().peekable();
+    let Some(first) = words.peek().copied() else {
+        return (None, String::new());
+    };
+
+    if timers::parse_duration(first).is_none() {
+        return (None, timers::clean_label(rest));
+    }
+
+    words.next();
+
+    let mut time = first.to_lowercase();
+
+    // `5 min`, `2 hours`, `30 sec`: the unit as a word of its own.
+    if time.chars().all(|c| c.is_ascii_digit())
+        && let Some(unit) = words
+            .peek()
+            .and_then(|word| match word.to_lowercase().as_str() {
+                "s" | "sec" | "secs" | "second" | "seconds" => Some('s'),
+                "m" | "min" | "mins" | "minute" | "minutes" => Some('m'),
+                "h" | "hr" | "hrs" | "hour" | "hours" => Some('h'),
+                _ => None,
+            })
+    {
+        words.next();
+        time.push(unit);
+    }
+
+    let label: Vec<&str> = words.collect();
+
+    (Some(time), timers::clean_label(&label.join(" ")))
+}
+
+/// What `timer` offers: start the typed time, or the running timers (Enter cancels) and the
+/// presets.
+fn timer_offers(rest: &str, running: Vec<timers::Timer>, now: u64) -> Vec<SearchResult> {
+    let (time, label) = split_timer(rest);
+    let for_label = |label: &str| {
+        if label.is_empty() {
+            String::new()
+        } else {
+            format!(" for \u{201c}{label}\u{201d}")
+        }
+    };
+
+    if let Some(seconds) = time.as_deref().and_then(timers::parse_duration) {
+        return vec![result(
+            Action::TimerStart {
+                time: time.unwrap_or_default(),
+                label: label.clone(),
+            },
+            format!(
+                "Start a {} timer{}",
+                timers::describe(seconds),
+                for_label(&label)
+            ),
+            "A notification when the time is up. Type timer to see it or cancel it",
+            0,
+        )];
+    }
+
+    let mut list = Vec::new();
+
+    for timer in &running {
+        list.push(
+            result(
+                Action::TimerCancel(timer.id.clone()),
+                format!(
+                    "{} \u{b7} {} left",
+                    timer.name(),
+                    timers::clock(timer.left(now))
+                ),
+                "Running. Enter cancels it",
+                0,
+            )
+            .with_detail(format!(
+                "Set for {}\nEnter cancels it; no notification is shown",
+                timers::describe(timer.seconds)
+            )),
+        );
+    }
+
+    if running.len() > 1 {
+        list.push(result(
+            Action::TimerCancel("all".to_owned()),
+            format!("Cancel all {} timers", running.len()),
+            "None of them will go off",
+            1,
+        ));
+    }
+
+    for (rank, (time, words)) in TIMER_PRESETS.into_iter().enumerate() {
+        list.push(result(
+            Action::TimerStart {
+                time: time.to_owned(),
+                label: label.clone(),
+            },
+            format!("Timer for {words}{}", for_label(&label)),
+            "Or type a time: timer 90s, timer 1h30m tea",
+            rank as u32 + 2,
+        ));
+    }
+
+    list
 }
 
 /// Aujar's utilities as launcher results.
@@ -389,6 +560,62 @@ impl Provider for ToolsProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn spec(id: &str) -> Option<LaunchSpec> {
+        provider().resolve(id).and_then(Result::ok)
+    }
+
+    #[test]
+    fn timer_starts_with_a_time_and_label() {
+        let found = timer_offers("5 min tea time", Vec::new(), 0);
+
+        assert_eq!(ids(&found), ["tool:timer:start:5m:tea time"]);
+        assert_eq!(
+            found[0].title,
+            "Start a 5 min timer for \u{201c}tea time\u{201d}"
+        );
+        assert_eq!(
+            spec("tool:timer:start:5m:tea time").map(|spec| spec.args),
+            Some(vec![
+                "timer".into(),
+                "start".into(),
+                "5m".into(),
+                "tea time".into()
+            ])
+        );
+        assert_eq!(
+            spec("tool:timer:start:90s:").map(|spec| spec.args),
+            Some(vec!["timer".into(), "start".into(), "90s".into()])
+        );
+    }
+
+    #[test]
+    fn timer_lists_running_and_presets() {
+        let running = vec![timers::Timer {
+            id: "abc1".into(),
+            label: "tea".into(),
+            seconds: 300,
+            ends: 245,
+        }];
+        let found = timer_offers("", running, 0);
+
+        assert_eq!(found[0].id, "tool:timer:cancel:abc1");
+        assert_eq!(found[0].title, "tea \u{b7} 4:05 left");
+        assert_eq!(found.len(), 1 + TIMER_PRESETS.len());
+        assert_eq!(
+            timer_offers("tea", Vec::new(), 0)[0].id,
+            "tool:timer:start:5m:tea"
+        );
+    }
+
+    #[test]
+    fn timer_ids_are_checked() {
+        assert!(spec("tool:timer:cancel:all").is_some());
+        assert!(spec("tool:timer:cancel:../x").is_none());
+        assert!(spec("tool:timer:start:5x:").is_none());
+        assert!(spec("tool:timer:start:5m:a:b").is_none());
+        assert!(spec("tool:timer:start:5m").is_none());
+    }
 
     fn provider() -> ToolsProvider {
         ToolsProvider::new("/usr/bin/aujar")

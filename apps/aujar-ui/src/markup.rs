@@ -1,5 +1,5 @@
-//! Mark-up for a snip: pen, highlighter, arrow, box, numbered step, text and hide (blur)
-//! marks, a crop, and an optional backdrop (the picture on a gradient, with rounded corners
+//! Mark-up for a snip: pen, highlighter, arrow, line, box, ellipse, numbered step, text,
+//! magnify and hide (blur) marks, a crop, and an optional backdrop (the picture on a gradient, with rounded corners
 //! and a shadow), drawn onto the picture so Copy, Save and Pin hand over what the user sees.
 //!
 //! Marks are kept as a list in the picture's own pixels (not window pixels), so undo is just
@@ -95,6 +95,11 @@ pub(crate) const PEN_WIDTH: f32 = 3.0;
 pub(crate) const HIGHLIGHT_WIDTH: f32 = 18.0;
 pub(crate) const TEXT_SIZE: f32 = 20.0;
 pub(crate) const STEP_RADIUS: f32 = 13.0;
+/// How much a magnify mark enlarges what is under it.
+pub(crate) const MAGNIFY_ZOOM: f32 = 2.0;
+
+/// The mark sizes on offer: (name, factor on the widths, text size and step size above).
+pub(crate) const SIZES: [(&str, f32); 3] = [("Thin", 0.6), ("Medium", 1.0), ("Thick", 1.8)];
 
 /// Areas smaller than this (picture pixels) are taken as a stray click, not a drag.
 const MIN_AREA: u32 = 3;
@@ -114,21 +119,28 @@ pub(crate) enum Tool {
     Pen,
     Highlighter,
     Arrow,
+    Line,
     Box,
+    Ellipse,
     Step,
     Text,
+    /// Enlarge what is under a box, in place.
+    Magnify,
     Hide,
     Crop,
 }
 
 impl Tool {
-    pub(crate) const ALL: [Tool; 8] = [
+    pub(crate) const ALL: [Tool; 11] = [
         Tool::Arrow,
+        Tool::Line,
         Tool::Box,
+        Tool::Ellipse,
         Tool::Pen,
         Tool::Highlighter,
         Tool::Step,
         Tool::Text,
+        Tool::Magnify,
         Tool::Hide,
         Tool::Crop,
     ];
@@ -138,7 +150,10 @@ impl Tool {
             Tool::Pen => "icons/pen.svg",
             Tool::Highlighter => "icons/highlighter.svg",
             Tool::Arrow => "icons/arrow-up-right.svg",
+            Tool::Line => "icons/line.svg",
             Tool::Box => "icons/square.svg",
+            Tool::Ellipse => "icons/ellipse.svg",
+            Tool::Magnify => "icons/zoom-in.svg",
             Tool::Step => "icons/step.svg",
             Tool::Text => "icons/type.svg",
             Tool::Hide => "icons/eye-off.svg",
@@ -151,7 +166,10 @@ impl Tool {
             Tool::Pen => "Pen",
             Tool::Highlighter => "Highlighter",
             Tool::Arrow => "Arrow",
+            Tool::Line => "Line",
             Tool::Box => "Box",
+            Tool::Ellipse => "Ellipse",
+            Tool::Magnify => "Magnify",
             Tool::Step => "Step",
             Tool::Text => "Text",
             Tool::Hide => "Hide",
@@ -159,18 +177,48 @@ impl Tool {
         }
     }
 
-    /// The tool picked with the digit key `key` (1 = Arrow ... 8 = Crop).
+    /// The tool picked with key `key`: 1 = Arrow ... 9 = Magnify, 0 = Hide, C = Crop.
     pub(crate) fn for_key(key: &str) -> Option<Tool> {
-        let index = key.parse::<usize>().ok()?.checked_sub(1)?;
+        match key {
+            "0" => Some(Tool::Hide),
+            "c" => Some(Tool::Crop),
+            _ => {
+                let index = key.parse::<usize>().ok()?.checked_sub(1)?;
 
-        Self::ALL.get(index).copied()
+                Self::ALL.get(index).copied().filter(|_| index < 9)
+            }
+        }
+    }
+
+    /// Its tooltip, with the key that picks it.
+    pub(crate) fn tip(self) -> &'static str {
+        match self {
+            Tool::Arrow => "Arrow (1)",
+            Tool::Line => "Line (2)",
+            Tool::Box => "Box (3)",
+            Tool::Ellipse => "Ellipse (4)",
+            Tool::Pen => "Pen (5)",
+            Tool::Highlighter => "Highlighter (6)",
+            Tool::Step => "Numbered step (7)",
+            Tool::Text => "Text (8)",
+            Tool::Magnify => "Magnify: drag a box to enlarge what is in it (9)",
+            Tool::Hide => "Hide (0)",
+            Tool::Crop => "Crop (C)",
+        }
     }
 
     /// Whether the tool draws in the chosen colour.
     pub(crate) fn uses_color(self) -> bool {
         matches!(
             self,
-            Tool::Pen | Tool::Arrow | Tool::Box | Tool::Step | Tool::Text
+            Tool::Pen
+                | Tool::Arrow
+                | Tool::Line
+                | Tool::Box
+                | Tool::Ellipse
+                | Tool::Step
+                | Tool::Text
+                | Tool::Magnify
         )
     }
 }
@@ -239,8 +287,26 @@ pub(crate) enum Mark {
         color: Rgb,
         width: f32,
     },
+    Line {
+        from: Point,
+        to: Point,
+        color: Rgb,
+        width: f32,
+    },
     Box {
         area: Area,
+        color: Rgb,
+        width: f32,
+    },
+    Ellipse {
+        area: Area,
+        color: Rgb,
+        width: f32,
+    },
+    /// What is in the middle of `area`, enlarged `zoom` times to fill it, framed.
+    Magnify {
+        area: Area,
+        zoom: f32,
         color: Rgb,
         width: f32,
     },
@@ -270,7 +336,10 @@ impl Mark {
             Mark::Pen { .. } => Tool::Pen,
             Mark::Highlight { .. } => Tool::Highlighter,
             Mark::Arrow { .. } => Tool::Arrow,
+            Mark::Line { .. } => Tool::Line,
             Mark::Box { .. } => Tool::Box,
+            Mark::Ellipse { .. } => Tool::Ellipse,
+            Mark::Magnify { .. } => Tool::Magnify,
             Mark::Text { .. } => Tool::Text,
             Mark::Step { .. } => Tool::Step,
             Mark::Hide(_) => Tool::Hide,
@@ -299,7 +368,10 @@ impl Mark {
         match self {
             Mark::Pen { color, .. }
             | Mark::Arrow { color, .. }
+            | Mark::Line { color, .. }
             | Mark::Box { color, .. }
+            | Mark::Ellipse { color, .. }
+            | Mark::Magnify { color, .. }
             | Mark::Text { color, .. }
             | Mark::Step { color, .. } => Some(*color),
             Mark::Highlight { .. } => Some(HIGHLIGHT),
@@ -325,7 +397,13 @@ impl Mark {
             Mark::Arrow {
                 from, to, width, ..
             } => bounds_of(&[*from, *to], width * 3.0),
-            Mark::Box { area, .. } | Mark::Hide(area) => of_area(area),
+            Mark::Line {
+                from, to, width, ..
+            } => bounds_of(&[*from, *to], width / 2.0),
+            Mark::Box { area, .. }
+            | Mark::Ellipse { area, .. }
+            | Mark::Magnify { area, .. }
+            | Mark::Hide(area) => of_area(area),
             Mark::Text { at, text, size, .. } => {
                 let (widths, line) = text_extent(text, *size);
                 let width = widths.iter().copied().fold(0.0, f32::max);
@@ -533,6 +611,69 @@ pub(crate) fn draw(picture: &mut RgbaImage, mark: &Mark, hide: CoverStyle) {
             color,
             width,
         } => draw_arrow(picture, *from, *to, *color, *width),
+        Mark::Line {
+            from,
+            to,
+            color,
+            width,
+        } => {
+            if let Some(path) = polyline(&[*from, *to]) {
+                let stroke = round_stroke(*width);
+
+                blend_shape(
+                    picture,
+                    bounds_of(&[*from, *to], *width),
+                    *color,
+                    Blend::Over,
+                    |mask, t| mask.stroke_path(&path, &white(), &stroke, t, None),
+                );
+            }
+        }
+        Mark::Ellipse { area, color, width } => {
+            let half = width / 2.0;
+            let Some(oval) = tiny_skia::Rect::from_ltrb(
+                area.left as f32 + half,
+                area.top as f32 + half,
+                (area.right() as f32 - half).max(area.left as f32 + half + 0.5),
+                (area.bottom() as f32 - half).max(area.top as f32 + half + 0.5),
+            )
+            .and_then(PathBuilder::from_oval) else {
+                return;
+            };
+            let stroke = Stroke {
+                width: *width,
+                ..Stroke::default()
+            };
+            let corners = [
+                (area.left as f32, area.top as f32),
+                (area.right() as f32, area.bottom() as f32),
+            ];
+
+            blend_shape(
+                picture,
+                bounds_of(&corners, 2.0),
+                *color,
+                Blend::Over,
+                |mask, t| mask.stroke_path(&oval, &white(), &stroke, t, None),
+            );
+        }
+        Mark::Magnify {
+            area,
+            zoom,
+            color,
+            width,
+        } => {
+            magnify(picture, *area, *zoom);
+            draw(
+                picture,
+                &Mark::Box {
+                    area: *area,
+                    color: *color,
+                    width: *width,
+                },
+                hide,
+            );
+        }
         Mark::Box { area, color, width } => {
             let half = width / 2.0;
             let Some(rect) = tiny_skia::Rect::from_ltrb(
@@ -587,6 +728,46 @@ pub(crate) fn draw(picture: &mut RgbaImage, mark: &Mark, hide: CoverStyle) {
             hide,
         ),
     }
+}
+
+/// Enlarge the middle of `area` `zoom` times so it fills `area` (in place).
+pub(crate) fn magnify(picture: &mut RgbaImage, area: Area, zoom: f32) {
+    let (width, height) = picture.dimensions();
+    let area = Area {
+        left: area.left.min(width.saturating_sub(1)),
+        top: area.top.min(height.saturating_sub(1)),
+        width: area.width.min(width.saturating_sub(area.left)),
+        height: area.height.min(height.saturating_sub(area.top)),
+    };
+
+    if area.width < 2 || area.height < 2 {
+        return;
+    }
+
+    let zoom = zoom.max(1.0);
+    let inner_w = ((area.width as f32 / zoom).round() as u32).clamp(1, area.width);
+    let inner_h = ((area.height as f32 / zoom).round() as u32).clamp(1, area.height);
+    let inner = image::imageops::crop_imm(
+        picture,
+        area.left + (area.width - inner_w) / 2,
+        area.top + (area.height - inner_h) / 2,
+        inner_w,
+        inner_h,
+    )
+    .to_image();
+    let enlarged = image::imageops::resize(
+        &inner,
+        area.width,
+        area.height,
+        image::imageops::FilterType::CatmullRom,
+    );
+
+    image::imageops::replace(
+        picture,
+        &enlarged,
+        i64::from(area.left),
+        i64::from(area.top),
+    );
 }
 
 /// The arrow's head: its tip and two back corners, for an arrow from `from` to `to`.
@@ -1233,6 +1414,84 @@ mod tests {
     }
 
     #[test]
+    fn lines_and_ellipses_are_drawn_in_their_colour() {
+        let mut picture = white_picture();
+
+        draw(
+            &mut picture,
+            &Mark::Line {
+                from: (5.0, 50.0),
+                to: (95.0, 50.0),
+                color: BLACK,
+                width: 4.0,
+            },
+            CoverStyle::Solid,
+        );
+
+        assert_eq!(picture.get_pixel(50, 50).0, [0x11, 0x11, 0x11, 255]);
+        assert_eq!(picture.get_pixel(50, 40).0, [255, 255, 255, 255]);
+
+        let mut picture = white_picture();
+        let area = Area {
+            left: 10,
+            top: 10,
+            width: 60,
+            height: 40,
+        };
+
+        draw(
+            &mut picture,
+            &Mark::Ellipse {
+                area,
+                color: BLACK,
+                width: 4.0,
+            },
+            CoverStyle::Solid,
+        );
+
+        // On the left of the oval, not in its corner or its middle.
+        assert_eq!(picture.get_pixel(12, 30).0, [0x11, 0x11, 0x11, 255]);
+        assert_eq!(picture.get_pixel(11, 11).0, [255, 255, 255, 255]);
+        assert_eq!(picture.get_pixel(40, 30).0, [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn magnify_enlarges_the_middle_of_its_area() {
+        // A black dot of 4 x 4 in the middle of a 40 x 40 area.
+        let mut picture = RgbaImage::from_fn(60, 60, |x, y| {
+            if (28..32).contains(&x) && (28..32).contains(&y) {
+                Rgba([0, 0, 0, 255])
+            } else {
+                Rgba([255, 255, 255, 255])
+            }
+        });
+        let area = Area {
+            left: 10,
+            top: 10,
+            width: 40,
+            height: 40,
+        };
+
+        magnify(&mut picture, area, 2.0);
+
+        // Twice as large: about 8 x 8 now, so (26, 30) is dark and was white before.
+        assert!(picture.get_pixel(26, 30).0[0] < 64);
+        assert!(picture.get_pixel(30, 30).0[0] < 64);
+        assert_eq!(picture.get_pixel(5, 5).0, [255, 255, 255, 255]);
+        // An area off the picture is left alone.
+        magnify(
+            &mut picture,
+            Area {
+                left: 59,
+                top: 59,
+                width: 30,
+                height: 30,
+            },
+            2.0,
+        );
+    }
+
+    #[test]
     fn boxes_outline_without_filling() {
         let mut picture = white_picture();
         let area = Area {
@@ -1357,10 +1616,25 @@ mod tests {
     #[test]
     fn digit_keys_pick_tools() {
         assert_eq!(Tool::for_key("1"), Some(Tool::Arrow));
-        assert_eq!(Tool::for_key("5"), Some(Tool::Step));
-        assert_eq!(Tool::for_key("8"), Some(Tool::Crop));
-        assert_eq!(Tool::for_key("0"), None);
-        assert_eq!(Tool::for_key("9"), None);
+        assert_eq!(Tool::for_key("7"), Some(Tool::Step));
+        assert_eq!(Tool::for_key("9"), Some(Tool::Magnify));
+        assert_eq!(Tool::for_key("0"), Some(Tool::Hide));
+        assert_eq!(Tool::for_key("c"), Some(Tool::Crop));
+        assert_eq!(Tool::for_key("x"), None);
+
+        // Every tool's tooltip names the key that picks it.
+        for tool in Tool::ALL {
+            let key = tool
+                .tip()
+                .rsplit_once('(')
+                .map(|(_, key)| key.trim_end_matches(')').to_lowercase());
+
+            assert_eq!(
+                key.as_deref().and_then(Tool::for_key),
+                Some(tool),
+                "{tool:?}"
+            );
+        }
     }
 
     #[test]

@@ -541,6 +541,15 @@ fn handle_message(
 
             start_snip(cx, state, mode);
         }
+        UiMessage::Launcher(LauncherCommand::Ruler) => {
+            // The launcher must not be in the picture being measured.
+            if let Some(handle) = state.launcher.take() {
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            }
+
+            crate::ruler::start(cx);
+        }
+        UiMessage::RulerReady(shot) => crate::ruler::open(cx, shot),
         UiMessage::SnipReady(shot) => {
             let shared = Rc::clone(shared);
 

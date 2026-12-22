@@ -216,6 +216,15 @@ impl SettingsView {
 
     fn toggle_language(&mut self, code: String, cx: &mut Context<Self>) {
         let chosen = &self.settings.text_extractor.languages;
+        let auto = aujar_config::TextExtractor::AUTO;
+
+        // Auto, or a language of your own choosing instead of it.
+        if code == auto || chosen.iter().any(|have| have == auto) {
+            self.mutate(cx, move |settings| {
+                settings.text_extractor.languages = vec![code.clone()];
+            });
+            return;
+        }
 
         if chosen.len() == 1 && chosen[0] == code {
             self.status = Some("Keep at least one language.".to_owned());
@@ -259,8 +268,19 @@ impl SettingsView {
 
         match &installed {
             Some(installed) if !installed.is_empty() => {
+                let auto = aujar_config::TextExtractor::AUTO;
+                let auto_on = settings.languages.iter().any(|code| code == auto);
+                let auto_pill = self
+                    .pill(
+                        SharedString::from("ocr-lang-auto"),
+                        "Auto: English + \u{928}\u{947}\u{92a}\u{93e}\u{932}\u{940}",
+                        auto_on,
+                    )
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.toggle_language(auto.to_owned(), cx);
+                    }));
                 let pills = installed.iter().map(|code| {
-                    let on = settings.languages.contains(code);
+                    let on = !auto_on && settings.languages.contains(code);
                     let code = code.clone();
 
                     self.pill(SharedString::from(format!("ocr-lang-{code}")), &code, on)
@@ -268,11 +288,12 @@ impl SettingsView {
                             this.toggle_language(code.clone(), cx);
                         }))
                 });
+                let pills = std::iter::once(auto_pill).chain(pills);
 
                 language_rows.push(
                     self.row(
                         "Languages",
-                        "Recognise these. More is slower and can mix up similar scripts",
+                        "Auto reads English and Nepali together, as they are mixed on screen. Or pick languages; more is slower and can mix up similar scripts",
                         div()
                             .flex()
                             .flex_row()
@@ -299,6 +320,7 @@ impl SettingsView {
             let missing: Vec<&str> = settings
                 .languages
                 .iter()
+                .filter(|code| *code != aujar_config::TextExtractor::AUTO)
                 .filter(|code| !installed.contains(code))
                 .map(String::as_str)
                 .collect();
@@ -318,6 +340,29 @@ impl SettingsView {
                     div().text_color(rgb(pal.danger)).child("!"),
                 ));
             }
+        }
+
+        // Auto without Nepali: say how to add it.
+        let auto_on = settings
+            .languages
+            .iter()
+            .any(|code| code == aujar_config::TextExtractor::AUTO);
+        let has_nepali = installed
+            .as_ref()
+            .is_some_and(|installed| installed.iter().any(|code| code == "nep"));
+
+        if auto_on && self.text_extractor.status.is_some() && !has_nepali {
+            language_rows.push(self.row(
+                "Nepali is not installed",
+                if cfg!(windows) {
+                    "Auto reads English only for now. Install Tesseract (UB Mannheim) with Nepali ticked under Additional language data, then Check again"
+                } else if cfg!(target_os = "macos") {
+                    "Auto reads English only for now. Install it with `brew install tesseract tesseract-lang`, then Check again"
+                } else {
+                    "Auto reads English only for now. Debian/Ubuntu: `sudo apt install tesseract-ocr-nep`, Fedora: `sudo dnf install tesseract-langpack-nep`, Arch: `sudo pacman -S tesseract-data-nep`"
+                },
+                div().text_color(rgb(pal.danger)).child("!"),
+            ));
         }
 
         language_rows.push(toggle_row!(
