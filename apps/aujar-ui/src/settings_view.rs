@@ -1403,6 +1403,7 @@ mod mouse_borders;
 mod nexdesk;
 mod patro;
 mod plugins;
+mod shortcut_keys;
 mod slider;
 mod text_extractor;
 mod web;

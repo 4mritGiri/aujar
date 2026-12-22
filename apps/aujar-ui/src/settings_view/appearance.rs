@@ -3,7 +3,7 @@
 
 use super::SettingsView;
 use super::slider::SliderId;
-use aujar_config::{Accent, LauncherPosition, PreviewSide, Theme};
+use aujar_config::{Accent, IconStyle, LauncherPosition, PreviewSide, Theme};
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb};
 
 impl SettingsView {
@@ -70,6 +70,22 @@ impl SettingsView {
                         this.mutate(cx, |settings| {
                             settings.appearance.launcher_position = position
                         })
+                    }))
+                })
+                .collect(),
+        );
+
+        let icon_styles = self.choices(
+            IconStyle::ALL
+                .into_iter()
+                .map(|style| {
+                    self.pill(
+                        SharedString::from(format!("icon-style-{}", style.name())),
+                        style.name(),
+                        self.settings.appearance.icons == style,
+                    )
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.mutate(cx, |settings| settings.appearance.icons = style)
                     }))
                 })
                 .collect(),
@@ -152,9 +168,18 @@ impl SettingsView {
                         self,
                         cx,
                         "icons",
-                        "App icons",
-                        "Show application icons next to results",
+                        "Icons",
+                        "Show icons and file pictures next to results",
                         appearance.show_icons
+                    ),
+                    self.row(
+                        "Icon style",
+                        if cfg!(target_os = "linux") {
+                            "System: your desktop's icon theme for folders, file types, servers and tools, Aujar's where it has none. Aujar: Aujar's own icons"
+                        } else {
+                            "System: the desktop's icons where Aujar can read them, Aujar's own otherwise. Aujar: Aujar's own icons"
+                        },
+                        icon_styles,
                     ),
                     toggle_row!(
                         self,

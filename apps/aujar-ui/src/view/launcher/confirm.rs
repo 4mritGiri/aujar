@@ -22,6 +22,12 @@ pub enum PendingDelete {
         name: String,
         folder: bool,
     },
+    /// "Delete Permanently" (Shift+Delete): gone for good, no Trash.
+    Delete {
+        path: std::path::PathBuf,
+        name: String,
+        folder: bool,
+    },
 }
 
 impl PendingDelete {
@@ -50,6 +56,15 @@ impl PendingDelete {
                     format!("Move {name} to the Trash?")
                 }
             }
+            Self::Delete { name, folder, .. } => {
+                let name = quoted(name).unwrap_or_else(|| "this item".to_owned());
+
+                if *folder {
+                    format!("Delete the folder {name} and everything in it permanently?")
+                } else {
+                    format!("Delete {name} permanently? It won't go to the Trash.")
+                }
+            }
         }
     }
 
@@ -60,6 +75,7 @@ impl PendingDelete {
             Self::RemoveClip(_) | Self::RemoveClips(_) => "Remove",
             Self::RemoveNote { .. } => "Delete",
             Self::Trash { .. } => "Move to Trash",
+            Self::Delete { .. } => "Delete",
         }
     }
 }
@@ -91,6 +107,7 @@ impl LauncherView {
             PendingDelete::RemoveClips(texts) => self.remove_clip_texts(&texts, cx),
             PendingDelete::RemoveNote { id, .. } => self.remove_note(&id, cx),
             PendingDelete::Trash { path, name, .. } => self.trash(path, name, cx),
+            PendingDelete::Delete { path, name, .. } => self.delete_permanently(path, name, cx),
         }
 
         cx.notify();

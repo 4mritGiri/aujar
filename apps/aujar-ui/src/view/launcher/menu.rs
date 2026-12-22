@@ -4,7 +4,7 @@ use super::folders::file_path;
 use super::grid::{APPS_AS_LIST, apps_as_list};
 use super::launcher_view::{LauncherView, WINDOW_H};
 use super::scope::Quick;
-use crate::model::{Action, MenuItem, menu_items};
+use crate::model::{Action, MenuItem, menu_items_in};
 use crate::support::files::open_path;
 use crate::support::open_with::{self, OpenWithApp};
 use crate::support::web::is_web_url;
@@ -28,7 +28,8 @@ pub struct ContextMenu {
 /// Wide enough for "Open in File Manager  Shift+Enter".
 const MENU_W: f32 = 268.0;
 
-const MENU_ROW_H: f32 = 32.0;
+/// Rows a little tighter than the results: a file's menu has many of them.
+const MENU_ROW_H: f32 = 30.0;
 
 /// The items of the "..." menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,7 +54,11 @@ impl LauncherView {
             self.refresh_preview();
         }
 
-        let items = menu_items(&self.results[index], self.can_look_up());
+        let items = menu_items_in(
+            &self.results[index],
+            self.can_look_up(),
+            self.folder.is_some(),
+        );
 
         if items.is_empty() {
             return;
@@ -165,6 +170,10 @@ impl LauncherView {
             return;
         };
 
+        if self.perform_file_action(action, window, cx) {
+            return;
+        }
+
         match action {
             Action::Primary => self.launch_selected(false, window, cx),
             Action::Reveal => self.launch_selected(true, window, cx),
@@ -204,7 +213,20 @@ impl LauncherView {
             Action::MoveToTrash => {
                 self.ask_trash(&hit, cx);
             }
-            Action::OpenWith | Action::MenuBack => {}
+            Action::OpenWith
+            | Action::MenuBack
+            | Action::OpenInTerminal
+            | Action::Cut
+            | Action::CopyFile
+            | Action::PasteInto
+            | Action::Paste
+            | Action::Rename
+            | Action::Duplicate
+            | Action::NewFolder
+            | Action::Compress
+            | Action::Extract
+            | Action::Properties
+            | Action::DeletePermanently => {}
         }
 
         cx.notify();

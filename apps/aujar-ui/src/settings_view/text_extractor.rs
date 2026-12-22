@@ -33,11 +33,7 @@ fn backend_hint(backend: Backend) -> &'static str {
 
 /// The `aujar` command: beside this program, or on the PATH.
 fn aujar_command() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .map(|exe| exe.with_file_name("aujar"))
-        .filter(|path| path.is_file())
-        .unwrap_or_else(|| PathBuf::from("aujar"))
+    crate::bridge::aujar_cli().unwrap_or_else(|| PathBuf::from("aujar"))
 }
 
 fn install_shortcut(keys: &str) -> Result<(), String> {
@@ -392,33 +388,33 @@ impl SettingsView {
         // Shortcut and a way to try it.
         let keys = settings.shortcut.clone();
         let assign = self
-            .pill("ocr-shortcut".into(), "Assign shortcut", false)
+            .pill("ocr-shortcut".into(), super::shortcut_keys::BUTTON, false)
             .on_click(cx.listener(move |this, _event, _window, cx| {
+                if !super::shortcut_keys::INSTALLS_KEYS {
+                    this.check_shortcut("text-extractor", keys.clone(), cx);
+                    return;
+                }
+
                 this.status = Some(match install_shortcut(&keys) {
                     Ok(()) => format!("{} now runs `aujar text`", keys.replace('+', " + ")),
                     Err(error) => error,
                 });
                 cx.notify();
             }));
-        let try_now = self
-            .pill("ocr-try".into(), "Extract text now", true)
-            .on_click(cx.listener(|this, _event, _window, cx| {
-                // Detached: the result arrives as a notification, like from the shortcut.
-                this.status = Some(
-                    match std::process::Command::new(aujar_command())
-                        .arg("text")
-                        .stdin(std::process::Stdio::null())
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .spawn()
-                    {
+        let try_now =
+            self.pill("ocr-try".into(), "Extract text now", true)
+                .on_click(cx.listener(|this, _event, _window, cx| {
+                    // Detached: the result arrives as a notification, like from the shortcut.
+                    let mut command = std::process::Command::new(aujar_command());
+                    command.arg("text");
+                    crate::bridge::detach(&mut command);
+                    this.status = Some(match command.spawn() {
                         Ok(_) => "Select an area; the text is copied and shown in a notification"
                             .to_owned(),
                         Err(error) => format!("Could not run `aujar text`: {error}"),
-                    },
-                );
-                cx.notify();
-            }));
+                    });
+                    cx.notify();
+                }));
 
         let allowed = match &self.text_extractor.allowed {
             Some(Ok(Some(true))) => Some(true),
@@ -453,7 +449,7 @@ impl SettingsView {
         shortcut.extend([
             self.row(
                 "Activation shortcut",
-                "Uses GNOME custom shortcuts; on other desktops bind `aujar text` yourself",
+                &super::shortcut_keys::hint("text"),
                 div()
                     .flex()
                     .items_center()

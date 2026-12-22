@@ -27,6 +27,7 @@ mod clip_consent;
 mod clip_list;
 mod confirm;
 mod drag;
+mod file_actions;
 mod file_view;
 mod fit;
 mod folders;

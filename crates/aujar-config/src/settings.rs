@@ -46,6 +46,29 @@ impl LauncherPosition {
     }
 }
 
+/// Where the launcher's icons come from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IconStyle {
+    /// The desktop's icon theme (folders, file types, servers, the terminal, ...), and
+    /// Aujar's own icon where the theme has none.
+    #[default]
+    System,
+    /// Aujar's own icons everywhere (applications keep theirs).
+    Aujar,
+}
+
+impl IconStyle {
+    pub const ALL: [IconStyle; 2] = [IconStyle::System, IconStyle::Aujar];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            IconStyle::System => "System",
+            IconStyle::Aujar => "Aujar",
+        }
+    }
+}
+
 /// Which side of the results list the preview pane sits on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -164,6 +187,8 @@ pub struct Appearance {
     /// Maximum application results shown (other sections are capped lower).
     pub max_results: u32,
     pub show_icons: bool,
+    /// The desktop's icon theme, or Aujar's own icons.
+    pub icons: IconStyle,
     /// Keyboard-hint bar at the bottom of the launcher.
     pub show_footer: bool,
     /// Fade the launcher in when it opens and out when it closes.
@@ -227,6 +252,7 @@ impl Default for Appearance {
             height: 500,
             max_results: 6,
             show_icons: true,
+            icons: IconStyle::System,
             show_footer: true,
             animations: true,
             weather_effects: true,

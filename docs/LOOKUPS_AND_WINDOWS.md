@@ -52,7 +52,7 @@ in flight the window ignores focus loss, and closes itself 30 s after the drag l
 ## Actions menu
 
 Right-click a result, or press Ctrl+K / Shift+F10: Open (Enter), Show in Folder (Ctrl+Enter),
-Copy (Ctrl+C), Look Up (Ctrl+L), Search the Web (Ctrl+B). Pictures (files and copied ones) also
+Copy (Ctrl+C), Look Up (Ctrl+L), Search the Web (Ctrl+B; not on files and folders). Pictures (files and copied ones) also
 offer Edit in Snip.
 
 Files and folders add what a file manager offers:
@@ -63,9 +63,32 @@ Files and folders add what a file manager offers:
   back. Terminal programs are left out.
 - **Open in File Manager** (Shift+Enter) for a folder, since Enter and a double-click go into it
   right in the launcher.
-- **Move to Trash** (Delete, in red, last) asks on the red bar first, then uses `gio trash`
+- **Open in Terminal** (Ctrl+.) opens the folder (a file's folder; the folder you are browsing
+  when nothing is selected) in a terminal. Linux uses `$TERMINAL`, then the desktop's own
+  (Konsole on KDE, Xfce Terminal on Xfce), then the first one installed of Ptyxis, GNOME
+  Console, GNOME Terminal, Konsole, Xfce Terminal, MATE Terminal, Terminator, WezTerm, kitty,
+  Alacritty, foot, `xdg-terminal-exec`, `x-terminal-emulator` and xterm. Windows uses Windows
+  Terminal, else PowerShell; macOS uses Terminal. On an `ssh://` or `sftp://` server it starts
+  `ssh [-p port] user@host` instead.
+- **Cut** (Ctrl+X), **Copy** (Ctrl+C), **Paste** (Ctrl+V while browsing a folder with nothing
+  typed) and **Paste Into Folder**. The files also go on the system clipboard, so the file
+  manager can paste them, and files copied in the file manager paste here. A cut moves the
+  files on the first paste. **Copy Path** is Ctrl+Shift+C.
+- **Rename…** (F2): the search field holds the name, with the part before the extension
+  selected. Enter renames, Esc cancels. **New Folder** (Ctrl+Shift+N, while browsing) makes
+  "New Folder" and starts renaming it. **Duplicate** (Ctrl+D) makes "name (copy)".
+- **Compress to ZIP** (with `zip`, `bsdtar`, `7z` or `python3` on Linux, `ditto` on macOS,
+  Windows' own `tar`) and **Extract Here** for archives (`unzip`, `bsdtar`, `7z` or `tar`)
+  into a new folder named after the archive.
+- **Properties** (Alt+Enter): the file manager's own window (Files, Dolphin, Nemo and Caja over
+  `org.freedesktop.FileManager1`; Finder's Info window; Explorer's Properties).
+- Nothing is overwritten: a pasted, duplicated or extracted name that is taken becomes
+  "name (copy)", "name (copy 2)", ….
+- **Move to Trash** (Delete, in red) asks on the red bar first, then uses `gio trash`
   (or `trash-put`), so it can be restored. Your home folder and `/` are refused. On macOS it asks
   Finder, on Windows it uses the Recycle Bin.
+- **Delete Permanently** (Shift+Delete, in red, last) asks on the red bar too, then deletes
+  without the Trash.
 
 With the mouse, one click selects a row or tile and shows its preview; a double-click opens it,
 like Finder and Spotlight.

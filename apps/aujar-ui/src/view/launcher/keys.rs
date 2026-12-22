@@ -35,6 +35,12 @@ impl LauncherView {
             return;
         }
 
+        // Rename (F2): the field holds the new name; Enter renames, Esc cancels.
+        if self.renaming.is_some() {
+            self.on_rename_key(event, cx);
+            return;
+        }
+
         // The red "Delete …?" bar: Enter deletes, Esc keeps; any other key cancels it.
         if self.on_delete_key(key, cx) {
             return;
@@ -80,6 +86,12 @@ impl LauncherView {
         // The keyboard route to the right-click menu.
         if key == "menu" || (key == "f10" && shift) {
             self.open_menu(self.selected, None, cx);
+            return;
+        }
+
+        // A file manager's keys on a file or folder: Ctrl+. (terminal), F2, Ctrl+X/C/V, Ctrl+D,
+        // Ctrl+Shift+N, Alt+Enter, Shift+Delete.
+        if self.on_file_key(key, (ctrl, shift, alt), window, cx) {
             return;
         }
 

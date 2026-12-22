@@ -24,7 +24,7 @@ pub fn sibling_cli(ui_exe: &Path) -> Option<PathBuf> {
 }
 
 /// The `aujar` beside this program, if it is there.
-fn cli() -> Option<PathBuf> {
+pub fn cli() -> Option<PathBuf> {
     std::env::current_exe()
         .ok()
         .as_deref()
@@ -34,7 +34,7 @@ fn cli() -> Option<PathBuf> {
 
 /// Its own process group, without a console: closing a terminal that started the UI, or Ctrl+C
 /// in it, must not stop the program, and Windows must not open a console window.
-fn detach(command: &mut std::process::Command) {
+pub fn detach(command: &mut std::process::Command) {
     command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

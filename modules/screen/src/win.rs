@@ -13,7 +13,7 @@ use crate::{
 use anyhow::{Result, bail};
 use std::{ffi::c_void, mem::size_of};
 use windows_sys::Win32::{
-    Foundation::{BOOL, CloseHandle, HWND, LPARAM, RECT, TRUE},
+    Foundation::{CloseHandle, HWND, LPARAM, RECT, TRUE},
     Graphics::{
         Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
         Gdi::{
@@ -41,6 +41,7 @@ use windows_sys::Win32::{
         },
     },
 };
+use windows_sys::core::BOOL;
 
 /// Physical pixels on the virtual screen.
 #[derive(Debug, Clone, Copy)]

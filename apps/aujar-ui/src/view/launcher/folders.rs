@@ -86,6 +86,19 @@ impl LauncherView {
     /// Enter on "Connect to smb://nas/media": connect in the background, then browse it here.
     /// A server that wants a password opens in the file manager, which asks for it.
     pub fn connect_network(&mut self, address: String, cx: &mut Context<Self>) {
+        // Windows and macOS have no ssh file system: ssh:// is a terminal session there.
+        if !cfg!(target_os = "linux") && address.to_ascii_lowercase().starts_with("ssh://") {
+            self.status = crate::support::terminal::ssh(&address).err();
+
+            if self.status.is_none() {
+                self.remember_server(&address);
+                self.notice = Some(format!("Opened {address} in the terminal"));
+            }
+
+            cx.notify();
+            return;
+        }
+
         self.status = None;
         self.notice = Some(format!("Connecting to {address}\u{2026}"));
         cx.notify();

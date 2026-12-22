@@ -16,6 +16,9 @@ workspace = true
 [dependencies]
 ab_glyph = "0.2"
 anyhow = "1"
+# Copied files on the system clipboard (Files, Explorer and Finder paste them). Already in the
+# build through Mouse Borders; without its picture support nothing new is compiled for it.
+arboard = { version = "3.7", default-features = false }
 image.workspace = true
 async-channel = "2"
 aujar-adb = { workspace = true }
@@ -41,7 +44,7 @@ gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] 
 libc = "0.2"
 serde.workspace = true
 serde_json.workspace = true
-tiny-skia = "0.11"
+tiny-skia = "0.12"
 tokio = { version = "1", features = ["rt", "time"] }
 tracing = { workspace = true }
 
@@ -50,7 +53,7 @@ tracing = { workspace = true }
 # build through GPUI and ashpd; same versions and features, nothing new is compiled.
 # One UI per session on Windows: a named mutex (Unix uses a socket lock).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_Shell"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 async-io = "2"

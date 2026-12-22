@@ -30,7 +30,8 @@ const RECENT_MAX: usize = 10;
 fn tile_name(scheme: &str) -> &'static str {
     match scheme {
         "smb" => "Samba",
-        "sftp" | "ssh" => "SSH",
+        "sftp" => "SFTP",
+        "ssh" => "SSH",
         "ftp" | "ftps" => "FTP",
         "nfs" => "NFS",
         "afp" => "AppleTalk",
@@ -278,6 +279,7 @@ mod tests {
     fn tiles_are_named_for_people() {
         assert_eq!(tile_name("smb"), "Samba");
         assert_eq!(tile_name("ssh"), "SSH");
+        assert_eq!(tile_name("sftp"), "SFTP");
         assert_eq!(without_scheme("smb://nas/media/"), "nas/media");
         assert_eq!(scheme("sftp://pi"), "sftp");
     }

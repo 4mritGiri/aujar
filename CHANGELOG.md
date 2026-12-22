@@ -73,8 +73,47 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   "Record what you copy" changes it later.
 - **Folders say how many items they hold:** "8 items" under each folder's tile and in its row,
   as in the file manager (not on network locations, where counting would be slow).
+- **A file manager's actions on files and folders** (right-click or Ctrl+K):
+  - **Open in Terminal** (Ctrl+.): the folder, or a file's folder, in your terminal. Linux uses
+    `$TERMINAL`, then your desktop's own (GNOME Console, Ptyxis, GNOME Terminal, Konsole,
+    Xfce Terminal, …). Windows uses Windows Terminal, else PowerShell; macOS uses Terminal.
+    On an ssh:// server it opens an `ssh` session.
+  - **Cut** (Ctrl+X), **Copy** (Ctrl+C) and **Paste** (Ctrl+V in a folder, or **Paste Into
+    Folder**). Copied files also go on the system clipboard, so Files, Explorer and Finder can
+    paste them, and files copied there paste into Aujar. **Copy Path** moved to Ctrl+Shift+C.
+  - **Rename…** (F2; type the name in the search field, Enter renames), **Duplicate**
+    (Ctrl+D), **New Folder** (Ctrl+Shift+N), **Compress to ZIP**, **Extract Here**,
+    **Properties** (Alt+Enter, the file manager's own window) and **Delete Permanently**
+    (Shift+Delete, after asking).
+  - Nothing is overwritten: a name that is taken becomes "name (copy)", "name (copy 2)", ….
+- **ssh:// on the Network page,** as its own tile next to SFTP. On Linux it connects through
+  gvfs like the file manager does; on Windows and macOS it opens an `ssh` session in the
+  terminal.
+- **Icon style: System or Aujar** (Settings › Appearance). With System (the default), the
+  desktop's icon theme draws folders, file types, servers, the terminal, the calculator and
+  more. Aujar's own icon is used wherever the theme has none (and on Windows and macOS, which
+  have no icon theme). With Aujar, Aujar's own icons are used everywhere. `appearance.icons`
+  in the settings.
+
+### Fixed
+- **Windows: clicking in the Applications grid crashed the launcher** ("attempt to subtract
+  with overflow" in `launcher_view.rs`) when the first tile was selected.
+- **Windows: no console window,** test builds included, and none flashing up when Aujar runs
+  a helper (opening a file, the Recycle Bin). The log is in `%LOCALAPPDATA%\Aujar\logs`.
+- **Windows and macOS: "Assign shortcut" ran GNOME's `gsettings`** and failed. There, the
+  daemon binds the Color Picker and Text Extractor keys itself, so the button is now **Check
+  shortcut**: it says whether the key is active, or why not (another program owns it, macOS
+  Accessibility not allowed yet).
+- **Windows: "Aujar command not found beside the UI"**: Settings looked for `aujar` instead of
+  `aujar.exe`.
+- **Windows and macOS: thumbnails were cached under `C:\tmp`** (there is no `HOME` on
+  Windows); they now go in Aujar's own folder.
 
 ### Changed
+- **Dependencies updated:** every crate to its latest compatible release (156 in
+  `Cargo.lock`); tiny-skia 0.12, png 0.18 and if-addrs 0.16; windows-sys 0.61, the version
+  GPUI already uses, instead of 0.59; the GitHub release and CodeQL actions. ashpd, zbus and
+  x11rb stay on the versions GPUI 0.3.0 (the latest) uses, so they are built once.
 - **Opening Aujar shows the launcher.** It used to start with no window
   and no Dock icon, so opening it seemed to do nothing until the shortcut worked. Opening it
   again while it runs also shows the launcher. At login (`aujar autostart`) it starts with

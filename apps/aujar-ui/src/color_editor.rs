@@ -16,7 +16,7 @@ use gpui::{
     WindowBounds, WindowDecorations, WindowHandle, WindowOptions, canvas, deferred, div,
     linear_color_stop, linear_gradient, prelude::*, px, rgb, rgba, size, svg,
 };
-use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 const WINDOW_W: f32 = 340.0;
 const WINDOW_H: f32 = 620.0;
@@ -348,7 +348,7 @@ impl ColorEditorView {
         } else {
             "aujar-colors-by-format.txt"
         };
-        let directory = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
+        let directory = aujar_config::platform::home_dir().unwrap_or_else(std::env::temp_dir);
         let chosen = cx.prompt_for_new_path(&directory, Some(name));
 
         cx.spawn(async move |this, cx| {

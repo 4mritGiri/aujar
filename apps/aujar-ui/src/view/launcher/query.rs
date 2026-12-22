@@ -188,6 +188,15 @@ impl LauncherView {
     pub fn edited(&mut self, cx: &mut Context<Self>) {
         // Any other edit ends a composition (the input-method paths clear it themselves).
         self.marked = None;
+
+        // Typing a new name (Rename): nothing is searched.
+        if self.renaming.is_some() {
+            self.cursor = self.cursor.min(self.query.len());
+            self.anchor = self.anchor.min(self.query.len());
+            cx.notify();
+            return;
+        }
+
         self.more = false;
         self.tips = false;
         self.detect_keyword();
@@ -331,7 +340,10 @@ impl LauncherView {
                 this.mouse_drag_to(end, event.pressed_button == Some(MouseButton::Left), cx);
             }));
 
-        let token = self.folder_token(cx).or_else(|| self.scope_token());
+        let token = self
+            .rename_token()
+            .or_else(|| self.folder_token(cx))
+            .or_else(|| self.scope_token());
 
         // "Applications" waits in the empty field, like a placeholder, until you type; once a
         // chip is picked, its token stands in front of the caret instead.

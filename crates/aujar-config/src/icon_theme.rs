@@ -6,6 +6,10 @@
 //! This follows the theme's own `index.theme`: themes lay their icons out differently
 //! (`256x256/places/` in Yaru, `places/scalable/` in WhiteSur), and a theme may inherit its
 //! icons from another. The theme is read once per process.
+//!
+//! Besides places, file types (`application-pdf`, `image-x-generic`, ...), devices, status
+//! and application icons (`utilities-terminal`) are looked up too. Windows and macOS have no
+//! icon theme: there everything is `None` and the caller draws its own icon.
 
 use std::{
     collections::HashMap,
@@ -44,21 +48,44 @@ struct PlaceDirs {
     inherits: Vec<String>,
 }
 
-/// The `Places` directories of an `index.theme`, best first (scalable, then the largest), and
-/// the themes it inherits from.
+/// The contexts looked in, in this order: places first (folders), then file types and the
+/// rest.
+const CONTEXTS: [&str; 6] = [
+    "places",
+    "mimetypes",
+    "devices",
+    "status",
+    "applications",
+    "apps",
+];
+
+/// The rank of a `Context=` value in [`CONTEXTS`]; `None` for contexts not looked in.
+fn context_rank(value: &str) -> Option<usize> {
+    CONTEXTS
+        .iter()
+        .position(|context| value.eq_ignore_ascii_case(context))
+}
+
+/// The directories of an `index.theme` that hold the icons looked up (places first; in each
+/// context scalable, then the largest), and the themes it inherits from. Small bitmaps other
+/// than places are left out: they would look blurry and only cost lookups.
 fn parse_index(text: &str) -> (Vec<String>, Vec<String>) {
     let mut listed: Vec<String> = Vec::new();
     let mut inherits = Vec::new();
-    // (directory, size, scalable) for the sections whose Context is Places.
-    let mut places: Vec<(String, u32, bool)> = Vec::new();
+    // (directory, context rank, size, scalable).
+    let mut places: Vec<(String, usize, u32, bool)> = Vec::new();
     let mut section = String::new();
     let mut size = 0;
     let mut scalable = false;
-    let mut is_places = false;
+    let mut rank = None;
 
-    let mut close = |section: &str, size: u32, scalable: bool, is_places: bool| {
-        if is_places && !section.is_empty() && section != "Icon Theme" {
-            places.push((section.to_owned(), size, scalable));
+    let mut close = |section: &str, size: u32, scalable: bool, rank: Option<usize>| {
+        let Some(rank) = rank else {
+            return;
+        };
+
+        if !section.is_empty() && section != "Icon Theme" && (rank == 0 || scalable || size >= 32) {
+            places.push((section.to_owned(), rank, size, scalable));
         }
     };
 
@@ -67,11 +94,11 @@ fn parse_index(text: &str) -> (Vec<String>, Vec<String>) {
             .strip_prefix('[')
             .and_then(|line| line.strip_suffix(']'))
         {
-            close(&section, size, scalable, is_places);
+            close(&section, size, scalable, rank);
             section = name.to_owned();
             size = 0;
             scalable = false;
-            is_places = false;
+            rank = None;
             continue;
         }
 
@@ -87,19 +114,21 @@ fn parse_index(text: &str) -> (Vec<String>, Vec<String>) {
             ("Icon Theme", "Inherits") => {
                 inherits = value.split(',').map(str::trim).map(str::to_owned).collect();
             }
-            (_, "Context") => is_places = value.eq_ignore_ascii_case("places"),
+            (_, "Context") => rank = context_rank(value),
             (_, "Size") => size = value.parse().unwrap_or(0),
             (_, "Type") => scalable = value.eq_ignore_ascii_case("scalable"),
             _ => {}
         }
     }
 
-    close(&section, size, scalable, is_places);
+    close(&section, size, scalable, rank);
 
-    places.retain(|(dir, _, _)| listed.iter().any(|listed| listed == dir));
-    // Scalable first, then bigger; `@2x` copies are the same pictures at twice the pixels.
-    places.sort_by_key(|(dir, size, scalable)| {
+    places.retain(|(dir, _, _, _)| listed.iter().any(|listed| listed == dir));
+    // By context; scalable first, then bigger; `@2x` copies are the same pictures at twice
+    // the pixels.
+    places.sort_by_key(|(dir, rank, size, scalable)| {
         (
+            *rank,
             std::cmp::Reverse(*scalable),
             std::cmp::Reverse(*size),
             dir.contains("@2x"),
@@ -108,7 +137,7 @@ fn parse_index(text: &str) -> (Vec<String>, Vec<String>) {
     inherits.retain(|name| !name.is_empty());
 
     (
-        places.into_iter().map(|(dir, _, _)| dir).collect(),
+        places.into_iter().map(|(dir, _, _, _)| dir).collect(),
         inherits,
     )
 }
@@ -178,6 +207,11 @@ fn theme_chain() -> &'static [PlaceDirs] {
     static CHAIN: OnceLock<Vec<PlaceDirs>> = OnceLock::new();
 
     CHAIN.get_or_init(|| {
+        // Icon themes are a freedesktop thing: Windows and macOS have none.
+        if cfg!(any(windows, target_os = "macos")) {
+            return Vec::new();
+        }
+
         let bases = base_dirs();
         let mut chain: Vec<PlaceDirs> = Vec::new();
         let mut seen: Vec<String> = Vec::new();
@@ -244,6 +278,64 @@ pub fn place_icon(names: &[&str]) -> Option<String> {
 
     found.lock().ok()?.insert(key, icon.clone());
     icon
+}
+
+/// The theme's picture for a file, by its type (`application-pdf`, then `x-office-document`,
+/// then a generic file).
+pub fn file_icon(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_string_lossy().to_lowercase();
+
+    place_icon(file_icon_names(&name))
+}
+
+/// The icon names for a file name (lower case), most specific first.
+pub fn file_icon_names(name: &str) -> &'static [&'static str] {
+    let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
+    let archive = [".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst"]
+        .iter()
+        .any(|double| name.ends_with(double));
+
+    if archive {
+        return &[
+            "package-x-generic",
+            "application-x-archive",
+            "text-x-generic",
+        ];
+    }
+
+    match extension {
+        "pdf" => &["application-pdf", "x-office-document", "text-x-generic"],
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "svg" | "heic"
+        | "avif" | "ico" => &["image-x-generic", "text-x-generic"],
+        "mp3" | "flac" | "ogg" | "opus" | "wav" | "m4a" | "aac" | "wma" => {
+            &["audio-x-generic", "text-x-generic"]
+        }
+        "mp4" | "mkv" | "webm" | "avi" | "mov" | "wmv" | "m4v" | "flv" => {
+            &["video-x-generic", "text-x-generic"]
+        }
+        "zip" | "tar" | "tgz" | "gz" | "xz" | "bz2" | "zst" | "7z" | "rar" => &[
+            "package-x-generic",
+            "application-x-archive",
+            "text-x-generic",
+        ],
+        "doc" | "docx" | "odt" | "rtf" => &["x-office-document", "text-x-generic"],
+        "xls" | "xlsx" | "ods" | "csv" => &["x-office-spreadsheet", "text-x-generic"],
+        "ppt" | "pptx" | "odp" => &["x-office-presentation", "text-x-generic"],
+        "html" | "htm" => &["text-html", "text-x-generic"],
+        "sh" | "bash" | "zsh" | "fish" | "py" | "rb" | "pl" | "js" | "ts" | "rs" | "go" | "c"
+        | "h" | "cpp" | "java" | "kt" | "php" | "lua" => &["text-x-script", "text-x-generic"],
+        "txt" | "md" | "log" | "json" | "toml" | "yaml" | "yml" | "xml" | "ini" | "conf" => {
+            &["text-x-generic"]
+        }
+        "iso" | "img" => &["application-x-cd-image", "media-optical", "text-x-generic"],
+        "deb" | "rpm" | "appimage" | "flatpak" | "snap" => &[
+            "application-x-executable",
+            "package-x-generic",
+            "text-x-generic",
+        ],
+        "ttf" | "otf" | "woff" | "woff2" => &["font-x-generic", "text-x-generic"],
+        _ => &["application-x-generic", "text-x-generic"],
+    }
 }
 
 /// The icon names for a server of protocol `scheme` (`smb`, `sftp`, ...), most specific first.
@@ -351,7 +443,15 @@ Size=64
     fn place_folders_come_scalable_first_then_largest() {
         let (dirs, inherits) = parse_index(WHITESUR);
 
-        assert_eq!(dirs, ["places/scalable", "places@2x/scalable", "places/16"]);
+        assert_eq!(
+            dirs,
+            [
+                "places/scalable",
+                "places@2x/scalable",
+                "places/16",
+                "apps/scalable"
+            ]
+        );
         assert_eq!(inherits, ["hicolor", "breeze"]);
     }
 
@@ -374,7 +474,10 @@ Context=Applications
 Size=48
 ";
 
-        assert_eq!(parse_index(yaru).0, ["256x256/places", "48x48/places"]);
+        assert_eq!(
+            parse_index(yaru).0,
+            ["256x256/places", "48x48/places", "48x48/apps"]
+        );
     }
 
     #[test]
@@ -428,6 +531,40 @@ Size=48
             Some("WhiteSur-dark".to_owned())
         );
         assert_eq!(ini_value("[Icons]\nTheme=\n", "Theme"), None);
+    }
+
+    #[test]
+    fn small_bitmaps_outside_places_are_skipped() {
+        let theme = "\
+[Icon Theme]
+Directories=16x16/mimetypes,scalable/mimetypes,64x64/mimetypes
+
+[16x16/mimetypes]
+Context=MimeTypes
+Size=16
+
+[scalable/mimetypes]
+Context=MimeTypes
+Size=64
+Type=Scalable
+
+[64x64/mimetypes]
+Context=MimeTypes
+Size=64
+";
+
+        assert_eq!(
+            parse_index(theme).0,
+            ["scalable/mimetypes", "64x64/mimetypes"]
+        );
+    }
+
+    #[test]
+    fn files_get_their_types_icon() {
+        assert_eq!(file_icon_names("report.pdf")[0], "application-pdf");
+        assert_eq!(file_icon_names("photos.tar.gz")[0], "package-x-generic");
+        assert_eq!(file_icon_names("song.flac")[0], "audio-x-generic");
+        assert_eq!(file_icon_names("Makefile")[0], "application-x-generic");
     }
 
     #[test]

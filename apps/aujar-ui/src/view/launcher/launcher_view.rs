@@ -131,6 +131,8 @@ pub struct LauncherView {
     pub folder: Option<std::path::PathBuf>,
     /// A result to select once the next results arrive (the folder you just came up from).
     pub reselect: Option<String>,
+    /// F2 / Rename: the search field holds the new name until Enter or Esc.
+    pub renaming: Option<super::file_actions::Renaming>,
     /// How many tiles at the front of the Files grid are "Suggestions".
     pub suggested: usize,
     /// The launcher is fading out; its window goes when the fade is done.
@@ -282,6 +284,7 @@ impl LauncherView {
             file_kind: None,
             folder: None,
             reselect: None,
+            renaming: None,
             suggested: 0,
             closing: false,
             window_h: opening_height(&settings),
@@ -510,8 +513,12 @@ impl LauncherView {
                 .checked_sub(1)
                 .is_none_or(|before| self.sections[before] != self.sections[self.selected]);
 
-            self.scroll
-                .scroll_to_item(if first_of_section { index - 1 } else { *index });
+            // Row 0 has no header above it (the Applications grid has no section headers).
+            self.scroll.scroll_to_item(if first_of_section {
+                index.saturating_sub(1)
+            } else {
+                *index
+            });
         }
     }
 

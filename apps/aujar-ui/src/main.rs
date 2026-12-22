@@ -2,9 +2,10 @@
 //! settings shown inside it. The launcher itself is `view::launcher`; startup and the
 //! windows' lifecycle are in `app`; the daemon connection is in `bridge`.
 
-// A window program on Windows: started from the Start Menu or at login it must not open a
-// console window. Debug builds keep the console for their log.
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// A window program on Windows: started from the Start Menu, at login or by double-click it
+// must not open a console window, test builds included. The log goes to a file
+// (`%LOCALAPPDATA%\Aujar\logs`), and `aujar-ui` started from a terminal stays quiet.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 // region:    --- Modules
 

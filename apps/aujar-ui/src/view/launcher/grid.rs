@@ -54,7 +54,7 @@ pub fn grid_step(sections: &[Range<usize>], cols: usize, selected: usize, down: 
     let row = (selected - section.start) / cols;
     let col = (selected - section.start) % cols;
     let in_row = |section: &Range<usize>, row: usize| {
-        (section.start + row * cols + col).min(section.end - 1)
+        (section.start + row * cols + col).min(section.end.saturating_sub(1))
     };
 
     if down {
@@ -71,7 +71,7 @@ pub fn grid_step(sections: &[Range<usize>], cols: usize, selected: usize, down: 
         at.checked_sub(1).map_or(selected, |above| {
             let above = &sections[above];
 
-            in_row(above, (above.len() - 1) / cols)
+            in_row(above, above.len().saturating_sub(1) / cols)
         })
     }
 }

@@ -13,12 +13,18 @@ use aujar_ipc::SearchHit;
 use super::text::first_chars;
 use super::time::{copied_text, local_stamp, now_secs};
 
+/// Thumbnails and other things Aujar can make again: `~/.cache/aujar` on Linux, inside
+/// Aujar's own folder elsewhere (Windows has no `HOME`).
 pub fn cache_dir() -> PathBuf {
+    if !cfg!(target_os = "linux") {
+        return aujar_config::platform::state_dir().join("cache");
+    }
+
     std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
-        .unwrap_or_else(|| PathBuf::from("/tmp"))
+        .or_else(|| aujar_config::platform::home_dir().map(|home| home.join(".cache")))
+        .unwrap_or_else(std::env::temp_dir)
         .join("aujar")
 }
 
@@ -267,6 +273,7 @@ pub fn open_path(path: &Path) {
         let mut command = Command::new("cmd");
 
         command.args(["/C", "start", ""]);
+        super::no_console(&mut command);
         command
     };
 
@@ -390,7 +397,7 @@ fn trash_command(path: &Path) -> Result<(), String> {
                   [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin') \
                   } else { \
                   [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin') }";
-    let output = Command::new("powershell")
+    let output = super::no_console(&mut Command::new("powershell"))
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("AUJAR_TRASH_PATH", path)
         .output()

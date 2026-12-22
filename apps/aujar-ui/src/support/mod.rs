@@ -3,12 +3,30 @@
 
 // region:    --- Modules
 
+pub mod file_ops;
 pub mod files;
 pub mod network;
 pub mod network_native;
 pub mod open_with;
+pub mod terminal;
 pub mod text;
 pub mod time;
 pub mod web;
 
 // endregion: --- Modules
+
+/// Windows: run a console helper (cmd, powershell)
+/// without flashing a console window over the desktop. Nothing elsewhere.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn no_console(command: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    command
+}

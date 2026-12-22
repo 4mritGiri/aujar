@@ -12,6 +12,8 @@ mod start;
 pub use clipboard::spawn_clipboard_watcher;
 pub use daemon::{socket_path, spawn_bridge};
 pub use message::{UI_SENDER, UiMessage, UiRequest};
-pub use start::{run_setup, show_running_launcher, start_daemon_if_missing};
+pub use start::{
+    cli as aujar_cli, detach, run_setup, show_running_launcher, start_daemon_if_missing,
+};
 
 // endregion: --- Modules

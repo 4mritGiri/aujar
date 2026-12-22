@@ -144,7 +144,7 @@ The rules behind the panel (pages, groups, filtering, badges, Esc and Backspace)
 | `10 km to mi`, `100 f to c`, `2 gb to mb` | Unit conversion (length, mass, volume, time, data, speed, area, temperature) |
 | `kind:pdf`, `kind:pdf invoice`, `kind:image`, `kind:folder`, `ext:rs` | Filter files by type (newest first when you type no name). Also `document`, `audio`, `video`, `archive`, `code`, and `file` (everything). A search with a `kind:` filter lists up to 40 results; each file row shows its kind, size, age and folder |
 | `kind:recent` | Your file history, from the desktop's recently-used list (the empty launcher shows it as "Recent Files") |
-| `report` | Files and folders by name (Ctrl+Enter shows the file in its folder, Ctrl+C copies the path) |
+| `report` | Files and folders by name (Ctrl+Enter shows the file in its folder, Ctrl+C copies the file, Ctrl+Shift+C its path, Ctrl+. opens a terminal there, F2 renames) |
 | A folder: Enter or double-click | Browse it inside the launcher, like a file manager: folders first, then A to Z (hidden files left out), with the folder as a token in the search bar; type to narrow it, use the file-type chips, and go deeper. Backspace on the empty field, Alt+Up or a click on the token goes up a level (not above the indexed roots, `files.roots`). Shift+Enter opens it in the file manager. The query sent is `in:<folder>` (the path percent-encoded) |
 | Any setting's name or keyword: `android`, `adb`, `appearance`, `patro`, `backup` | Opens that settings page in the launcher, so every Aujar utility is reachable from the search field |
 | `lock`, `sleep`, `restart`, `shut down`, `log out` | System commands (restart, shut down and log out ask for a second Enter) |
@@ -233,7 +233,7 @@ the caret is at the end of the query, so editing the text is unaffected).
 
 Editing the query: Shift+Left/Right/Home/End select; Ctrl+Left/Right jump words and
 Ctrl+Shift+Left/Right select words; Ctrl+A selects all; Ctrl+C/X/V copy, cut, paste (Ctrl+C with
-nothing selected copies the selected result); Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y undo and redo.
+nothing selected copies the selected result; on a file, the file itself); Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y undo and redo.
 With the mouse: click to place the caret, drag to select, double-click a word, triple-click
 everything. Ctrl+B searches the web for the query, Ctrl+, shows settings, Esc clears then closes.
 
@@ -259,6 +259,7 @@ chart_height = 132    # 100..460; drag the bar under a stock chart
 preview_side = "right" # "left" | "right"; the ⇄ button on the pane
 max_results = 6       # 3..12
 show_icons = true
+icons = "system"       # "system": the desktop's icon theme, Aujar's where it has none | "aujar"
 show_footer = true
 animations = true      # fade the launcher in and out
 weather_effects = true # rain, snow and lightning across the launcher for weather results

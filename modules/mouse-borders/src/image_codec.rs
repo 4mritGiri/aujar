@@ -62,11 +62,13 @@ pub fn decode_png(data: &[u8]) -> Result<Rgba> {
         return Err(invalid("the dimensions are out of range"));
     }
 
-    if reader.output_buffer_size() > MAX_BYTES {
-        return Err(invalid("the image is too large"));
-    }
+    // `None`: the size does not even fit in memory addresses.
+    let size = match reader.output_buffer_size() {
+        Some(size) if size <= MAX_BYTES => size,
+        _ => return Err(invalid("the image is too large")),
+    };
 
-    let mut buffer = vec![0; reader.output_buffer_size()];
+    let mut buffer = vec![0; size];
     let frame = reader.next_frame(&mut buffer).map_err(invalid)?;
     let pixels = &buffer[..frame.buffer_size()];
 

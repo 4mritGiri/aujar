@@ -16,10 +16,11 @@ use super::network::ConnectError;
 
 /// The protocols this system can open by itself, as offered on the Network page.
 pub fn offered() -> &'static [&'static str] {
+    // ssh:// opens a terminal with `ssh` (OpenSSH comes with both systems).
     if cfg!(windows) {
-        &["smb", "dav"]
+        &["smb", "dav", "ssh"]
     } else {
-        &["smb", "afp", "nfs", "ftp", "dav"]
+        &["smb", "afp", "nfs", "ftp", "dav", "ssh"]
     }
 }
 

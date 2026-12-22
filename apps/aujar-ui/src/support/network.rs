@@ -32,7 +32,7 @@ pub const PROTOCOLS: [(&str, &str); 9] = [
 
 /// The protocols offered when you type "network" or "server" (one name each, as in the file
 /// manager's "Server Addresses" list).
-pub const OFFERED: [&str; 6] = ["smb", "sftp", "ftp", "nfs", "afp", "dav"];
+pub const OFFERED: [&str; 7] = ["smb", "sftp", "ssh", "ftp", "nfs", "afp", "dav"];
 
 /// The protocols offered on this system.
 pub fn offered() -> &'static [&'static str] {

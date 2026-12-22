@@ -134,6 +134,34 @@ pub fn icon_for_kind(kind: &str, id: &str) -> &'static str {
     }
 }
 
+/// The desktop icon theme's names for a result kind, most specific first (Settings ›
+/// Appearance › Icons: System). Empty where Aujar's own glyph is the better picture (cards,
+/// suggestions) or the result brings its own (applications, files, folders).
+pub fn system_icon_names(kind: &str, id: &str) -> &'static [&'static str] {
+    match kind {
+        "network" => &["network-server", "folder-remote"],
+        "command" => &["utilities-terminal", "org.gnome.Terminal", "terminal"],
+        "calculation" => &["accessories-calculator", "org.gnome.Calculator"],
+        "definition" => &["accessories-dictionary", "org.gnome.Dictionary"],
+        "clip" => &["edit-paste", "accessories-clipboard"],
+        "window" => &["preferences-system-windows", "window"],
+        "system" => match id {
+            "system:shutdown" => &["system-shutdown"],
+            "system:restart" => &["system-reboot", "system-shutdown"],
+            "system:logout" => &["system-log-out"],
+            "system:lock" => &["system-lock-screen"],
+            "system:suspend" | "system:sleep" => &["system-suspend"],
+            _ => &["system-run", "preferences-system"],
+        },
+        "action" | "tool" => match id.split(':').nth(1).unwrap_or("") {
+            "snip" | "ocr" => &["applets-screenshooter", "org.gnome.Screenshot"],
+            "pick" => &["color-select", "gcolor3"],
+            _ => &["preferences-system", "preferences-desktop"],
+        },
+        _ => &[],
+    }
+}
+
 /// Tool ids look like `tool:<tool>:<action>` (`tool:awake:on`, `tool:settings:backup`).
 pub fn tool_icon(id: &str) -> &'static str {
     match id.split(':').nth(1).unwrap_or("") {
@@ -276,12 +304,38 @@ pub enum Action {
     OpenInFileManager,
     /// Move a file or folder to the Trash (after asking).
     MoveToTrash,
+    /// The terminal in a folder (a file's folder), or `ssh` for an ssh:// address.
+    OpenInTerminal,
+    /// Cut, Copy: files for a paste (here, or in the file manager).
+    Cut,
+    CopyFile,
+    /// Paste the cut or copied files into the selected folder.
+    PasteInto,
+    /// Paste them into the folder being browsed.
+    Paste,
+    /// A new name, typed in the search field.
+    Rename,
+    /// A copy beside it: "name (copy)".
+    Duplicate,
+    /// A new folder in the folder being browsed.
+    NewFolder,
+    /// `name.zip` beside it.
+    Compress,
+    /// An archive's contents into a folder beside it.
+    Extract,
+    /// The file manager's Properties window.
+    Properties,
+    /// Delete without the Trash (after asking).
+    DeletePermanently,
 }
 
 impl Action {
     /// It deletes something: drawn in red.
     pub fn is_destructive(self) -> bool {
-        matches!(self, Action::RemoveClip | Action::MoveToTrash)
+        matches!(
+            self,
+            Action::RemoveClip | Action::MoveToTrash | Action::DeletePermanently
+        )
     }
 
     /// It opens a list of its own rather than doing something: drawn with a chevron.
@@ -334,7 +388,30 @@ pub fn is_picture_file(hit: &SearchHit) -> bool {
             .is_some_and(crate::support::files::is_image_name)
 }
 
+/// Whether an address opens in a terminal with `ssh`.
+fn is_ssh_address(hit: &SearchHit) -> bool {
+    crate::support::network::address_of(hit)
+        .is_some_and(|address| crate::support::terminal::ssh_target(address).is_some())
+}
+
+/// A file or folder result's name is an archive "Extract Here" can open.
+fn is_archive_file(hit: &SearchHit) -> bool {
+    hit.kind == "file"
+        && hit
+            .id
+            .strip_prefix("files:open:")
+            .and_then(|path| std::path::Path::new(path).file_name())
+            .is_some_and(|name| crate::support::file_ops::is_archive(&name.to_string_lossy()))
+}
+
+#[cfg(test)]
 pub fn menu_items(hit: &SearchHit, can_look_up: bool) -> Vec<MenuItem> {
+    menu_items_in(hit, can_look_up, false)
+}
+
+/// The menu for `hit`; `in_folder` when a folder is being browsed (Paste and New Folder go
+/// there).
+pub fn menu_items_in(hit: &SearchHit, can_look_up: bool, in_folder: bool) -> Vec<MenuItem> {
     let (_, primary) = kind_meta(&hit.kind);
     // A settings page opens in the launcher; nothing is run.
     let primary = if hit.id.starts_with("tool:settings:") {
@@ -365,13 +442,39 @@ pub fn menu_items(hit: &SearchHit, can_look_up: bool) -> Vec<MenuItem> {
                 items.push(item(Action::OpenWith, "Open With", ""));
             }
 
+            items.push(item(Action::OpenInTerminal, "Open in Terminal", "Ctrl+."));
             items.push(item(Action::Reveal, "Show in Folder", "Ctrl+Enter"));
 
             if is_picture_file(hit) {
                 items.push(item(Action::EditPicture, "Edit in Snip", ""));
             }
 
-            items.push(item(Action::Copy, "Copy Path", "Ctrl+C"));
+            items.push(item(Action::Cut, "Cut", "Ctrl+X"));
+            items.push(item(Action::CopyFile, "Copy", "Ctrl+C"));
+
+            if hit.kind == "folder" {
+                items.push(item(Action::PasteInto, "Paste Into Folder", ""));
+            }
+
+            if in_folder {
+                items.push(item(Action::Paste, "Paste", "Ctrl+V"));
+            }
+
+            items.push(item(Action::Copy, "Copy Path", "Ctrl+Shift+C"));
+            items.push(item(Action::Rename, "Rename\u{2026}", "F2"));
+            items.push(item(Action::Duplicate, "Duplicate", "Ctrl+D"));
+
+            if in_folder {
+                items.push(item(Action::NewFolder, "New Folder", "Ctrl+Shift+N"));
+            }
+
+            if is_archive_file(hit) {
+                items.push(item(Action::Extract, "Extract Here", ""));
+            } else {
+                items.push(item(Action::Compress, "Compress to ZIP", ""));
+            }
+
+            items.push(item(Action::Properties, "Properties", "Alt+Enter"));
         }
         // Connected and browsed here; the file manager can ask for a password.
         "network" => {
@@ -380,6 +483,10 @@ pub fn menu_items(hit: &SearchHit, can_look_up: bool) -> Vec<MenuItem> {
                 "Open in File Manager",
                 "Shift+Enter",
             ));
+            if is_ssh_address(hit) {
+                items.push(item(Action::OpenInTerminal, "Open in Terminal", "Ctrl+."));
+            }
+
             items.push(item(Action::Copy, "Copy Address", "Ctrl+C"));
         }
         "web" => items.push(item(Action::Copy, "Copy Link", "Ctrl+C")),
@@ -411,15 +518,25 @@ pub fn menu_items(hit: &SearchHit, can_look_up: bool) -> Vec<MenuItem> {
         _ => items.push(item(Action::Copy, "Copy", "Ctrl+C")),
     }
 
-    if can_look_up {
-        items.push(item(Action::LookUp, "Look Up in Dictionary", "Ctrl+L"));
+    let is_file = matches!(hit.kind.as_str(), "file" | "folder");
+
+    // A file manager's menu has no dictionary or web search; everything else does.
+    if !is_file {
+        if can_look_up {
+            items.push(item(Action::LookUp, "Look Up in Dictionary", "Ctrl+L"));
+        }
+
+        items.push(item(Action::WebSearch, "Search the Web", "Ctrl+B"));
     }
 
-    items.push(item(Action::WebSearch, "Search the Web", "Ctrl+B"));
-
     // Last and red, as in a file manager; the red bar asks before anything goes.
-    if matches!(hit.kind.as_str(), "file" | "folder") {
+    if is_file {
         items.push(item(Action::MoveToTrash, "Move to Trash", "Delete"));
+        items.push(item(
+            Action::DeletePermanently,
+            "Delete Permanently",
+            "Shift+Delete",
+        ));
     }
 
     items
@@ -631,11 +748,17 @@ mod tests {
         }
 
         expected.extend([
+            "Open in Terminal",
             "Show in Folder",
+            "Cut",
+            "Copy",
             "Copy Path",
-            "Look Up in Dictionary",
-            "Search the Web",
+            "Rename\u{2026}",
+            "Duplicate",
+            "Compress to ZIP",
+            "Properties",
             "Move to Trash",
+            "Delete Permanently",
         ]);
         assert_eq!(labels, expected);
         assert!(file.last().unwrap().action.is_destructive());
@@ -645,7 +768,29 @@ mod tests {
 
         assert_eq!(folder[0].action, Action::Primary);
         assert_eq!(folder[1].action, Action::OpenInFileManager);
-        assert_eq!(folder.last().unwrap().action, Action::MoveToTrash);
+        assert!(folder.iter().any(|item| item.action == Action::PasteInto));
+        assert_eq!(folder.last().unwrap().action, Action::DeletePermanently);
+
+        // Browsing a folder: Paste and New Folder go into it.
+        let browsing: Vec<Action> = menu_items_in(&hit("file", "files:open:/d/a.zip"), false, true)
+            .iter()
+            .map(|item| item.action)
+            .collect();
+
+        assert!(browsing.contains(&Action::Paste));
+        assert!(browsing.contains(&Action::NewFolder));
+        assert!(browsing.contains(&Action::Extract));
+        assert!(!browsing.contains(&Action::Compress));
+
+        // An ssh:// server opens in a terminal; a Samba one does not.
+        let terminal = |id: &str| {
+            menu_items(&hit("network", id), false)
+                .iter()
+                .any(|item| item.action == Action::OpenInTerminal)
+        };
+
+        assert!(terminal("net:connect:ssh://pi@raspberrypi"));
+        assert!(!terminal("net:connect:smb://nas/media"));
 
         // A picture file can be edited in Snip; another file cannot.
         let has_edit = |id: &str| {

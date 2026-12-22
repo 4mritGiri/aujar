@@ -69,8 +69,17 @@ impl SettingsView {
         let shortcut_text = picker_settings.shortcut.clone();
         let shortcut_label = shortcut_text.replace('+', " + ");
         let shortcut = self
-            .pill("assign-color-shortcut".into(), "Assign shortcut", false)
+            .pill(
+                "assign-color-shortcut".into(),
+                super::shortcut_keys::BUTTON,
+                false,
+            )
             .on_click(cx.listener(move |this, _event, _window, cx| {
+                if !super::shortcut_keys::INSTALLS_KEYS {
+                    this.check_shortcut("color-picker", shortcut_text.clone(), cx);
+                    return;
+                }
+
                 this.status = Some(match install_gnome_color_shortcut(&shortcut_text) {
                     Ok(()) => format!(
                         "{} now runs `aujar color pick`",
@@ -88,7 +97,7 @@ impl SettingsView {
             ),
             self.row(
                 "Activation shortcut",
-                "Uses GNOME custom shortcuts; change it in Keyboard Settings",
+                &super::shortcut_keys::hint("color pick"),
                 div()
                     .flex()
                     .items_center()
@@ -311,15 +320,9 @@ impl SettingsView {
 }
 
 fn install_gnome_color_shortcut(shortcut: &str) -> Result<(), String> {
-    let executable = std::env::current_exe()
-        .map_err(|error| format!("Could not find Aujar's install folder: {error}"))?
-        .with_file_name("aujar");
-    if !executable.is_file() {
-        return Err(format!(
-            "Aujar command not found beside the UI: {}",
-            executable.display()
-        ));
-    }
+    let executable = crate::bridge::aujar_cli().ok_or_else(|| {
+        "The `aujar` command is missing beside the Aujar app; reinstall Aujar".to_owned()
+    })?;
     let output = std::process::Command::new(executable)
         .args(["color", "shortcut-install", "--keys", shortcut])
         .output()

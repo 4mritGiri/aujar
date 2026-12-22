@@ -361,7 +361,7 @@ jobs:
             echo "CHANGELOG.md has no '## [${version}]' section (scripts/release.sh writes it)" >&2
             exit 1
           fi
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
           name: Aujar ${{ needs.prepare.outputs.version }}

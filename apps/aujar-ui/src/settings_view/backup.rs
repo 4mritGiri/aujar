@@ -377,12 +377,7 @@ fn server_key(server: &Option<String>) -> String {
 
 /// The `aujar` command that cron should run: next to this program, or on the PATH.
 fn cli_path() -> Option<PathBuf> {
-    let beside = std::env::current_exe()
-        .ok()
-        .map(|exe| exe.with_file_name("aujar"))
-        .filter(|path| path.is_file());
-
-    beside.or_else(|| aujar_backup::which("aujar"))
+    crate::bridge::aujar_cli().or_else(|| aujar_backup::which("aujar"))
 }
 
 fn saved_crontab_copy() -> PathBuf {

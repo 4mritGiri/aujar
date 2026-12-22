@@ -6,11 +6,12 @@ use super::launcher_view::LauncherView;
 use super::preview::action_label_for;
 use crate::model::{
     definition_parts, icon_for_kind, is_card, is_dangerous, is_inert, kind_meta, price_direction,
-    tile_color,
+    system_icon_names, tile_color,
 };
 use crate::support::files::thumb_prefix;
 use crate::theme::rounded_px;
 use crate::thumbs;
+use aujar_config::{IconStyle, icon_theme};
 use aujar_ipc::SearchHit;
 use gpui::{
     AnyElement, Context, ExternalDragPayload, FileDragPaths, FontWeight, MouseButton,
@@ -45,6 +46,43 @@ impl LauncherView {
         Some(thumb_prefix(path).with_extension("png")).filter(|png| png.is_file())
     }
 
+    /// The picture file of a result's icon, when it has one to show: the application's own; with
+    /// Settings › Appearance › Icons at System, the desktop theme's for folders, file types,
+    /// servers, the terminal, ...; at Aujar, none of the theme's (Aujar's glyphs instead).
+    fn icon_file(&self, hit: &SearchHit) -> Option<String> {
+        let appearance = &self.settings.appearance;
+
+        if !appearance.show_icons {
+            return None;
+        }
+
+        let system = appearance.icons == IconStyle::System;
+        // Folder and server icons come from the theme (the daemon's, the network page's).
+        let themed = matches!(hit.kind.as_str(), "folder" | "file" | "network");
+
+        if let Some(icon) = hit.icon.as_deref().filter(|_| system || !themed) {
+            return Some(icon.to_owned());
+        }
+
+        if !system {
+            return None;
+        }
+
+        if hit.kind == "file" {
+            // A file's own picture (a photo, a PDF page) is better than its type's icon.
+            if self.file_thumb(hit).is_some() {
+                return None;
+            }
+
+            return icon_theme::file_icon(Path::new(hit.id.strip_prefix("files:open:")?));
+        }
+
+        match system_icon_names(&hit.kind, &hit.id) {
+            [] => None,
+            names => icon_theme::place_icon(names),
+        }
+    }
+
     /// A file's picture in a square tile, cropped to fill it.
     pub fn thumb_tile(&self, png: PathBuf, tile: f32) -> AnyElement {
         rounded_px(div(), (tile * 0.22).min(10.))
@@ -61,13 +99,11 @@ impl LauncherView {
     /// The icon tile of a result: the application's own icon or the file's picture when there is
     /// one, otherwise a colored rounded square with a glyph for its kind.
     pub fn leading(&self, hit: &SearchHit, tile: f32) -> AnyElement {
-        if self.settings.appearance.show_icons {
-            if let Some(icon) = hit.icon.as_deref() {
-                return img(PathBuf::from(icon))
-                    .size(px(tile))
-                    .flex_shrink_0()
-                    .into_any_element();
-            }
+        if let Some(icon) = self.icon_file(hit) {
+            return img(PathBuf::from(icon))
+                .size(px(tile))
+                .flex_shrink_0()
+                .into_any_element();
         }
 
         if let Some(png) = self.file_thumb(hit) {
