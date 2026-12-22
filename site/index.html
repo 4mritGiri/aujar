@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aujar: a cross-platform productivity toolkit</title>
+  <meta name="description" content="Aujar is an open-source, modular desktop toolkit in Rust: launcher, clipboard history, Nepali calendar, Snip, Text Extractor, color picker, backups and Mouse Borders. Linux first.">
+  <meta property="og:title" content="Aujar">
+  <meta property="og:description" content="Small, sharp desktop utilities. Open source, no telemetry, Linux first.">
+  <meta property="og:image" content="https://4mritgiri.github.io/aujar/logo.png">
+  <meta property="og:url" content="https://4mritgiri.github.io/aujar/">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="nav">
+    <a class="brand" href="./"><img src="logo.png" alt="" width="28" height="28"> Aujar</a>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#install">Install</a>
+      <a href="#docs">Docs</a>
+      <a href="https://github.com/4mritGiri/aujar">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <img class="hero-logo" src="logo.png" alt="Aujar logo" width="160" height="160">
+      <h1>Aujar</h1>
+      <p class="tagline">Small, sharp desktop utilities.</p>
+      <p class="lede">
+        An open-source, modular productivity toolkit written in Rust, inspired by the
+        utilities Windows users get from PowerToys. Linux is the first desktop target;
+        portable modules build for Windows and macOS too.
+      </p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/4mritGiri/aujar/releases">Download v0.2.1</a>
+        <a class="btn" href="https://github.com/4mritGiri/aujar">View source</a>
+      </div>
+      <p class="status">
+        Pre-release for testing. Tested on GNOME 50 (Wayland); other desktops should
+        work and need your reports.
+      </p>
+    </section>
+
+    <section id="features">
+      <h2>What's in it</h2>
+      <div class="grid">
+        <article>
+          <h3>Launcher</h3>
+          <p>Ctrl+Alt+Space. Apps, files, network locations, calculator, units,
+            dictionary, weather, NEPSE and stock quotes, and window switching.</p>
+        </article>
+        <article>
+          <h3>Clipboard history</h3>
+          <p>Search what you copied. It asks first, and nothing is recorded until you
+            allow it.</p>
+        </article>
+        <article>
+          <h3>Patro</h3>
+          <p>The Nepali (BS) calendar with festivals and your own notes, plus the date in
+            the GNOME top bar.</p>
+        </article>
+        <article>
+          <h3>Aujar Snip</h3>
+          <p>Freeze the screen, select an area, then copy it, copy its text or save it.</p>
+        </article>
+        <article>
+          <h3>Text Extractor</h3>
+          <p>Select part of the screen and copy the text in it, with OCR by Tesseract.</p>
+        </article>
+        <article>
+          <h3>Color picker</h3>
+          <p>Pick a color from the screen, then fine-tune it, copy it in any format or
+            export it.</p>
+        </article>
+        <article>
+          <h3>Mouse Borders</h3>
+          <p>One keyboard, mouse, clipboard and file drop across up to four Linux, macOS
+            and Windows machines, encrypted.</p>
+        </article>
+        <article>
+          <h3>Backups</h3>
+          <p>Daily database and folder backups, over SSH if you want, with encryption and
+            retention.</p>
+        </article>
+        <article>
+          <h3>Awake &amp; Android</h3>
+          <p>Keep the computer awake from Quick Settings. Pair a phone for wireless adb
+            with a QR code.</p>
+        </article>
+      </div>
+      <p class="more">Per-desktop status for every module is in the
+        <a href="https://github.com/4mritGiri/aujar/blob/master/docs/FEATURE_MATRIX.md">feature matrix</a>.
+        Run <code>aujar platform</code> to see it for your machine.</p>
+    </section>
+
+    <section id="install">
+      <h2>Install</h2>
+      <ol class="steps">
+        <li>
+          <p>Download the <code>.deb</code>, <code>.rpm</code> or tarball from the
+            <a href="https://github.com/4mritGiri/aujar/releases">latest release</a>.</p>
+        </li>
+        <li>
+          <p>Start the daemon and the launcher:</p>
+          <pre><code>systemctl --user enable --now aujar.service aujar-ui.service</code></pre>
+        </li>
+        <li>
+          <p>On GNOME, add the Aujar Shell extension, then log out and back in:</p>
+          <pre><code>aujar gnome-extension install</code></pre>
+        </li>
+      </ol>
+      <p>Something not working? Run <code>aujar doctor</code> and
+        <a href="https://github.com/4mritGiri/aujar/issues/new?template=bug_report.yml">open a bug report</a>
+        with its output.</p>
+
+      <h3>Build from source</h3>
+      <pre><code>git clone https://github.com/4mritGiri/aujar
+cd aujar
+scripts/install-local.sh</code></pre>
+    </section>
+
+    <section id="privacy" class="privacy">
+      <h2>Private by default</h2>
+      <p>No telemetry and no update checks. Online lookups go out only when you type them.
+        NEPSE price alerts you set are checked in the background while the market is open,
+        and each online feature can be turned off in Settings.</p>
+    </section>
+
+    <section id="docs">
+      <h2>Documentation</h2>
+      <ul class="docs">
+        <li><a href="https://github.com/4mritGiri/aujar/blob/master/docs/DEVELOPMENT.md">Development</a><span>Setup, running and debugging from source</span></li>
+        <li><a href="https://github.com/4mritGiri/aujar/blob/master/docs/ARCHITECTURE.md">Architecture</a><span>Design principles and layout</span></li>
+        <li><a href="https://github.com/4mritGiri/aujar/blob/master/docs/HOTKEYS.md">Hotkeys</a><span>Binding the launcher on any desktop</span></li>
+        <li><a href="https://github.com/4mritGiri/aujar/blob/master/docs/MOUSE_BORDERS.md">Mouse Borders</a><span>Sharing input between machines</span></li>
+        <li><a href="https://github.com/4mritGiri/aujar/blob/master/docs/BACKUP.md">Backup</a><span>Databases and folders, local or over SSH</span></li>
+        <li><a href="https://github.com/4mritGiri/aujar/blob/master/docs/TROUBLESHOOTING.md">Troubleshooting</a><span>When something doesn't work</span></li>
+        <li><a href="https://github.com/4mritGiri/aujar/blob/master/docs/ROADMAP.md">Roadmap</a><span>Milestones</span></li>
+        <li><a href="https://github.com/4mritGiri/aujar/blob/master/CHANGELOG.md">Changelog</a><span>What's new</span></li>
+      </ul>
+    </section>
+
+    <section class="name">
+      <p><em>Aujar</em> (औजार) means “tool” in Nepali and Hindi.</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>Apache-2.0 · Independent project, not affiliated with Microsoft ·
+      <a href="https://github.com/4mritGiri/aujar">github.com/4mritGiri/aujar</a></p>
+  </footer>
+</body>
+</html>
