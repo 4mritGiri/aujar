@@ -18,11 +18,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Clipboard history asks first:** the first time the clipboard view opens, "Allow Clipboard
   History?" explains what is kept and offers Not Now (Esc) or Allow (Enter). Nothing is
   recorded until you allow it; if you already have a saved history, it counts as allowed and
-  you are not asked. The answer is `clipboard.allowed` in the settings.
+  you are not asked. The answer is `clipboard.allowed` in the settings, and Settings › History ›
+  "Record what you copy" changes it later.
 - **Folders say how many items they hold:** "8 items" under each folder's tile and in its row,
   as in the file manager (not on network locations, where counting would be slow).
 
 ### Changed
+- **A calmer look throughout:** the selected result is a soft tint with no outline, like the
+  grid's tiles; the chips under the search bar (All, Applications, Files, file types,
+  categories) are quiet text until chosen; notices sit in a soft panel with an icon, and
+  problems in a red-tinted one.
 - **The Applications grid looks like Spotlight's:** the apps you open most form the top row,
   with a hairline under them and then all your apps (no headers). Rows hold as many tiles as the
   card's width fits (4 to 8, 7 at the default width) instead of always 5. Icons are bigger, the

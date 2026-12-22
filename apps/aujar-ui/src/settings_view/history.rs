@@ -48,6 +48,22 @@ impl SettingsView {
                         "clip in the launcher, or Super+Shift+V (aujar clipboard shortcut-install). On GNOME it needs the Aujar Shell extension (aujar gnome-extension install)",
                         plugins.clipboard
                     ),
+                    {
+                        let on = self.settings.clipboard.allowed();
+                        let control = self.switch("hist-clip-allowed", on).on_click(cx.listener(
+                            |this, _event, _window, cx| {
+                                this.mutate(cx, |settings| {
+                                    settings.clipboard.allowed = Some(!settings.clipboard.allowed());
+                                });
+                            },
+                        ));
+
+                        self.row(
+                            "Record what you copy",
+                            "Your answer to \"Allow Clipboard History?\". Off: nothing new is kept; what is already there stays until you clear it",
+                            control,
+                        )
+                    },
                     toggle_row!(
                         self,
                         cx,

@@ -15,7 +15,8 @@ pub struct Palette {
     /// The accent: buttons, links, focus, the active switch.
     pub accent: u32,
     /// Selected result, menu item or tile, `0xRRGGBBAA`: a soft accent tint under normal text,
-    /// with `row_selected_edge` as a hairline around it (macOS-like, never a solid slab).
+    /// with no outline (macOS-like, never a solid slab). `row_selected_edge` outlines the item
+    /// pane's buttons.
     pub row_selected: u32,
     pub row_selected_edge: u32,
     /// The same for a dangerous item (shut down, delete).

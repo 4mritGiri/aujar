@@ -4,7 +4,9 @@ use super::launcher_view::LauncherView;
 use super::scope::Quick;
 use crate::model::{Section, section_of};
 use aujar_ipc::SearchHit;
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px, rgb, rgba};
+use gpui::{
+    AnyElement, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rgb, rgba,
+};
 
 /// Step through `count` chip positions (0 is "All") from `current`, wrapping at both ends.
 pub fn cycle_index(count: usize, current: usize, delta: isize) -> usize {
@@ -241,6 +243,33 @@ impl LauncherView {
         cx.notify();
     }
 
+    /// One chip under the search bar: quiet text until chosen, then a soft accent pill
+    /// (Spotlight's filters). The caller adds the label, any icon, and the click.
+    fn chip(&self, id: SharedString, on: bool) -> Stateful<Div> {
+        let pal = self.palette;
+
+        div()
+            .id(id)
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .px(px(10.))
+            .py(px(3.))
+            .rounded_full()
+            .text_size(px(12.5))
+            .cursor_pointer()
+            .when(on, |this| {
+                this.bg(rgba(pal.accent_soft))
+                    .text_color(rgb(pal.accent_fg))
+                    .font_weight(FontWeight::MEDIUM)
+            })
+            .when(!on, |this| {
+                this.text_color(rgb(pal.text_dim))
+                    .hover(|style| style.bg(rgba(pal.hover)).text_color(rgb(pal.text)))
+            })
+    }
+
     /// "All  Internet  Productivity ...": the group chips of the Applications grid.
     fn render_group_chips(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let present: Vec<&'static str> = APP_GROUPS
@@ -266,23 +295,7 @@ impl LauncherView {
             .map(|(group, label)| {
                 let on = self.group.as_deref() == group;
 
-                // Text only, quiet until chosen (Spotlight's category filters).
-                div()
-                    .id(SharedString::from(format!("group-{label}")))
-                    .px(px(10.))
-                    .py(px(3.))
-                    .rounded_full()
-                    .text_size(px(12.5))
-                    .cursor_pointer()
-                    .when(on, |this| {
-                        this.bg(rgba(pal.accent_soft))
-                            .text_color(rgb(pal.accent_fg))
-                            .font_weight(FontWeight::MEDIUM)
-                    })
-                    .when(!on, |this| {
-                        this.text_color(rgb(pal.text_dim))
-                            .hover(|style| style.bg(rgba(pal.hover)).text_color(rgb(pal.text)))
-                    })
+                self.chip(SharedString::from(format!("group-{label}")), on)
                     .child(label)
                     .on_click(cx.listener(move |this, _event, _window, cx| {
                         this.select_group(group.map(str::to_owned), cx);
@@ -296,7 +309,7 @@ impl LauncherView {
                 .flex()
                 .flex_row()
                 .flex_wrap()
-                .gap_2()
+                .gap_1()
                 .px_4()
                 .pt_3()
                 .pb_2()
@@ -332,26 +345,7 @@ impl LauncherView {
                 let on = self.file_kind == kind;
                 let tint = if on { pal.accent_fg } else { pal.text_dim };
 
-                div()
-                    .id(SharedString::from(format!("filekind-{label}")))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .px_3()
-                    .py_1()
-                    .rounded_full()
-                    .text_sm()
-                    .cursor_pointer()
-                    .when(on, |this| {
-                        this.bg(rgba(pal.accent_soft))
-                            .text_color(rgb(pal.accent_fg))
-                    })
-                    .when(!on, |this| {
-                        this.bg(rgba(pal.pill))
-                            .text_color(rgb(pal.text_dim))
-                            .hover(|style| style.bg(rgba(pal.hover)))
-                    })
+                self.chip(SharedString::from(format!("filekind-{label}")), on)
                     .when_some(icon, |this, icon| this.child(self.glyph(icon, 14., tint)))
                     .child(label)
                     .on_click(cx.listener(move |this, _event, _window, cx| {
@@ -365,7 +359,7 @@ impl LauncherView {
             .flex()
             .flex_row()
             .flex_wrap()
-            .gap_2()
+            .gap_1()
             .px_4()
             .pt_3()
             .pb_2()
@@ -405,22 +399,7 @@ impl LauncherView {
             .map(|(section, label)| {
                 let on = self.chip == section;
 
-                div()
-                    .id(SharedString::from(format!("chip-{label}")))
-                    .px_3()
-                    .py_1()
-                    .rounded_full()
-                    .text_sm()
-                    .cursor_pointer()
-                    .when(on, |this| {
-                        this.bg(rgba(pal.accent_soft))
-                            .text_color(rgb(pal.accent_fg))
-                    })
-                    .when(!on, |this| {
-                        this.bg(rgba(pal.pill))
-                            .text_color(rgb(pal.text_dim))
-                            .hover(|style| style.bg(rgba(pal.hover)))
-                    })
+                self.chip(SharedString::from(format!("chip-{label}")), on)
                     .child(label)
                     .on_click(cx.listener(move |this, _event, _window, cx| {
                         this.select_chip(section, cx);
@@ -434,7 +413,7 @@ impl LauncherView {
                 .flex()
                 .flex_row()
                 .flex_wrap()
-                .gap_2()
+                .gap_1()
                 .px_4()
                 .pt_3()
                 .pb_2()

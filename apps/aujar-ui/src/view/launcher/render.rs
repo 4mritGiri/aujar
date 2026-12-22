@@ -318,24 +318,10 @@ impl Render for LauncherView {
                 )
             })
             .when_some(self.notice.clone(), |this, notice| {
-                this.child(
-                    div()
-                        .px_5()
-                        .py_3()
-                        .text_sm()
-                        .text_color(rgb(pal.text_dim))
-                        .child(notice),
-                )
+                this.child(self.render_message(notice, false))
             })
             .when_some(self.status.clone(), |this, status| {
-                this.child(
-                    div()
-                        .px_5()
-                        .py_3()
-                        .text_sm()
-                        .text_color(rgb(pal.danger))
-                        .child(status),
-                )
+                this.child(self.render_message(status, true))
             })
             .when_some(clip_consent, |this, consent| this.child(consent))
             .when_some(tips_panel, |this, panel| this.child(panel))
@@ -641,5 +627,50 @@ impl LauncherView {
             })
             .child(left)
             .child(right)
+    }
+}
+
+impl LauncherView {
+    /// A notice ("Nothing here yet ...") or a problem ("Could not connect ..."): a soft
+    /// rounded panel with an icon, tinted red for a problem.
+    fn render_message(&self, text: String, problem: bool) -> AnyElement {
+        let pal = self.palette;
+        let (icon, tint, wash, text_color) = if problem {
+            (
+                "icons/alert.svg",
+                pal.danger,
+                (pal.danger << 8) | 0x1a,
+                pal.text,
+            )
+        } else {
+            ("icons/info.svg", pal.text_faint, pal.subtle, pal.text_dim)
+        };
+
+        div()
+            .mx_3()
+            .mt_2()
+            .mb_1()
+            .px_3()
+            .py(px(9.))
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(px(10.))
+            .rounded_lg()
+            .bg(rgba(wash))
+            .when(problem, |this| {
+                this.border_1().border_color(rgba((pal.danger << 8) | 0x40))
+            })
+            .child(div().pt(px(2.)).child(self.glyph(icon, 14., tint)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .text_sm()
+                    .line_height(px(19.))
+                    .text_color(rgb(text_color))
+                    .child(text),
+            )
+            .into_any_element()
     }
 }

@@ -158,7 +158,7 @@ impl LauncherView {
             .mx_2()
             .px_3()
             .rounded_xl()
-            // A hairline that only shows when selected, so selecting never shifts the row.
+            // An invisible hairline: keeps every row the height it always had.
             .border_1()
             .border_color(gpui::transparent_black())
             .cursor_pointer()
@@ -223,16 +223,12 @@ impl LauncherView {
             _ => base,
         };
 
+        // The selected row is a soft tint with no outline, like Spotlight's and the grid's tiles.
         let base = if selected {
             base.bg(rgba(if dangerous {
                 pal.row_selected_danger
             } else {
                 pal.row_selected
-            }))
-            .border_color(rgba(if dangerous {
-                (pal.danger << 8) | 0x59
-            } else {
-                pal.row_selected_edge
             }))
         } else {
             base.hover(|style| style.bg(rgba(pal.hover)))
