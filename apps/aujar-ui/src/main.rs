@@ -2,6 +2,10 @@
 //! settings shown inside it. The launcher itself is `view::launcher`; startup and the
 //! windows' lifecycle are in `app`; the daemon connection is in `bridge`.
 
+// A window program on Windows: started from the Start Menu or at login it must not open a
+// console window. Debug builds keep the console for their log.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 // region:    --- Modules
 
 mod app;

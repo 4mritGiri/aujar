@@ -32,8 +32,9 @@ use crate::{assets, color_editor, color_picker, lookahead, snip, window_open};
 /// turns their messages into windows.
 pub fn run() {
     // Logs go to stderr, and to a file with AUJAR_LOG_FILE=1 (this program is usually started
-    // from the desktop and has no terminal). GPUI's own messages arrive through the same path.
-    aujar_log::init("aujar-ui");
+    // from the desktop and has no terminal; on Windows and macOS the file is on by default).
+    // GPUI's own messages arrive through the same path.
+    aujar_log::init_desktop("aujar-ui");
 
     let Some(_instance) = ensure_single_instance() else {
         eprintln!("aujar-ui: already running (stop it first: systemctl --user stop aujar-ui)");
@@ -51,6 +52,11 @@ pub fn run() {
     // is made, below: see `ClipHistory::open`.
 
     spawn_clipboard_watcher(message_tx.clone());
+
+    // Windows and macOS: the UI is what the user starts, and it brings the daemon with it.
+    #[cfg(not(target_os = "linux"))]
+    crate::bridge::start_daemon_if_missing(&socket_path());
+
     spawn_bridge(socket_path(), message_tx, request_rx);
 
     // Closing the launcher window (Esc / Enter) must not end the process: the UI has to
@@ -663,11 +669,41 @@ fn handle_message(
 /// Only one UI per user session. A second one (say, the installed service plus a dev build)
 /// would also subscribe to the daemon, so every shortcut press opened two launchers that
 /// fought over focus and closed each other.
-#[cfg(not(unix))]
-fn ensure_single_instance() -> Option<()> {
-    // TODO(windows, macos-only builds without unix sockets): a named mutex. Two UIs would both
-    // react to a shortcut, which is annoying but harmless.
-    Some(())
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn ensure_single_instance() -> Option<isize> {
+    use std::hash::{Hash, Hasher};
+    use windows_sys::Win32::{
+        Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
+        System::Threading::CreateMutexW,
+    };
+
+    // A named mutex in this session (`Local\`). As on Unix, a UI started against another
+    // daemon (AUJAR_SOCKET) gets its own name. The handle is kept for the life of the process
+    // and Windows releases it when the process ends, crash or not.
+    let name = match std::env::var_os("AUJAR_SOCKET") {
+        Some(socket) if !socket.is_empty() => {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            socket.hash(&mut hasher);
+
+            format!("Local\\aujar-ui-{:016x}", hasher.finish())
+        }
+        _ => "Local\\aujar-ui".to_owned(),
+    };
+    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+
+    // SAFETY: `wide` is a NUL-terminated UTF-16 string that outlives the call; no security
+    // attributes; not initially owned.
+    let handle = unsafe { CreateMutexW(std::ptr::null(), 0, wide.as_ptr()) };
+    // SAFETY: reads this thread's last error, set by the call above.
+    let already = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+
+    if handle.is_null() {
+        // Cannot tell: running twice is better than not running.
+        return Some(0);
+    }
+
+    (!already).then_some(handle as isize)
 }
 
 #[cfg(unix)]

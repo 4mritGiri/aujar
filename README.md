@@ -4,8 +4,7 @@
 
 **Cross-platform productivity toolkit** — an open-source, modular toolkit inspired by the
 utilities Windows users get from PowerToys. Aujar is independent and not affiliated with
-Microsoft. Linux is the first active desktop target; portable modules are built for Windows,
-macOS, and Linux.
+Microsoft. It runs on Linux, Windows and macOS: one daemon and one launcher on all three.
 
 [![CI](https://github.com/4mritGiri/aujar/actions/workflows/ci.yml/badge.svg)](https://github.com/4mritGiri/aujar/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
@@ -15,9 +14,11 @@ macOS, and Linux.
 > calculator, units, dictionary, weather, NEPSE and stock quotes, windows), clipboard history,
 > the Nepali calendar (Patro) with notes, Awake, Aujar Snip, Text Extractor, the color picker,
 > backups, Mouse Borders and Android wireless debugging are in. Tested on GNOME 50 (Wayland);
-> other desktops and GNOME 45–49 are expected to work and need your reports. On Windows and
-> macOS only Mouse Borders is released. See the [feature matrix](docs/FEATURE_MATRIX.md) for
-> desktop-specific status.
+> other desktops and GNOME 45–49 are expected to work and need your reports. Windows and macOS
+> run the same daemon and launcher (apps, system actions, window switching, clipboard history,
+> Awake, Snip, the colour picker, network locations); they are built and unit-tested on CI but
+> have not yet run on real machines, so reports are especially welcome. See the
+> [feature matrix](docs/FEATURE_MATRIX.md) for desktop-specific status.
 
 Run `aujar platform` to see the support level for every planned PowerToys-style utility on the
 current platform. `available` is ready to use; `partial` has a backend with documented limits;
@@ -29,6 +30,8 @@ current platform. `available` is ready to use; `partial` has a backend with docu
 small, sharp desktop utilities.
 
 ## Install
+
+### Linux
 
 Download the `.deb`, `.rpm` or tarball from the
 [latest release](https://github.com/4mritGiri/aujar/releases) (see
@@ -46,6 +49,28 @@ Settings), then log out and back in:
 ```bash
 aujar gnome-extension install
 ```
+
+### Windows
+
+Download `aujar-<version>-windows-x86_64.zip` from the
+[latest release](https://github.com/4mritGiri/aujar/releases), extract it, and in PowerShell
+in that folder run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+It installs for your user (no administrator rights), adds Aujar to the Start Menu and your
+`PATH`, opens it at login and starts it. Press **Ctrl+Alt+Space** for the launcher. See
+[packaging/windows/README.md](packaging/windows/README.md).
+
+### macOS
+
+Download `aujar-<version>-macos-aarch64.zip` (Apple silicon) or `-macos-x86_64.zip` (Intel),
+move **Aujar.app** to Applications and open it (the release is not notarised: Control-click,
+**Open**). Press **Option+Space** for the launcher, and allow Accessibility and Screen
+Recording when macOS asks. `Aujar.app/Contents/MacOS/aujar autostart enable` opens it at login.
+See [packaging/macos/README.md](packaging/macos/README.md).
 
 Something not working? Run `aujar doctor`, see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md),
 and [open a bug report](https://github.com/4mritGiri/aujar/issues/new?template=bug_report.yml)

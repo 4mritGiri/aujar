@@ -2,8 +2,9 @@
 
 Aujar ships two deliverables:
 
-- `aujar`, the Linux desktop CLI + daemon.
-- `aujar-mwb`, the Mouse Borders agent for Linux, macOS, and Windows.
+- Aujar itself: the `aujar` CLI + daemon and the `aujar-ui` launcher, for Linux, Windows and
+  macOS.
+- `aujar-mwb`, the Mouse Borders agent on its own, for Linux, macOS, and Windows.
 
 The Linux desktop package installs:
 
@@ -21,7 +22,7 @@ release also carries the pinned NexDesk as a `.deb` and a `.tar.gz` (`nexdesk-<v
 The Aujar packages only *suggest* it, together with the tools for previews and settings pages
 (`ffmpegthumbnailer`, `poppler`, `libgsf`, `gnome-control-center`); see [NEXDESK](NEXDESK.md).
 
-The GPUI launcher UI (`apps/aujar-ui`) is still a spike and is **not** packaged yet.
+The GPUI launcher UI (`apps/aujar-ui`, the `aujar-ui` program) ships in the `.deb`, the `.rpm`, and the Windows and macOS archives (the Linux tarball has the CLI and daemon only).
 
 ## Installing
 
@@ -46,13 +47,16 @@ Release assets and `SHA256SUMS` are attached to each GitHub release:
 
 | Deliverable | Linux | macOS | Windows |
 |---|---|---|---|
-| Aujar desktop (`aujar`) | `.deb`, `.rpm`, `.tar.gz` (`x86_64`, `aarch64`) | — | — |
+| Aujar desktop (`aujar`, `aujar-ui`) | `.deb`, `.rpm`, `.tar.gz` (`x86_64`, `aarch64`) | `Aujar.app` in a `.zip` (Intel, Apple Silicon) | `.zip` with `install.ps1` (`x86_64`) |
 | NexDesk, pinned (`nexdesk`, `nexdesk-rdp`) | `.deb`, `.tar.gz` (`x86_64`, `aarch64`) | — | — |
 | Mouse Borders (`aujar-mwb`) | `.tar.gz` (`x86_64`, `aarch64`) | `.tar.gz` (Intel, Apple Silicon) | `.zip` (`x86_64`) |
 
-The desktop launcher/daemon is intentionally Linux-only; macOS and Windows releases contain
-the native Mouse Borders agent. See [`packaging/mwb/README.md`](../packaging/mwb/README.md)
-inside each Mouse Borders archive for installation, autostart, and permissions.
+On Windows and macOS there is no service manager: the launcher UI is what starts, and it
+starts the `aujar daemon` beside it. `aujar autostart enable` opens the UI at login (a Run key
+value on Windows, a LaunchAgent on macOS). Each archive has its install notes:
+[`packaging/windows/README.md`](../packaging/windows/README.md),
+[`packaging/macos/README.md`](../packaging/macos/README.md), and for Mouse Borders on its own
+[`packaging/mwb/README.md`](../packaging/mwb/README.md).
 
 ## Building packages yourself
 
@@ -68,10 +72,11 @@ Metadata lives in `apps/aujar-launcher/Cargo.toml` (`[package.metadata.deb]` and
 ## Automation
 
 - Every PR builds the `.deb` and `.rpm`, lists their contents, and installs the `.deb` on Ubuntu
-  (`.github/workflows/ci.yml`, job `package`).
+  (`.github/workflows/ci.yml`, job `package`). The `aujar-ui` job also builds `Aujar.app` on
+  macOS, and on Windows installs Aujar with `install.ps1` and removes it with `uninstall.ps1`.
 - Releases are cut by the Release workflow (`.github/workflows/release.yml`), never by hand. It
-  builds native Linux, macOS, and Windows Mouse Borders archives, Linux desktop packages and
-  checksums, and publishes a GitHub release. Until v1.0 each release is marked as a
+  builds the Linux desktop packages, the Windows archive and `Aujar.app`, native Mouse Borders
+  archives for all three, and checksums, and publishes a GitHub release. Until v1.0 each release is marked as a
   pre-release, and its notes are the version's section of `CHANGELOG.md`.
 
 ### Releasing
@@ -99,6 +104,8 @@ Metadata lives in `apps/aujar-launcher/Cargo.toml` (`[package.metadata.deb]` and
 | `.deb` (x86_64, aarch64) | ✅ configured | `cargo-deb`; not yet verified on a published release |
 | `.rpm` (x86_64, aarch64) | ✅ configured | `cargo-generate-rpm`; asset-path handling to be confirmed on the first CI run |
 | Tarball + `SHA256SUMS` | ✅ configured | |
+| Windows archive + `install.ps1` (x86_64) | ✅ configured | CI installs and uninstalls it on every push; unsigned |
+| macOS `Aujar.app` (x86_64, aarch64) | ✅ configured | `packaging/macos/make-app.sh`, run by CI on every push; ad-hoc signed, not notarised |
 | Mouse Borders macOS archive (x86_64, aarch64) | ✅ configured | native GitHub macOS runners |
 | Mouse Borders Windows archive (x86_64) | ✅ configured | native GitHub Windows runner |
 | Arch `PKGBUILD` | ✅ provided | replace `sha256sums`; AUR submission 📅 |

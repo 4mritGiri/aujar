@@ -102,6 +102,32 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build -p aujar-ui
       - run: cargo test -p aujar-ui
+      # The release packages, from these debug builds: Aujar.app on macOS; on Windows the
+      # install script into a scratch folder (autostart included), then the uninstall script.
+      - run: cargo build -p aujar-launcher-app
+      - name: Package Aujar.app
+        if: runner.os == 'macOS'
+        run: |
+          packaging/macos/make-app.sh target/debug 0.0.0 "$RUNNER_TEMP/Aujar.zip"
+          unzip -l "$RUNNER_TEMP/Aujar.zip"
+      - name: Install and remove with the Windows scripts
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'aujar-stage'
+          $dest = Join-Path $env:RUNNER_TEMP 'Aujar'
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item target/debug/aujar.exe, target/debug/aujar-ui.exe, LICENSE, packaging/windows/* -Destination $stage
+          & "$stage/install.ps1" -Destination $dest -NoStart
+          if (-not (Test-Path "$dest/aujar-ui.exe")) { throw 'install.ps1 did not install Aujar' }
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Programs'))/Aujar.lnk")) { throw 'no Start Menu entry' }
+          reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v Aujar
+          if ($LASTEXITCODE -ne 0) { throw 'autostart was not enabled' }
+          & "$dest/uninstall.ps1" -Destination $dest
+          if (Test-Path $dest) { throw 'uninstall.ps1 left the program folder' }
+          reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v Aujar
+          if ($LASTEXITCODE -eq 0) { throw 'autostart was not disabled' }
+          exit 0
 
   msrv:
     runs-on: ubuntu-latest

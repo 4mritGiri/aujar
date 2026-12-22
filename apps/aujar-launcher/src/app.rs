@@ -1,8 +1,8 @@
 //! Running a command: parse the command line, then do what it asks.
 
 use crate::cli::{
-    Cli, ClipboardAction, ColorAction, Command, ExtensionAction, ImageAction, ShortcutAction,
-    SnipAction,
+    AutostartAction, Cli, ClipboardAction, ColorAction, Command, ExtensionAction, ImageAction,
+    ShortcutAction, SnipAction,
 };
 use crate::clipboard::copy_to_clipboard;
 use crate::doctor::{doctor, print_platform_report};
@@ -144,6 +144,15 @@ pub async fn run() -> Result<()> {
         }
 
         Command::Doctor { dev } => doctor(dev).await?,
+
+        Command::Autostart { action } => {
+            let message = match action {
+                AutostartAction::Enable => crate::autostart::enable(),
+                AutostartAction::Disable => crate::autostart::disable(),
+            }?;
+
+            println!("{message}");
+        }
 
         Command::FocusWindow { id } => {
             aujar_screen::windows::activate(&id).map_err(|error| anyhow::anyhow!(error))?;

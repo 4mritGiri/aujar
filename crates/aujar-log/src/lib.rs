@@ -22,8 +22,8 @@ mod file;
 mod filter;
 mod init;
 
-pub use file::log_file_path;
+pub use file::{desktop_log_file_path, log_file_path};
 pub use filter::IPC_TARGET;
-pub use init::{init, init_cli, init_with};
+pub use init::{init, init_cli, init_desktop, init_with};
 
 // endregion: --- Modules

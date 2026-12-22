@@ -140,9 +140,68 @@ jobs:
           name: dist-${{ matrix.arch }}
           path: dist/*
 
-  # The desktop launcher/daemon is Linux-only.  Mouse Borders has native input
-  # backends for all three desktop platforms, so ship it as a self-contained
-  # archive on macOS and Windows.  This deliberately builds on each native
+  # Aujar itself on Windows and macOS: the launcher UI and the `aujar` command/daemon.
+  # Windows gets a ZIP with install.ps1 (Start Menu, PATH, login); macOS gets Aujar.app in a
+  # ZIP (packaging/macos/make-app.sh). Each builds on its native runner: GPUI's build scripts
+  # need the platform toolchains.
+  desktop:
+    needs: [prepare]
+    timeout-minutes: 90
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+    name: desktop (${{ matrix.platform }}-${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-latest, platform: macos, arch: x86_64, target: x86_64-apple-darwin }
+          - { runner: macos-latest, platform: macos, arch: aarch64, target: aarch64-apple-darwin }
+          - { runner: windows-latest, platform: windows, arch: x86_64, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: desktop-${{ matrix.target }}
+
+      - name: Check the tag matches the crate version
+        shell: bash
+        run: |
+          version=$(cargo pkgid -p aujar-launcher-app | sed 's/.*[#@]//')
+          [ "v${version}" = "${TAG}" ] || { echo "tag ${TAG} does not match version v${version}"; exit 1; }
+
+      - name: Build Aujar
+        run: cargo build --release --locked -p aujar-launcher-app -p aujar-ui --target ${{ matrix.target }}
+
+      - name: Create Aujar.app
+        if: runner.os == 'macOS'
+        run: |
+          packaging/macos/make-app.sh "target/${{ matrix.target }}/release" "${TAG#v}" \
+            "dist/aujar-${TAG}-macos-${{ matrix.arch }}.zip"
+
+      - name: Create Windows archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "aujar-$env:TAG-windows-x86_64"
+          $stage = $name
+          New-Item -ItemType Directory -Force -Path "dist", $stage | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/aujar.exe", "target/${{ matrix.target }}/release/aujar-ui.exe", LICENSE, packaging/windows/install.ps1, packaging/windows/uninstall.ps1, packaging/windows/README.md, packaging/windows/aujar.ico -Destination $stage
+          Compress-Archive -Path $stage -DestinationPath "dist/$name.zip"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/*
+
+  # Mouse Borders on its own, for computers that only share a keyboard and mouse: a
+  # self-contained archive on all three platforms. This deliberately builds on each native
   # runner instead of cross-compiling system APIs.
   mouse-borders:
     needs: [prepare]
@@ -268,7 +327,7 @@ jobs:
           path: dist/*
 
   release:
-    needs: [prepare, linux, mouse-borders, nexdesk]
+    needs: [prepare, linux, desktop, mouse-borders, nexdesk]
     timeout-minutes: 20
     env:
       TAG: ${{ needs.prepare.outputs.tag }}

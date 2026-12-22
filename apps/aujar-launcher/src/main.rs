@@ -5,6 +5,7 @@
 
 mod adb;
 mod app;
+mod autostart;
 mod awake;
 mod backup;
 mod cli;

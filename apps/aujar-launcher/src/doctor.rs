@@ -60,9 +60,9 @@ fn print_dev_info() {
         aujar_config::platform::state_dir().display()
     );
 
-    match aujar_log::log_file_path("aujar-daemon") {
+    match aujar_log::desktop_log_file_path("aujar-daemon") {
         Some(path) => println!(
-            "log files:  {} (AUJAR_LOG_FILE is set; the UI writes aujar-ui.log next to it)",
+            "log files:  {} (the UI writes aujar-ui.log next to it)",
             path.display()
         ),
         None => println!("log files:  none (set AUJAR_LOG_FILE=1 to also log to a file)"),
@@ -121,7 +121,7 @@ async fn doctor_report() -> anyhow::Result<()> {
         Ok(other) => anyhow::bail!("unexpected response: {other:?}"),
         Err(error) => {
             println!("daemon:     NOT REACHABLE ({error:#})");
-            println!("\nStart it with `systemctl --user start aujar` (or run `aujar daemon`).");
+            println!("\n{START_DAEMON_HINT}");
 
             return Ok(());
         }
@@ -212,6 +212,20 @@ async fn protocol_report(socket: &std::path::Path) -> String {
     }
 }
 
+/// How to start the daemon: systemd on Linux; elsewhere the launcher starts it.
+const START_DAEMON_HINT: &str = if cfg!(target_os = "linux") {
+    "Start it with `systemctl --user start aujar` (or run `aujar daemon`)."
+} else {
+    "Open Aujar (it starts the daemon), or run `aujar daemon`."
+};
+
+/// How to restart both programs after an upgrade.
+const RESTART_HINT: &str = if cfg!(target_os = "linux") {
+    "run `systemctl --user restart aujar aujar-ui`"
+} else {
+    "quit the old daemon and launcher and open Aujar again"
+};
+
 fn describe_protocol(daemon: &aujar_ipc::VersionResponse, ours: u16) -> String {
     let range = if daemon.min_protocol == daemon.protocol {
         format!("v{}", daemon.protocol)
@@ -224,7 +238,7 @@ fn describe_protocol(daemon: &aujar_ipc::VersionResponse, ours: u16) -> String {
     } else {
         format!(
             "MISMATCH: this program speaks v{ours}, the daemon {range}. Install the same Aujar \
-             release for both and run `systemctl --user restart aujar`"
+             release for both, then {RESTART_HINT}"
         )
     }
 }

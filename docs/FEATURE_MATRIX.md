@@ -1,7 +1,7 @@
 # Feature Matrix
 
-Aujar is a Linux productivity toolkit inspired by the utilities Windows users get from
-Microsoft PowerToys. It is an independent project and is not affiliated with Microsoft.
+Aujar is a productivity toolkit for Linux, Windows and macOS, inspired by the utilities
+Windows users get from Microsoft PowerToys. It is an independent project and is not affiliated with Microsoft.
 
 **Legend**
 
@@ -15,7 +15,8 @@ Microsoft PowerToys. It is an independent project and is not affiliated with Mic
 | — | Not applicable |
 
 Status reflects the repository at **v0.2.1**. Linux has no single API for windows, hotkeys
-or screen capture, so each feature lists its backend per session type. Run `aujar platform` for
+or screen capture, so each feature lists its backend per session type; Windows and macOS have
+their own section, [Windows and macOS](#windows-and-macos). Run `aujar platform` for
 the current target's machine-readable feature support report.
 
 ## 1. Platform
@@ -25,7 +26,7 @@ the current target's machine-readable feature support report.
 | Module runtime (lifecycle, registry, API versioning) | `aujar-runtime` | ✅ | Only `core` module registered so far |
 | Capability model | `aujar-runtime` / `aujar-ipc` | 🚧 | Each request maps to a capability; admin policy can deny capabilities ([POLICY](POLICY.md)). Per-client grants 📅 |
 | Versioned Unix-socket IPC | `aujar-ipc` | ✅ | JSON line protocol v1 with a supported version range and a `Version` request ([IPC](IPC.md#versioning)); 64 KB request cap |
-| Daemon (graceful shutdown, 0600 socket) | `aujar-daemon` | ✅ | SIGTERM + Ctrl-C |
+| Daemon (graceful shutdown, 0600 socket) | `aujar-daemon` | ✅ | SIGTERM + Ctrl-C. Windows: a per-user named pipe that refuses remote clients, stopped by logoff/shutdown |
 | IPC peer authentication (peer-uid check) | `aujar-daemon` | ✅ | Per-client capability grants 📅 |
 | Typed configuration (TOML) | `aujar-config` | 🚧 | Load only; no hot-reload/validation |
 | X11 / Wayland session detection | `aujar-platform` | ✅ | Env-based |
@@ -68,7 +69,7 @@ the current target's machine-readable feature support report.
 
 | Front-end | Status | Notes |
 |---|---|---|
-| CLI (`aujar`) | ✅ | `ping`, `health`, `windows`, `modules`, `search`, `run`, `launcher`, `events`, `color`, `text`, `snip`, `doctor`, `shortcut`, `rename`, `daemon` |
+| CLI (`aujar`) | ✅ | `ping`, `health`, `windows`, `modules`, `search`, `run`, `launcher`, `events`, `color`, `text`, `snip`, `doctor`, `shortcut`, `rename`, `daemon`, `autostart` |
 | Settings app | 📅 | v0.4+; GPUI (proposed, [ADR 0002](adr/0002-ui-framework-gpui.md)) |
 | Launcher UI | 🚧 spike in `apps/aujar-ui` (official `gpui` 0.3.0 from crates.io): window + daemon events, search field with selection, undo and IME (composed text), launch; cross-desktop checklist still open | See [UI_SPIKE](UI_SPIKE.md), [UI_UX](UI_UX.md) |
 | Tray / status indicator | 📅 | StatusNotifierItem |
@@ -83,11 +84,34 @@ the current target's machine-readable feature support report.
 | Release tarball + checksums on tag | ✅ configured | `.github/workflows/release.yml` |
 | systemd user unit, `.desktop` entry | ✅ | `packaging/` |
 | `.deb`, `.rpm`, tarball, Arch PKGBUILD | ✅ configured (CI builds them; unverified until the first run) | See [PACKAGING](PACKAGING.md) |
+| Windows ZIP with `install.ps1` / `uninstall.ps1` | ✅ configured | Per-user install, Start Menu, `PATH`, login (Run key). CI installs and removes it on every push; unsigned (SmartScreen warns) |
+| macOS `Aujar.app` (x86_64, Apple silicon) | ✅ configured | Built by `packaging/macos/make-app.sh` on every push; ad-hoc signed, not notarised; login via LaunchAgent |
 | Flatpak, AppImage, Nix | 📅 | Need the UI first |
 | Signed releases / SBOM / provenance | 📅 | v1.0 |
 | Integration tests (daemon + CLI) | 📅 | Only unit tests today (rename) |
 | Fuzzing (IPC parser, rename planner) | 📅 | |
 | Security review | 📅 | v1.0 |
+
+## Windows and macOS
+
+The same daemon and launcher as on Linux. Each backend below is built and unit-tested on the
+Windows and macOS CI runners but has **not yet run on a real machine**, hence 🚧.
+
+| Feature | Windows | macOS |
+|---|---|---|
+| Daemon and IPC | 🚧 named pipe `\\.\pipe\aujar-<user>` | 🚧 Unix socket in `$TMPDIR` |
+| Start at login (`aujar autostart`) | 🚧 `HKCU\…\Run` | 🚧 LaunchAgent |
+| Applications | 🚧 Start Menu shortcuts, icons via PowerShell | 🚧 `.app` bundles, App Store category, icons via `sips` |
+| System actions (lock, sleep, restart, dark mode, settings) | 🚧 `rundll32`, `shutdown`, registry | 🚧 `pmset`, System Events |
+| Global shortcuts | 🚧 `RegisterHotKey` | 🚧 Quartz event tap (needs Accessibility) |
+| Window switching (`< name`) | 🚧 EnumWindows + SwitchToThisWindow | 🚧 CGWindowList + NSRunningApplication |
+| Clipboard history | 🚧 sequence number; skips content apps mark as secret | 🚧 `changeCount`; skips concealed/transient types |
+| Awake | 🚧 `SetThreadExecutionState` | 🚧 `caffeinate` |
+| Aujar Snip, Text Extractor (native OCR) | 🚧 Windows.Media.Ocr | 🚧 Vision (needs Screen Recording) |
+| Colour picker | 🚧 through the Snip overlay | 🚧 through the Snip overlay |
+| Network locations (SMB) | 🚧 UNC paths, `net use` | 🚧 Finder mount, `/Volumes` |
+| Mouse Borders | 🚧 | 🚧 |
+| Window tiling (FancyZones), tray icon | 📅 | 📅 |
 
 ## Supported environments (target)
 

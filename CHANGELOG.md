@@ -5,6 +5,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Aujar for Windows and macOS, packaged.** Each release now has
+  `aujar-<version>-windows-x86_64.zip`, which holds the launcher, the `aujar` command and an
+  `install.ps1` that installs for your user (no administrator rights): Start Menu entry,
+  `PATH`, opening at login. `uninstall.ps1` removes it. The release also has
+  `aujar-<version>-macos-<arch>.zip` with **Aujar.app** for Intel and Apple silicon: no Dock
+  icon, ad-hoc signed, not notarised. CI builds the app and runs the Windows install and
+  uninstall on every push.
+- **The launcher starts the daemon on Windows and macOS.** There is no systemd there, so the
+  UI starts the `aujar daemon` beside it when none answers. Opening Aujar from the Start Menu
+  or Applications is all it takes.
+- **`aujar autostart enable|disable`:** opens Aujar at login. Windows uses a Run key value,
+  macOS a LaunchAgent, and Linux the packaged systemd user units.
 - **Windows and macOS: applications in the launcher.** Windows lists the Start Menu's shortcuts
   (yours and everyone's; uninstallers, help links and Startup items left out) and opens them as
   the Start Menu does; macOS lists the `.app` bundles in the Applications folders and opens
@@ -51,6 +63,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   as in the file manager (not on network locations, where counting would be slow).
 
 ### Changed
+- **Windows: the launcher opens no console window,** and a second copy exits instead of
+  answering every shortcut too (as on Linux and macOS).
+- **Windows and macOS: the daemon and the UI write a log file,** since nothing shows their
+  output there: `logs/` in Aujar's state folder (`%LOCALAPPDATA%\Aujar`,
+  `~/Library/Application Support/Aujar`). `AUJAR_LOG_FILE=0` turns it off. `aujar platform`
+  now reports the launcher, clipboard history, the colour picker, the text extractor, Awake and
+  window switching as partial there instead of planned, and Awake on Linux too.
 - **One daemon on every platform.** Windows used a cut-down daemon that answered only a few
   requests (no search, no launching); it now runs the same daemon as Linux and macOS, over a
   named pipe instead of a Unix socket. Launched apps get no console window and outlive the

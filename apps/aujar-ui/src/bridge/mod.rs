@@ -7,9 +7,12 @@ mod clipboard;
 mod daemon;
 mod message;
 pub(crate) mod shell_clipboard;
+mod start;
 
 pub use clipboard::spawn_clipboard_watcher;
 pub use daemon::{socket_path, spawn_bridge};
 pub use message::{UI_SENDER, UiMessage, UiRequest};
+#[cfg(not(target_os = "linux"))]
+pub use start::start_daemon_if_missing;
 
 // endregion: --- Modules

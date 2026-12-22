@@ -9,11 +9,26 @@ const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 
 /// Where `AUJAR_LOG_FILE` makes `app` write its log, if it is set.
 pub fn log_file_path(app: &str) -> Option<PathBuf> {
-    resolve_log_path(
-        std::env::var_os("AUJAR_LOG_FILE").as_deref(),
-        app,
-        &aujar_config::platform::state_dir(),
-    )
+    path_for(app, false)
+}
+
+/// Where the desktop programs (daemon and UI) write their log: [`log_file_path`] on Linux, where
+/// systemd keeps their stderr. Windows and macOS start them without a terminal, so there an
+/// unset `AUJAR_LOG_FILE` means the standard file (`0` still turns it off).
+pub fn desktop_log_file_path(app: &str) -> Option<PathBuf> {
+    path_for(app, DESKTOP_FILE_BY_DEFAULT)
+}
+
+/// Whether the desktop programs log to a file when `AUJAR_LOG_FILE` is unset.
+pub(crate) const DESKTOP_FILE_BY_DEFAULT: bool = !cfg!(target_os = "linux");
+
+fn path_for(app: &str, on_by_default: bool) -> Option<PathBuf> {
+    let value = std::env::var_os("AUJAR_LOG_FILE");
+    let value = value
+        .as_deref()
+        .or(on_by_default.then_some(OsStr::new("1")));
+
+    resolve_log_path(value, app, &aujar_config::platform::state_dir())
 }
 
 /// Interpret the value of `AUJAR_LOG_FILE`: unset, empty or `0` means no file; `1` or `default`
@@ -32,8 +47,8 @@ fn resolve_log_path(value: Option<&OsStr>, app: &str, state_dir: &Path) -> Optio
     Some(PathBuf::from(value))
 }
 
-pub(crate) fn open_log_file(app: &str) -> Option<File> {
-    let path = log_file_path(app)?;
+pub(crate) fn open_log_file(app: &str, on_by_default: bool) -> Option<File> {
+    let path = path_for(app, on_by_default)?;
 
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);

@@ -49,7 +49,7 @@ pub async fn run(socket_path: impl AsRef<Path>) -> Result<()> {
 /// `RUST_LOG`, `AUJAR_DEBUG`, `AUJAR_IPC_TRACE` and `AUJAR_LOG_FILE` change what is logged
 /// (see the `aujar-log` crate). Harmless if a subscriber is already installed (tests).
 fn init_logging() {
-    aujar_log::init("aujar-daemon");
+    aujar_log::init_desktop("aujar-daemon");
 }
 
 pub async fn run_with(socket_path: impl AsRef<Path>, options: Options) -> Result<()> {

@@ -61,9 +61,25 @@ pub fn feature_support(platform: Platform) -> Vec<FeatureSupport> {
             set(MouseWithoutBorders, Partial, &mut report);
             set(WindowManagement, Partial, &mut report);
             set(FancyZones, Partial, &mut report);
+            // The portal's Inhibit: no Settings toggle on X11-only desktops without a portal.
+            set(Awake, Partial, &mut report);
         }
+        // One daemon everywhere: the launcher (Start Menu / .app index, system actions, window
+        // switching), clipboard history, Awake, and Snip with its colour picker and the
+        // system's OCR. Built and unit-tested on Windows and macOS CI runners; partial until
+        // they have run on real machines.
         Platform::MacOs | Platform::Windows => {
-            set(MouseWithoutBorders, Partial, &mut report);
+            for feature in [
+                Launcher,
+                ColorPicker,
+                TextExtractor,
+                ClipboardHistory,
+                Awake,
+                MouseWithoutBorders,
+                WindowManagement,
+            ] {
+                set(feature, Partial, &mut report);
+            }
         }
         Platform::Other => {}
     }
@@ -74,6 +90,34 @@ pub fn feature_support(platform: Platform) -> Vec<FeatureSupport> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_and_macos_report_the_desktop_app() {
+        for platform in [Platform::MacOs, Platform::Windows] {
+            let level = |feature| {
+                feature_support(platform)
+                    .into_iter()
+                    .find(|entry| entry.feature == feature)
+                    .map(|entry| entry.level)
+            };
+
+            for feature in [
+                DesktopFeature::Launcher,
+                DesktopFeature::ClipboardHistory,
+                DesktopFeature::ColorPicker,
+                DesktopFeature::Awake,
+                DesktopFeature::WindowManagement,
+            ] {
+                assert_eq!(level(feature), Some(SupportLevel::Partial), "{feature:?}");
+            }
+
+            // No window tiling there yet.
+            assert_eq!(
+                level(DesktopFeature::FancyZones),
+                Some(SupportLevel::Planned)
+            );
+        }
+    }
 
     #[test]
     fn portable_tools_are_available_everywhere() {

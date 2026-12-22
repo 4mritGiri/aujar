@@ -64,6 +64,14 @@ pub enum SnipAction {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum AutostartAction {
+    /// Open Aujar at login.
+    Enable,
+    /// Stop opening Aujar at login.
+    Disable,
+}
+
+#[derive(Debug, Subcommand)]
 pub enum ClipboardAction {
     /// Show the clipboard history in the launcher.
     Show,
@@ -161,6 +169,13 @@ pub enum Command {
     Launcher {
         #[arg(value_enum)]
         action: LauncherAction,
+    },
+
+    /// Open Aujar when you log in (Windows Run key, macOS LaunchAgent, systemd user units on
+    /// Linux), or stop doing so.
+    Autostart {
+        #[command(subcommand)]
+        action: AutostartAction,
     },
 
     /// Bring a window to the front (Windows and macOS; what the launcher's `< name` results

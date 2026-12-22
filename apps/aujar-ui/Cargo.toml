@@ -48,6 +48,10 @@ tracing = { workspace = true }
 # The clipboard history on GNOME asks the Aujar Shell extension over D-Bus from this process
 # (the extension answers only `aujar-ui`, so not through `busctl`). Both are already in the
 # build through GPUI and ashpd; same versions and features, nothing new is compiled.
+# One UI per session on Windows: a named mutex (Unix uses a socket lock).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 async-io = "2"
 zbus = { version = "5", default-features = false, features = ["async-io"] }
