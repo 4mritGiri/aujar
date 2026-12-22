@@ -30,6 +30,7 @@ aujar-daemon = { workspace = true }
 aujar-image-resizer = { workspace = true }
 aujar-ipc = { workspace = true }
 aujar-launcher = { workspace = true }
+aujar-hotkeys = { workspace = true }
 aujar-nepali-date = { workspace = true }
 aujar-log = { workspace = true }
 aujar-mouse-borders = { workspace = true }

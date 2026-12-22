@@ -25,6 +25,7 @@ aujar-adb = { workspace = true }
 aujar-backup = { workspace = true }
 aujar-clipboard = { workspace = true }
 aujar-config = { workspace = true }
+aujar-hotkeys = { workspace = true }
 aujar-nepali-date = { workspace = true }
 aujar-settings-model = { workspace = true }
 aujar-weather = { workspace = true }

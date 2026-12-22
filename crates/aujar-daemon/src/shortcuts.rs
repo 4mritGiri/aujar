@@ -1,5 +1,6 @@
 //! The global shortcuts the daemon binds, shared by the Unix and Windows daemons: the launcher,
-//! Aujar Snip and Text Extractor. Each press becomes a launcher event for the UI.
+//! Aujar Snip, Text Extractor and Screen Ruler (plus clipboard and color picker on Windows and
+//! macOS). Each press becomes a launcher event for the UI.
 
 use aujar_config::Settings;
 use aujar_hotkeys::{HotkeyEvent, ShortcutSpec};
@@ -8,17 +9,10 @@ use aujar_ipc::LauncherCommand;
 pub(crate) const LAUNCHER: &str = "toggle-launcher";
 pub(crate) const SNIP: &str = "snip";
 pub(crate) const TEXT: &str = "text-extractor";
+pub(crate) const RULER: &str = "screen-ruler";
 
 pub(crate) const CLIPBOARD: &str = "clipboard";
 pub(crate) const COLOR_PICKER: &str = "color-picker";
-
-/// The launcher's key (the portal treats it as a suggestion on Linux). On macOS Ctrl+Option+
-/// Space is the system's "next input source", so Option+Space, as Alfred and Raycast use.
-const LAUNCHER_KEYS: &str = if cfg!(target_os = "macos") {
-    "ALT+space"
-} else {
-    "CTRL+ALT+space"
-};
 
 /// Whether the daemon binds the clipboard and color picker keys itself. GNOME gets them as
 /// custom shortcuts (`aujar clipboard shortcut-install`, `aujar color shortcut-install`);
@@ -30,7 +24,8 @@ pub(crate) fn specs(settings: &Settings) -> Vec<ShortcutSpec> {
         ShortcutSpec {
             id: LAUNCHER.to_owned(),
             description: "Show or hide the Aujar launcher".to_owned(),
-            trigger: LAUNCHER_KEYS.to_owned(),
+            // The portal treats it as a suggestion on Linux.
+            trigger: settings.appearance.launcher_shortcut.clone(),
         },
         ShortcutSpec {
             id: SNIP.to_owned(),
@@ -41,6 +36,11 @@ pub(crate) fn specs(settings: &Settings) -> Vec<ShortcutSpec> {
             id: TEXT.to_owned(),
             description: "Text Extractor: copy the text in part of the screen".to_owned(),
             trigger: settings.text_extractor.shortcut.clone(),
+        },
+        ShortcutSpec {
+            id: RULER.to_owned(),
+            description: "Screen Ruler: measure the screen in pixels".to_owned(),
+            trigger: settings.snip.ruler_shortcut.clone(),
         },
     ];
 
@@ -69,6 +69,7 @@ pub(crate) fn command(id: &str) -> Option<LauncherCommand> {
         LAUNCHER => Some(LauncherCommand::Toggle),
         SNIP => Some(LauncherCommand::Snip),
         TEXT => Some(LauncherCommand::SnipText),
+        RULER => Some(LauncherCommand::Ruler),
         CLIPBOARD => Some(LauncherCommand::Clipboard),
         COLOR_PICKER => Some(LauncherCommand::ColorPicker),
         _ => None,

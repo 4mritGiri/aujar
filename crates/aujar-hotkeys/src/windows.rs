@@ -11,8 +11,14 @@ use windows_sys::Win32::UI::{
     Input::KeyboardAndMouse::{
         MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
     },
-    WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY},
+    WindowsAndMessaging::{
+        MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT, WM_HOTKEY, WM_QUIT,
+    },
 };
+
+/// How often the message loop looks whether the daemon still listens (it stops listening to
+/// bind changed shortcuts).
+const POLL_MS: u32 = 300;
 
 fn modifiers(trigger: &Trigger) -> u32 {
     // Holding the keys must not fire again and again.
@@ -80,22 +86,38 @@ pub(crate) fn start(shortcuts: Vec<(ShortcutSpec, Trigger)>, tx: UnboundedSender
                 return;
             }
 
-            // SAFETY: an all-zero MSG is valid; GetMessageW fills it.
+            // SAFETY: an all-zero MSG is valid; PeekMessageW fills it.
             let mut message: MSG = unsafe { std::mem::zeroed() };
 
-            // GetMessageW returns 0 for WM_QUIT and -1 on error.
-            // SAFETY: `message` is a valid MSG to fill; a null window reads this thread's queue.
-            while unsafe { GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) } > 0 {
-                if message.message != WM_HOTKEY {
-                    continue;
+            // Wait for messages, but wake up now and then: when the daemon drops the receiver
+            // (the shortcuts changed), unregister so the new listener can take the keys.
+            'listen: while !tx.is_closed() {
+                // SAFETY: no handles to wait on; wakes for any input to this thread's queue or
+                // after the timeout.
+                unsafe {
+                    MsgWaitForMultipleObjects(0, std::ptr::null(), 0, POLL_MS, QS_ALLINPUT);
                 }
 
-                let index = message.wParam.wrapping_sub(1);
-
-                if let Some(id) = registered.get(index)
-                    && tx.send(HotkeyEvent::Activated(id.clone())).is_err()
+                // SAFETY: `message` is a valid MSG to fill; a null window reads this thread's
+                // queue; PM_REMOVE takes the message off it.
+                while unsafe { PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) }
+                    != 0
                 {
-                    break;
+                    if message.message == WM_QUIT {
+                        break 'listen;
+                    }
+
+                    if message.message != WM_HOTKEY {
+                        continue;
+                    }
+
+                    let index = message.wParam.wrapping_sub(1);
+
+                    if let Some(id) = registered.get(index)
+                        && tx.send(HotkeyEvent::Activated(id.clone())).is_err()
+                    {
+                        break 'listen;
+                    }
                 }
             }
 

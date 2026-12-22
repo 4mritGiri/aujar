@@ -2,7 +2,7 @@
 
 use crate::cli::{
     AutostartAction, Cli, ClipboardAction, ColorAction, Command, ExtensionAction, ImageAction,
-    ShortcutAction, SnipAction,
+    RulerAction, ShortcutAction, SnipAction,
 };
 use crate::clipboard::copy_to_clipboard;
 use crate::doctor::{doctor, print_platform_report};
@@ -347,7 +347,23 @@ pub async fn run() -> Result<()> {
 
         Command::Timer { action } => crate::timer::run(action)?,
 
-        Command::Ruler { delay } => {
+        Command::Ruler {
+            action: Some(RulerAction::ShortcutInstall { keys }),
+            ..
+        } => {
+            let keys = keys.unwrap_or_else(|| {
+                aujar_config::Settings::load_or_default()
+                    .snip
+                    .ruler_shortcut
+            });
+
+            shortcut::install_ruler(&keys)?;
+        }
+
+        Command::Ruler {
+            action: None,
+            delay,
+        } => {
             if let Some(seconds) = delay.filter(|seconds| (1..=60).contains(seconds)) {
                 eprintln!("Measuring in {seconds} s...");
                 tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;

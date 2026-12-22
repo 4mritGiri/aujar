@@ -250,6 +250,7 @@ Ctrl+U clears; Ctrl+W deletes a word; Ctrl+V pastes; Esc clears, then closes.
 
 ```toml
 [appearance]
+launcher_shortcut = "CTRL+ALT+space" # ALT+space on macOS; Settings › General › Global shortcuts
 theme = "dark"        # "dark" | "light"
 accent = "blue"       # blue | purple | pink | orange | green | teal
 width = 860           # 480..1000; drag the launcher's right edge
@@ -291,6 +292,9 @@ nexdesk = true        # `rdp name` lists saved NexDesk connections
 settings_panels = true # `wifi`, `bluetooth`... open that page of GNOME Settings
 emoji = true          # `:fire`, `emoji heart`: emoji and symbols to copy (built in)
 snippets = true       # `;keyword` copies a snippet below
+
+[snip]
+ruler_shortcut = "CTRL+SHIFT+SUPER+M" # Screen Ruler; CTRL+SHIFT+M on macOS
 
 [files]
 roots = ["~"]         # directories to index

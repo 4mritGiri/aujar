@@ -5,7 +5,7 @@
 pub const APP_ID: &str = "dev.aujar.Aujar";
 
 /// A shortcut Aujar asks the desktop to bind.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShortcutSpec {
     /// Stable identifier reported back when the shortcut fires.
     pub id: String,

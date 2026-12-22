@@ -177,6 +177,9 @@ impl Engine {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Appearance {
+    /// The key that shows or hides the launcher (`CTRL+ALT+space`). Windows and macOS bind it
+    /// in the daemon; GNOME gets it as a custom shortcut (Settings › General).
+    pub launcher_shortcut: String,
     pub theme: Theme,
     pub accent: Accent,
     /// Launcher width in pixels. Drag the launcher's right edge to change it.
@@ -246,6 +249,13 @@ impl Appearance {
 impl Default for Appearance {
     fn default() -> Self {
         Self {
+            // macOS: Ctrl+Option+Space is "next input source"; Option+Space as Alfred uses.
+            launcher_shortcut: if cfg!(target_os = "macos") {
+                "ALT+space"
+            } else {
+                "CTRL+ALT+space"
+            }
+            .to_owned(),
             theme: Theme::Dark,
             accent: Accent::Blue,
             width: 720,
@@ -876,6 +886,8 @@ pub struct Snip {
     /// Clear what a snip put on the clipboard after this many minutes, if it is still there.
     /// 0 keeps it.
     pub clear_clipboard_minutes: u32,
+    /// The key that opens the Screen Ruler (PowerToys uses Win+Ctrl+Shift+M too).
+    pub ruler_shortcut: String,
 }
 
 impl Default for Snip {
@@ -898,6 +910,12 @@ impl Default for Snip {
             audit_metadata: false,
             watermark: String::new(),
             clear_clipboard_minutes: 0,
+            ruler_shortcut: if cfg!(target_os = "macos") {
+                "CTRL+SHIFT+M"
+            } else {
+                "CTRL+SHIFT+SUPER+M"
+            }
+            .to_owned(),
         }
     }
 }

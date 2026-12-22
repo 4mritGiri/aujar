@@ -33,7 +33,8 @@ pub(super) fn hint(command: &str) -> String {
 /// What the daemon says about shortcut `id` (`color-picker`, `text-extractor`), as a line for
 /// the status bar.
 pub(super) fn describe(status: &str, id: &str, keys: &str) -> String {
-    let pretty = keys.replace('+', " + ");
+    let wanted = keys.parse::<aujar_hotkeys::Trigger>().ok();
+    let pretty = wanted.map_or_else(|| keys.replace('+', " + "), |trigger| trigger.to_string());
     let prefix = format!("{id} = ");
     let failed = format!("{id}: ");
 
@@ -44,8 +45,25 @@ pub(super) fn describe(status: &str, id: &str, keys: &str) -> String {
             .or_else(|| part.strip_prefix("failed: ").map(|list| (false, list)));
 
         match list {
-            Some((true, list)) if list.split(", ").any(|entry| entry.starts_with(&prefix)) => {
-                return format!("{pretty} is ready");
+            Some((true, list)) => {
+                let held = list
+                    .split(", ")
+                    .find_map(|entry| entry.strip_prefix(&prefix));
+
+                if let Some(held) = held {
+                    let same = match (wanted, held.parse::<aujar_hotkeys::Trigger>()) {
+                        (Some(wanted), Ok(held)) => wanted == held,
+                        _ => true,
+                    };
+
+                    return if same {
+                        format!("{pretty} is ready")
+                    } else {
+                        format!(
+                            "Still on {held}; Aujar switches to {pretty} within a few seconds (press Check again)"
+                        )
+                    };
+                }
             }
             Some((false, list)) => {
                 if let Some(reason) = list
@@ -70,7 +88,7 @@ pub(super) fn describe(status: &str, id: &str, keys: &str) -> String {
     }
 
     format!(
-        "{pretty} is not bound yet; restart Aujar to pick it up ({})",
+        "{pretty} is not bound yet; Aujar picks up changed keys within a few seconds (press Check again), or restart it ({})",
         aujar_ipc::RESTART_DAEMON
     )
 }
@@ -133,13 +151,33 @@ impl SettingsView {
 mod tests {
     use super::describe;
 
+    /// How the daemon and the rows write `keys` on this platform.
+    fn shown(keys: &str) -> String {
+        keys.parse::<aujar_hotkeys::Trigger>()
+            .map(|trigger| trigger.to_string())
+            .unwrap_or_default()
+    }
+
     #[test]
     fn a_bound_key_is_ready() {
         let status = "bound: toggle-launcher = CTRL+ALT+space, color-picker = SUPER+SHIFT+C";
 
         assert_eq!(
             describe(status, "color-picker", "SUPER+SHIFT+C"),
-            "SUPER + SHIFT + C is ready"
+            format!("{} is ready", shown("SUPER+SHIFT+C"))
+        );
+    }
+
+    #[test]
+    fn old_keys_still_held_are_named() {
+        let held = shown("CTRL+SHIFT+SUPER+M");
+        let status = format!("bound: screen-ruler = {held}");
+        let line = describe(&status, "screen-ruler", "CTRL+ALT+M");
+
+        assert!(line.starts_with(&format!("Still on {held}")), "{line}");
+        assert_eq!(
+            describe(&status, "screen-ruler", "SUPER+CTRL+SHIFT+M"),
+            format!("{held} is ready")
         );
     }
 

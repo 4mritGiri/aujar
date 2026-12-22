@@ -1,17 +1,23 @@
 # Keyboard Shortcuts
 
-The daemon binds three global shortcuts:
+The daemon binds these global shortcuts:
 
 | Shortcut | Linux | Windows | macOS | Setting |
 |---|---|---|---|---|
-| Launcher | Ctrl+Alt+Space | Ctrl+Alt+Space | Ctrl+Option+Space | — |
+| Launcher | Ctrl+Alt+Space | Ctrl+Alt+Space | Option+Space | `[appearance] launcher_shortcut` |
 | Aujar Snip | Super+Shift+S | Win+Shift+X | Ctrl+Shift+S | `[snip] shortcut` |
 | Text Extractor | Super+Shift+T | Win+Shift+T | Ctrl+Shift+T | `[text_extractor] shortcut` |
+| Screen Ruler | Ctrl+Shift+Super+M | Ctrl+Shift+Win+M | Ctrl+Shift+M | `[snip] ruler_shortcut` |
 
 Windows keeps Win+Shift+S for its own Snipping Tool, and macOS uses Cmd+Shift+S for Save As, hence
 the different defaults there. Write keys as `CTRL`, `ALT` (Option), `SHIFT`, `SUPER` (Win, Cmd)
 plus a letter, digit, `space`, `F1`–`F12` or `.` `,` `/` `-` `=`; at least Ctrl, Alt or Super (or
-an F key), so a shortcut never fires while you type. Restart the daemon after changing one.
+an F key), so a shortcut never fires while you type.
+
+The easy way: Settings › General › Global shortcuts, Change, then press the keys (it refuses
+keys another Aujar shortcut has). On Windows and macOS the daemon notices a changed key within a
+couple of seconds, lets go of the old one and binds the new one, no restart needed; on GNOME the
+page installs the custom shortcut for you (`aujar … shortcut-install --keys …`).
 `aujar doctor` shows which shortcuts are bound and which failed.
 
 ## Windows and macOS

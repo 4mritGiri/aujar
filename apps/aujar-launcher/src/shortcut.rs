@@ -19,6 +19,8 @@ pub(crate) const CLIPBOARD_ENTRY_PATH: &str =
     "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aujar-clipboard/";
 const TEXT_ENTRY_PATH: &str =
     "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aujar-text/";
+const RULER_ENTRY_PATH: &str =
+    "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aujar-ruler/";
 
 /// Default key combination in GNOME's accelerator syntax.
 pub const DEFAULT_KEYS: &str = "<Control><Alt>space";
@@ -95,6 +97,7 @@ fn variant_string(value: &str) -> String {
 
 pub fn install(keys: &str) -> Result<()> {
     let command = toggle_command()?;
+    let keys = &gnome_binding(keys)?;
 
     let mut items = parse_list(&gsettings(&["get", SCHEMA, LIST_KEY])?);
 
@@ -150,6 +153,13 @@ pub fn install_snip(keys: &str) -> Result<()> {
     Ok(())
 }
 
+/// Install a GNOME custom shortcut for the Screen Ruler (`aujar ruler`).
+pub fn install_ruler(keys: &str) -> Result<()> {
+    install_tool(RULER_ENTRY_PATH, "Aujar Screen Ruler", "ruler", keys)?;
+    println!("Press it, then point at something to measure; click copies, Esc closes.");
+    Ok(())
+}
+
 /// A GNOME custom shortcut at `path` that runs `aujar <arguments>`.
 fn install_tool(path: &str, name: &str, arguments: &str, keys: &str) -> Result<()> {
     let binding = gnome_binding(keys)?;
@@ -176,26 +186,17 @@ fn install_tool(path: &str, name: &str, arguments: &str, keys: &str) -> Result<(
     Ok(())
 }
 
+/// GNOME's binding for keys written as in the settings (`SUPER+SHIFT+S`, `CTRL+ALT+space`);
+/// GNOME's own syntax (`<Super>space`) is passed through.
 fn gnome_binding(shortcut: &str) -> Result<String> {
-    let mut binding = String::new();
-    let mut parts = shortcut.split('+').peekable();
-    while let Some(part) = parts.next() {
-        if parts.peek().is_none() {
-            if part.chars().count() != 1 || !part.chars().all(|c| c.is_ascii_alphanumeric()) {
-                bail!("shortcut must end with one letter or number");
-            }
-            binding.push(part.to_ascii_lowercase().chars().next().unwrap_or('c'));
-            continue;
-        }
-        binding.push_str(match part.to_ascii_uppercase().as_str() {
-            "SUPER" | "WIN" => "<Super>",
-            "CTRL" | "CONTROL" => "<Control>",
-            "ALT" => "<Alt>",
-            "SHIFT" => "<Shift>",
-            _ => bail!("unsupported shortcut modifier `{part}`"),
-        });
+    if shortcut.trim_start().starts_with('<') {
+        return Ok(shortcut.trim().to_owned());
     }
-    Ok(binding)
+
+    shortcut
+        .parse::<aujar_hotkeys::Trigger>()
+        .map(|trigger| trigger.gnome())
+        .map_err(anyhow::Error::msg)
 }
 
 pub fn remove() -> Result<()> {
@@ -216,6 +217,23 @@ pub fn remove() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bindings_from_settings_or_gnome_syntax() {
+        assert_eq!(
+            gnome_binding("SUPER+SHIFT+S").ok().as_deref(),
+            Some("<Super><Shift>s")
+        );
+        assert_eq!(
+            gnome_binding("CTRL+ALT+space").ok().as_deref(),
+            Some("<Control><Alt>space")
+        );
+        assert_eq!(
+            gnome_binding("<Super>space").ok().as_deref(),
+            Some("<Super>space")
+        );
+        assert!(gnome_binding("S").is_err());
+    }
 
     #[test]
     fn parses_gsettings_lists() {

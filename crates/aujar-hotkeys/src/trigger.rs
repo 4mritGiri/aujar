@@ -135,6 +135,66 @@ impl Trigger {
         }
     }
 
+    /// As the settings write it: `CTRL+ALT+space`, `SUPER+SHIFT+M`.
+    pub fn settings_text(&self) -> String {
+        let mut parts: Vec<String> = [
+            (self.ctrl, "CTRL"),
+            (self.alt, "ALT"),
+            (self.shift, "SHIFT"),
+            (self.super_key, "SUPER"),
+        ]
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, name)| name.to_owned())
+        .collect();
+
+        parts.push(match self.key {
+            Key::Letter(letter) => (letter as char).to_string(),
+            Key::Digit(digit) => digit.to_string(),
+            Key::Function(n) => format!("F{n}"),
+            Key::Space => "space".to_owned(),
+            Key::Tab => "Tab".to_owned(),
+            Key::Period => "period".to_owned(),
+            Key::Comma => "comma".to_owned(),
+            Key::Slash => "slash".to_owned(),
+            Key::Minus => "minus".to_owned(),
+            Key::Equal => "equal".to_owned(),
+        });
+
+        parts.join("+")
+    }
+
+    /// GNOME's binding syntax (`<Control><Alt>space`, `<Super><Shift>m`), for custom shortcuts.
+    pub fn gnome(&self) -> String {
+        let mut binding = String::new();
+
+        for (on, name) in [
+            (self.super_key, "<Super>"),
+            (self.ctrl, "<Control>"),
+            (self.alt, "<Alt>"),
+            (self.shift, "<Shift>"),
+        ] {
+            if on {
+                binding.push_str(name);
+            }
+        }
+
+        binding.push_str(&match self.key {
+            Key::Letter(letter) => (letter as char).to_ascii_lowercase().to_string(),
+            Key::Digit(digit) => digit.to_string(),
+            Key::Function(n) => format!("F{n}"),
+            Key::Space => "space".to_owned(),
+            Key::Tab => "Tab".to_owned(),
+            Key::Period => "period".to_owned(),
+            Key::Comma => "comma".to_owned(),
+            Key::Slash => "slash".to_owned(),
+            Key::Minus => "minus".to_owned(),
+            Key::Equal => "equal".to_owned(),
+        });
+
+        binding
+    }
+
     /// The XDG shortcuts syntax the portal suggests (`CTRL+ALT+space`, `LOGO+SHIFT+s`).
     pub fn xdg(&self) -> String {
         let mut parts = Vec::new();
@@ -213,6 +273,21 @@ impl fmt::Display for Trigger {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn settings_and_gnome_forms() {
+        let trigger: Trigger = "super+ctrl+shift+m".parse().unwrap();
+
+        assert_eq!(trigger.settings_text(), "CTRL+SHIFT+SUPER+M");
+        assert_eq!(trigger.gnome(), "<Super><Control><Shift>m");
+        assert_eq!(
+            "CTRL+ALT+space".parse::<Trigger>().unwrap().gnome(),
+            "<Control><Alt>space"
+        );
+        // What the settings write parses back to the same trigger.
+        assert_eq!(trigger.settings_text().parse::<Trigger>().unwrap(), trigger);
+    }
+
     use super::*;
 
     fn parse(text: &str) -> Trigger {

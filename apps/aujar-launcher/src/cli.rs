@@ -46,6 +46,16 @@ impl From<LauncherAction> for LauncherCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum RulerAction {
+    /// Register the Screen Ruler shortcut in GNOME Keyboard Shortcuts.
+    ShortcutInstall {
+        /// Modifier names followed by one key (default: the settings, CTRL+SHIFT+SUPER+M).
+        #[arg(long)]
+        keys: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum SnipAction {
     /// Let Aujar take screenshots without asking (GNOME): what "Allow" in GNOME's dialog
     /// stores, which cannot open for the background daemon. Needed for the snip overlay.
@@ -272,6 +282,8 @@ pub enum Command {
 
     /// Screen Ruler: freeze the screen and measure distances and boxes in pixels.
     Ruler {
+        #[command(subcommand)]
+        action: Option<RulerAction>,
         /// Wait this many seconds first (to open a menu or hover a tooltip).
         #[arg(long)]
         delay: Option<u64>,

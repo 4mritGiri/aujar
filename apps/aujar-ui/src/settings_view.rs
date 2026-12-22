@@ -272,6 +272,8 @@ pub struct SettingsView {
     dragging: Option<slider::SliderId>,
     /// The delete button waiting for its second click (see [`SettingsView::confirm_button`]).
     confirming: Option<SharedString>,
+    /// The global shortcut waiting for its new keys (Settings › General).
+    recording: Option<global_keys::HotkeyId>,
 }
 
 impl EventEmitter<SettingsChanged> for SettingsView {}
@@ -308,6 +310,7 @@ impl SettingsView {
             awake: awake::State::default(),
             backup: backup::State::default(),
             editing: None,
+            recording: None,
             nepse_key: nepse_key_status(),
             color_hex,
             sliders: TrackBounds::default(),
@@ -343,12 +346,14 @@ impl SettingsView {
 
     /// An inline editor is open and wants every key (the launcher forwards them).
     pub fn capturing_keys(&self) -> bool {
-        self.editing.is_some()
+        self.editing.is_some() || self.recording.is_some()
     }
 
     /// A key the launcher forwards while [`Self::capturing_keys`] is true.
     pub fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        if self.editing.is_some() {
+        if self.recording.is_some() {
+            self.record_key(event, cx);
+        } else if self.editing.is_some() {
             self.edit_key_down(event, cx);
         }
     }
@@ -1418,6 +1423,7 @@ mod awake;
 mod backup;
 mod files;
 mod general;
+mod global_keys;
 mod history;
 mod mouse_borders;
 mod nexdesk;

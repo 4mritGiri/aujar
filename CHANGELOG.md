@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Change the global shortcuts in Settings.** Settings › General › Global shortcuts lists the
+  launcher, Snip, Text Extractor, Screen Ruler, clipboard history and Color Picker keys: click
+  Change and press the new keys. Keys another Aujar shortcut already uses, or that would fire
+  while typing, are refused. On Windows and macOS the daemon lets go of the old keys and binds
+  the new ones within a few seconds, without a restart, and the row says whether it worked;
+  on GNOME the keys become its custom shortcut. The launcher's keys are a setting now
+  (`appearance.launcher_shortcut`).
+- **Screen Ruler shortcut.** Ctrl+Shift+Super+M (Ctrl+Shift+M on macOS) opens the ruler;
+  `snip.ruler_shortcut` changes it and `aujar ruler shortcut-install` sets it up on GNOME.
 - **Text Extractor reads Nepali and English together.** The new default language, Auto, reads
   both at once (Tesseract `eng+nep`), so mixed screens come out whole, including in Snip's OCR
   Text tab and Auto-Redact. Without Nepali data it reads English as before, and Settings ›
