@@ -16,6 +16,7 @@ mod mouse_borders;
 mod nepali_date;
 mod nexdesk;
 mod output;
+mod setup;
 mod shortcut;
 mod socket;
 mod text;

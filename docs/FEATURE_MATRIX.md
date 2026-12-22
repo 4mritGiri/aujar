@@ -84,8 +84,9 @@ the current target's machine-readable feature support report.
 | Release tarball + checksums on tag | ✅ configured | `.github/workflows/release.yml` |
 | systemd user unit, `.desktop` entry | ✅ | `packaging/` |
 | `.deb`, `.rpm`, tarball, Arch PKGBUILD | ✅ configured (CI builds them; unverified until the first run) | See [PACKAGING](PACKAGING.md) |
-| Windows ZIP with `install.ps1` / `uninstall.ps1` | ✅ configured | Per-user install, Start Menu, `PATH`, login (Run key). CI installs and removes it on every push; unsigned (SmartScreen warns) |
-| macOS `Aujar.app` (x86_64, Apple silicon) | ✅ configured | Built by `packaging/macos/make-app.sh` on every push; ad-hoc signed, not notarised; login via LaunchAgent |
+| Windows installer (`Setup.exe`, Inno Setup) | ✅ configured | Per-user install, Start Menu, `PATH`, login (Run key), Settings > Apps uninstall. CI installs, checks and uninstalls it on every push; unsigned (SmartScreen warns) |
+| macOS `Aujar.dmg` (x86_64, Apple silicon) | ✅ configured | Built by `packaging/macos/make-app.sh` on every push; ad-hoc signed, not notarised (one "Open Anyway"); login via LaunchAgent |
+| Automatic setup and diagnosis (`aujar setup`) | ✅ | Run by the Linux packages for logged-in people and at every login, and by the app when it opens on every platform; the launcher shows what is left |
 | Flatpak, AppImage, Nix | 📅 | Need the UI first |
 | Signed releases / SBOM / provenance | 📅 | v1.0 |
 | Integration tests (daemon + CLI) | 📅 | Only unit tests today (rename) |

@@ -3,21 +3,14 @@ set -e
 
 case "$1" in
     configure)
-        # Try to enable user services for the installing user
-        if [ -n "$SUDO_USER" ] && command -v systemctl >/dev/null 2>&1; then
-            # Enable services as the user who installed the package
-            su - "$SUDO_USER" -c 'systemctl --user enable aujar.service aujar-ui.service' 2>/dev/null || true
-        fi
-
-        # Enable system service for mouse-borders
-        if [ -f /usr/lib/systemd/system/aujar-mouse-borders.service ]; then
-            systemctl enable aujar-mouse-borders.service 2>/dev/null || true
-        fi
-
         # Mouse Borders, system side: the `aujar-mwb` user, the uinput module and the udev rule
         # that lets the `input` group use it. Nothing here touches any person's account: adding
         # someone to the `input` group (which lets their programs read every keystroke) is
         # asked for when they turn Mouse Borders on, or with `aujar mwb setup`.
+        if [ -f /usr/lib/systemd/system/aujar-mouse-borders.service ]; then
+            systemctl enable aujar-mouse-borders.service 2>/dev/null || true
+        fi
+
         if command -v systemd-sysusers >/dev/null 2>&1; then
             systemd-sysusers aujar-mouse-borders.conf 2>/dev/null || true
         fi
@@ -27,6 +20,15 @@ case "$1" in
         if command -v udevadm >/dev/null 2>&1; then
             udevadm control --reload-rules 2>/dev/null || true
             udevadm trigger --subsystem-match=misc --sysname-match=uinput 2>/dev/null || true
+        fi
+
+        # Start Aujar and finish its setup for the people logged in now (restart it on an
+        # upgrade); everyone else gets it at their next login through
+        # /etc/xdg/autostart/aujar-setup.desktop. Nobody has to run a command.
+        if [ -n "$2" ]; then
+            /usr/lib/aujar/aujar-sessions restart
+        else
+            /usr/lib/aujar/aujar-sessions start
         fi
         ;;
     abort-upgrade|abort-remove|abort-deconfigure)

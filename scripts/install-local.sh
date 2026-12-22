@@ -21,6 +21,8 @@ trap 'rm -rf "$desktop_tmp"' EXIT
 for entry in dev.aujar.Aujar aujar; do
     sed -e "s#^Exec=aujar #Exec=$HOME/.local/bin/aujar #" \
         -e "s#^TryExec=aujar\$#TryExec=$HOME/.local/bin/aujar#" \
+        -e "s#^Exec=aujar-ui\$#Exec=$HOME/.local/bin/aujar-ui#" \
+        -e "s#^TryExec=aujar-ui\$#TryExec=$HOME/.local/bin/aujar-ui#" \
         "packaging/desktop/$entry.desktop" > "$desktop_tmp/$entry.desktop"
     install -C -Dm644 "$desktop_tmp/$entry.desktop" \
         "$HOME/.local/share/applications/$entry.desktop"
@@ -34,21 +36,13 @@ mkdir -p "$HOME/.config/systemd/user"
 sed 's#^ExecStart=.*#ExecStart=%h/.local/bin/aujar daemon#' packaging/systemd/aujar.service \
     > "$HOME/.config/systemd/user/aujar.service"
 
-sed 's#^ExecStart=.*#ExecStart=%h/.local/bin/aujar-ui#' packaging/systemd/aujar-ui.service \
+sed 's#^ExecStart=.*#ExecStart=%h/.local/bin/aujar-ui --background#' packaging/systemd/aujar-ui.service \
     > "$HOME/.config/systemd/user/aujar-ui.service"
 
 # Shell completions (bash picks these up automatically; zsh needs the dir on fpath).
 "$HOME/.local/bin/aujar" completions bash | install -Dm644 /dev/stdin "$HOME/.local/share/bash-completion/completions/aujar"
 "$HOME/.local/bin/aujar" completions zsh  | install -Dm644 /dev/stdin "$HOME/.local/share/zsh/site-functions/_aujar"
 "$HOME/.local/bin/aujar" completions fish | install -Dm644 /dev/stdin "$HOME/.config/fish/completions/aujar.fish"
-
-# Register the default color picker shortcut when GNOME's shortcut schema is available.
-# Keep installation usable on other desktop environments; the Settings button reports the
-# same backend limitation there.
-if command -v gsettings >/dev/null 2>&1; then
-    "$HOME/.local/bin/aujar" color shortcut-install --keys SUPER+SHIFT+C \
-        || echo "Could not register Super+Shift+C; assign it in your desktop's keyboard settings."
-fi
 
 systemctl --user daemon-reload
 systemctl --user enable aujar.service aujar-ui.service
@@ -75,6 +69,10 @@ systemctl --user start aujar-ui.service
 if [ -t 0 ] && [ -t 1 ]; then
     "$HOME/.local/bin/aujar" mwb setup --ask || true
 fi
+
+# Everything else (GNOME extension and shortcuts, screenshot permission, start at login) and
+# a check of the result: the same `aujar setup` the packages and the app run by themselves.
+"$HOME/.local/bin/aujar" setup || true
 
 echo "Installed to ~/.local/bin/aujar (make sure ~/.local/bin is on your PATH)."
 echo "Daemon status: systemctl --user status aujar aujar-ui"

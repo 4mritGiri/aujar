@@ -1,14 +1,15 @@
 Aujar for Debian/Ubuntu
 =======================
 
-After installing this package, you need to enable and start the services:
+Nothing to set up by hand. Installing the package starts Aujar for the people logged in
+now, and everyone else gets it at their next login (/etc/xdg/autostart/aujar-setup.desktop
+runs `aujar setup --auto`). That also installs the GNOME extension and shortcuts and allows
+the screenshots Aujar Snip needs, once per version, for each person.
 
-    systemctl --user enable --now aujar.service aujar-ui.service
+Press Ctrl+Alt+Space for the launcher, or open Aujar from the applications menu.
 
-This will:
-- Start the Aujar daemon (background service)
-- Start the Aujar launcher UI
-- Allow you to use Ctrl+Alt+Space to show the launcher
+    aujar setup              what was checked, and anything left to do
+    aujar autostart disable  do not start Aujar at login for this account
 
 To share one keyboard and mouse between computers (Mouse Borders), turn on "Share keyboard
 and mouse" in the settings window, or run once:
@@ -16,15 +17,3 @@ and mouse" in the settings window, or run once:
     aujar mwb setup
 
 It asks for your password and gives your account access to the keyboard and mouse devices.
-
-If you don't enable the services, running `aujar launcher toggle` or
-clicking the Aujar desktop icon will result in "No launcher UI is subscribed".
-
----
-
-Alternatively, you can use the install-local.sh script for a fully automatic
-setup (recommended for most users):
-
-    ./scripts/install-local.sh
-
-This script handles building, installing, and enabling everything.

@@ -9,7 +9,8 @@ use std::process::Command;
 
 const SCHEMA: &str = "org.gnome.settings-daemon.plugins.media-keys";
 const LIST_KEY: &str = "custom-keybindings";
-const ENTRY_PATH: &str = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aujar/";
+pub(crate) const ENTRY_PATH: &str =
+    "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aujar/";
 pub(crate) const COLOR_ENTRY_PATH: &str =
     "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aujar-color/";
 const SNIP_ENTRY_PATH: &str =

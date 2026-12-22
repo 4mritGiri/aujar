@@ -752,6 +752,7 @@ dependencies = [
  "aujar-text-extractor",
  "clap",
  "clap_complete",
+ "serde",
  "serde_json",
  "tokio",
  "tracing",

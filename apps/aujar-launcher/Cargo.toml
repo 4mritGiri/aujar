@@ -37,6 +37,7 @@ aujar-mwb-cli = { workspace = true }
 aujar-rename = { workspace = true }
 aujar-text-extractor = { workspace = true }
 aujar-platform = { workspace = true }
+serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -51,7 +52,9 @@ license-file = ["../../LICENSE", "0"]
 extended-description = """\
 Aujar is a modular productivity toolkit for Linux desktops: a launcher, batch rename \
 and more, served by a small per-user daemon that talks to desktop UIs over a local socket. \
-\nAfter installing this package, enable both services with:\n  systemctl --user enable --now aujar.service aujar-ui.service\n\nThis will start the daemon and the launcher UI, allowing you to use the\nkeyboard shortcut (Ctrl+Alt+Space) to show the launcher."""
+\nNothing to set up by hand: installing starts Aujar for the people logged in, and \
+everyone else gets it at their next login. Press Ctrl+Alt+Space for the launcher; \
+`aujar setup` shows what was checked."""
 section = "utils"
 # `postinst` and `prerm` in this folder.
 maintainer-scripts = "debian"
@@ -68,6 +71,8 @@ assets = [
     ["../../packaging/systemd/aujar.service", "usr/lib/systemd/user/", "644"],
     ["../../packaging/systemd/aujar-ui.service", "usr/lib/systemd/user/", "644"],
     ["../../packaging/desktop/aujar.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/desktop/aujar-setup.desktop", "etc/xdg/autostart/", "644"],
+    ["../../packaging/linux/aujar-sessions", "usr/lib/aujar/", "755"],
     ["../../packaging/aujar/README.Debian", "usr/share/doc/aujar/README.Debian", "644"],
     ["../../packaging/desktop/dev.aujar.Aujar.desktop", "usr/share/applications/", "644"],
     ["../../packaging/icons/hicolor/256x256/apps/aujar.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
@@ -98,6 +103,8 @@ assets = [
     { source = "packaging/systemd/aujar-ui.service", dest = "/usr/lib/systemd/user/aujar-ui.service", mode = "0644" },
     { source = "packaging/desktop/dev.aujar.Aujar.desktop", dest = "/usr/share/applications/dev.aujar.Aujar.desktop", mode = "0644" },
     { source = "packaging/desktop/aujar.desktop", dest = "/usr/share/applications/aujar.desktop", mode = "0644" },
+    { source = "packaging/desktop/aujar-setup.desktop", dest = "/etc/xdg/autostart/aujar-setup.desktop", mode = "0644", config = true },
+    { source = "packaging/linux/aujar-sessions", dest = "/usr/lib/aujar/aujar-sessions", mode = "0755" },
     { source = "packaging/icons/hicolor/256x256/apps/aujar.png", dest = "/usr/share/icons/hicolor/256x256/apps/aujar.png", mode = "0644" },
     { source = "packaging/icons/hicolor/128x128/apps/aujar.png", dest = "/usr/share/icons/hicolor/128x128/apps/aujar.png", mode = "0644" },
     { source = "packaging/icons/hicolor/48x48/apps/aujar.png", dest = "/usr/share/icons/hicolor/48x48/apps/aujar.png", mode = "0644" },
@@ -119,4 +126,17 @@ systemd-sysusers aujar-mouse-borders.conf >/dev/null 2>&1 || :
 modprobe uinput >/dev/null 2>&1 || :
 udevadm control --reload-rules >/dev/null 2>&1 || :
 udevadm trigger --subsystem-match=misc --sysname-match=uinput >/dev/null 2>&1 || :
+# Start Aujar and finish its setup for the people logged in (restart it on an upgrade);
+# everyone else gets it at their next login (/etc/xdg/autostart/aujar-setup.desktop).
+if [ "$1" -gt 1 ]; then
+  /usr/lib/aujar/aujar-sessions restart || :
+else
+  /usr/lib/aujar/aujar-sessions start || :
+fi
+"""
+pre_uninstall_script = """
+# Only when Aujar goes away ($1 = 0), not on an upgrade.
+if [ "$1" -eq 0 ]; then
+  /usr/lib/aujar/aujar-sessions stop || :
+fi
 """

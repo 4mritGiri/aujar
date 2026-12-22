@@ -1,33 +1,17 @@
 # Aujar for Windows
 
-This archive has the Aujar launcher (`aujar-ui.exe`), the `aujar` command and daemon
-(`aujar.exe`), and scripts to install and remove them for your user account. No
-administrator rights are needed.
-
 ## Install
 
-Extract the ZIP, open PowerShell in the extracted folder, and run:
+Download `aujar-<version>-windows-x86_64-setup.exe` from the
+[latest release](https://github.com/4mritGiri/aujar/releases) and open it. No
+administrator rights are needed, and there is nothing to type.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1
-```
+Windows may say "Windows protected your PC" because the release is not signed: click
+**More info**, then **Run anyway**.
 
-The installer:
-
-- copies Aujar to `%LOCALAPPDATA%\Programs\Aujar`;
-- adds **Aujar** to the Start Menu, and that folder to your `PATH` (`-NoPath` skips this);
-- opens Aujar when you log in (`-NoAutostart` skips this; `aujar autostart enable|disable`
-  changes it later);
-- starts it.
-
-Run `install.ps1` from a newer release to upgrade. It stops the running Aujar first.
-
-Windows may show a SmartScreen warning because the release is not signed. Check the
-archive against the release's `SHA256SUMS` first:
-
-```powershell
-Get-FileHash .\aujar-<version>-windows-x86_64.zip -Algorithm SHA256
-```
+Setup installs Aujar for your account, adds it to the Start Menu, opens it at login (a box you
+can untick) and opens it. Aujar then checks and finishes its own setup and shows anything left
+for you in the launcher. Installing a newer version upgrades it in place.
 
 ## Use
 
@@ -38,17 +22,11 @@ Get-FileHash .\aujar-<version>-windows-x86_64.zip -Algorithm SHA256
 | `Win+Shift+X` | Aujar Snip: select part of the screen |
 | `Win+Shift+C` | Colour picker |
 
-Change them in the launcher's settings (`aujar launcher settings`). `aujar doctor` checks
-the daemon, the UI and the shortcuts. Logs are in `%LOCALAPPDATA%\Aujar\logs`.
-
-The launcher starts the daemon (`aujar.exe daemon`) itself. You can also run the daemon in a
-terminal to watch its log: `aujar daemon -v`.
+Open Aujar from the Start Menu at any time to show the launcher. Change the shortcuts in its
+settings. `aujar setup` repeats the checks and prints them; logs are in
+`%LOCALAPPDATA%\Aujar\logs`.
 
 ## Remove
 
-```powershell
-powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\Aujar\uninstall.ps1"
-```
-
-Your settings (`%APPDATA%\Aujar`) and history (`%LOCALAPPDATA%\Aujar`) are kept. Add
-`-RemoveData` to delete them too.
+Settings → Apps → Installed apps → Aujar → Uninstall. Your settings (`%APPDATA%\Aujar`) and
+history (`%LOCALAPPDATA%\Aujar`) are kept; delete those folders to remove everything.

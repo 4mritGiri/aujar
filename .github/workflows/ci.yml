@@ -106,8 +106,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build -p aujar-ui
       - run: cargo test -p aujar-ui
-      # The release packages, from these debug builds: Aujar.app on macOS; on Windows the
-      # install script into a scratch folder (autostart included), then the uninstall script.
+      # The release packages, from these debug builds: Aujar.dmg on macOS, Setup.exe on
+      # Windows.
       - run: cargo build -p aujar-launcher-app
       # Universal (Intel + Apple silicon): the runner is Intel, and macOS 27 and later run only
       # on Apple silicon, so the test build must run natively on both.
@@ -122,33 +122,37 @@ jobs:
               -output "target/universal/$program"
             lipo -info "target/universal/$program"
           done
-          packaging/macos/make-app.sh target/universal 0.0.0 "$RUNNER_TEMP/Aujar.zip"
-          unzip -l "$RUNNER_TEMP/Aujar.zip"
-      - name: Install and remove with the Windows scripts
+          packaging/macos/make-app.sh target/universal 0.0.0 "$RUNNER_TEMP/Aujar.dmg"
+          hdiutil imageinfo "$RUNNER_TEMP/Aujar.dmg" | head -5
+      # The installer, from these debug builds: installed silently, Aujar's own setup and
+      # diagnosis run on it (`aujar setup`), then uninstalled.
+      - name: Install, check and uninstall with Setup.exe
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $stage = Join-Path $env:RUNNER_TEMP 'aujar-stage'
-          $dest = Join-Path $env:RUNNER_TEMP 'Aujar'
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item target/debug/aujar.exe, target/debug/aujar-ui.exe, LICENSE, packaging/windows/* -Destination $stage
-          & "$stage/install.ps1" -Destination $dest -NoStart
-          if (-not (Test-Path "$dest/aujar-ui.exe")) { throw 'install.ps1 did not install Aujar' }
+          packaging/windows/make-installer.ps1 -BinDir target/debug -Version 0.0.0 -OutDir "$env:RUNNER_TEMP/setup" -Name Aujar-Setup-test
+          $setup = Join-Path $env:RUNNER_TEMP 'setup/Aujar-Setup-test.exe'
+          Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          $dest = Join-Path $env:LOCALAPPDATA 'Programs/Aujar'
+          if (-not (Test-Path "$dest/aujar-ui.exe")) { throw 'Setup did not install Aujar' }
           if (-not (Test-Path "$([Environment]::GetFolderPath('Programs'))/Aujar.lnk")) { throw 'no Start Menu entry' }
           reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v Aujar
-          if ($LASTEXITCODE -ne 0) { throw 'autostart was not enabled' }
-          & "$dest/uninstall.ps1" -Destination $dest
-          if (Test-Path $dest) { throw 'uninstall.ps1 left the program folder' }
+          if ($LASTEXITCODE -ne 0) { throw 'opening at login was not set up' }
+          & "$dest/aujar.exe" setup
+          Start-Process "$dest/unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          # The uninstaller hands over to a copy of itself: wait for it to finish.
+          for ($i = 0; $i -lt 30 -and (Test-Path "$dest/aujar-ui.exe"); $i++) { Start-Sleep 1 }
+          if (Test-Path "$dest/aujar-ui.exe") { throw 'uninstalling left Aujar behind' }
           reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v Aujar
-          if ($LASTEXITCODE -eq 0) { throw 'autostart was not disabled' }
+          if ($LASTEXITCODE -eq 0) { throw 'uninstalling left the login entry' }
           exit 0
       # Test builds for people trying Aujar before a release (debug: slower than a release).
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: aujar-test-${{ runner.os == 'Windows' && 'windows' || 'macos' }}
           path: |
-            ${{ runner.temp }}/Aujar.zip
-            ${{ runner.temp }}/aujar-stage
+            ${{ runner.temp }}/Aujar.dmg
+            ${{ runner.temp }}/setup/Aujar-Setup-test.exe
           if-no-files-found: ignore
           retention-days: 14
 
@@ -192,10 +196,18 @@ jobs:
           dpkg-deb --contents target/debian/*.deb
           rpm -qpi target/generate-rpm/*.rpm
           rpm -qpl target/generate-rpm/*.rpm
+          rpm -qp --scripts target/generate-rpm/*.rpm
       - name: Install the deb
         run: |
           sudo apt-get install -y ./target/debian/*.deb
           aujar --help
           test -f /usr/lib/systemd/user/aujar.service
           test -f /usr/share/applications/dev.aujar.Aujar.desktop
+          # Started and set up at login with no command to run.
+          test -f /etc/xdg/autostart/aujar-setup.desktop
+          test -x /usr/lib/aujar/aujar-sessions
+          grep -q -- '--background' /usr/lib/systemd/user/aujar-ui.service
+          # Upgrading and removing run the session scripts; neither may fail the transaction.
+          sudo apt-get install -y --reinstall ./target/debian/*.deb
+          sudo apt-get remove -y aujar
 

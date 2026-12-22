@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# Build Aujar.app from release binaries, and zip it.
+# Build Aujar.app from release binaries, as a disk image or a zip.
 #
-#   packaging/macos/make-app.sh <binaries dir> <version> <output zip>
+#   packaging/macos/make-app.sh <binaries dir> <version> <output .dmg or .zip>
+#
+# The disk image is what people download: open it, drag Aujar onto Applications, open Aujar.
+# Aujar finishes its own setup when it first opens (`aujar setup --auto`: start at login, the
+# Accessibility prompt), so there is no command to run.
 #
 # <binaries dir> holds `aujar` and `aujar-ui` (e.g. target/aarch64-apple-darwin/release).
 # Runs on macOS (sips, iconutil, codesign, ditto). The bundle is signed ad hoc: Gatekeeper
@@ -12,7 +16,7 @@ set -euo pipefail
 
 bin_dir=${1:?binaries directory}
 version=${2:?version}
-output=${3:?output zip}
+output=${3:?output .dmg or .zip}
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -47,8 +51,19 @@ cp "$root/LICENSE" "$app/Contents/Resources/"
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
 
-# The archive: Aujar.app and its install notes side by side.
-cp "$here/README.md" "$stage/"
 mkdir -p "$(dirname "$output")"
-ditto -c -k --sequesterRsrc "$stage" "$output"
+
+case "$output" in
+    *.dmg)
+        # Aujar.app next to a shortcut to Applications: drag one onto the other.
+        ln -s /Applications "$stage/Applications"
+        hdiutil create -volname "Aujar" -srcfolder "$stage" -ov -format UDZO "$output"
+        ;;
+    *)
+        # Aujar.app and its install notes side by side.
+        cp "$here/README.md" "$stage/"
+        ditto -c -k --sequesterRsrc "$stage" "$output"
+        ;;
+esac
+
 echo "built $output"

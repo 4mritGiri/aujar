@@ -3,10 +3,18 @@ post_install() {
   modprobe uinput 2>/dev/null || true
   udevadm trigger --subsystem-match=misc --sysname-match=uinput 2>/dev/null || true
 
-  echo "==> Mouse Borders: turn on \"Share keyboard and mouse\" in Aujar's settings, or run"
-  echo "    'aujar mwb setup' once, to allow keyboard and mouse access for your account."
+  # Start Aujar and finish its setup for the people logged in now; everyone else gets it at
+  # their next login (/etc/xdg/autostart/aujar-setup.desktop). No command to run.
+  /usr/lib/aujar/aujar-sessions start
 }
 
 post_upgrade() {
-  post_install
+  modprobe uinput 2>/dev/null || true
+  udevadm trigger --subsystem-match=misc --sysname-match=uinput 2>/dev/null || true
+
+  /usr/lib/aujar/aujar-sessions restart
+}
+
+pre_remove() {
+  /usr/lib/aujar/aujar-sessions stop
 }

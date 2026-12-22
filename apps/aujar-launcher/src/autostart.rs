@@ -218,6 +218,54 @@ pub fn opted_out() -> bool {
     opt_out_marker().exists()
 }
 
+/// Whether Aujar already opens at login for this account.
+pub fn is_registered() -> bool {
+    let quiet = |program: &str, args: &[&str]| {
+        Command::new(program)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+
+    match Os::current() {
+        Os::Linux => quiet(
+            "systemctl",
+            &[
+                "--user",
+                "is-enabled",
+                "--quiet",
+                "aujar.service",
+                "aujar-ui.service",
+            ],
+        ),
+        Os::MacOs => {
+            let Some(ui) = std::env::current_exe().ok().as_deref().and_then(ui_beside) else {
+                return false;
+            };
+
+            plist_path(&|name| std::env::var_os(name)).is_ok_and(|path| {
+                std::fs::read_to_string(path).is_ok_and(|text| text == launch_agent_plist(&ui))
+            })
+        }
+        Os::Windows => {
+            let Some(ui) = std::env::current_exe().ok().as_deref().and_then(ui_beside) else {
+                return false;
+            };
+
+            Command::new("reg")
+                .args(["query", RUN_KEY, "/v", RUN_VALUE])
+                .output()
+                .is_ok_and(|output| {
+                    output.status.success()
+                        && String::from_utf8_lossy(&output.stdout)
+                            .contains(&ui.display().to_string())
+                })
+        }
+    }
+}
+
 /// `aujar autostart enable`.
 pub fn enable() -> Result<String> {
     let _ = std::fs::remove_file(opt_out_marker());
@@ -253,8 +301,11 @@ pub fn disable() -> Result<String> {
         let _ = std::fs::create_dir_all(parent);
     }
 
-    std::fs::write(&marker, "Aujar does not open at login: `aujar autostart enable`\n")
-        .with_context(|| format!("cannot write {}", marker.display()))?;
+    std::fs::write(
+        &marker,
+        "Aujar does not open at login: `aujar autostart enable`\n",
+    )
+    .with_context(|| format!("cannot write {}", marker.display()))?;
 
     let plan = plan_disable(Os::current(), &|name| std::env::var_os(name))?;
 

@@ -1,51 +1,30 @@
 # Aujar for macOS
 
-`Aujar.app` is the launcher. It brings the `aujar` command and daemon inside it
-(`Aujar.app/Contents/MacOS/aujar`).
-
 ## Install
 
-1. Unzip the archive and move **Aujar.app** to **Applications**.
-2. The release is not notarised, so macOS refuses the first open ("Apple could not verify
-   Aujar is free of malware"). Either run once in Terminal:
+1. Download `aujar-<version>-macos-aarch64.dmg` (Apple silicon) or `-macos-x86_64.dmg` (Intel)
+   from the [latest release](https://github.com/4mritGiri/aujar/releases) and open it.
+2. Drag **Aujar** onto **Applications**.
+3. Open Aujar from Applications.
 
-   ```sh
-   /usr/bin/xattr -dr com.apple.quarantine /Applications/Aujar.app
-   ```
+The first open stops at "Apple could not verify Aujar", because the release is not
+notarised (that needs a paid Apple Developer ID). Open **System Settings → Privacy &
+Security**, scroll down, click **Open Anyway** next to the message about Aujar, and confirm.
+macOS remembers this; it is the only time.
 
-   (The full path matters: the `xattr` that Python's pip installs has no `-r`.)
-
-   or try to open it, then go to System Settings → Privacy & Security, scroll down and click
-   **Open Anyway** next to the message about Aujar. (Control-click → Open no longer does this
-   since macOS 15.)
-
-   Check the archive against the release's `SHA256SUMS` first (`shasum -a 256 <zip>`).
-3. Open Aujar. It has no Dock icon; press `Option+Space` to open the launcher.
-4. Open it at every login:
-
-   ```sh
-   /Applications/Aujar.app/Contents/MacOS/aujar autostart enable
-   ```
-
-   For the `aujar` command in your terminal, link it onto your `PATH`:
-
-   ```sh
-   sudo ln -sf /Applications/Aujar.app/Contents/MacOS/aujar /usr/local/bin/aujar
-   ```
+Aujar then sets itself up: it opens at every login, asks for **Accessibility** (for its
+shortcuts) and shows the launcher. Anything still left for you is shown in the launcher.
+There is nothing to type in Terminal.
 
 ## Permissions
 
-macOS asks for these the first time a feature needs them. Allow them for **Aujar** in
-System Settings → Privacy & Security:
+macOS asks for these itself. Allow them for **Aujar**:
 
-| Permission | Needed for |
-|---|---|
-| Accessibility | The global shortcuts (`Option+Space`, clipboard history, Snip, colour picker) |
-| Screen Recording | Aujar Snip, the Text Extractor and the colour picker |
-| Automation (System Events) | Restart, shut down, log out and dark mode from the launcher |
-
-After allowing Accessibility, quit Aujar (`pkill -x aujar-ui; pkill -x aujar`) and open it
-again so the shortcuts start working.
+| Permission | When macOS asks | Needed for |
+|---|---|---|
+| Accessibility | when Aujar first opens | The global shortcuts. They start working as soon as you allow it |
+| Screen Recording | the first time you snip | Aujar Snip, the Text Extractor and the colour picker |
+| Automation (System Events) | the first time you use one | Restart, shut down, log out and dark mode from the launcher |
 
 ## Use
 
@@ -56,17 +35,12 @@ again so the shortcuts start working.
 | `Ctrl+Shift+S` | Aujar Snip: select part of the screen |
 | `Ctrl+Shift+C` | Colour picker |
 
-Change them in the launcher's settings (`aujar launcher settings`). `aujar doctor` checks
-the daemon, the UI and the shortcuts. Logs are in
-`~/Library/Application Support/Aujar/logs`.
+Open Aujar again at any time to show the launcher. It has no Dock icon. The `aujar` command is
+inside the app: `/Applications/Aujar.app/Contents/MacOS/aujar setup` repeats the checks and
+prints them; logs are in `~/Library/Application Support/Aujar/logs`.
 
 ## Remove
 
-```sh
-/Applications/Aujar.app/Contents/MacOS/aujar autostart disable
-pkill -x aujar-ui; pkill -x aujar
-rm -rf /Applications/Aujar.app
-```
-
-Settings and history are in `~/Library/Application Support/Aujar`. Delete that folder too
-to remove everything.
+Quit Aujar (`aujar` and `aujar-ui` in Activity Monitor), then drag Aujar from Applications to
+the Bin and remove `~/Library/LaunchAgents/dev.aujar.Aujar.plist`. Settings and history are in
+`~/Library/Application Support/Aujar`.

@@ -31,47 +31,36 @@ small, sharp desktop utilities.
 
 ## Install
 
+Install it and open it: there is nothing to type. Aujar checks and finishes its own setup
+(start at login, shortcuts, the GNOME extension, permissions) and shows anything left for you
+in the launcher. `aujar setup` repeats the checks and prints them.
+
 ### Linux
 
-Download the `.deb`, `.rpm` or tarball from the
-[latest release](https://github.com/4mritGiri/aujar/releases) (see
-[docs/PACKAGING.md](docs/PACKAGING.md)), or build and install for your user with
-`scripts/install-local.sh`. Then start the daemon and the launcher UI:
-
-```bash
-systemctl --user enable --now aujar.service aujar-ui.service
-```
-
-Press **Ctrl+Alt+Space** for the launcher. On GNOME, also install the Aujar Shell extension
-(clipboard history, window switching, the Nepali date in the top bar, Awake in Quick
-Settings), then log out and back in:
-
-```bash
-aujar gnome-extension install
-```
+Download the `.deb` or `.rpm` from the
+[latest release](https://github.com/4mritGiri/aujar/releases) and open it with your software
+installer (or `sudo apt install ./aujar_<version>_<arch>.deb`, `sudo dnf install
+./aujar-<version>.<arch>.rpm`); on Arch, build `packaging/arch/PKGBUILD`. Aujar starts right
+away for everyone logged in, and at login for everyone else. Press **Ctrl+Alt+Space** for the
+launcher, or open Aujar from the applications menu. On GNOME the extension (clipboard history,
+window switching, the Nepali date, Awake in Quick Settings) is installed for you and starts at
+your next login. From source: `scripts/install-local.sh`. See
+[docs/PACKAGING.md](docs/PACKAGING.md).
 
 ### Windows
 
-Download `aujar-<version>-windows-x86_64.zip` from the
-[latest release](https://github.com/4mritGiri/aujar/releases), extract it, and in PowerShell
-in that folder run:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1
-```
-
-It installs for your user (no administrator rights), adds Aujar to the Start Menu and your
-`PATH`, opens it at login and starts it. Press **Ctrl+Alt+Space** for the launcher. See
-[packaging/windows/README.md](packaging/windows/README.md).
+Download `aujar-<version>-windows-x86_64-setup.exe` from the
+[latest release](https://github.com/4mritGiri/aujar/releases) and open it (no administrator
+rights; the release is not signed, so on "Windows protected your PC" click **More info**,
+**Run anyway**). Press **Ctrl+Alt+Space** for the launcher. Uninstall from Settings > Apps.
+See [packaging/windows/README.md](packaging/windows/README.md).
 
 ### macOS
 
-Download `aujar-<version>-macos-aarch64.zip` (Apple silicon) or `-macos-x86_64.zip` (Intel),
-move **Aujar.app** to Applications and open it (the release is not notarised: run
-`/usr/bin/xattr -dr com.apple.quarantine /Applications/Aujar.app` once, or click **Open Anyway** in
-System Settings → Privacy & Security). Press **Option+Space** for the launcher, and allow Accessibility and Screen
-Recording when macOS asks. `Aujar.app/Contents/MacOS/aujar autostart enable` opens it at login.
-See [packaging/macos/README.md](packaging/macos/README.md).
+Download `aujar-<version>-macos-aarch64.dmg` (Apple silicon) or `-macos-x86_64.dmg` (Intel),
+drag Aujar onto Applications and open it. The release is not notarised, so the first time
+click **Open Anyway** in System Settings > Privacy & Security. Allow Accessibility when macOS
+asks, then press **Option+Space**. See [packaging/macos/README.md](packaging/macos/README.md).
 
 Something not working? Run `aujar doctor`, see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md),
 and [open a bug report](https://github.com/4mritGiri/aujar/issues/new?template=bug_report.yml)

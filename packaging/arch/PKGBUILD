@@ -75,6 +75,12 @@ package() {
   install -Dm644 packaging/modules-load/aujar-mouse-borders.conf \
     "$pkgdir/usr/lib/modules-load.d/aujar-mouse-borders.conf"
 
+  # Start and set up Aujar for the people logged in (aujar.install) and at every login.
+  install -Dm755 packaging/linux/aujar-sessions \
+    "$pkgdir/usr/lib/aujar/aujar-sessions"
+  install -Dm644 packaging/desktop/aujar-setup.desktop \
+    "$pkgdir/etc/xdg/autostart/aujar-setup.desktop"
+
   # Desktop entries
   install -Dm644 packaging/desktop/aujar.desktop \
     "$pkgdir/usr/share/applications/aujar.desktop"

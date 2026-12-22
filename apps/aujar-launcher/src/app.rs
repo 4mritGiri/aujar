@@ -144,6 +144,8 @@ pub async fn run() -> Result<()> {
 
         Command::Doctor { dev } => doctor(dev).await?,
 
+        Command::Setup { auto } => crate::setup::run(auto).await?,
+
         Command::Autostart { action } => {
             let message = match action {
                 AutostartAction::Enable => crate::autostart::enable(),

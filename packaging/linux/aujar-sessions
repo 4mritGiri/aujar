@@ -1,0 +1,66 @@
+#!/bin/sh
+# Installed as /usr/lib/aujar/aujar-sessions and run as root by the package scripts (.deb,
+# .rpm, Arch), for the people logged in to a graphical session right now:
+#
+#   start    after installing: start Aujar and finish its setup (`aujar setup --auto`)
+#   restart  after upgrading: restart the running daemon and launcher on the new version,
+#            then the setup (the new version's one-time changes)
+#   stop     before removing: stop the daemon and the launcher
+#
+# Everyone else gets Aujar at their next login (/etc/xdg/autostart/aujar-setup.desktop), so
+# nobody has to run a command. Runs inside each person's own systemd user manager (systemd
+# 248 or later); quietly does nothing where that is not possible. Never fails the package
+# transaction.
+set -u
+
+action=${1:-start}
+
+# People with a session on a seat (a graphical login), once each.
+graphical_users() {
+    command -v loginctl >/dev/null 2>&1 || return 0
+
+    loginctl list-sessions --no-legend 2>/dev/null |
+        while read -r _session _uid user seat _rest; do
+            case "$seat" in
+                seat*) echo "$user" ;;
+            esac
+        done | sort -u
+}
+
+as_user() {
+    user=$1
+    shift
+    timeout 60 "$@" --machine="$user@" >/dev/null 2>&1 || true
+}
+
+setup_for() {
+    command -v systemd-run >/dev/null 2>&1 || return 0
+    # In the person's user manager, so it has their desktop's environment (display, D-Bus).
+    timeout 60 systemd-run --user --machine="$1@" --quiet --collect \
+        /usr/bin/aujar setup --auto >/dev/null 2>&1 || true
+}
+
+for user in $(graphical_users); do
+    [ "$user" = root ] && continue
+
+    case "$action" in
+        start)
+            setup_for "$user"
+            ;;
+        restart)
+            as_user "$user" systemctl --user try-restart aujar.service aujar-ui.service
+            setup_for "$user"
+            ;;
+        stop)
+            as_user "$user" systemctl --user stop aujar-ui.service aujar.service
+            ;;
+    esac
+done
+
+if [ "$action" = stop ]; then
+    # Copies started without systemd (no units enabled): their program is going away.
+    pkill -x aujar-ui >/dev/null 2>&1 || true
+    pkill -f '^/usr/bin/aujar daemon' >/dev/null 2>&1 || true
+fi
+
+exit 0

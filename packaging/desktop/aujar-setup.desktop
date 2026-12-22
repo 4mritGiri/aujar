@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Aujar
+Comment=Start Aujar and finish setting it up for this account
+# Installed in /etc/xdg/autostart by the packages: at each login it starts the daemon and the
+# launcher if nothing else did, and makes the one-time setup (once per version). Fast and
+# quiet when everything is in place; `aujar autostart disable` makes it start nothing.
+Exec=aujar setup --auto
+TryExec=aujar
+Icon=aujar
+NoDisplay=true
+Terminal=false
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=3
+X-KDE-autostart-after=panel

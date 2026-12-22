@@ -26,13 +26,24 @@ The GPUI launcher UI (`apps/aujar-ui`, the `aujar-ui` program) ships in the `.de
 
 ## Installing
 
-After installing any package, enable the per-user daemon and the launcher UI (no root
-needed), and on GNOME the Shell extension (then log out and back in):
+Nothing to run after installing. Each package:
 
-```bash
-systemctl --user enable --now aujar.service aujar-ui.service
-aujar gnome-extension install
-```
+- starts Aujar, and runs `aujar setup --auto`, for every person logged in to a graphical
+  session now (`/usr/lib/aujar/aujar-sessions`, inside each person's systemd user manager);
+- installs `/etc/xdg/autostart/aujar-setup.desktop`, which does the same for everyone at
+  login, on every desktop. With systemd it enables the user units; without, it starts
+  `aujar daemon` and `aujar-ui` itself;
+- restarts the running Aujar on an upgrade, and stops it on removal.
+
+`aujar setup --auto` checks and fixes what Aujar needs for that person: starting at login
+(unless `aujar autostart disable`), the daemon and launcher running, and on GNOME the Shell
+extension, the clipboard and colour picker shortcuts and the screenshot permission (once per
+version, so removing one afterwards is respected). It saves a report (`setup.json` in the
+state folder) that the launcher shows when something is left for the person. `aujar setup`
+prints the same checks.
+
+Windows (`Setup.exe`, Inno Setup) and macOS (`Aujar.app` in a disk image) do the same: the
+app runs `aujar setup --auto` when it opens.
 
 | Distro family | Command |
 |---|---|
@@ -47,7 +58,7 @@ Release assets and `SHA256SUMS` are attached to each GitHub release:
 
 | Deliverable | Linux | macOS | Windows |
 |---|---|---|---|
-| Aujar desktop (`aujar`, `aujar-ui`) | `.deb`, `.rpm`, `.tar.gz` (`x86_64`, `aarch64`) | `Aujar.app` in a `.zip` (Intel, Apple Silicon) | `.zip` with `install.ps1` (`x86_64`) |
+| Aujar desktop (`aujar`, `aujar-ui`) | `.deb`, `.rpm`, `.tar.gz` (`x86_64`, `aarch64`) | `Aujar.app` in a `.dmg` (Intel, Apple Silicon) | `-setup.exe` installer (`x86_64`) |
 | NexDesk, pinned (`nexdesk`, `nexdesk-rdp`) | `.deb`, `.tar.gz` (`x86_64`, `aarch64`) | — | — |
 | Mouse Borders (`aujar-mwb`) | `.tar.gz` (`x86_64`, `aarch64`) | `.tar.gz` (Intel, Apple Silicon) | `.zip` (`x86_64`) |
 
@@ -72,10 +83,11 @@ Metadata lives in `apps/aujar-launcher/Cargo.toml` (`[package.metadata.deb]` and
 ## Automation
 
 - Every PR builds the `.deb` and `.rpm`, lists their contents, and installs the `.deb` on Ubuntu
-  (`.github/workflows/ci.yml`, job `package`). The `aujar-ui` job also builds `Aujar.app` on
-  macOS, and on Windows installs Aujar with `install.ps1` and removes it with `uninstall.ps1`.
+  (`.github/workflows/ci.yml`, job `package`). The `aujar-ui` job also builds the `.dmg` on
+  macOS, and on Windows builds `Setup.exe`, installs Aujar silently, runs `aujar setup` on it
+  and uninstalls it.
 - Releases are cut by the Release workflow (`.github/workflows/release.yml`), never by hand. It
-  builds the Linux desktop packages, the Windows archive and `Aujar.app`, native Mouse Borders
+  builds the Linux desktop packages, the Windows installer and the macOS disk images, native Mouse Borders
   archives for all three, and checksums, and publishes a GitHub release. Until v1.0 each release is marked as a
   pre-release, and its notes are the version's section of `CHANGELOG.md`.
 
@@ -104,8 +116,8 @@ Metadata lives in `apps/aujar-launcher/Cargo.toml` (`[package.metadata.deb]` and
 | `.deb` (x86_64, aarch64) | ✅ configured | `cargo-deb`; not yet verified on a published release |
 | `.rpm` (x86_64, aarch64) | ✅ configured | `cargo-generate-rpm`; asset-path handling to be confirmed on the first CI run |
 | Tarball + `SHA256SUMS` | ✅ configured | |
-| Windows archive + `install.ps1` (x86_64) | ✅ configured | CI installs and uninstalls it on every push; unsigned |
-| macOS `Aujar.app` (x86_64, aarch64) | ✅ configured | `packaging/macos/make-app.sh`, run by CI on every push; ad-hoc signed, not notarised |
+| Windows installer, `Setup.exe` (x86_64) | ✅ configured | `packaging/windows/aujar.iss` (Inno Setup); CI installs, checks and uninstalls it on every push; unsigned |
+| macOS `Aujar.dmg` (x86_64, aarch64) | ✅ configured | `packaging/macos/make-app.sh`, run by CI on every push; ad-hoc signed, not notarised |
 | Mouse Borders macOS archive (x86_64, aarch64) | ✅ configured | native GitHub macOS runners |
 | Mouse Borders Windows archive (x86_64) | ✅ configured | native GitHub Windows runner |
 | Arch `PKGBUILD` | ✅ provided | replace `sha256sums`; AUR submission 📅 |

@@ -11,7 +11,9 @@ StartLimitBurst=5
 [Service]
 Type=simple
 # Packaged path. Source installs use scripts/install-local.sh, which rewrites this line.
-ExecStart=/usr/bin/aujar-ui
+# --background: started at login, it stays out of sight until the shortcut (opened from the
+# app menu instead, it shows the launcher).
+ExecStart=/usr/bin/aujar-ui --background
 # `always`, not `on-failure`: if the UI ever exits cleanly it must come back for the next shortcut.
 Restart=always
 RestartSec=2

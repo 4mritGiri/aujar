@@ -5,18 +5,30 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
-- **Aujar for Windows and macOS, packaged.** Each release now has
-  `aujar-<version>-windows-x86_64.zip`, which holds the launcher, the `aujar` command and an
-  `install.ps1` that installs for your user (no administrator rights): Start Menu entry,
-  `PATH`, opening at login. `uninstall.ps1` removes it. The release also has
-  `aujar-<version>-macos-<arch>.zip` with **Aujar.app** for Intel and Apple silicon: no Dock
-  icon, ad-hoc signed, not notarised. CI builds the app and runs the Windows install and
-  uninstall on every push.
+- **Install and open: nothing to type, on every platform.** Aujar checks and finishes its own
+  setup: start at login, the daemon and launcher running, the GNOME extension and shortcuts,
+  and the screenshot permission. It also diagnoses what it cannot fix (a system permission, an
+  app run from its disk image), and the launcher shows that. The packages and the app run it
+  as `aujar setup --auto`; `aujar setup` prints the same checks.
+  - **Linux** (`.deb`, `.rpm`, Arch): installing starts Aujar for everyone logged in, and
+    `/etc/xdg/autostart/aujar-setup.desktop` does it at every login, on any desktop, with or
+    without systemd. Upgrades restart it, and removing it stops it. Before, you had to run
+    `systemctl --user enable --now …` and `aujar gnome-extension install`, and an upgrade
+    disabled the services. The applications menu entry opens the launcher, starting Aujar if
+    needed.
+  - **Windows:** `aujar-<version>-windows-x86_64-setup.exe`, a normal installer (Inno Setup):
+    per user, no administrator rights, Start Menu, `PATH`, opening at login (a box you can
+    untick), uninstall from Settings > Apps. CI installs it, runs `aujar setup` and uninstalls
+    it on every push.
+  - **macOS:** `aujar-<version>-macos-<arch>.dmg`. Drag Aujar to Applications and open it.
+    It opens at login from then on, and the Accessibility prompt comes up by itself. The
+    release is not notarised, so the first open needs one click on **Open Anyway**.
 - **The launcher starts the daemon on Windows and macOS.** There is no systemd there, so the
   UI starts the `aujar daemon` beside it when none answers. Opening Aujar from the Start Menu
   or Applications is all it takes.
 - **`aujar autostart enable|disable`:** opens Aujar at login. Windows uses a Run key value,
-  macOS a LaunchAgent, and Linux the packaged systemd user units.
+  macOS a LaunchAgent, and Linux the packaged systemd user units. `disable` is remembered, so
+  the automatic setup never turns it back on.
 - **Windows and macOS: applications in the launcher.** Windows lists the Start Menu's shortcuts
   (yours and everyone's; uninstallers, help links and Startup items left out) and opens them as
   the Start Menu does; macOS lists the `.app` bundles in the Applications folders and opens
@@ -63,7 +75,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   as in the file manager (not on network locations, where counting would be slow).
 
 ### Changed
-- **Opening Aujar shows the launcher (Windows and macOS).** It used to start with no window
+- **Opening Aujar shows the launcher.** It used to start with no window
   and no Dock icon, so opening it seemed to do nothing until the shortcut worked. Opening it
   again while it runs also shows the launcher. At login (`aujar autostart`) it starts with
   `--background` and stays out of sight.

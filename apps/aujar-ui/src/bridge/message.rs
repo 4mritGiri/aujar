@@ -11,6 +11,8 @@ use crate::snip;
 /// Bridge thread -> UI thread.
 pub enum UiMessage {
     Launcher(LauncherCommand),
+    /// What the automatic setup (`aujar setup --auto`) left for the person; `None`: nothing.
+    SetupNotice(Option<String>),
     Results {
         query: String,
         results: Vec<SearchHit>,

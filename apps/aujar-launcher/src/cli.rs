@@ -171,6 +171,14 @@ pub enum Command {
         action: LauncherAction,
     },
 
+    /// Check everything Aujar needs here, fix what it can, and say what is left. Runs by itself
+    /// after installing and when Aujar starts; `--auto` is that unattended run.
+    Setup {
+        /// Unattended: make one-time changes once per version, print only the summary.
+        #[arg(long)]
+        auto: bool,
+    },
+
     /// Open Aujar when you log in (Windows Run key, macOS LaunchAgent, systemd user units on
     /// Linux), or stop doing so.
     Autostart {

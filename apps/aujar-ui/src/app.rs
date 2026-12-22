@@ -36,15 +36,13 @@ pub fn run() {
     // GPUI's own messages arrive through the same path.
     aujar_log::init_desktop("aujar-ui");
 
-    // `--background`: started at login (`aujar autostart`), so stay out of sight until the
-    // shortcut. Without it on Windows and macOS the user opened Aujar, and the launcher shows.
-    #[cfg(not(target_os = "linux"))]
+    // `--background`: started at login (`aujar autostart`, the systemd unit), so stay out of
+    // sight until the shortcut. Without it the user opened Aujar, and the launcher shows.
     let background = std::env::args_os().skip(1).any(|arg| arg == "--background");
 
     let Some(_instance) = ensure_single_instance() else {
-        // Windows: opening Aujar again (Start Menu) shows the running one's launcher. macOS
-        // never starts a second copy of an app; it tells the running one (`on_reopen`).
-        #[cfg(not(target_os = "linux"))]
+        // Opening Aujar again (Start Menu, the app menu) shows the running one's launcher.
+        // macOS never starts a second copy of an app; it tells the running one (`on_reopen`).
         if !background {
             crate::bridge::show_running_launcher(&socket_path());
         }
@@ -65,16 +63,15 @@ pub fn run() {
 
     spawn_clipboard_watcher(message_tx.clone());
 
-    // Windows and macOS: the UI is what the user starts, and it brings the daemon with it.
-    // Opened by the user rather than at login, it shows the launcher: an app with no Dock icon
-    // and no window would otherwise seem to do nothing until its shortcut works.
-    #[cfg(not(target_os = "linux"))]
-    {
-        crate::bridge::start_daemon_if_missing(&socket_path());
+    // The UI brings the daemon with it, and finishes the setup (`aujar setup --auto`): opening
+    // Aujar is all anyone has to do. Opened by the user rather than at login, it shows the
+    // launcher: an app with no window would otherwise seem to do nothing until its shortcut
+    // works.
+    crate::bridge::start_daemon_if_missing(&socket_path());
+    crate::bridge::run_setup(message_tx.clone());
 
-        if !background {
-            let _ = message_tx.try_send(UiMessage::Launcher(LauncherCommand::Show));
-        }
+    if !background {
+        let _ = message_tx.try_send(UiMessage::Launcher(LauncherCommand::Show));
     }
 
     #[cfg(target_os = "macos")]
@@ -432,7 +429,15 @@ pub struct UiState {
     snip: Vec<WindowHandle<snip::SnipView>>,
     /// Clipboard history (pinned first, newest first), saved when remembered.
     clips: ClipHistory,
+    /// What the automatic setup left for the person, shown when the launcher opens.
+    setup_notice: Option<String>,
+    /// When the setup last ran while something was left: it runs again on opening the
+    /// launcher, at most this often, so the notice goes away once the person has done it.
+    setup_checked: Option<std::time::Instant>,
 }
+
+/// How often opening the launcher runs the setup again while it still shows a notice.
+const SETUP_RECHECK: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Pick a color from the screen: Linux asks the desktop's own picker; Windows and macOS pick on
 /// Aujar Snip's frozen screen, with its magnifier.
@@ -563,7 +568,10 @@ fn handle_message(
             };
 
             match (is_open, want_open) {
-                (false, true) => open_launcher(cx, shared, state, requests.clone()),
+                (false, true) => {
+                    open_launcher(cx, shared, state, requests.clone());
+                    show_setup_notice(cx, state);
+                }
                 (true, false) => {
                     if let Some(handle) = state.launcher.take() {
                         let _ = handle.update(cx, |view, window, cx| view.close(window, cx));
@@ -685,6 +693,11 @@ fn handle_message(
                 });
             }
         }
+        UiMessage::SetupNotice(notice) => {
+            state.setup_notice = notice;
+            state.setup_checked = Some(std::time::Instant::now());
+            show_setup_notice(cx, state);
+        }
         UiMessage::Failed(message) => {
             if let Some(handle) = state.launcher.as_ref() {
                 let _ = handle.update(cx, |view, _, cx| {
@@ -693,6 +706,38 @@ fn handle_message(
                 });
             }
         }
+    }
+}
+
+/// Show what the setup left for the person in the launcher (if it is open), and look again
+/// in the background when the last look is old.
+fn show_setup_notice(cx: &mut App, state: &mut UiState) {
+    let Some(notice) = state.setup_notice.clone() else {
+        return;
+    };
+
+    with_launcher(
+        cx,
+        state,
+        Box::new(move |view, _, cx| {
+            if view.status.is_none() {
+                view.status = Some(notice);
+                cx.notify();
+            }
+        }),
+    );
+
+    let stale = state
+        .setup_checked
+        .is_none_or(|checked| checked.elapsed() >= SETUP_RECHECK);
+
+    if !stale {
+        return;
+    }
+
+    if let Some(sender) = crate::bridge::UI_SENDER.get() {
+        state.setup_checked = Some(std::time::Instant::now());
+        crate::bridge::run_setup(sender.clone());
     }
 }
 
