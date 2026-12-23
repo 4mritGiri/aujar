@@ -44,6 +44,28 @@ pub fn local_tm(secs: u64) -> Option<libc::tm> {
     }
 }
 
+/// The Unix time of a local date and time. Days and hours past the end of their month or day
+/// carry over (`day + 1` is tomorrow, also on the 31st).
+#[allow(unsafe_code)]
+pub fn local_secs(year: i32, month: i32, day: i32, hour: i32, minute: i32) -> Option<u64> {
+    // SAFETY: an all-zero `tm` is a valid value, and `mktime` only reads and normalises the one
+    // it is given.
+    let secs = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+
+        tm.tm_year = year - 1900;
+        tm.tm_mon = month - 1;
+        tm.tm_mday = day;
+        tm.tm_hour = hour;
+        tm.tm_min = minute;
+        // Summer time or not: the C library knows.
+        tm.tm_isdst = -1;
+        libc::mktime(&mut tm)
+    };
+
+    u64::try_from(secs).ok()
+}
+
 /// The local time of a Unix time, or `None` when the C library cannot say.
 pub fn local_stamp(secs: u64) -> Option<Stamp> {
     let tm = local_tm(secs)?;

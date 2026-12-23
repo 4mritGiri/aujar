@@ -111,6 +111,10 @@ pub enum LauncherCommand {
     Clipboard,
     /// Screen Ruler: freeze the screen and measure it in pixels.
     Ruler,
+    /// Open the notes window.
+    Notes,
+    /// Open the notes window on the vault.
+    Vault,
 }
 
 /// Messages pushed by the daemon on a subscribed connection.

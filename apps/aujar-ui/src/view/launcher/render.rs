@@ -20,6 +20,8 @@ impl Render for LauncherView {
         self.track_weather();
         self.sync_preview_text(window, cx);
         self.load_more_if_near_end();
+        self.follow_secrets(window, cx);
+        self.follow_new_password(window, cx);
         let pal = self.palette;
 
         let mut rows: Vec<AnyElement> = Vec::new();
@@ -115,6 +117,12 @@ impl Render for LauncherView {
             self.render_clip_consent(cx)
         };
         let asking_clips = clip_consent.is_some();
+        // The master password: asked in place of the results.
+        let question = if settings_mode {
+            None
+        } else {
+            self.render_question(cx)
+        };
         let movable = self.settings.appearance.launcher_movable;
 
         // Like Spotlight: with nothing to show, only the search field and its buttons remain.
@@ -130,6 +138,7 @@ impl Render for LauncherView {
             && self.notice.is_none()
             && self.status.is_none();
         let has_card = settings_mode
+            || question.is_some()
             || !rows_empty
             || self.notice.is_some()
             || self.status.is_some()
@@ -185,6 +194,12 @@ impl Render for LauncherView {
                     CARD_SHORT_H
                 }
             }
+        };
+
+        let card_h = if question.is_some() {
+            card_h.max(super::secrets::QUESTION_H)
+        } else {
+            card_h
         };
 
         // Fit the window to what is drawn: the search row alone, or the row and the card. The
@@ -352,7 +367,17 @@ impl Render for LauncherView {
         // Settings mode shows the settings panel in the same card slot instead.
         let card = match self.render_settings_card(inner_h, cx) {
             Some(card) => card,
-            None => results_card.into_any_element(),
+            None => match question {
+                Some(question) => div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w_full()
+                    .h(px(inner_h))
+                    .child(question)
+                    .into_any_element(),
+                None => results_card.into_any_element(),
+            },
         };
 
         // The window is transparent: only the search row and the card are painted. The menu
@@ -473,7 +498,7 @@ impl LauncherView {
                 // looking a word up makes no sense while a token (`awake `) is active.
                 let copyable = !matches!(
                     hit.kind.as_str(),
-                    "suggestion" | "tool" | "window" | "system" | "command" | "action"
+                    "suggestion" | "tool" | "window" | "system" | "command" | "action" | "secret"
                 );
 
                 match hit.kind.as_str() {
@@ -487,7 +512,11 @@ impl LauncherView {
                     _ => {}
                 }
 
-                if self.settings.plugins.dictionary && copyable && self.keyword.is_none() {
+                if self.settings.plugins.dictionary
+                    && copyable
+                    && hit.kind != "note"
+                    && self.keyword.is_none()
+                {
                     secondary.push(("Ctrl+L", "Look up"));
                 }
 

@@ -71,6 +71,8 @@ fn the_color_shortcut_and_editor_read_nothing_from_the_screen() {
         LauncherCommand::Snip,
         LauncherCommand::SnipText,
         LauncherCommand::Ruler,
+        LauncherCommand::Notes,
+        LauncherCommand::Vault,
     ] {
         assert_eq!(Request::Launcher(command).required_capability(), None);
     }

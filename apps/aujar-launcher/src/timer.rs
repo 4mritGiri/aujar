@@ -115,7 +115,7 @@ fn start(seconds: u64, label: &str) -> Result<()> {
         format!("{} timer is up", timers::describe(seconds))
     };
 
-    if !crate::notify::show(&format!("\u{23f0} {}", timer.name()), &body, true) {
+    if !aujar_platform::notify::show(&format!("\u{23f0} {}", timer.name()), &body, true) {
         // Nobody may see this, but it is all that is left.
         println!("\u{7}{}: {body}", timer.name());
     }

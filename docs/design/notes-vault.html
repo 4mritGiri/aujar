@@ -1,0 +1,2809 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Aujar Notes &amp; Vault</title>
+        <style>
+            :root {
+                --display: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+                --text: "SF Pro Text", -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+                --mono: "SF Mono", ui-monospace, "JetBrains Mono", monospace;
+                --canvas: #fff;
+                --pane: #f6f7fa;
+                --side: rgba(240, 242, 247, 0.76);
+                --raise: rgba(255, 255, 255, 0.94);
+                --bar: rgba(248, 249, 252, 0.82);
+                --ink: #0f1115;
+                --ink2: #555963;
+                --ink3: #838894;
+                --line: rgba(15, 17, 21, 0.07);
+                --line2: rgba(15, 17, 21, 0.13);
+                --fill: rgba(15, 17, 21, 0.035);
+                --fill2: rgba(15, 17, 21, 0.065);
+                --blue: #2563eb;
+                --blue-ink: #1d4ed8;
+                --sel: rgba(37, 99, 235, 0.09);
+                --glow: rgba(37, 99, 235, 0.18);
+                --good: #15803d;
+                --warn: #b45309;
+                --bad: #dc2626;
+                --goodbar: #22c55e;
+                --warnbar: #f59e0b;
+                --badbar: #ef4444;
+                --t-sand: #fdf6e6;
+                --t-sage: #eff6ee;
+                --t-sky: #edf4fb;
+                --t-rose: #fbf0f0;
+                --spring: cubic-bezier(0.22, 1, 0.36, 1);
+                --shadow: 0 0 0 1px rgba(15, 17, 21, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 32px 80px -20px rgba(15, 23, 42, 0.24);
+                --pop: 0 0 0 1px rgba(15, 17, 21, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 18px 44px -12px rgba(15, 23, 42, 0.22);
+            }
+            [data-theme="dark"] {
+                color-scheme: dark;
+                --canvas: #0b0d11;
+                --pane: #101319;
+                --side: rgba(18, 21, 28, 0.66);
+                --raise: rgba(24, 28, 37, 0.88);
+                --bar: rgba(15, 18, 25, 0.78);
+                --ink: #f4f6fb;
+                --ink2: #9ba3b4;
+                --ink3: #687082;
+                --line: rgba(255, 255, 255, 0.065);
+                --line2: rgba(255, 255, 255, 0.12);
+                --fill: rgba(255, 255, 255, 0.045);
+                --fill2: rgba(255, 255, 255, 0.08);
+                --blue: #4f8cff;
+                --blue-ink: #82aeff;
+                --sel: rgba(79, 140, 255, 0.15);
+                --glow: rgba(79, 140, 255, 0.26);
+                --good: #6fd08c;
+                --warn: #f0b755;
+                --bad: #ff8a80;
+                --goodbar: #3fbf63;
+                --warnbar: #e5a532;
+                --badbar: #ee5f54;
+                --t-sand: #262218;
+                --t-sage: #192520;
+                --t-sky: #182330;
+                --t-rose: #2a1c1e;
+                --shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 40px 100px -20px rgba(0, 0, 0, 0.85);
+                --pop: 0 0 0 1px rgba(255, 255, 255, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 22px 54px -12px rgba(0, 0, 0, 0.8);
+            }
+            * {
+                box-sizing: border-box;
+            }
+            html,
+            body {
+                height: 100%;
+                margin: 0;
+            }
+            body {
+                font: 13px/1.5 var(--text);
+                color: var(--ink);
+                overflow: hidden;
+                -webkit-font-smoothing: antialiased;
+                background:
+                    radial-gradient(60% 55% at 15% 12%, rgba(79, 140, 255, 0.16), transparent 70%),
+                    radial-gradient(50% 45% at 85% 88%, rgba(16, 185, 129, 0.1), transparent 70%), linear-gradient(145deg, #dce4f0 0%, #eef1f6 100%);
+            }
+            [data-theme="dark"] body {
+                background:
+                    radial-gradient(55% 50% at 12% 12%, rgba(79, 140, 255, 0.14), transparent 70%),
+                    radial-gradient(50% 50% at 85% 85%, rgba(16, 185, 129, 0.08), transparent 70%), linear-gradient(145deg, #07090d 0%, #10141c 100%);
+            }
+            button,
+            input {
+                font: inherit;
+                color: inherit;
+            }
+            button {
+                background: none;
+                border: 0;
+                padding: 0;
+                cursor: pointer;
+                text-align: inherit;
+            }
+            svg.i {
+                width: 15px;
+                height: 15px;
+                fill: none;
+                stroke: currentColor;
+                stroke-width: 1.6;
+                stroke-linecap: round;
+                stroke-linejoin: round;
+                flex: none;
+                display: block;
+            }
+            :focus {
+                outline: none;
+            }
+            :focus-visible {
+                outline: 2px solid var(--blue);
+                outline-offset: 1px;
+            }
+            [hidden] {
+                display: none !important;
+            }
+            kbd {
+                font: 500 10px/15px var(--mono);
+                color: var(--ink3);
+                padding: 1px 5px;
+                border-radius: 4px;
+                box-shadow: inset 0 0 0 1px var(--line2);
+                background: var(--fill);
+            }
+
+            /* Window Shell */
+            .win {
+                position: fixed;
+                inset: clamp(0px, 2.6vh, 28px) clamp(0px, 2.4vw, 36px);
+                display: grid;
+                grid-template-rows: 46px minmax(0, 1fr);
+                border-radius: 16px;
+                overflow: hidden;
+                box-shadow: var(--shadow);
+                transition: box-shadow 0.28s var(--spring);
+            }
+            .topbar {
+                display: flex;
+                align-items: center;
+                gap: 10px;
+                padding: 0 12px 0 16px;
+                background: var(--bar);
+                backdrop-filter: blur(28px) saturate(1.8);
+                -webkit-backdrop-filter: blur(28px) saturate(1.8);
+                border-bottom: 1px solid var(--line);
+                z-index: 10;
+            }
+            .lights {
+                display: flex;
+                gap: 7px;
+                margin-right: 4px;
+            }
+            .lights i {
+                width: 11px;
+                height: 11px;
+                border-radius: 50%;
+                box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.2);
+            }
+            .brand {
+                font: 600 13px/1 var(--display);
+                letter-spacing: -0.01em;
+                margin-right: 4px;
+                white-space: nowrap;
+            }
+            .cmd-trig {
+                flex: 1;
+                max-width: 420px;
+                margin: 0 auto;
+                height: 30px;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                padding: 0 10px;
+                border-radius: 8px;
+                background: var(--fill);
+                box-shadow: inset 0 0 0 1px var(--line2);
+                color: var(--ink3);
+                transition:
+                    background 0.18s var(--spring),
+                    box-shadow 0.18s var(--spring);
+            }
+            .cmd-trig:hover {
+                background: var(--fill2);
+                color: var(--ink2);
+            }
+            .cmd-trig span {
+                flex: 1;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+            .top-acts {
+                display: flex;
+                align-items: center;
+                gap: 4px;
+            }
+
+            .body {
+                display: grid;
+                grid-template-columns: var(--sidew, 220px) var(--mid, 310px) minmax(0, 1fr);
+                min-height: 0;
+                min-width: 0;
+                transition: grid-template-columns 0.24s var(--spring);
+            }
+            .win.no-side .body {
+                --sidew: 0px;
+            }
+            .win.no-side aside {
+                border-right: 0;
+                opacity: 0;
+                pointer-events: none;
+            }
+            .win.focus .body {
+                --sidew: 0px;
+                --mid: 0px;
+            }
+            .win.focus aside,
+            .win.focus .mid {
+                border-right: 0;
+                opacity: 0;
+                pointer-events: none;
+            }
+            aside,
+            .mid,
+            .det {
+                display: flex;
+                flex-direction: column;
+                min-width: 0;
+                min-height: 0;
+                overflow: hidden;
+            }
+
+            /* Sidebar */
+            aside {
+                background: var(--side);
+                backdrop-filter: blur(36px) saturate(1.8);
+                -webkit-backdrop-filter: blur(36px) saturate(1.8);
+                border-right: 1px solid var(--line);
+                transition: opacity 0.18s var(--spring);
+            }
+            .search {
+                margin: 12px 10px 10px;
+                height: 29px;
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                padding: 0 7px 0 8px;
+                border-radius: 7px;
+                background: var(--fill);
+                box-shadow: inset 0 0 0 1px var(--line);
+                color: var(--ink3);
+            }
+            .search input {
+                flex: 1;
+                min-width: 0;
+                border: 0;
+                background: none;
+                color: var(--ink);
+                outline: 0;
+            }
+            .search input::placeholder {
+                color: var(--ink3);
+            }
+            .search:focus-within {
+                box-shadow:
+                    inset 0 0 0 1px var(--blue),
+                    0 0 0 3px var(--glow);
+            }
+            nav {
+                flex: 1;
+                overflow: auto;
+                padding: 0 10px;
+                scrollbar-width: none;
+            }
+            .nv {
+                width: 100%;
+                height: 29px;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                padding: 0 8px;
+                border-radius: 7px;
+                color: var(--ink);
+                transition:
+                    background 0.15s var(--spring),
+                    box-shadow 0.15s var(--spring);
+            }
+            .nv svg {
+                color: var(--ink2);
+            }
+            .nv b {
+                margin-left: auto;
+                font-weight: 500;
+                font-size: 11px;
+                color: var(--ink3);
+                font-variant-numeric: tabular-nums;
+            }
+            .nv:hover {
+                background: var(--fill);
+            }
+            .nv[aria-current="true"] {
+                background: var(--fill2);
+                font-weight: 500;
+                box-shadow: inset 0 0 0 1px var(--line);
+            }
+            .nv[aria-current="true"] svg {
+                color: var(--blue);
+            }
+            .grp {
+                width: 100%;
+                display: flex;
+                align-items: center;
+                gap: 4px;
+                padding: 16px 8px 4px;
+                color: var(--ink3);
+                font-weight: 600;
+                font-size: 11px;
+                text-transform: uppercase;
+                letter-spacing: 0.05em;
+            }
+            .grp svg {
+                width: 12px;
+                height: 12px;
+                transition: transform 0.15s;
+            }
+            .grp[aria-expanded="false"] svg {
+                transform: rotate(-90deg);
+            }
+            .lockbar {
+                height: 50px;
+                flex: none;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                padding: 0 8px 0 14px;
+                border-top: 1px solid var(--line);
+                font-size: 11.5px;
+                color: var(--ink2);
+                white-space: nowrap;
+            }
+            .lockbar i {
+                width: 7px;
+                height: 7px;
+                border-radius: 50%;
+                background: var(--goodbar);
+                box-shadow: 0 0 8px var(--goodbar);
+                flex: none;
+            }
+            .locked .lockbar i {
+                background: var(--ink3);
+                box-shadow: none;
+            }
+            .lockbar span {
+                flex: 1;
+                line-height: 1.3;
+            }
+            .lockbar span b {
+                display: block;
+                font-weight: 600;
+                color: var(--ink);
+            }
+            .lockbar small {
+                font-family: var(--mono);
+                font-size: 10px;
+                color: var(--ink3);
+                font-variant-numeric: tabular-nums;
+            }
+
+            /* Buttons */
+            .ib {
+                width: 28px;
+                height: 28px;
+                border-radius: 7px;
+                display: grid;
+                place-items: center;
+                color: var(--ink2);
+                flex: none;
+                position: relative;
+                transition:
+                    background 0.15s var(--spring),
+                    color 0.15s var(--spring);
+            }
+            .ib:hover {
+                background: var(--fill2);
+                color: var(--ink);
+            }
+            .ib[aria-pressed="true"] {
+                color: var(--blue-ink);
+                background: var(--sel);
+            }
+            .pri {
+                height: 28px;
+                border-radius: 7px;
+                background: var(--blue);
+                color: #fff;
+                font-weight: 500;
+                display: flex;
+                align-items: center;
+                gap: 5px;
+                padding: 0 10px;
+                box-shadow:
+                    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+                    0 4px 14px -4px var(--glow);
+            }
+            .pri:hover {
+                filter: brightness(1.07);
+            }
+            .sec {
+                height: 26px;
+                border-radius: 7px;
+                padding: 0 10px;
+                box-shadow: inset 0 0 0 1px var(--line2);
+                background: var(--raise);
+            }
+            .sec:hover {
+                background: var(--fill2);
+            }
+            .split {
+                display: flex;
+                position: relative;
+            }
+            .split .pri:first-child {
+                border-radius: 7px 0 0 7px;
+                padding: 0 9px 0 7px;
+            }
+            .split .pri + .pri {
+                border-radius: 0 7px 7px 0;
+                padding: 0 5px;
+                border-left: 1px solid rgba(255, 255, 255, 0.3);
+            }
+            .menu {
+                position: absolute;
+                top: 34px;
+                right: 0;
+                width: 190px;
+                padding: 5px;
+                border-radius: 11px;
+                background: var(--raise);
+                backdrop-filter: blur(28px);
+                box-shadow: var(--pop);
+                z-index: 25;
+            }
+            .menu button {
+                width: 100%;
+                height: 29px;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                padding: 0 8px;
+                border-radius: 6px;
+            }
+            .menu button:hover {
+                background: var(--blue);
+                color: #fff;
+            }
+            .menu kbd {
+                margin-left: auto;
+            }
+            [data-tip] {
+                position: relative;
+            }
+            [data-tip]::after {
+                content: attr(data-tip);
+                position: absolute;
+                top: calc(100% + 6px);
+                right: 0;
+                padding: 3px 7px;
+                border-radius: 6px;
+                background: var(--raise);
+                box-shadow: var(--pop);
+                color: var(--ink);
+                font: 500 11px/16px var(--text);
+                white-space: nowrap;
+                opacity: 0;
+                pointer-events: none;
+                transition: opacity 0.12s 0.25s;
+                z-index: 30;
+            }
+            [data-tip]:hover::after {
+                opacity: 1;
+            }
+
+            /* Middle Feed */
+            .head {
+                height: 48px;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                flex: none;
+            }
+            .mid {
+                background: var(--pane);
+                border-right: 1px solid var(--line);
+                position: relative;
+                transition: opacity 0.18s var(--spring);
+            }
+            .mid .head {
+                padding: 0 10px 0 14px;
+                border-bottom: 1px solid var(--line);
+            }
+            .mid h1 {
+                font: 600 14px/1.3 var(--display);
+                margin: 0;
+                flex: 1;
+                min-width: 0;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+            .seg {
+                display: flex;
+                padding: 2px;
+                border-radius: 7px;
+                background: var(--fill2);
+            }
+            .seg button {
+                width: 26px;
+                height: 22px;
+                border-radius: 5px;
+                display: grid;
+                place-items: center;
+                color: var(--ink2);
+            }
+            .seg [aria-pressed="true"] {
+                background: var(--raise);
+                color: var(--ink);
+                box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+            }
+            .grab {
+                position: absolute;
+                right: -4px;
+                top: 0;
+                bottom: 0;
+                width: 8px;
+                cursor: col-resize;
+                z-index: 4;
+            }
+            .feed {
+                flex: 1;
+                overflow: auto;
+                padding: 8px;
+                scrollbar-width: thin;
+                scrollbar-color: var(--line2) transparent;
+            }
+            .empty {
+                padding: 48px 20px;
+                text-align: center;
+                color: var(--ink3);
+            }
+            .it {
+                position: relative;
+                margin-bottom: 2px;
+            }
+            .row {
+                width: 100%;
+                display: flex;
+                gap: 10px;
+                padding: 9px 9px;
+                border-radius: 9px;
+                transition:
+                    background 0.15s var(--spring),
+                    box-shadow 0.15s var(--spring);
+            }
+            .row:hover {
+                background: var(--fill);
+            }
+            .row[aria-selected="true"] {
+                background: var(--sel);
+                box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 28%, transparent);
+            }
+            .bd {
+                flex: 1;
+                min-width: 0;
+            }
+            .tl {
+                display: flex;
+                align-items: center;
+                gap: 5px;
+            }
+            .tl strong {
+                font-weight: 600;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                flex: 1;
+                min-width: 0;
+            }
+            .tl time {
+                font-size: 11px;
+                color: var(--ink3);
+                font-variant-numeric: tabular-nums;
+            }
+            .tl svg {
+                width: 12px;
+                height: 12px;
+                color: var(--ink3);
+            }
+            .pv {
+                color: var(--ink2);
+                font-size: 12px;
+                display: -webkit-box;
+                -webkit-line-clamp: 2;
+                -webkit-box-orient: vertical;
+                overflow: hidden;
+            }
+            .ic {
+                width: 32px;
+                height: 32px;
+                border-radius: 9px;
+                display: grid;
+                place-items: center;
+                flex: none;
+                font: 600 13px/1 var(--display);
+                color: #fff;
+            }
+            .ic.n {
+                background: var(--fill2);
+                color: var(--ink2);
+            }
+            .prog {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                font-size: 11px;
+                color: var(--ink3);
+                margin-top: 4px;
+                font-variant-numeric: tabular-nums;
+            }
+            .prog i {
+                width: 52px;
+                height: 3px;
+                border-radius: 99px;
+                background: var(--fill2);
+                overflow: hidden;
+            }
+            .prog i::after {
+                content: "";
+                display: block;
+                height: 100%;
+                width: var(--p);
+                background: var(--blue);
+                border-radius: 99px;
+            }
+            .badge {
+                font-size: 10px;
+                line-height: 15px;
+                font-weight: 600;
+                padding: 0 5px;
+                border-radius: 4px;
+                color: var(--warn);
+                background: color-mix(in srgb, var(--warnbar) 18%, transparent);
+            }
+            .masonry {
+                display: flex;
+                align-items: flex-start;
+                gap: 10px;
+                padding: 4px;
+            }
+            .col {
+                flex: 1;
+                min-width: 0;
+                display: flex;
+                flex-direction: column;
+                gap: 10px;
+            }
+            .card {
+                width: 100%;
+                display: block;
+                padding: 12px;
+                border-radius: 12px;
+                background: var(--raise);
+                box-shadow: inset 0 0 0 1px var(--line);
+                transition:
+                    transform 0.16s var(--spring),
+                    box-shadow 0.16s var(--spring);
+            }
+            .card[data-tint] {
+                background: var(--tint);
+            }
+            .card:hover {
+                transform: translateY(-1px);
+                box-shadow: inset 0 0 0 1px var(--line2);
+            }
+            .card[aria-selected="true"] {
+                box-shadow: inset 0 0 0 2px var(--blue);
+            }
+            .card .pv {
+                -webkit-line-clamp: 4;
+                margin-top: 3px;
+            }
+
+            /* Detail */
+            .det {
+                background: radial-gradient(65% 40% at 50% 0%, var(--fill), transparent 75%), var(--canvas);
+                position: relative;
+            }
+            .det .head {
+                padding: 0 12px 0 18px;
+                border-bottom: 1px solid var(--line);
+            }
+            .crumb {
+                flex: 1;
+                color: var(--ink3);
+                font-size: 12px;
+                display: flex;
+                gap: 6px;
+                align-items: center;
+                white-space: nowrap;
+            }
+            .scroll {
+                flex: 1;
+                overflow: auto;
+                scrollbar-width: thin;
+                scrollbar-color: var(--line2) transparent;
+            }
+            .foot {
+                height: 40px;
+                flex: none;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                padding: 0 18px;
+                border-top: 1px solid var(--line);
+                font-size: 11.5px;
+                color: var(--ink3);
+            }
+            .foot .meta {
+                flex: 1;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+            .tints {
+                display: flex;
+                align-items: center;
+                gap: 5px;
+                margin-right: 4px;
+            }
+            .tint-dot {
+                width: 13px;
+                height: 13px;
+                border-radius: 50%;
+                box-shadow: inset 0 0 0 1px var(--line2);
+            }
+            .tint-dot[aria-pressed="true"] {
+                box-shadow: 0 0 0 2px var(--blue);
+            }
+            .tag {
+                padding: 2px 8px;
+                border-radius: 6px;
+                background: var(--fill2);
+                color: var(--ink2);
+                font-size: 11px;
+                font-weight: 500;
+            }
+            .tag:hover {
+                color: var(--ink);
+            }
+
+            /* Vault View */
+            .vault {
+                max-width: 580px;
+                margin: 0 auto;
+                padding: 30px 28px 44px;
+            }
+            .who {
+                display: flex;
+                gap: 16px;
+                align-items: center;
+                margin-bottom: 22px;
+            }
+            .who .ic {
+                width: 60px;
+                height: 60px;
+                border-radius: 15px;
+                font-size: 26px;
+            }
+            .who h2 {
+                font: 600 24px/1.2 var(--display);
+                letter-spacing: -0.025em;
+                margin: 0;
+            }
+            .lnk {
+                text-decoration: none;
+                color: var(--blue-ink);
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
+                font-size: 12.5px;
+            }
+            .group {
+                background: var(--fill);
+                box-shadow: inset 0 0 0 1px var(--line2);
+                border-radius: 14px;
+                overflow: hidden;
+                position: relative;
+            }
+            .f {
+                padding: 12px 14px 12px 18px;
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                min-height: 60px;
+            }
+            .f + .f {
+                border-top: 1px solid var(--line);
+            }
+            .f:hover {
+                background: var(--fill);
+            }
+            .f .main {
+                flex: 1;
+                min-width: 0;
+            }
+            .f .lb {
+                display: block;
+                font-size: 10.5px;
+                font-weight: 600;
+                text-transform: uppercase;
+                letter-spacing: 0.06em;
+                color: var(--ink3);
+                margin-bottom: 2px;
+            }
+            .f .v {
+                display: block;
+                font-size: 14px;
+                overflow-wrap: anywhere;
+            }
+            .mono {
+                font-family: var(--mono);
+            }
+            .dg {
+                color: var(--blue-ink);
+            }
+            .sy {
+                color: var(--bad);
+            }
+            .str {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                font-size: 11.5px;
+                color: var(--sc);
+                margin-top: 5px;
+            }
+            .str i {
+                display: flex;
+                gap: 3px;
+            }
+            .str i u {
+                width: 24px;
+                height: 3px;
+                border-radius: 99px;
+                background: var(--fill2);
+            }
+            .str i u.on {
+                background: var(--sb);
+                box-shadow: 0 0 8px -1px var(--sb);
+            }
+            .otp {
+                font-size: 21px !important;
+                letter-spacing: 0.09em !important;
+                font-variant-numeric: tabular-nums;
+                font-weight: 600;
+            }
+            .ring {
+                width: 32px;
+                height: 32px;
+                position: relative;
+                display: grid;
+                place-items: center;
+                font-size: 10.5px;
+                color: var(--ink2);
+                font-variant-numeric: tabular-nums;
+            }
+            .ring svg {
+                position: absolute;
+                inset: 0;
+                transform: rotate(-90deg);
+            }
+            .ring circle {
+                fill: none;
+                stroke-width: 2.5;
+                stroke: var(--fill2);
+            }
+            .ring circle + circle {
+                stroke: var(--blue);
+                stroke-linecap: round;
+            }
+            .ring.low {
+                color: var(--bad);
+            }
+            .ring.low circle + circle {
+                stroke: var(--badbar);
+            }
+            .enc {
+                margin-top: 22px;
+            }
+            .enc h3 {
+                font: 600 12.5px/1.4 var(--text);
+                margin: 0 0 8px;
+                display: flex;
+                align-items: center;
+                gap: 6px;
+            }
+            .enc .box {
+                border-radius: 12px;
+                background: var(--fill);
+                box-shadow: inset 0 0 0 1px var(--line);
+                padding: 14px 16px;
+                font-size: 13px;
+                line-height: 1.7;
+                white-space: pre-wrap;
+            }
+            .secret {
+                transition: filter 0.18s;
+            }
+            .away .secret {
+                filter: blur(7px);
+                user-select: none;
+            }
+
+            /* Note View & Paper Styles */
+            .fmt {
+                position: sticky;
+                top: 10px;
+                z-index: 8;
+                width: fit-content;
+                margin: 10px auto 0;
+                display: flex;
+                align-items: center;
+                gap: 1px;
+                padding: 4px;
+                border-radius: 12px;
+                background: var(--raise);
+                backdrop-filter: blur(28px) saturate(1.8);
+                box-shadow: var(--pop);
+            }
+            .fmt button {
+                min-width: 28px;
+                height: 26px;
+                border-radius: 7px;
+                display: grid;
+                place-items: center;
+                color: var(--ink2);
+                font-size: 12.5px;
+            }
+            .fmt button:hover {
+                background: var(--fill2);
+                color: var(--ink);
+            }
+            .fmt button[aria-pressed="true"] {
+                background: var(--sel);
+                color: var(--blue-ink);
+            }
+            .fmt hr {
+                width: 1px;
+                height: 15px;
+                border: 0;
+                background: var(--line2);
+                margin: 0 3px;
+            }
+            .note {
+                max-width: 650px;
+                margin: 0 auto;
+                padding: 24px 32px 64px;
+                font-size: 15px;
+                line-height: 1.65;
+            }
+            .note.paper-ruled {
+                background-image: linear-gradient(to bottom, transparent 27px, var(--line) 28px);
+                background-size: 100% 28px;
+                border-radius: 12px;
+            }
+            .note.paper-dots {
+                background-image: radial-gradient(color-mix(in srgb, var(--ink3) 28%, transparent) 1px, transparent 1px);
+                background-size: 20px 20px;
+                border-radius: 12px;
+            }
+            .note h2 {
+                font: 700 28px/1.22 var(--display);
+                letter-spacing: -0.025em;
+                margin: 0 0 12px;
+            }
+            .note h3 {
+                font: 600 17px/1.4 var(--display);
+                margin: 20px 0 6px;
+            }
+            .note p {
+                margin: 0 0 10px;
+            }
+            .note .callout {
+                margin: 12px 0;
+                padding: 10px 14px;
+                border-radius: 10px;
+                background: var(--sel);
+                border-left: 3px solid var(--blue);
+            }
+            .note pre {
+                margin: 12px 0;
+                padding: 12px 14px;
+                border-radius: 10px;
+                background: var(--fill);
+                box-shadow: inset 0 0 0 1px var(--line);
+                font: 12.5px/1.6 var(--mono);
+                overflow: auto;
+            }
+            .ck {
+                display: flex;
+                gap: 10px;
+                align-items: flex-start;
+                padding: 3px 0;
+            }
+            .ck button {
+                width: 17px;
+                height: 17px;
+                border-radius: 50%;
+                margin-top: 4px;
+                box-shadow: inset 0 0 0 1.5px var(--ink3);
+                display: grid;
+                place-items: center;
+                flex: none;
+            }
+            .ck button svg {
+                width: 10px;
+                height: 10px;
+                stroke-width: 2.6;
+                color: #fff;
+                opacity: 0;
+            }
+            .ck button[aria-checked="true"] {
+                background: var(--blue);
+                box-shadow: none;
+            }
+            .ck button[aria-checked="true"] svg {
+                opacity: 1;
+            }
+            .ck button[aria-checked="true"] + span {
+                color: var(--ink3);
+                text-decoration: line-through;
+            }
+            .ck span {
+                flex: 1;
+            }
+            .wlink {
+                display: inline-flex;
+                align-items: center;
+                gap: 3px;
+                padding: 0 6px;
+                border-radius: 5px;
+                background: var(--sel);
+                color: var(--blue-ink);
+                font-weight: 500;
+                font-size: 0.92em;
+                cursor: pointer;
+            }
+            .refs {
+                margin-top: 30px;
+                padding-top: 16px;
+                border-top: 1px solid var(--line);
+            }
+            .refs h4 {
+                margin: 0 0 8px;
+                font: 600 11px/1 var(--text);
+                text-transform: uppercase;
+                letter-spacing: 0.06em;
+                color: var(--ink3);
+            }
+            .ref-chips {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 6px;
+            }
+            .ref-chip {
+                padding: 4px 10px;
+                border-radius: 7px;
+                background: var(--fill);
+                box-shadow: inset 0 0 0 1px var(--line2);
+                font-size: 12px;
+                color: var(--ink2);
+            }
+            .ref-chip:hover {
+                color: var(--ink);
+                background: var(--fill2);
+            }
+
+            /* Eraser.io-style Sketch / Diagram Pad */
+            .sketch-box {
+                margin: 16px 0;
+                border-radius: 14px;
+                background: var(--raise);
+                box-shadow:
+                    inset 0 0 0 1px var(--line2),
+                    0 12px 32px -12px rgba(0, 0, 0, 0.28);
+                overflow: hidden;
+            }
+            .sketch-bar {
+                display: flex;
+                align-items: center;
+                flex-wrap: wrap;
+                gap: 3px;
+                padding: 7px 10px;
+                border-bottom: 1px solid var(--line);
+                background: var(--bar);
+            }
+            .sk-btn {
+                min-width: 26px;
+                height: 26px;
+                padding: 0 6px;
+                border-radius: 6px;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                gap: 4px;
+                font-size: 11.5px;
+                font-weight: 500;
+                color: var(--ink2);
+            }
+            .sk-btn:hover {
+                background: var(--fill2);
+                color: var(--ink);
+            }
+            .sk-btn[aria-pressed="true"] {
+                background: var(--sel);
+                color: var(--blue-ink);
+                box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 32%, transparent);
+            }
+            .sk-dot {
+                width: 16px;
+                height: 16px;
+                border-radius: 50%;
+                box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+            }
+            .sk-dot[aria-pressed="true"] {
+                box-shadow:
+                    0 0 0 2px var(--canvas),
+                    0 0 0 3.5px var(--blue);
+            }
+            .sk-sep {
+                width: 1px;
+                height: 16px;
+                background: var(--line2);
+                margin: 0 2px;
+            }
+            .sk-stage {
+                position: relative;
+                width: 100%;
+                height: var(--skh, 240px);
+                min-height: 120px;
+                max-height: 620px;
+                cursor: crosshair;
+                touch-action: none;
+                background-image: radial-gradient(color-mix(in srgb, var(--ink3) 26%, transparent) 1px, transparent 1px);
+                background-size: 18px 18px;
+                transition: height 0.18s var(--spring);
+            }
+            .sk-stage.is-dragging {
+                transition: none;
+            }
+            .sk-stage.is-eraser {
+                cursor: none;
+            }
+            .sk-stage.is-text {
+                cursor: text;
+            }
+            .sk-canvas {
+                display: block;
+                width: 100%;
+                height: 100%;
+            }
+            .sk-resize {
+                height: 12px;
+                display: grid;
+                place-items: center;
+                cursor: ns-resize;
+                border-top: 1px solid var(--line);
+                background: var(--bar);
+                touch-action: none;
+            }
+            .sk-resize i {
+                width: 34px;
+                height: 3px;
+                border-radius: 99px;
+                background: var(--line2);
+                transition:
+                    background 0.15s,
+                    width 0.15s;
+            }
+            .sk-resize:hover i {
+                background: var(--blue);
+                width: 48px;
+            }
+            .sk-cursor {
+                position: absolute;
+                pointer-events: none;
+                border-radius: 50%;
+                border: 1.5px solid var(--ink);
+                background: rgba(255, 255, 255, 0.15);
+                transform: translate(-50%, -50%);
+                display: none;
+                z-index: 5;
+            }
+            .sketch-preview {
+                margin: 14px 0;
+                border-radius: 12px;
+                box-shadow: inset 0 0 0 1px var(--line2);
+                background: var(--fill);
+                padding: 8px;
+                cursor: pointer;
+                position: relative;
+            }
+            .sketch-preview img {
+                display: block;
+                width: 100%;
+                height: auto;
+                border-radius: 8px;
+            }
+            .sketch-preview span {
+                position: absolute;
+                right: 12px;
+                bottom: 12px;
+                font-size: 11px;
+                font-weight: 500;
+                padding: 3px 8px;
+                border-radius: 6px;
+                background: var(--raise);
+                box-shadow: var(--pop);
+                color: var(--ink2);
+            }
+
+            /* Overlays: Stash, Modals, Slash Menu, Lock, Panic */
+            .stash {
+                position: fixed;
+                top: 54px;
+                right: 12px;
+                bottom: 12px;
+                width: 300px;
+                border-radius: 14px;
+                background: var(--raise);
+                backdrop-filter: blur(32px) saturate(1.8);
+                box-shadow: var(--pop);
+                display: flex;
+                flex-direction: column;
+                z-index: 40;
+                transform: translateX(330px);
+                opacity: 0;
+                pointer-events: none;
+                transition:
+                    transform 0.26s var(--spring),
+                    opacity 0.2s var(--spring);
+            }
+            .stash.on {
+                transform: translateX(0);
+                opacity: 1;
+                pointer-events: auto;
+            }
+            .stash-head {
+                height: 44px;
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                padding: 0 12px 0 14px;
+                border-bottom: 1px solid var(--line);
+                font-weight: 600;
+            }
+            .stash-list {
+                flex: 1;
+                overflow: auto;
+                padding: 10px;
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+            }
+            .stash-card {
+                padding: 10px;
+                border-radius: 10px;
+                background: var(--fill);
+                box-shadow: inset 0 0 0 1px var(--line);
+                font-size: 12.5px;
+            }
+            .stash-card p {
+                margin: 0 0 8px;
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+            }
+            .stash-card div {
+                display: flex;
+                gap: 6px;
+                justify-content: flex-end;
+            }
+            .stash-form {
+                padding: 10px;
+                border-top: 1px solid var(--line);
+                display: flex;
+                gap: 6px;
+            }
+            .stash-form input {
+                flex: 1;
+                height: 30px;
+                border-radius: 7px;
+                border: 0;
+                background: var(--fill);
+                box-shadow: inset 0 0 0 1px var(--line2);
+                padding: 0 9px;
+            }
+
+            .modal-bg {
+                position: fixed;
+                inset: 0;
+                background: rgba(0, 0, 0, 0.45);
+                backdrop-filter: blur(6px);
+                display: grid;
+                place-items: center;
+                z-index: 60;
+                padding: 20px;
+            }
+            .modal {
+                width: min(540px, 100%);
+                max-height: 82vh;
+                border-radius: 16px;
+                background: var(--raise);
+                backdrop-filter: blur(32px);
+                box-shadow: var(--pop);
+                display: flex;
+                flex-direction: column;
+                overflow: hidden;
+            }
+            .modal.wide {
+                width: min(760px, 100%);
+            }
+            .modal-head {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                padding: 12px 14px;
+                border-bottom: 1px solid var(--line);
+            }
+            .modal-head input {
+                flex: 1;
+                height: 32px;
+                border: 0;
+                background: none;
+                font-size: 14px;
+                color: var(--ink);
+            }
+            .modal-body {
+                flex: 1;
+                overflow: auto;
+                padding: 10px;
+            }
+            .cmd-item {
+                width: 100%;
+                display: flex;
+                align-items: center;
+                gap: 10px;
+                padding: 8px 10px;
+                border-radius: 8px;
+                color: var(--ink);
+            }
+            .cmd-item:hover,
+            .cmd-item[aria-selected="true"] {
+                background: var(--sel);
+            }
+            .cmd-item small {
+                margin-left: auto;
+                color: var(--ink3);
+                font-size: 11px;
+            }
+            .slash {
+                position: fixed;
+                width: 230px;
+                padding: 5px;
+                border-radius: 11px;
+                background: var(--raise);
+                backdrop-filter: blur(28px);
+                box-shadow: var(--pop);
+                z-index: 55;
+            }
+            .slash button {
+                width: 100%;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                padding: 6px 9px;
+                border-radius: 7px;
+                font-size: 12.5px;
+            }
+            .slash button:hover {
+                background: var(--sel);
+                color: var(--blue-ink);
+            }
+            .lk {
+                margin: auto;
+                text-align: center;
+                max-width: 290px;
+                padding: 28px;
+                color: var(--ink2);
+            }
+            .lk svg {
+                width: 34px;
+                height: 34px;
+                margin: 0 auto 12px;
+                color: var(--ink3);
+            }
+            .lk h2 {
+                font: 600 18px/1.3 var(--display);
+                color: var(--ink);
+                margin: 0 0 6px;
+            }
+            .lk .pri {
+                margin: 16px auto 0;
+            }
+            .panic {
+                position: fixed;
+                inset: 0;
+                background: #0a0c10;
+                color: #8b95a7;
+                display: grid;
+                place-items: center;
+                z-index: 100;
+                text-align: center;
+                padding: 24px;
+            }
+            .toast {
+                position: fixed;
+                bottom: 22px;
+                left: 50%;
+                translate: -50% 14px;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                height: 36px;
+                padding: 0 16px 0 12px;
+                border-radius: 18px;
+                background: var(--raise);
+                backdrop-filter: blur(28px);
+                box-shadow: var(--pop);
+                font-weight: 500;
+                opacity: 0;
+                pointer-events: none;
+                transition:
+                    opacity 0.2s var(--spring),
+                    translate 0.28s var(--spring);
+                z-index: 80;
+                white-space: nowrap;
+            }
+            .toast.on {
+                opacity: 1;
+                translate: -50% 0;
+            }
+            .toast svg {
+                color: var(--good);
+            }
+            @media (max-width: 860px) {
+                .win {
+                    inset: 0;
+                    border-radius: 0;
+                }
+                .body {
+                    grid-template-columns: 0px 1fr;
+                }
+                .mid {
+                    display: none;
+                }
+                .win.show-list .mid {
+                    display: flex;
+                    grid-column: 1/-1;
+                }
+                .win.show-list .det {
+                    display: none;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <main class="win" id="win">
+            <header class="topbar">
+                <div class="lights"><i style="background: #ff5f57"></i><i style="background: #febc2e"></i><i style="background: #28c840"></i></div>
+                <button class="ib" id="toggleSide" data-tip="Toggle Sidebar (⌘\)">
+                    <svg class="i"><use href="#i-sidebar" /></svg>
+                </button>
+                <span class="brand">Aujar</span>
+                <button class="cmd-trig" id="openCmd">
+                    <svg class="i"><use href="#i-search" /></svg><span>Search everything, jump, or run a command…</span><kbd>⌘K</kbd>
+                </button>
+                <div class="top-acts">
+                    <button class="ib" id="openGraph" data-tip="Knowledge Graph">
+                        <svg class="i"><use href="#i-graph" /></svg>
+                    </button>
+                    <button class="ib" id="openStash" data-tip="Periphery Stash (Alt+S)">
+                        <svg class="i"><use href="#i-stash" /></svg>
+                    </button>
+                    <button class="ib" id="openGenModal" data-tip="Password Generator">
+                        <svg class="i"><use href="#i-dice" /></svg>
+                    </button>
+                    <button class="ib" id="toggleFocus" data-tip="Focus Mode">
+                        <svg class="i"><use href="#i-focus" /></svg>
+                    </button>
+                    <button class="ib" id="openKeys" data-tip="Shortcuts (⌘/)">
+                        <svg class="i"><use href="#i-kbd" /></svg>
+                    </button>
+                    <button class="ib" id="toggleTheme" data-tip="Switch Theme">
+                        <svg class="i"><use href="#i-moon" /></svg>
+                    </button>
+                    <button class="ib" id="panicBtn" data-tip="Panic Lock (⇧Esc)">
+                        <svg class="i"><use href="#i-eyeoff" /></svg>
+                    </button>
+                </div>
+            </header>
+
+            <div class="body">
+                <aside>
+                    <div class="search">
+                        <svg class="i"><use href="#i-search" /></svg><input id="q" placeholder="Filter list…" aria-label="Filter items" />
+                    </div>
+                    <nav id="nav" aria-label="Views"></nav>
+                    <div class="lockbar">
+                        <i></i><span id="lockt"></span><small id="autoTimer">5:00</small><button class="ib" id="lockBtn" data-tip="Lock Vault (⌘L)"></button>
+                    </div>
+                </aside>
+
+                <section class="mid" aria-label="Items">
+                    <div class="head">
+                        <h1 id="vt"></h1>
+                        <div class="seg" role="group" aria-label="Layout">
+                            <button id="vl" aria-label="List">
+                                <svg class="i"><use href="#i-list" /></svg>
+                            </button>
+                            <button id="vg" aria-label="Cards">
+                                <svg class="i"><use href="#i-grid" /></svg>
+                            </button>
+                        </div>
+                        <div class="split">
+                            <button class="pri" id="newBtn">
+                                <svg class="i"><use href="#i-plus" /></svg>New
+                            </button>
+                            <button class="pri" id="moreBtn" aria-label="More">
+                                <svg class="i"><use href="#i-down" /></svg>
+                            </button>
+                            <div class="menu" id="newMenu" hidden>
+                                <button data-new="note">
+                                    <svg class="i"><use href="#i-note" /></svg>New Note<kbd>⌘N</kbd>
+                                </button>
+                                <button data-new="login">
+                                    <svg class="i"><use href="#i-key" /></svg>New Login<kbd>⇧⌘N</kbd>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="feed" id="feed"></div>
+                    <div class="grab" id="grab"></div>
+                </section>
+
+                <section class="det" id="det" aria-label="Details"></section>
+            </div>
+        </main>
+
+        <!-- Periphery Stash Drawer -->
+        <aside class="stash" id="stashDrawer" aria-label="Periphery Stash">
+            <div class="stash-head">
+                <span>Periphery Stash</span
+                ><button class="ib" id="closeStash">
+                    <svg class="i"><use href="#i-x" /></svg>
+                </button>
+            </div>
+            <div class="stash-list" id="stashList"></div>
+            <form class="stash-form" id="stashForm">
+                <input id="stashInput" placeholder="Quick scratch note…" /><button class="pri" type="submit">Add</button>
+            </form>
+        </aside>
+
+        <!-- Slash Menu -->
+        <div class="slash" id="slashMenu" hidden></div>
+
+        <!-- Modals -->
+        <div class="modal-bg" id="cmdBg" hidden>
+            <div class="modal" role="dialog" aria-label="Command Palette">
+                <div class="modal-head">
+                    <svg class="i"><use href="#i-search" /></svg><input id="cmdIn" placeholder="Type a command or search notes & logins…" /><kbd>Esc</kbd>
+                </div>
+                <div class="modal-body" id="cmdList"></div>
+            </div>
+        </div>
+        <div class="modal-bg" id="graphBg" hidden>
+            <div class="modal wide" role="dialog" aria-label="Knowledge Graph">
+                <div class="modal-head">
+                    <strong>Knowledge Graph</strong><span style="flex: 1; color: var(--ink3); font-size: 12px">Click any node to jump</span
+                    ><button class="ib" id="closeGraph">
+                        <svg class="i"><use href="#i-x" /></svg>
+                    </button>
+                </div>
+                <div class="modal-body" style="padding: 0"><canvas id="graphCv" style="width: 100%; height: 420px; display: block"></canvas></div>
+            </div>
+        </div>
+        <div class="modal-bg" id="genBg" hidden>
+            <div class="modal" role="dialog" aria-label="Password Generator">
+                <div class="modal-head">
+                    <strong>Password Generator</strong><span style="flex: 1"></span
+                    ><button class="ib" id="closeGen">
+                        <svg class="i"><use href="#i-x" /></svg>
+                    </button>
+                </div>
+                <div class="modal-body" id="genBody" style="padding: 18px"></div>
+            </div>
+        </div>
+        <div class="modal-bg" id="keysBg" hidden>
+            <div class="modal" role="dialog" aria-label="Keyboard Shortcuts">
+                <div class="modal-head">
+                    <strong>Keyboard Shortcuts</strong><span style="flex: 1"></span
+                    ><button class="ib" id="closeKeys">
+                        <svg class="i"><use href="#i-x" /></svg>
+                    </button>
+                </div>
+                <div class="modal-body" style="padding: 14px 18px; display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; font-size: 13px">
+                    <span>Command Palette</span><kbd>⌘K / Ctrl+K</kbd> <span>Toggle Sidebar</span><kbd>⌘\ / Ctrl+\</kbd> <span>New Quick Note</span
+                    ><kbd>⌘N</kbd> <span>New Login</span><kbd>⇧⌘N</kbd> <span>Periphery Stash</span><kbd>Alt+S</kbd> <span>Lock Vault</span><kbd>⌘L</kbd>
+                    <span>Panic Shield</span><kbd>⇧Esc</kbd> <span>Slash Menu (in note)</span><kbd>/</kbd>
+                </div>
+            </div>
+        </div>
+
+        <div class="panic" id="panicScreen" hidden>
+            <div>
+                <p style="font: 600 18px var(--display); color: #eef2f7; margin: 0 0 8px">Session Paused</p>
+                <p style="margin: 0 0 18px">Press any key or click below to resume.</p>
+                <button class="pri" id="resumePanic" style="margin: 0 auto">Resume Aujar</button>
+            </div>
+        </div>
+        <div class="toast" id="toast" role="status"></div>
+        <svg width="0" height="0" style="position: absolute" aria-hidden="true"><defs id="syms"></defs></svg>
+
+        <script>
+            const P = {
+                search: '<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>',
+                sidebar: '<rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/>',
+                focus: '<path d="M2 5V3a1 1 0 0 1 1-1h2M11 2h2a1 1 0 0 1 1 1v2M14 11v2a1 1 0 0 1-1 1h-2M5 14H3a1 1 0 0 1-1-1v-2"/>',
+                graph: '<circle cx="4" cy="4.5" r="2"/><circle cx="12" cy="4.5" r="2"/><circle cx="8" cy="12" r="2"/><path d="M5.8 5.6 7.1 10.2M10.2 5.6 8.9 10.2M6 4.5h4"/>',
+                stash: '<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M2.5 9.5h3l1.2 1.8h2.6l1.2-1.8h3"/>',
+                kbd: '<rect x="1.8" y="3.5" width="12.4" height="9" rx="1.8"/><path d="M4.5 6.5h1M7.5 6.5h1M10.5 6.5h1M5 9.8h6"/>',
+                moon: '<path d="M12.5 9.8A5.2 5.2 0 1 1 6.2 3.5a4.2 4.2 0 0 0 6.3 6.3z"/>',
+                list: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>',
+                grid: '<rect x="2.5" y="2.5" width="4.5" height="6" rx="1"/><rect x="9" y="2.5" width="4.5" height="3.5" rx="1"/><rect x="2.5" y="10.5" width="4.5" height="3" rx="1"/><rect x="9" y="8" width="4.5" height="5.5" rx="1"/>',
+                plus: '<path d="M8 3v10M3 8h10"/>',
+                down: '<path d="m4.5 6.5 3.5 3.5 3.5-3.5"/>',
+                x: '<path d="M4 4l8 8M12 4l-8 8"/>',
+                all: '<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M2 9h3.2l1 1.6h3.6l1-1.6H14"/>',
+                pin: '<path d="M5.5 2.5h5l-.6 4 2 2.3H4.1l2-2.3zM8 8.8v4.7"/>',
+                note: '<path d="M12.5 9.5v-6a1 1 0 0 0-1-1h-7a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h4zM12.5 9.5h-3a1 1 0 0 0-1 1v3"/>',
+                key: '<circle cx="5.5" cy="10.5" r="3"/><path d="m7.7 8.3 5.3-5.3M10.8 5.2l1.8 1.8"/>',
+                shield: '<path d="M8 2 3 3.8v3.7c0 3.2 2 5.4 5 6.5 3-1.1 5-3.3 5-6.5V3.8z"/>',
+                warn: '<path d="M8 2.5 14 13H2zM8 6.5v3M8 11.2h.01"/>',
+                trash: '<path d="M3 4.5h10M6.3 4.5V3h3.4v1.5M4.3 4.5l.6 8.5h6.2l.6-8.5"/>',
+                folder: '<path d="M2 12V4.2a1 1 0 0 1 1-1h3l1.4 1.6H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/>',
+                lock: '<rect x="3.5" y="7" width="9" height="6.5" rx="1.6"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>',
+                unlock: '<rect x="3.5" y="7" width="9" height="6.5" rx="1.6"/><path d="M5.5 7V5a2.5 2.5 0 0 1 4.9-.7"/>',
+                copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/>',
+                dup: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="6" y="6" width="7" height="7" rx="1.5"/>',
+                eye: '<path d="M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.9"/>',
+                eyeoff: '<path d="M3 3l10 10M6.3 4.1A6 6 0 0 1 8 3.8c4 0 6.5 4.2 6.5 4.2a11 11 0 0 1-1.7 2.1"/>',
+                dice: '<path d="M2.5 8a5.5 5.5 0 0 1 9.6-3.6L13.5 6M13.5 2.8V6h-3.2M13.5 8a5.5 5.5 0 0 1-9.6 3.6L2.5 10"/>',
+                out: '<path d="M5.5 10.5 11 5M6.5 4.5H11.5V9.5"/>',
+                check: '<path d="m3.5 8.5 3 3 6-7"/>',
+                checks: '<circle cx="4" cy="4.5" r="1.7"/><circle cx="4" cy="11.5" r="1.7"/><path d="M8 4.5h5.5M8 11.5h5.5"/>',
+                pen: '<path d="m11.5 2.5 2 2-8 8H3.5v-2z"/>',
+                highlighter: '<path d="M9.5 2.5 13.5 6.5 7 13H3v-4zM3 13h4"/>',
+                eraser: '<path d="m7 13 6.5-6.5-4-4L3 9l2.5 4zM7 13h6.5M5.5 6.5l4 4"/>',
+                rect: '<rect x="2.5" y="3.5" width="11" height="9" rx="1.6"/>',
+                ellipse: '<ellipse cx="8" cy="8" rx="5.5" ry="4.5"/>',
+                diamond: '<path d="M8 2.2 13.8 8 8 13.8 2.2 8z"/>',
+                arrow: '<path d="M3 13 13 3M7.5 3H13v5.5"/>',
+                line: '<path d="M2.5 13.5 13.5 2.5"/>',
+                text: '<path d="M3.5 4V3h9v1M8 3v10M6 13h4"/>',
+                shrink: '<path d="M3 6.5h10M3 9.5h10M8 2.5v3M8 13.5v-3"/>',
+                dl: '<path d="M8 2.5v7.5M5 7l3 3 3-3M3 12.5h10"/>',
+                undo: '<path d="M4 6.5h6a3.5 3.5 0 1 1 0 7H8.5M4 6.5 6.5 4M4 6.5 6.5 9"/>',
+                redo: '<path d="M12 6.5H6a3.5 3.5 0 1 0 0 7h1.5M12 6.5 9.5 4M12 6.5 9.5 9"/>',
+                paper: '<rect x="3" y="2" width="10" height="12" rx="1.6"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"/>',
+                clearfmt: '<path d="M3 13h10M4.5 3.5h7l-2.8 7.5M6 7h4"/>',
+            };
+            syms.innerHTML = Object.entries(P)
+                .map(([k, v]) => `<symbol id="i-${k}" viewBox="0 0 16 16">${v}</symbol>`)
+                .join("");
+            const I = (n) => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+            const $ = (s) => document.querySelector(s);
+            const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+            const items = [
+                {
+                    id: "fewa",
+                    k: "login",
+                    t: "Fewa Mail",
+                    u: "sita@fewamail.example",
+                    w: "fewamail.example",
+                    p: "vR7#kelp-Tundra4!oqMz",
+                    otp: 1,
+                    c: "#2f6f9f",
+                    pin: 1,
+                    d: "10:42",
+                    ed: "Edited today at 10:42",
+                    tag: "Home",
+                    s: "Recovery codes:\n4821-9035   7710-2264\n5593-1187   3046-8829",
+                },
+                {
+                    id: "trip",
+                    k: "note",
+                    t: "Pokhara in January",
+                    pin: 1,
+                    d: "09:15",
+                    ed: "Edited today at 9:15",
+                    tag: "Travel",
+                    paper: "plain",
+                    tint: "",
+                    body: "<p>Four days, leaving <b>Friday 8 January</b> on the 7:00 bus. Confirm booking via [[Fewa Mail]] and budget in [[Himal Bank]].</p>",
+                    h: "Before we go",
+                    ck: [
+                        ["Confirm the two rooms", 1],
+                        ["Book the 7:00 bus", 1],
+                        ["Refill the first-aid kit", 1],
+                        ["Boat for Saturday morning", 0],
+                        ["Download offline maps", 0],
+                    ],
+                },
+                {
+                    id: "bank",
+                    k: "login",
+                    t: "Himal Bank",
+                    u: "sita.k",
+                    w: "himalbank.example",
+                    p: "Dashain2079",
+                    c: "#7a3b46",
+                    bad: "Weak",
+                    d: "Tue",
+                    ed: "Edited Tuesday",
+                    tag: "Money",
+                    s: "Branch code 014.",
+                },
+                {
+                    id: "dal",
+                    k: "note",
+                    t: "Dal bhat for eight",
+                    tint: "sand",
+                    paper: "plain",
+                    d: "Tue",
+                    ed: "Edited Tuesday",
+                    tag: "Home",
+                    body: "<p>Soak the lentils by four. Maya brings the achar.</p>",
+                    h: "Buy",
+                    ck: [
+                        ["Basmati, 2 kg", 1],
+                        ["Masoor dal, 1 kg", 1],
+                        ["Cauliflower and potatoes", 0],
+                        ["Ghee", 0],
+                    ],
+                },
+                {
+                    id: "code",
+                    k: "login",
+                    t: "Codeyard",
+                    u: "sita@fewamail.example",
+                    w: "codeyard.example",
+                    p: "q9!Verge-lantern-62-moth",
+                    otp: 1,
+                    c: "#3c4048",
+                    d: "Mon",
+                    ed: "Edited Monday",
+                    tag: "Work",
+                    s: "Deploy key is on the office laptop only.",
+                },
+                {
+                    id: "stand",
+                    k: "note",
+                    t: "Monday stand-up",
+                    paper: "dots",
+                    d: "Mon",
+                    ed: "Edited Monday",
+                    tag: "Work",
+                    body: "<p>Import is done. Release moves to Thursday. Check [[Codeyard]] CI status.</p>",
+                },
+                {
+                    id: "router",
+                    k: "secure",
+                    t: "Router and Wi-Fi",
+                    d: "18 Dec",
+                    ed: "Edited 18 December",
+                    tag: "Home",
+                    s: "Admin  192.168.1.1\nUser   admin\nPass   maple-Orbit-771",
+                },
+                {
+                    id: "lease",
+                    k: "note",
+                    t: "Questions for the landlord",
+                    tint: "sky",
+                    paper: "ruled",
+                    d: "16 Dec",
+                    ed: "Edited 16 December",
+                    tag: "Home",
+                    body: "<p>Who pays for the water tank? Is the deposit returned within 30 days?</p>",
+                },
+                {
+                    id: "cloud",
+                    k: "login",
+                    t: "Terai Cloud",
+                    u: "ops@codeyard.example",
+                    w: "console.terai.example",
+                    p: "Zinc$harbor81Fjord_pine",
+                    otp: 1,
+                    c: "#3f7355",
+                    d: "12 Dec",
+                    ed: "Edited 12 December",
+                    tag: "Work",
+                    s: "Root account.",
+                },
+            ];
+            const views = [
+                ["all", "All Items", "all", (x) => 1],
+                ["pin", "Pinned", "pin", (x) => x.pin],
+                ["notes", "Quick Notes", "note", (x) => x.k == "note"],
+                ["logins", "Logins & Vault", "key", (x) => x.k == "login"],
+                ["secure", "Secure Notes", "shield", (x) => x.k == "secure"],
+                ["audit", "Security Audit", "warn", (x) => x.k == "login" && strength(x.p)[0] <= 2],
+            ];
+            const S = {
+                view: "all",
+                item: "trip",
+                grid: false,
+                reveal: false,
+                locked: false,
+                tags: true,
+                len: 20,
+                dig: true,
+                sym: true,
+                made: "",
+                skTool: "pen",
+                skColor: "auto",
+                skSize: 14,
+                skUndo: {},
+                skRedo: {},
+                autoSec: 300,
+                cmdIdx: 0,
+                stash: ["Call lakeside guesthouse before 5 PM", "Ask Maya about the Sarangkot sunrise"],
+            };
+            let trash = [];
+
+            const mask = (u) => {
+                if (!u) return "";
+                const [a, b] = u.split("@");
+                return a.slice(0, 2) + "•••" + (b ? "@" + b : "");
+            };
+            const strip = (s) => {
+                const d = document.createElement("div");
+                d.innerHTML = s || "";
+                return d.textContent || "";
+            };
+            const prev = (x) => strip((x.body || "").replace(/<\/p>/g, " ")) || (x.ck || []).map((c) => c[0]).join(", ");
+            const prot = (x) => x.k != "note";
+            const icon = (x) =>
+                x.k == "login"
+                    ? `<span class="ic" style="background:${x.c}">${esc(x.t[0] || "?")}</span>`
+                    : `<span class="ic n">${I(x.k == "secure" ? "shield" : "note")}</span>`;
+            const paint = (p) =>
+                [...p].map((c) => (/\d/.test(c) ? `<span class="dg">${c}</span>` : /[a-z]/i.test(c) ? c : `<span class="sy">${esc(c)}</span>`)).join("");
+            function strength(p) {
+                if (!p) return [0, "Empty", "bad"];
+                const pool = (/[a-z]/.test(p) ? 26 : 0) + (/[A-Z]/.test(p) ? 26 : 0) + (/\d/.test(p) ? 10 : 0) + (/[^a-z0-9]/i.test(p) ? 30 : 0);
+                let b = p.length * Math.log2(pool || 1);
+                if (/(19|20)\d\d/.test(p)) b *= 0.5;
+                return b > 110 ? [4, "Excellent", "good"] : b > 75 ? [3, "Good", "good"] : b > 50 ? [2, "Fair", "warn"] : [1, "Weak password", "bad"];
+            }
+            const progress = (x) => {
+                if (!x.ck?.length) return "";
+                const d = x.ck.filter((c) => c[1]).length;
+                return `<span class="prog" style="--p:${(100 * d) / x.ck.length}%"><i></i>${d}/${x.ck.length}</span>`;
+            };
+            const renderWiki = (html) =>
+                (html || "").replace(/\[\[([^\]]+)\]\]/g, (m, name) => `<span class="wlink" data-wiki="${esc(name)}">[[${esc(name)}]]</span>`);
+            function backlinks(target) {
+                const q = "[[" + (target.t || "").toLowerCase() + "]]";
+                if (q === "[[]]") return [];
+                return items.filter((x) => x.id !== target.id && (strip(x.body) + " " + (x.s || "")).toLowerCase().includes(q));
+            }
+            function toast(msg) {
+                const t = $("#toast");
+                t.innerHTML = I("check") + `<span>${esc(msg)}</span>`;
+                t.classList.add("on");
+                clearTimeout(toast.t);
+                toast.t = setTimeout(() => t.classList.remove("on"), 2400);
+            }
+
+            function code(id) {
+                let n = Math.floor(Date.now() / 30000);
+                for (const c of id) n = (n * 31 + c.charCodeAt(0)) % 1000003;
+                return String((n * 7919) % 1000000).padStart(6, "0");
+            }
+            function tick() {
+                const o = $("#otp");
+                if (o) {
+                    const c = code(S.item),
+                        left = 30 - (Math.floor(Date.now() / 1000) % 30);
+                    o.textContent = c.slice(0, 3) + " " + c.slice(3);
+                    const r = $("#ring");
+                    if (r) {
+                        r.classList.toggle("low", left <= 5);
+                        r.querySelector("span").textContent = left;
+                        r.querySelectorAll("circle")[1].setAttribute("stroke-dasharray", left + " 30");
+                    }
+                }
+                if (!S.locked) {
+                    S.autoSec = Math.max(0, S.autoSec - 1);
+                    const m = Math.floor(S.autoSec / 60),
+                        s = String(S.autoSec % 60).padStart(2, "0");
+                    $("#autoTimer").textContent = `${m}:${s}`;
+                    if (S.autoSec === 0) {
+                        lock(true);
+                        toast("Vault auto-locked due to inactivity");
+                    }
+                }
+            }
+            setInterval(tick, 1000);
+            ["pointerdown", "keydown"].forEach((ev) =>
+                document.addEventListener(
+                    ev,
+                    () => {
+                        if (!S.locked) S.autoSec = 300;
+                    },
+                    { passive: true },
+                ),
+            );
+
+            function shown() {
+                const q = $("#q").value.trim().toLowerCase();
+                let l =
+                    S.view == "trash"
+                        ? trash
+                        : S.view.startsWith("#")
+                          ? items.filter((x) => x.tag == S.view.slice(1))
+                          : items.filter((views.find((v) => v[0] == S.view) || views[0])[3]);
+                return q ? l.filter((x) => [x.t, x.u, x.w, x.tag, x.k == "note" ? prev(x) : ""].join(" ").toLowerCase().includes(q)) : l;
+            }
+            function nav() {
+                const b = (id, t, i, n) =>
+                    `<button class="nv" data-v="${esc(id)}" aria-current="${S.view == id}">${I(i)}<span>${esc(t)}</span><b>${n || ""}</b></button>`;
+                $("#nav").innerHTML =
+                    views.map((v) => b(v[0], v[1], v[2], items.filter(v[3]).length)).join("") +
+                    b("trash", "Trash", "trash", trash.length) +
+                    `<button class="grp" id="tg" aria-expanded="${S.tags}">Tags ${I("down")}</button>` +
+                    (S.tags ? ["Home", "Money", "Travel", "Work"].map((t) => b("#" + t, t, "folder", items.filter((x) => x.tag == t).length)).join("") : "");
+                $("#lockt").innerHTML = S.locked ? "<b>Vault Locked</b>Notes stay open" : "<b>Vault Unlocked</b>Touch ID Ready";
+                $("#lockBtn").innerHTML = I(S.locked ? "lock" : "unlock");
+                $("#win").classList.toggle("locked", S.locked);
+            }
+            function feed() {
+                $("#vt").textContent =
+                    S.view == "trash" ? "Trash" : S.view.startsWith("#") ? S.view.slice(1) : (views.find((v) => v[0] == S.view) || views[0])[1];
+                $("#vl").setAttribute("aria-pressed", !S.grid);
+                $("#vg").setAttribute("aria-pressed", S.grid);
+                const l = shown(),
+                    f = $("#feed");
+                if (!l.length) {
+                    f.innerHTML = `<div class="empty">${S.view == "trash" ? "Trash is empty" : "Nothing matches"}</div>`;
+                    return;
+                }
+                const sub = (x) => (x.k == "login" ? esc(S.locked ? "Locked" : mask(x.u)) : x.k == "secure" ? "Encrypted note" : esc(prev(x)));
+                if (!S.grid) {
+                    f.innerHTML = l
+                        .map(
+                            (x) =>
+                                `<div class="it"><button class="row" data-id="${x.id}" aria-selected="${S.item == x.id}">${icon(x)}<span class="bd"><span class="tl"><strong>${esc(x.t || "Untitled")}</strong>${x.pin ? I("pin") : ""}<time>${x.d}</time></span><span class="pv">${sub(x)}${x.bad ? ` <span class="badge">${x.bad}</span>` : ""}</span>${progress(x)}</span></button></div>`,
+                        )
+                        .join("");
+                    return;
+                }
+                f.innerHTML = '<div class="masonry"><div class="col"></div><div class="col"></div></div>';
+                const cols = [...f.querySelectorAll(".col")];
+                l.forEach((x, idx) => {
+                    const d = document.createElement("div");
+                    d.className = "it";
+                    const tint = x.tint ? `data-tint style="--tint:var(--t-${x.tint})"` : "";
+                    d.innerHTML = `<button class="card" data-id="${x.id}" aria-selected="${S.item == x.id}" ${tint}><span class="tl"><strong>${esc(x.t || "Untitled")}</strong>${x.pin ? I("pin") : ""}</span><span class="pv">${sub(x)}</span>${progress(x)}</button>`;
+                    cols[idx % 2].append(d);
+                });
+            }
+
+            function detail() {
+                const d = $("#det"),
+                    x = items.find((i) => i.id == S.item) || trash.find((i) => i.id == S.item);
+                if (!x) {
+                    d.innerHTML = `<div class="lk">${I("all")}<h2>Nothing selected</h2>Choose an item or press ⌘N.</div>`;
+                    return;
+                }
+                const inTrash = trash.some((i) => i.id == x.id);
+                const head = `<div class="head"><span class="crumb">${I(x.k == "login" ? "key" : x.k == "secure" ? "shield" : "note")}${x.k == "login" ? "Login" : x.k == "secure" ? "Secure Note" : "Quick Note"}</span>
+    <button class="ib" data-act="stash" data-tip="Send to Stash">${I("stash")}</button>
+    <button class="ib" data-act="dup" data-tip="Duplicate">${I("dup")}</button>
+    <button class="ib" data-act="export" data-tip="Export .md">${I("dl")}</button>
+    <button class="ib" data-act="pin" aria-pressed="${!!x.pin}" data-tip="Pin">${I("pin")}</button>
+    ${inTrash ? `<button class="sec" data-act="restore">Restore</button>` : `<button class="ib" data-act="trash" data-tip="Move to Trash">${I("trash")}</button>`}</div>`;
+                const words = strip(x.body).trim().split(/\s+/).filter(Boolean).length;
+                const foot = `<div class="foot"><span class="meta">${esc(x.ed)}${x.k == "note" ? ` · ${words} words` : ""}</span>
+    ${
+        x.k == "note"
+            ? `<span class="tints">${[
+                  ["", "var(--fill2)"],
+                  ["sand", "#e5b869"],
+                  ["sage", "#6db587"],
+                  ["sky", "#6ba3d6"],
+                  ["rose", "#d47b84"],
+              ]
+                  .map(
+                      ([t, c]) =>
+                          `<button class="tint-dot" data-tint="${t}" style="background:${c}" aria-pressed="${(x.tint || "") === t}" aria-label="Tint ${t || "none"}"></button>`,
+                  )
+                  .join("")}</span>`
+            : ""
+    }
+    <button class="tag" data-act="tag">${esc(x.tag)}</button></div>`;
+                if (prot(x) && S.locked) {
+                    d.innerHTML =
+                        head +
+                        `<div class="lk">${I("lock")}<h2>${esc(x.t)} is locked</h2>Unlock the vault to view this item.<button class="pri" data-act="unlock">Unlock Vault</button></div>`;
+                    return;
+                }
+
+                if (x.k == "note") {
+                    const colors = [
+                        ["auto", "var(--ink)", "Ink"],
+                        ["#4f8cff", "#4f8cff", "Blue"],
+                        ["#10b981", "#10b981", "Green"],
+                        ["#f59e0b", "#f59e0b", "Amber"],
+                        ["#ef4444", "#ef4444", "Red"],
+                    ];
+                    const refs = backlinks(x);
+                    d.innerHTML =
+                        head +
+                        `<div class="scroll">
+      <div class="fmt" role="toolbar" aria-label="Formatting">
+        <button data-f="undo" data-tip="Undo">${I("undo")}</button><button data-f="redo" data-tip="Redo">${I("redo")}</button><hr>
+        <button data-f="h3">Aa</button><button data-f="bold"><b>B</b></button><button data-f="italic"><i>I</i></button><button data-f="strikeThrough"><s>S</s></button>
+        <button data-f="removeFormat" data-tip="Clear formatting">${I("clearfmt")}</button><hr>
+        <button data-f="ck" data-tip="Checklist">${I("checks")}</button>
+        <button data-f="sketch" aria-pressed="${!!x.sketchOpen}" data-tip="Diagram & Sketch Pad">${I("pen")}</button>
+        <button data-f="paper" data-tip="Paper Style">${I("paper")}</button>
+      </div>
+      <article class="note paper-${x.paper || "plain"}">
+        <h2 contenteditable="true" spellcheck="false" id="nt">${esc(x.t)}</h2>
+        ${
+            x.sketchOpen
+                ? `<div class="sketch-box" id="skBox">
+          <div class="sketch-bar" role="toolbar" aria-label="Sketch tools">
+            <button class="sk-btn" data-sktool="pen" aria-pressed="${S.skTool === "pen"}" data-tip="Pen">${I("pen")}</button>
+            <button class="sk-btn" data-sktool="highlighter" aria-pressed="${S.skTool === "highlighter"}" data-tip="Highlighter">${I("highlighter")}</button>
+            <button class="sk-btn" data-sktool="eraser" aria-pressed="${S.skTool === "eraser"}" data-tip="Eraser">${I("eraser")}</button>
+            <span class="sk-sep"></span>
+            <button class="sk-btn" data-sktool="rect" aria-pressed="${S.skTool === "rect"}" data-tip="Rectangle">${I("rect")}</button>
+            <button class="sk-btn" data-sktool="ellipse" aria-pressed="${S.skTool === "ellipse"}" data-tip="Ellipse">${I("ellipse")}</button>
+            <button class="sk-btn" data-sktool="diamond" aria-pressed="${S.skTool === "diamond"}" data-tip="Diamond">${I("diamond")}</button>
+            <button class="sk-btn" data-sktool="arrow" aria-pressed="${S.skTool === "arrow"}" data-tip="Arrow">${I("arrow")}</button>
+            <button class="sk-btn" data-sktool="line" aria-pressed="${S.skTool === "line"}" data-tip="Line">${I("line")}</button>
+            <button class="sk-btn" data-sktool="text" aria-pressed="${S.skTool === "text"}" data-tip="Text">${I("text")}</button>
+            <span class="sk-sep"></span>
+            ${colors.map(([val, hex, lbl]) => `<button class="sk-dot" data-skcol="${val}" style="background:${hex}" aria-label="${lbl}" aria-pressed="${S.skColor === val}"></button>`).join("")}
+            <span class="sk-sep"></span>
+            <button class="sk-btn" data-sksz="6" aria-pressed="${S.skSize === 6}">S</button>
+            <button class="sk-btn" data-sksz="14" aria-pressed="${S.skSize === 14}">M</button>
+            <button class="sk-btn" data-sksz="28" aria-pressed="${S.skSize === 28}">L</button>
+            <span class="sk-sep"></span>
+            <button class="sk-btn" data-skact="undo" data-tip="Undo">${I("undo")}</button>
+            <button class="sk-btn" data-skact="redo" data-tip="Redo">${I("redo")}</button>
+            <button class="sk-btn" data-skact="shrink" data-tip="Shrink / Expand">${I("shrink")}</button>
+            <button class="sk-btn" data-skact="png" data-tip="Export PNG">${I("dl")}</button>
+            <button class="sk-btn" data-skact="clear">Clear</button>
+            <button class="sk-btn" data-skact="done" style="margin-left:auto;color:var(--blue-ink)">Done</button>
+          </div>
+          <div class="sk-stage ${S.skTool === "eraser" ? "is-eraser" : S.skTool === "text" ? "is-text" : ""}" id="skStage" style="--skh:${x.sketchH || 240}px">
+            <canvas class="sk-canvas" id="skCanvas"></canvas>
+            <div class="sk-cursor" id="skCursor" style="width:${S.skSize * 1.4}px;height:${S.skSize * 1.4}px"></div>
+          </div>
+          <div class="sk-resize" id="skResize" title="Drag to resize canvas"><i></i></div>
+        </div>`
+                : x.sketch
+                  ? `<div class="sketch-preview" data-act="editSketch"><img src="${x.sketch}" alt="Note sketch"><span>Edit diagram</span></div>`
+                  : ""
+        }
+        <div contenteditable="true" spellcheck="false" id="nb">${renderWiki(x.body || "<p><br></p>")}</div>
+        ${x.h ? `<h3>${esc(x.h)}</h3>` : ""}
+        <div>${(x.ck || []).map((c, i) => `<div class="ck"><button role="checkbox" aria-checked="${!!c[1]}" data-ck="${i}">${I("check")}</button><span contenteditable="true" spellcheck="false" data-ct="${i}">${esc(c[0])}</span></div>`).join("")}</div>
+        ${refs.length ? `<div class="refs"><h4>Linked References</h4><div class="ref-chips">${refs.map((r) => `<button class="ref-chip" data-jump="${r.id}">${esc(r.t)}</button>`).join("")}</div></div>` : ""}
+      </article></div>` +
+                        foot;
+                    if (x.sketchOpen) initSketchCanvas(x);
+                    return;
+                }
+                if (x.k == "secure") {
+                    d.innerHTML =
+                        head +
+                        `<div class="scroll"><div class="vault"><div class="who">${icon(x)}<div><h2>${esc(x.t)}</h2><span style="color:var(--ink3)">Encrypted on this device</span></div></div><div class="enc"><div class="box mono secret" contenteditable="true" id="es">${esc(x.s || "")}</div></div></div></div>` +
+                        foot;
+                    return;
+                }
+                const [n, w, c] = strength(x.p);
+                d.innerHTML =
+                    head +
+                    `<div class="scroll"><div class="vault">
+    <div class="who">${icon(x)}<div><h2 contenteditable="true" id="nt">${esc(x.t)}</h2><a class="lnk" href="https://${esc(x.w)}" target="_blank" rel="noreferrer">${esc(x.w)}${I("out")}</a></div></div>
+    <div class="group">
+      <div class="f"><button class="main" data-cp="Username"><span class="lb">Username</span><span class="v">${esc(x.u)}</span></button><button class="ib" data-cp="Username">${I("copy")}</button></div>
+      <div class="f"><button class="main" data-cp="Password"><span class="lb">Password</span><span class="v mono secret">${S.reveal ? paint(x.p) : "•".repeat(14)}</span><span class="str" style="--sc:var(--${c});--sb:var(--${c}bar)"><i>${[1, 2, 3, 4].map((i) => `<u class="${i <= n ? "on" : ""}"></u>`).join("")}</i>${w}</span></button>
+        <button class="ib" data-act="reveal" aria-pressed="${S.reveal}">${I(S.reveal ? "eyeoff" : "eye")}</button><button class="ib" data-act="copyPass">${I("copy")}</button></div>
+      ${x.otp ? `<div class="f"><button class="main" data-cp="Code"><span class="lb">One-time code</span><span class="v mono otp secret" id="otp"></span></button><span class="ring" id="ring"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="13.5"/><circle cx="16" cy="16" r="13.5" pathLength="30"/></svg><span></span></span></div>` : ""}
+    </div>
+    <section class="enc"><h3>${I("lock")}Encrypted Notes</h3><div class="box mono secret" contenteditable="true" id="es">${esc(x.s || "")}</div></section>
+  </div></div>` +
+                    foot;
+                tick();
+            }
+
+            // ===== Eraser.io-style Freehand & Diagram Canvas Engine =====
+            function initSketchCanvas(x) {
+                const cv = $("#skCanvas"),
+                    stage = $("#skStage"),
+                    cur = $("#skCursor"),
+                    handle = $("#skResize");
+                if (!cv || !stage) return;
+                let w = 540,
+                    h = x.sketchH || 240;
+                const ctx = cv.getContext("2d");
+                const sizeCanvas = (restoreSrc) => {
+                    const rect = stage.getBoundingClientRect();
+                    w = Math.max(260, Math.round(rect.width || 540));
+                    h = Math.max(120, Math.round(rect.height || x.sketchH || 240));
+                    const dpr = window.devicePixelRatio || 1;
+                    cv.width = w * dpr;
+                    cv.height = h * dpr;
+                    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                    if (restoreSrc) {
+                        const img = new Image();
+                        img.onload = () => {
+                            ctx.drawImage(img, 0, 0, img.naturalWidth / dpr, img.naturalHeight / dpr);
+                        };
+                        img.src = restoreSrc;
+                    }
+                };
+                sizeCanvas(x.sketch);
+                let drawing = false,
+                    startX = 0,
+                    startY = 0,
+                    lastX = 0,
+                    lastY = 0,
+                    snapshot = null;
+                const isShape = (t) => ["rect", "ellipse", "diamond", "arrow", "line"].includes(t);
+                const strokeColor = () => (S.skColor === "auto" ? (document.documentElement.dataset.theme === "dark" ? "#f4f6fb" : "#111827") : S.skColor);
+                const getPos = (e) => {
+                    const r = cv.getBoundingClientRect();
+                    return { x: e.clientX - r.left, y: e.clientY - r.top };
+                };
+                const pushUndo = () => {
+                    (S.skUndo[x.id] = S.skUndo[x.id] || []).push(cv.toDataURL());
+                    if (S.skUndo[x.id].length > 25) S.skUndo[x.id].shift();
+                    S.skRedo[x.id] = [];
+                };
+                const drawShape = (t, x1, y1, x2, y2) => {
+                    ctx.save();
+                    ctx.globalCompositeOperation = "source-over";
+                    ctx.globalAlpha = 1;
+                    ctx.strokeStyle = strokeColor();
+                    ctx.lineWidth = Math.max(1.8, S.skSize / 4.5);
+                    ctx.lineCap = "round";
+                    ctx.lineJoin = "round";
+                    ctx.beginPath();
+                    if (t === "rect") {
+                        ctx.roundRect ? ctx.roundRect(x1, y1, x2 - x1, y2 - y1, 6) : ctx.rect(x1, y1, x2 - x1, y2 - y1);
+                    } else if (t === "ellipse") {
+                        ctx.ellipse((x1 + x2) / 2, (y1 + y2) / 2, Math.abs(x2 - x1) / 2, Math.abs(y2 - y1) / 2, 0, 0, Math.PI * 2);
+                    } else if (t === "diamond") {
+                        const mx = (x1 + x2) / 2,
+                            my = (y1 + y2) / 2;
+                        ctx.moveTo(mx, y1);
+                        ctx.lineTo(x2, my);
+                        ctx.lineTo(mx, y2);
+                        ctx.lineTo(x1, my);
+                        ctx.closePath();
+                    } else if (t === "line") {
+                        ctx.moveTo(x1, y1);
+                        ctx.lineTo(x2, y2);
+                    } else if (t === "arrow") {
+                        ctx.moveTo(x1, y1);
+                        ctx.lineTo(x2, y2);
+                        const a = Math.atan2(y2 - y1, x2 - x1),
+                            hd = 10 + S.skSize * 0.25;
+                        ctx.moveTo(x2, y2);
+                        ctx.lineTo(x2 - hd * Math.cos(a - 0.48), y2 - hd * Math.sin(a - 0.48));
+                        ctx.moveTo(x2, y2);
+                        ctx.lineTo(x2 - hd * Math.cos(a + 0.48), y2 - hd * Math.sin(a + 0.48));
+                    }
+                    ctx.stroke();
+                    ctx.restore();
+                };
+                cv.addEventListener("pointerdown", (e) => {
+                    e.preventDefault();
+                    const p = getPos(e);
+                    if (S.skTool === "text") {
+                        const inp = document.createElement("input");
+                        inp.type = "text";
+                        inp.placeholder = "Type…";
+                        inp.style.cssText = `position:absolute;left:${p.x}px;top:${p.y - 12}px;min-width:90px;background:var(--raise);color:var(--ink);border:1px solid var(--blue);border-radius:6px;padding:3px 7px;font:500 13px var(--text);z-index:8;outline:0`;
+                        stage.appendChild(inp);
+                        inp.focus();
+                        let committed = false;
+                        const commit = () => {
+                            if (committed) return;
+                            committed = true;
+                            const v = inp.value.trim();
+                            inp.onblur = null;
+                            inp.onkeydown = null;
+                            if (inp.isConnected) inp.remove();
+                            if (!v) return;
+                            pushUndo();
+                            ctx.save();
+                            ctx.font = "500 14px Inter,sans-serif";
+                            ctx.fillStyle = strokeColor();
+                            ctx.fillText(v, p.x, p.y + 4);
+                            ctx.restore();
+                            x.sketch = cv.toDataURL();
+                        };
+                        inp.onkeydown = (ev) => {
+                            if (ev.key === "Enter") {
+                                ev.preventDefault();
+                                commit();
+                            }
+                            if (ev.key === "Escape") {
+                                committed = true;
+                                inp.onblur = null;
+                                if (inp.isConnected) inp.remove();
+                            }
+                        };
+                        inp.onblur = commit;
+                        return;
+                    }
+                    try {
+                        cv.setPointerCapture(e.pointerId);
+                    } catch {}
+                    pushUndo();
+                    drawing = true;
+                    startX = lastX = p.x;
+                    startY = lastY = p.y;
+                    if (isShape(S.skTool)) snapshot = ctx.getImageData(0, 0, cv.width, cv.height);
+                });
+                cv.addEventListener("pointermove", (e) => {
+                    const p = getPos(e);
+                    if (cur) {
+                        if (S.skTool === "eraser") {
+                            cur.style.display = "block";
+                            cur.style.left = p.x + "px";
+                            cur.style.top = p.y + "px";
+                            const sz = S.skSize * 1.4;
+                            cur.style.width = sz + "px";
+                            cur.style.height = sz + "px";
+                        } else cur.style.display = "none";
+                    }
+                    if (!drawing) return;
+                    e.preventDefault();
+                    if (isShape(S.skTool)) {
+                        if (snapshot) ctx.putImageData(snapshot, 0, 0);
+                        drawShape(S.skTool, startX, startY, p.x, p.y);
+                        return;
+                    }
+                    ctx.lineCap = "round";
+                    ctx.lineJoin = "round";
+                    if (S.skTool === "eraser") {
+                        ctx.globalCompositeOperation = "destination-out";
+                        ctx.globalAlpha = 1;
+                        ctx.lineWidth = S.skSize * 1.4;
+                    } else if (S.skTool === "highlighter") {
+                        ctx.globalCompositeOperation = "source-over";
+                        ctx.globalAlpha = 0.28;
+                        ctx.strokeStyle = S.skColor === "auto" ? "#f59e0b" : S.skColor;
+                        ctx.lineWidth = Math.max(14, S.skSize * 1.5);
+                    } else {
+                        ctx.globalCompositeOperation = "source-over";
+                        ctx.globalAlpha = 1;
+                        ctx.strokeStyle = strokeColor();
+                        ctx.lineWidth = Math.max(2, S.skSize / 4);
+                    }
+                    ctx.beginPath();
+                    ctx.moveTo(lastX, lastY);
+                    ctx.lineTo(p.x, p.y);
+                    ctx.stroke();
+                    lastX = p.x;
+                    lastY = p.y;
+                });
+                const end = () => {
+                    if (!drawing) return;
+                    drawing = false;
+                    snapshot = null;
+                    ctx.globalCompositeOperation = "source-over";
+                    ctx.globalAlpha = 1;
+                    x.sketch = cv.toDataURL();
+                };
+                cv.addEventListener("pointerup", end);
+                cv.addEventListener("pointercancel", end);
+                cv.addEventListener("pointerleave", () => {
+                    if (cur) cur.style.display = "none";
+                });
+                if (handle) {
+                    handle.onpointerdown = (e) => {
+                        e.preventDefault();
+                        const y0 = e.clientY,
+                            h0 = stage.getBoundingClientRect().height,
+                            saved = cv.toDataURL();
+                        stage.classList.add("is-dragging");
+                        handle.setPointerCapture(e.pointerId);
+                        handle.onpointermove = (v) => {
+                            const nh = Math.max(120, Math.min(620, Math.round(h0 + (v.clientY - y0))));
+                            x.sketchH = nh;
+                            stage.style.setProperty("--skh", nh + "px");
+                        };
+                        handle.onpointerup = () => {
+                            handle.onpointermove = null;
+                            stage.classList.remove("is-dragging");
+                            sizeCanvas(saved);
+                        };
+                    };
+                }
+            }
+
+            function makePass() {
+                const a = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ" + (S.dig ? "23456789" : "") + (S.sym ? "!#$%&*+-=?@_" : "");
+                let o = "";
+                while (o.length < S.len) {
+                    const v = crypto.getRandomValues(new Uint8Array(1))[0];
+                    if (v < 256 - (256 % a.length)) o += a[v % a.length];
+                }
+                S.made = o;
+            }
+            function renderGen() {
+                if (!S.made) makePass();
+                $("#genBody").innerHTML =
+                    `<div class="mono" style="padding:12px;border-radius:10px;background:var(--fill);box-shadow:inset 0 0 0 1px var(--line2);font-size:15px;overflow-wrap:anywhere;margin-bottom:14px">${paint(S.made)}</div>
+    <label style="display:flex;align-items:center;gap:10px;margin-bottom:10px">Length <input type="range" min="10" max="40" value="${S.len}" id="gLen" style="flex:1;accent-color:var(--blue)"><span class="mono">${S.len}</span></label>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="sec" id="gAgain">Regenerate</button><button class="pri" id="gCopy">Copy Password</button></div>`;
+            }
+            function renderStash() {
+                $("#stashList").innerHTML = S.stash.length
+                    ? S.stash
+                          .map(
+                              (t, i) =>
+                                  `<div class="stash-card"><p>${esc(t)}</p><div><button class="sec" data-stcp="${i}">Copy</button><button class="sec" data-stpr="${i}">To Note</button><button class="ib" data-stdel="${i}">${I("x")}</button></div></div>`,
+                          )
+                          .join("")
+                    : '<div class="empty">Stash is empty</div>';
+            }
+            function openCmd() {
+                $("#cmdBg").hidden = false;
+                $("#cmdIn").value = "";
+                renderCmd("");
+                $("#cmdIn").focus();
+            }
+            function renderCmd(q) {
+                q = q.toLowerCase();
+                const acts = [
+                    { t: "New Quick Note", k: "⌘N", run: () => add("note") },
+                    { t: "New Login", k: "⇧⌘N", run: () => add("login") },
+                    { t: "Toggle Sidebar", k: "⌘\\", run: () => $("#win").classList.toggle("no-side") },
+                    { t: "Open Knowledge Graph", k: "", run: openGraph },
+                    { t: "Toggle Periphery Stash", k: "Alt+S", run: () => $("#stashDrawer").classList.toggle("on") },
+                    {
+                        t: "Toggle Diagram / Sketch Pad",
+                        k: "",
+                        run: () => {
+                            const x = items.find((i) => i.id == S.item);
+                            if (x && x.k == "note") {
+                                x.sketchOpen = !x.sketchOpen;
+                                detail();
+                            }
+                        },
+                    },
+                    { t: "Switch Theme", k: "", run: toggleTheme },
+                    { t: "Lock Vault", k: "⌘L", run: () => lock(true) },
+                ].filter((a) => a.t.toLowerCase().includes(q));
+                const matched = items.filter((x) => (x.t + " " + (x.tag || "")).toLowerCase().includes(q));
+                const rows = [
+                    ...matched.map((x) => ({
+                        t: x.t,
+                        sub: x.k,
+                        run: () => {
+                            S.item = x.id;
+                            draw();
+                        },
+                    })),
+                    ...acts.map((a) => ({ t: a.t, sub: a.k, run: a.run })),
+                ];
+                window._cmdRows = rows;
+                $("#cmdList").innerHTML =
+                    rows.map((r, i) => `<button class="cmd-item" data-ci="${i}">${esc(r.t)}<small>${esc(r.sub)}</small></button>`).join("") ||
+                    '<div class="empty">No results</div>';
+            }
+            function openGraph() {
+                $("#graphBg").hidden = false;
+                const cv = $("#graphCv"),
+                    r = cv.getBoundingClientRect(),
+                    dpr = devicePixelRatio || 1;
+                cv.width = r.width * dpr;
+                cv.height = r.height * dpr;
+                const ctx = cv.getContext("2d");
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                const cx = r.width / 2,
+                    cy = r.height / 2,
+                    rad = Math.min(cx, cy) - 60;
+                const nodes = items.map((x, i) => ({
+                    x,
+                    px: cx + Math.cos((i / items.length) * Math.PI * 2) * rad,
+                    py: cy + Math.sin((i / items.length) * Math.PI * 2) * rad,
+                }));
+                ctx.strokeStyle = "rgba(79,140,255,.35)";
+                ctx.lineWidth = 1.5;
+                nodes.forEach((a) =>
+                    backlinks(a.x).forEach((b) => {
+                        const nb = nodes.find((n) => n.x.id === b.id);
+                        if (nb) {
+                            ctx.beginPath();
+                            ctx.moveTo(a.px, a.py);
+                            ctx.lineTo(nb.px, nb.py);
+                            ctx.stroke();
+                        }
+                    }),
+                );
+                nodes.forEach((n) => {
+                    ctx.beginPath();
+                    ctx.arc(n.px, n.py, 14, 0, Math.PI * 2);
+                    ctx.fillStyle = n.x.k === "login" ? "#4f8cff" : n.x.k === "secure" ? "#f59e0b" : "#10b981";
+                    ctx.fill();
+                    ctx.fillStyle = document.documentElement.dataset.theme === "dark" ? "#f4f6fb" : "#0f1115";
+                    ctx.font = "500 11.5px Inter,sans-serif";
+                    ctx.textAlign = "center";
+                    ctx.fillText(n.x.t, n.px, n.py + 28);
+                });
+                cv.onclick = (e) => {
+                    const br = cv.getBoundingClientRect(),
+                        mx = e.clientX - br.left,
+                        my = e.clientY - br.top;
+                    const hit = nodes.find((n) => Math.hypot(n.px - mx, n.py - my) < 22);
+                    if (hit) {
+                        S.item = hit.x.id;
+                        $("#graphBg").hidden = true;
+                        draw();
+                    }
+                };
+            }
+
+            function draw() {
+                nav();
+                feed();
+                detail();
+                renderStash();
+            }
+            function lock(v) {
+                S.locked = v;
+                S.reveal = false;
+                if (!v) S.autoSec = 300;
+                draw();
+                toast(v ? "Vault locked" : "Vault unlocked");
+            }
+            function toggleTheme() {
+                document.documentElement.dataset.theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+                const x = items.find((i) => i.id == S.item);
+                if (x?.sketchOpen) detail();
+            }
+            function add(k) {
+                $("#newMenu").hidden = true;
+                if (k === "login" && S.locked) return toast("Unlock the vault first");
+                const id = "x" + Date.now(),
+                    x = { id, k, t: k === "note" ? "Untitled Note" : "New Login", d: "Now", ed: "Edited just now", tag: "Home", body: "<p></p>" };
+                if (k === "login") {
+                    makePass();
+                    Object.assign(x, { u: "user@example.com", w: "example.com", p: S.made, c: "#4f8cff", s: "" });
+                }
+                items.unshift(x);
+                S.view = "all";
+                S.item = id;
+                draw();
+                toast(`Created ${k}`);
+            }
+            function toTrash() {
+                const i = items.findIndex((x) => x.id == S.item);
+                if (i < 0) return;
+                trash.unshift(items.splice(i, 1)[0]);
+                S.item = shown()[0]?.id;
+                draw();
+                toast("Moved to Trash");
+            }
+
+            document.addEventListener("click", (e) => {
+                const q = (s) => e.target.closest(s);
+                let b;
+                if (!q(".split")) $("#newMenu").hidden = true;
+                if (q("#toggleSide")) $("#win").classList.toggle("no-side");
+                else if (q("#toggleFocus")) $("#win").classList.toggle("focus");
+                else if (q("#toggleTheme")) toggleTheme();
+                else if (q("#openCmd")) openCmd();
+                else if (q("#openGraph")) openGraph();
+                else if (q("#closeGraph")) $("#graphBg").hidden = true;
+                else if (q("#openStash")) $("#stashDrawer").classList.toggle("on");
+                else if (q("#closeStash")) $("#stashDrawer").classList.remove("on");
+                else if (q("#openGenModal")) {
+                    $("#genBg").hidden = false;
+                    renderGen();
+                } else if (q("#closeGen")) $("#genBg").hidden = true;
+                else if (q("#openKeys")) $("#keysBg").hidden = false;
+                else if (q("#closeKeys")) $("#keysBg").hidden = true;
+                else if (q("#panicBtn")) $("#panicScreen").hidden = false;
+                else if (q("#resumePanic")) $("#panicScreen").hidden = true;
+                else if (q("#gAgain")) {
+                    makePass();
+                    renderGen();
+                } else if (q("#gCopy")) {
+                    navigator.clipboard?.writeText(S.made).catch(() => {});
+                    toast("Generated password copied");
+                } else if ((b = q("[data-ci]"))) {
+                    const r = window._cmdRows?.[b.dataset.ci];
+                    $("#cmdBg").hidden = true;
+                    r?.run();
+                } else if ((b = q("[data-v]"))) {
+                    S.view = b.dataset.v;
+                    nav();
+                    feed();
+                } else if (q("#tg")) {
+                    S.tags = !S.tags;
+                    nav();
+                } else if (q("#lockBtn")) lock(!S.locked);
+                else if (q("#vl")) {
+                    S.grid = false;
+                    feed();
+                } else if (q("#vg")) {
+                    S.grid = true;
+                    feed();
+                } else if (q("#newBtn")) add("note");
+                else if (q("#moreBtn")) $("#newMenu").hidden = !$("#newMenu").hidden;
+                else if ((b = q("[data-new]"))) add(b.dataset.new);
+                else if ((b = q("[data-id]"))) {
+                    S.item = b.dataset.id;
+                    S.reveal = false;
+                    feed();
+                    detail();
+                } else if ((b = q("[data-jump]"))) {
+                    S.item = b.dataset.jump;
+                    draw();
+                } else if ((b = q("[data-wiki]"))) {
+                    const t = items.find((i) => i.t.toLowerCase() === b.dataset.wiki.toLowerCase());
+                    if (t) {
+                        S.item = t.id;
+                        draw();
+                    }
+                } else if ((b = q("[data-cp]"))) toast(b.dataset.cp + " copied");
+                else if ((b = q("[data-ck]"))) {
+                    const c = items.find((x) => x.id == S.item)?.ck?.[b.dataset.ck];
+                    if (c) {
+                        c[1] = !c[1];
+                        b.setAttribute("aria-checked", c[1]);
+                        feed();
+                    }
+                } else if ((b = q("[data-tint]"))) {
+                    const x = items.find((i) => i.id == S.item);
+                    if (x) {
+                        x.tint = b.dataset.tint;
+                        feed();
+                        detail();
+                    }
+                } else if ((b = q("[data-stcp]"))) {
+                    toast("Copied from Stash");
+                } else if ((b = q("[data-stpr]"))) {
+                    const txt = S.stash.splice(b.dataset.stpr, 1)[0];
+                    const id = "x" + Date.now();
+                    items.unshift({ id, k: "note", t: "From Stash", d: "Now", ed: "Edited just now", tag: "Home", body: `<p>${esc(txt)}</p>` });
+                    S.item = id;
+                    draw();
+                    toast("Promoted to Quick Note");
+                } else if ((b = q("[data-stdel]"))) {
+                    S.stash.splice(b.dataset.stdel, 1);
+                    renderStash();
+                } else if ((b = q("[data-sktool]"))) {
+                    const cv = $("#skCanvas"),
+                        x = items.find((i) => i.id == S.item);
+                    if (cv && x) x.sketch = cv.toDataURL();
+                    S.skTool = b.dataset.sktool;
+                    detail();
+                } else if ((b = q("[data-skcol]"))) {
+                    S.skColor = b.dataset.skcol;
+                    const cv = $("#skCanvas"),
+                        x = items.find((i) => i.id == S.item);
+                    if (cv && x) x.sketch = cv.toDataURL();
+                    detail();
+                } else if ((b = q("[data-sksz]"))) {
+                    S.skSize = +b.dataset.sksz;
+                    const cv = $("#skCanvas"),
+                        x = items.find((i) => i.id == S.item);
+                    if (cv && x) x.sketch = cv.toDataURL();
+                    detail();
+                } else if ((b = q("[data-skact]"))) {
+                    const x = items.find((i) => i.id == S.item),
+                        act = b.dataset.skact;
+                    if (!x) return;
+                    if (act === "clear") {
+                        const cv = $("#skCanvas");
+                        if (cv) {
+                            const c = cv.getContext("2d");
+                            c.clearRect(0, 0, cv.width, cv.height);
+                            x.sketch = "";
+                        }
+                    } else if (act === "undo") {
+                        const u = S.skUndo[x.id] || [];
+                        if (u.length) {
+                            (S.skRedo[x.id] = S.skRedo[x.id] || []).push(x.sketch || "");
+                            x.sketch = u.pop();
+                            detail();
+                        }
+                    } else if (act === "redo") {
+                        const r = S.skRedo[x.id] || [];
+                        if (r.length) {
+                            (S.skUndo[x.id] = S.skUndo[x.id] || []).push(x.sketch || "");
+                            x.sketch = r.pop();
+                            detail();
+                        }
+                    } else if (act === "shrink") {
+                        const curH = x.sketchH || 240,
+                            nh = curH <= 150 ? 240 : curH >= 380 ? 140 : 420,
+                            cv = $("#skCanvas");
+                        if (cv) x.sketch = cv.toDataURL();
+                        x.sketchH = nh;
+                        detail();
+                        toast(`Canvas height: ${nh}px`);
+                    } else if (act === "png") {
+                        const cv = $("#skCanvas");
+                        if (!cv) return;
+                        const a = document.createElement("a");
+                        a.href = cv.toDataURL("image/png");
+                        a.download = (x.t || "sketch").toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".png";
+                        a.click();
+                        toast("Exported PNG");
+                    } else if (act === "done") {
+                        x.sketchOpen = false;
+                        detail();
+                        toast("Sketch saved");
+                    }
+                } else if ((b = q("[data-act]"))) {
+                    const x = items.find((i) => i.id == S.item) || trash.find((i) => i.id == S.item),
+                        a = b.dataset.act;
+                    if (!x) return;
+                    if (a === "pin") {
+                        x.pin = !x.pin;
+                        draw();
+                    } else if (a === "trash") toTrash();
+                    else if (a === "restore") {
+                        trash = trash.filter((i) => i.id !== x.id);
+                        items.unshift(x);
+                        S.view = "all";
+                        draw();
+                        toast("Restored");
+                    } else if (a === "unlock") lock(false);
+                    else if (a === "reveal") {
+                        S.reveal = !S.reveal;
+                        detail();
+                    } else if (a === "copyPass") toast("Password copied");
+                    else if (a === "editSketch") {
+                        x.sketchOpen = true;
+                        detail();
+                    } else if (a === "stash") {
+                        S.stash.unshift(x.t + (x.k === "note" ? " — " + prev(x) : ""));
+                        renderStash();
+                        $("#stashDrawer").classList.add("on");
+                        toast("Sent to Stash");
+                    } else if (a === "dup") {
+                        const copy = { ...JSON.parse(JSON.stringify(x)), id: "x" + Date.now(), t: x.t + " (Copy)" };
+                        items.unshift(copy);
+                        S.item = copy.id;
+                        draw();
+                        toast("Duplicated");
+                    } else if (a === "export") {
+                        const md = `# ${x.t}\n\n${strip(x.body || x.s || "")}`;
+                        const bl = new Blob([md], { type: "text/markdown" }),
+                            u = URL.createObjectURL(bl),
+                            a = document.createElement("a");
+                        a.href = u;
+                        a.download = (x.t || "note") + ".md";
+                        a.click();
+                        toast("Exported .md");
+                    } else if (a === "tag") {
+                        const tags = ["Home", "Money", "Travel", "Work"];
+                        x.tag = tags[(tags.indexOf(x.tag) + 1) % tags.length];
+                        draw();
+                    }
+                } else if (e.target.classList?.contains("modal-bg")) e.target.hidden = true;
+            });
+
+            document.addEventListener("mousedown", (e) => {
+                const b = e.target.closest("[data-f]");
+                if (!b) return;
+                e.preventDefault();
+                const f = b.dataset.f,
+                    x = items.find((i) => i.id == S.item);
+                if (!x) return;
+                if (f === "ck") {
+                    (x.ck = x.ck || []).push(["New task", false]);
+                    detail();
+                    feed();
+                } else if (f === "sketch") {
+                    x.sketchOpen = !x.sketchOpen;
+                    detail();
+                } else if (f === "paper") {
+                    const ps = ["plain", "ruled", "dots"];
+                    x.paper = ps[(ps.indexOf(x.paper || "plain") + 1) % ps.length];
+                    detail();
+                    toast("Paper: " + x.paper);
+                } else if (f === "h3") document.execCommand("formatBlock", false, "h3");
+                else document.execCommand(f);
+            });
+
+            $("#stashForm").addEventListener("submit", (e) => {
+                e.preventDefault();
+                const v = $("#stashInput").value.trim();
+                if (!v) return;
+                S.stash.unshift(v);
+                $("#stashInput").value = "";
+                renderStash();
+            });
+            document.addEventListener("input", (e) => {
+                const t = e.target,
+                    x = items.find((i) => i.id == S.item);
+                if (t.id === "q") feed();
+                else if (t.id === "cmdIn") renderCmd(t.value);
+                else if (t.id === "gLen") {
+                    S.len = +t.value;
+                    makePass();
+                    renderGen();
+                } else if (t.id === "nt" && x) {
+                    x.t = t.textContent;
+                    feed();
+                } else if (t.id === "nb" && x) {
+                    x.body = t.innerHTML;
+                    feed();
+                } else if (t.id === "es" && x) x.s = t.innerText;
+                else if (t.dataset?.ct && x) {
+                    x.ck[t.dataset.ct][0] = t.textContent;
+                    feed();
+                }
+            });
+            document.addEventListener("keydown", (e) => {
+                const m = e.metaKey || e.ctrlKey,
+                    k = e.key.toLowerCase();
+                if (!$("#panicScreen").hidden) {
+                    $("#panicScreen").hidden = true;
+                    return;
+                }
+                if (e.shiftKey && k === "escape") {
+                    $("#panicScreen").hidden = false;
+                    return;
+                }
+                if (k === "escape") {
+                    ["#cmdBg", "#graphBg", "#genBg", "#keysBg", "#newMenu", "#slashMenu"].forEach((s) => ($(s).hidden = true));
+                    return;
+                }
+                if (e.altKey && k === "s") {
+                    e.preventDefault();
+                    $("#stashDrawer").classList.toggle("on");
+                    return;
+                }
+                if (!m) return;
+                if (k === "k") {
+                    e.preventDefault();
+                    openCmd();
+                } else if (k === "\\") {
+                    e.preventDefault();
+                    $("#win").classList.toggle("no-side");
+                } else if (k === "/") {
+                    e.preventDefault();
+                    $("#keysBg").hidden = !$("#keysBg").hidden;
+                } else if (k === "l") {
+                    e.preventDefault();
+                    lock(true);
+                } else if (k === "n") {
+                    e.preventDefault();
+                    add(e.shiftKey ? "login" : "note");
+                }
+            });
+            $("#grab").addEventListener("pointerdown", (e) => {
+                const x0 = e.clientX,
+                    w0 = $(".mid").offsetWidth,
+                    g = e.target;
+                g.setPointerCapture(e.pointerId);
+                g.onpointermove = (v) => document.querySelector(".body").style.setProperty("--mid", Math.max(240, Math.min(500, w0 + v.clientX - x0)) + "px");
+                g.onpointerup = () => {
+                    g.onpointermove = null;
+                };
+            });
+            addEventListener("blur", () => $("#win").classList.add("away"));
+            addEventListener("focus", () => $("#win").classList.remove("away"));
+            draw();
+        </script>
+    </body>
+</html>

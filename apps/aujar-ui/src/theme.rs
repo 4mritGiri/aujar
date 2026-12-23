@@ -67,6 +67,15 @@ const fn mix_white(color: u32, percent: u32) -> u32 {
         | channel(color, 0, percent)
 }
 
+/// A monospace font every desktop has.
+pub const MONO: &str = if cfg!(windows) {
+    "Consolas"
+} else if cfg!(target_os = "macos") {
+    "Menlo"
+} else {
+    "DejaVu Sans Mono"
+};
+
 /// Give any styled element the same corner radius, in pixels, on all four corners (GPUI only
 /// ships fixed `rounded_*` sizes).
 pub fn rounded_px<E: gpui::Styled>(mut element: E, radius: f32) -> E {

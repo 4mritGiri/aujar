@@ -40,6 +40,7 @@ members = [
     "modules/mouse-borders",
     "modules/nexdesk",
     "modules/adb",
+    "modules/vault",
 ]
 
 default-members = [
@@ -73,6 +74,7 @@ default-members = [
     "modules/mouse-borders",
     "modules/nexdesk",
     "modules/adb",
+    "modules/vault",
 ]
 
 [workspace.package]
@@ -150,6 +152,7 @@ aujar-mwb-cli = { path = "crates/aujar-mwb-cli", version = "0.2.1" }
 aujar-nexdesk = { path = "modules/nexdesk", version = "0.2.1" }
 aujar-platform = { path = "crates/aujar-platform", version = "0.2.1" }
 aujar-rename = { path = "modules/rename", version = "0.2.1" }
+aujar-vault = { path = "modules/vault", version = "0.2.1" }
 aujar-runtime = { path = "crates/aujar-runtime", version = "0.2.1" }
 aujar-settings-model = { path = "crates/aujar-settings-model", version = "0.2.1" }
 aujar-market = { path = "crates/aujar-market", version = "0.2.1" }
@@ -165,6 +168,12 @@ aujar-weather = { path = "crates/aujar-weather", version = "0.2.1" }
 [profile.dev]
 debug = "line-tables-only"
 split-debuginfo = "unpacked"
+
+# Deriving the vault's key is slow on purpose; unoptimised it would take many seconds.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
 
 # Full debug info for the debugger (Zed's "Debug: ..." configurations in .zed/debug.json build
 # with this profile). It has its own directory, target/debugging, so switching between running

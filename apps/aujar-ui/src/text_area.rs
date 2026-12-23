@@ -6,6 +6,7 @@
 //! * Keys: arrows, Home/End (Shift extends, Ctrl moves by word), Ctrl+A, Ctrl+C; when editable
 //!   also typing, Backspace/Delete, Enter (a new line, or [`TextAreaEvent::Submit`] in a
 //!   single-line field), Ctrl+X/V and input methods (IME).
+//! * A note's text ([`TextArea::rich`]) shows its Markdown as you type, and has undo.
 //! * Matches of a search are painted behind the text ([`TextArea::set_highlights`]).
 //!
 //! Keys a read-only area has no use for (Up/Down, Enter, letters) go on to the window, and
@@ -40,6 +41,17 @@ pub struct TextAreaStyle {
     pub highlight_current: Hsla,
 }
 
+/// The colors [`TextArea::rich`] adds.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RichInk {
+    pub link: Hsla,
+    pub link_bg: Hsla,
+    pub code_bg: Hsla,
+}
+
+/// Undo steps kept.
+const UNDO: usize = 200;
+
 /// What a text area tells its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TextAreaEvent {
@@ -51,6 +63,8 @@ pub enum TextAreaEvent {
     Escape,
     /// Up (`true`) or Down in a single-line field: the owner's previous or next thing.
     Step { back: bool },
+    /// A click on a `[[link]]`, with the title in it.
+    Link(String),
     /// A key the area left to the window (a read-only area and a letter, Up, Enter, ...).
     Unhandled,
 }
@@ -75,7 +89,19 @@ pub struct TextArea {
     marked: Option<Range<usize>>,
     editable: bool,
     multiline: bool,
+    /// A password: drawn as stars, never copied or handed to the input method.
+    masked: bool,
+    /// Holds a password (shown or not): wiped from memory when the field goes.
+    secret: bool,
     selecting: bool,
+    /// Markdown is shown as such, and `[[links]]` can be clicked.
+    rich: bool,
+    /// The color of links, and the backgrounds of links and code.
+    ink: RichInk,
+    undo: Vec<(String, usize)>,
+    redo: Vec<(String, usize)>,
+    /// The last edit typed on from here: the next letter joins its undo step.
+    typing: Option<usize>,
     style: TextAreaStyle,
     /// Search matches, and which one is current.
     highlights: Vec<Range<usize>>,
@@ -86,6 +112,14 @@ pub struct TextArea {
 }
 
 impl EventEmitter<TextAreaEvent> for TextArea {}
+
+impl Drop for TextArea {
+    fn drop(&mut self) {
+        if self.secret {
+            drop(aujar_vault::Secret::new(std::mem::take(&mut self.text)));
+        }
+    }
+}
 
 impl Focusable for TextArea {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
@@ -104,7 +138,14 @@ impl TextArea {
             marked: None,
             editable: false,
             multiline: true,
+            masked: false,
+            secret: false,
             selecting: false,
+            rich: false,
+            ink: RichInk::default(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            typing: None,
             style,
             highlights: Vec::new(),
             current: None,
@@ -123,6 +164,46 @@ impl TextArea {
     pub fn single_line(mut self) -> Self {
         self.multiline = false;
         self
+    }
+
+    /// A single-line password field: see [`TextArea::set_masked`].
+    pub fn password(mut self) -> Self {
+        self.multiline = false;
+        self.masked = true;
+        self.secret = true;
+        self
+    }
+
+    /// Show Markdown (`**bold**`, `# heading`, `[[link]]`) in the text as it is written.
+    pub fn rich(mut self, ink: RichInk) -> Self {
+        self.rich = true;
+        self.ink = ink;
+        self
+    }
+
+    /// Use the colors of another theme.
+    pub fn recolor(&mut self, style: &TextAreaStyle, ink: RichInk, cx: &mut Context<Self>) {
+        self.style = TextAreaStyle {
+            font_family: self.style.font_family.clone(),
+            font_weight: self.style.font_weight,
+            font_size: self.style.font_size,
+            line_height: self.style.line_height,
+            ..style.clone()
+        };
+        self.ink = ink;
+        cx.notify();
+    }
+
+    /// Private text (shown): wiped from memory when the field goes.
+    pub fn private(mut self) -> Self {
+        self.secret = true;
+        self
+    }
+
+    /// Show the text as stars (or, unmasked, as it is).
+    pub fn set_masked(&mut self, masked: bool, cx: &mut Context<Self>) {
+        self.masked = masked;
+        cx.notify();
     }
 
     pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
@@ -150,7 +231,120 @@ impl TextArea {
         self.marked = None;
         self.highlights.clear();
         self.current = None;
+        self.undo.clear();
+        self.redo.clear();
+        self.typing = None;
         cx.notify();
+    }
+
+    /// Remember the text as it is before an edit. Letters typed in a row are one step. Text
+    /// that must not stay in memory is never remembered.
+    fn remember(&mut self, range: &Range<usize>, new_text: &str) {
+        if self.secret {
+            return;
+        }
+
+        let letter =
+            range.is_empty() && !new_text.is_empty() && !new_text.contains(char::is_whitespace);
+        let joins = letter && self.typing == Some(range.start);
+
+        if !joins {
+            self.undo.push((self.text.clone(), self.caret()));
+
+            if self.undo.len() > UNDO {
+                self.undo.remove(0);
+            }
+        }
+
+        self.redo.clear();
+        self.typing = letter.then_some(range.start + new_text.len());
+    }
+
+    /// Take back the last edit, or (`again`) make it once more.
+    pub fn step_back(&mut self, again: bool, cx: &mut Context<Self>) {
+        let (from, to) = if again {
+            (&mut self.redo, &mut self.undo)
+        } else {
+            (&mut self.undo, &mut self.redo)
+        };
+        let Some((text, caret)) = from.pop() else {
+            return;
+        };
+
+        to.push((std::mem::replace(&mut self.text, text), self.selection.end));
+        self.selection = caret..caret;
+        self.reversed = false;
+        self.marked = None;
+        self.typing = None;
+        self.highlights.clear();
+        self.current = None;
+        cx.emit(TextAreaEvent::Changed);
+        cx.notify();
+    }
+
+    /// Put `mark` around the selection (or the word at the caret), or take it away again.
+    pub fn toggle_mark(&mut self, mark: &str, cx: &mut Context<Self>) {
+        let (range, text) = marked(&self.text, &self.selection, mark);
+        let start = range.start;
+
+        self.replace(range, &text, cx);
+
+        if text.is_empty() {
+            return;
+        }
+
+        // An empty pair: the caret goes between its marks.
+        self.selection = if text == mark.repeat(2) {
+            start + mark.len()..start + mark.len()
+        } else {
+            start..start + text.len()
+        };
+        cx.notify();
+    }
+
+    /// Put `prefix` before every selected line, or take it away again.
+    pub fn toggle_prefix(&mut self, prefix: &str, cx: &mut Context<Self>) {
+        let range =
+            line_start(&self.text, self.selection.start)..line_end(&self.text, self.selection.end);
+        let text = prefixed(&self.text[range.clone()], prefix);
+
+        self.replace(range, &text, cx);
+    }
+
+    /// Take the Markdown marks out of the selected lines.
+    pub fn clear_marks(&mut self, cx: &mut Context<Self>) {
+        let range =
+            line_start(&self.text, self.selection.start)..line_end(&self.text, self.selection.end);
+        let text = plain(&self.text[range.clone()]);
+
+        self.replace(range, &text, cx);
+    }
+
+    /// Replace the selection, as typing does.
+    pub fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.replace(self.selection.clone(), text, cx);
+    }
+
+    /// The text of the caret's line before it.
+    pub fn before_caret(&self) -> &str {
+        let caret = self.caret();
+
+        &self.text[line_start(&self.text, caret)..caret]
+    }
+
+    /// Remove the `bytes` before the caret.
+    pub fn remove_before(&mut self, bytes: usize, cx: &mut Context<Self>) {
+        let caret = self.caret();
+        let start = clamp_boundary(&self.text, caret.saturating_sub(bytes));
+
+        self.replace(start..caret, "", cx);
+    }
+
+    /// Where the caret was last drawn: the bottom of its row, in window coordinates.
+    pub fn caret_point(&self) -> Option<Point<Pixels>> {
+        let top = self.position_for(self.caret())?;
+
+        Some(point(top.x, top.y + self.style.line_height))
     }
 
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
@@ -265,6 +459,8 @@ impl TextArea {
             new_text.replace(['\r', '\n'], " ")
         };
 
+        self.remember(&range, &new_text);
+
         self.text.replace_range(range.clone(), &new_text);
 
         let caret = range.start + new_text.len();
@@ -278,8 +474,36 @@ impl TextArea {
         cx.notify();
     }
 
+    /// The word start before `caret`. Hidden text does not show where its words are.
+    fn word_before(&self, caret: usize) -> usize {
+        if self.masked {
+            0
+        } else {
+            previous_word(&self.text, caret)
+        }
+    }
+
+    fn word_after(&self, caret: usize) -> usize {
+        if self.masked {
+            self.text.len()
+        } else {
+            next_word(&self.text, caret)
+        }
+    }
+
     fn copy(&self, cx: &mut Context<Self>) {
-        if !self.selection.is_empty() {
+        if self.selection.is_empty() || self.masked {
+            return;
+        }
+
+        if self.secret {
+            // Kept out of the clipboard history, and cleared again after a while.
+            let text = aujar_vault::Secret::new(self.selected_text());
+
+            if let Err(error) = crate::support::vault_session::copy(&text, cx) {
+                tracing::warn!(%error, "private text was not copied");
+            }
+        } else {
             cx.write_to_clipboard(ClipboardItem::new_string(self.selected_text().to_owned()));
         }
     }
@@ -293,7 +517,7 @@ impl TextArea {
         let (ctrl, shift, alt) = (modifiers.control, modifiers.shift, modifiers.alt);
         let caret = self.caret();
         let handled = match key {
-            "escape" => {
+            "escape" if !shift => {
                 cx.emit(TextAreaEvent::Escape);
                 true
             }
@@ -310,14 +534,14 @@ impl TextArea {
                     if !shift && !ctrl && !self.selection.is_empty() {
                         self.selection.start
                     } else if ctrl {
-                        previous_word(&self.text, caret)
+                        self.word_before(caret)
                     } else {
                         previous_char(&self.text, caret)
                     }
                 } else if !shift && !ctrl && !self.selection.is_empty() {
                     self.selection.end
                 } else if ctrl {
-                    next_word(&self.text, caret)
+                    self.word_after(caret)
                 } else {
                     next_char(&self.text, caret)
                 };
@@ -347,6 +571,24 @@ impl TextArea {
                 true
             }
             _ if !self.editable => false,
+            "z" if ctrl && !alt => {
+                self.step_back(shift, cx);
+                true
+            }
+            "y" if ctrl && !alt => {
+                self.step_back(true, cx);
+                true
+            }
+            "b" if ctrl && !alt && self.rich => {
+                self.toggle_mark("**", cx);
+                true
+            }
+            "i" if ctrl && !alt && self.rich => {
+                self.toggle_mark("*", cx);
+                true
+            }
+            // Cutting a hidden password would only lose it.
+            "x" if ctrl && !alt && self.masked => true,
             "x" if ctrl && !alt => {
                 self.copy(cx);
 
@@ -367,7 +609,7 @@ impl TextArea {
                 let range = if !self.selection.is_empty() {
                     self.selection.clone()
                 } else if ctrl {
-                    previous_word(&self.text, caret)..caret
+                    self.word_before(caret)..caret
                 } else {
                     previous_char(&self.text, caret)..caret
                 };
@@ -382,7 +624,7 @@ impl TextArea {
                 let range = if !self.selection.is_empty() {
                     self.selection.clone()
                 } else if ctrl {
-                    caret..next_word(&self.text, caret)
+                    caret..self.word_after(caret)
                 } else {
                     caret..next_char(&self.text, caret)
                 };
@@ -443,6 +685,7 @@ impl TextArea {
         let offset = self.index_for_point(event.position);
 
         match event.click_count {
+            2 if self.masked => self.select_all(cx),
             2 => {
                 self.selection = word_at(&self.text, offset);
                 self.reversed = false;
@@ -475,13 +718,25 @@ impl TextArea {
         }
     }
 
-    fn on_mouse_up(
-        &mut self,
-        _event: &MouseUpEvent,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) {
-        self.selecting = false;
+    fn on_mouse_up(&mut self, event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let clicked = std::mem::take(&mut self.selecting) && self.selection.is_empty();
+
+        if clicked && self.rich && event.click_count == 1 {
+            let caret = self.caret();
+            let link = spans(&self.text)
+                .into_iter()
+                .find(|span| span.look == Look::Link && span.range.contains(&caret));
+
+            // Only on the letters: past the end of the line is for the caret.
+            if let Some(link) = link
+                && self
+                    .rects_for(&link.range, self.bounds.unwrap_or_default())
+                    .iter()
+                    .any(|rect| rect.contains(&event.position))
+            {
+                cx.emit(TextAreaEvent::Link(self.text[link.range].trim().to_owned()));
+            }
+        }
     }
 
     // ---- Geometry (from the last paint) --------------------------------------------------
@@ -627,6 +882,10 @@ impl TextArea {
             strikethrough: None,
         };
 
+        if self.rich && self.marked.is_none() && !self.text.is_empty() {
+            return self.rich_runs(&base);
+        }
+
         match self.marked.as_ref() {
             Some(marked) if !self.text.is_empty() => [
                 TextRun {
@@ -655,6 +914,56 @@ impl TextArea {
     }
 }
 
+impl TextArea {
+    /// The text's runs with its Markdown shown.
+    fn rich_runs(&self, base: &TextRun) -> Vec<TextRun> {
+        let mut runs = Vec::new();
+        let mut at = 0;
+        let plain = |len: usize| TextRun {
+            len,
+            ..base.clone()
+        };
+
+        for Span { range, look } in spans(&self.text) {
+            if range.start > at {
+                runs.push(plain(range.start - at));
+            }
+
+            let mut run = plain(range.len());
+
+            match look {
+                Look::Mark => run.color = self.style.placeholder,
+                Look::Bold => run.font.weight = gpui::FontWeight::BOLD,
+                Look::Italic => run.font.style = gpui::FontStyle::Italic,
+                Look::Strike => {
+                    run.strikethrough = Some(gpui::StrikethroughStyle {
+                        thickness: px(1.),
+                        color: None,
+                    });
+                }
+                Look::Code => {
+                    run.font.family = crate::theme::MONO.into();
+                    run.background_color = Some(self.ink.code_bg);
+                }
+                Look::Link => {
+                    run.color = self.ink.link;
+                    run.background_color = Some(self.ink.link_bg);
+                    run.font.weight = gpui::FontWeight::MEDIUM;
+                }
+            }
+
+            at = range.end;
+            runs.push(run);
+        }
+
+        if at < base.len {
+            runs.push(plain(base.len - at));
+        }
+
+        runs
+    }
+}
+
 impl Render for TextArea {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -679,6 +988,10 @@ impl EntityInputHandler for TextArea {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<String> {
+        if self.masked {
+            return None;
+        }
+
         let range = range_to_byte(&self.text, &range_utf16);
 
         actual_range.replace(range_to_utf16(&self.text, &range));
@@ -822,9 +1135,16 @@ struct TextAreaElement {
 fn display_text(area: &TextArea) -> SharedString {
     if area.text.is_empty() {
         area.placeholder.clone()
+    } else if area.masked {
+        SharedString::from(mask(&area.text))
     } else {
         SharedString::from(area.text.clone())
     }
+}
+
+/// Stars for `text`, as many bytes long as it is, so every offset into it stays valid.
+fn mask(text: &str) -> String {
+    "*".repeat(text.len())
 }
 
 impl Element for TextAreaElement {
@@ -1006,6 +1326,182 @@ impl Element for TextAreaElement {
                 cx,
             );
         }
+    }
+}
+
+// ---- Markdown ----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Look {
+    /// The marks themselves.
+    Mark,
+    Bold,
+    Italic,
+    Strike,
+    Code,
+    Link,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Span {
+    range: Range<usize>,
+    look: Look,
+}
+
+const MARKS: [(&str, &str, Look); 5] = [
+    ("[[", "]]", Look::Link),
+    ("**", "**", Look::Bold),
+    ("~~", "~~", Look::Strike),
+    ("`", "`", Look::Code),
+    ("*", "*", Look::Italic),
+];
+const PREFIXES: [&str; 5] = ["### ", "## ", "# ", "> ", "- "];
+
+/// The parts of `text` that Markdown shows differently, in order, never overlapping.
+fn spans(text: &str) -> Vec<Span> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut push = |range: Range<usize>, look| out.push(Span { range, look });
+
+    for line in text.split('\n') {
+        let end = start + line.len();
+        let mut at = start;
+
+        if let Some(prefix) = PREFIXES.into_iter().find(|prefix| line.starts_with(prefix)) {
+            at += prefix.len();
+            push(start..at, Look::Mark);
+
+            if prefix.starts_with('#') {
+                if at < end {
+                    push(at..end, Look::Bold);
+                }
+
+                start = end + 1;
+                continue;
+            }
+        }
+
+        while at < end {
+            let rest = &text[at..end];
+            let found = MARKS.into_iter().find_map(|(open, close, look)| {
+                let inner = rest.strip_prefix(open)?;
+                let length = inner.find(close)?;
+                let words = &inner[..length];
+                // `2 * 3 * 4` is not italic.
+                let tight = !words.is_empty()
+                    && (look == Look::Link
+                        || (!words.starts_with(char::is_whitespace)
+                            && !words.ends_with(char::is_whitespace)));
+
+                tight.then_some((open.len(), length, close.len(), look))
+            });
+
+            match found {
+                Some((open, length, close, look)) => {
+                    let inner = at + open;
+
+                    push(at..inner, Look::Mark);
+                    push(inner..inner + length, look);
+                    push(inner + length..inner + length + close, Look::Mark);
+                    at = inner + length + close;
+                }
+                None => at = next_char(text, at),
+            }
+        }
+
+        start = end + 1;
+    }
+
+    out
+}
+
+/// What to replace, and with what, to put `mark` around the selection or take it away.
+fn marked(text: &str, selection: &Range<usize>, mark: &str) -> (Range<usize>, String) {
+    let mut range = selection.clone();
+
+    if range.is_empty() && text[range.start..].starts_with(is_word) {
+        range = word_at(text, range.start);
+    }
+
+    let words = &text[range.clone()];
+    let around = text[..range.start].ends_with(mark) && text[range.end..].starts_with(mark);
+
+    if around && !words.is_empty() {
+        return (
+            range.start - mark.len()..range.end + mark.len(),
+            words.to_owned(),
+        );
+    }
+
+    match words
+        .strip_prefix(mark)
+        .and_then(|words| words.strip_suffix(mark))
+    {
+        Some(inner) if !inner.is_empty() => (range.clone(), inner.to_owned()),
+        // A mark holds within one line only.
+        _ => {
+            let lines: Vec<String> = words
+                .split('\n')
+                .map(|line| {
+                    if line.trim().is_empty() && words.contains('\n') {
+                        line.to_owned()
+                    } else {
+                        format!("{mark}{line}{mark}")
+                    }
+                })
+                .collect();
+
+            (range, lines.join("\n"))
+        }
+    }
+}
+
+/// `lines` with `prefix` before each, or without it when all have it.
+fn prefixed(lines: &str, prefix: &str) -> String {
+    let all = lines.split('\n').all(|line| line.starts_with(prefix));
+
+    lines
+        .split('\n')
+        .map(|line| {
+            if all {
+                line[prefix.len()..].to_owned()
+            } else {
+                let bare = PREFIXES
+                    .into_iter()
+                    .find_map(|prefix| line.strip_prefix(prefix))
+                    .unwrap_or(line);
+
+                format!("{prefix}{bare}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `text` without Markdown marks. Links stay links.
+fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+
+    for span in spans(text) {
+        out.push_str(&text[at..span.range.start]);
+
+        let words = &text[span.range.clone()];
+
+        if span.look != Look::Mark || matches!(words, "[[" | "]]") {
+            out.push_str(words);
+        }
+
+        at = span.range.end;
+    }
+
+    out.push_str(&text[at..]);
+
+    // Marks inside a heading show once its own is gone.
+    if out.len() < text.len() {
+        plain(&out)
+    } else {
+        out
     }
 }
 

@@ -33,6 +33,8 @@ pub(super) enum Place {
     BackupLogs,
     AuditLog,
     Settings,
+    Notes,
+    Vault,
     Records,
 }
 
@@ -92,6 +94,8 @@ pub(super) struct Roots {
     pub cache: PathBuf,
     pub state: PathBuf,
     pub config: PathBuf,
+    /// Notes and the vault.
+    pub data: PathBuf,
     /// The Nepali calendar's months (`%LOCALAPPDATA%\aujar\patro` on Windows).
     pub patro: PathBuf,
     /// The currency converter's rates.
@@ -106,6 +110,7 @@ impl Roots {
             config: aujar_config::Settings::path()
                 .parent()
                 .map_or_else(platform::config_dir, Path::to_path_buf),
+            data: aujar_vault::data_dir(),
             patro: aujar_nepali_date::patro::cache_dir(),
             rates: rates_path(),
         }
@@ -137,7 +142,7 @@ fn others(dir: &Path, named: &[&str]) -> Vec<PathBuf> {
 }
 
 impl Place {
-    const ALL: [Place; 16] = [
+    const ALL: [Place; 18] = [
         Place::Thumbs,
         Place::FilePages,
         Place::NepseDocs,
@@ -153,6 +158,8 @@ impl Place {
         Place::BackupLogs,
         Place::AuditLog,
         Place::Settings,
+        Place::Notes,
+        Place::Vault,
         Place::Records,
     ];
 
@@ -173,6 +180,8 @@ impl Place {
             Place::BackupLogs => "Backup logs",
             Place::AuditLog => "Mouse Borders audit log",
             Place::Settings => "Settings and keys",
+            Place::Notes => "Notes",
+            Place::Vault => "Vault",
             Place::Records => "Aujar's own records",
         }
     }
@@ -196,6 +205,10 @@ impl Place {
             Place::BackupLogs => "What each backup did, and the list of past runs",
             Place::AuditLog => "Who connected and what was shared, for security reviews",
             Place::Settings => "settings.toml, backup jobs and saved keys. Kept: Aujar needs them",
+            Place::Notes => "Your notes and checklists. Delete them in the Notes window",
+            Place::Vault => {
+                "Passwords and private notes, encrypted. Copy this folder to back it up"
+            }
             Place::Records => "Setup results and window positions. Kept: Aujar needs them",
         }
     }
@@ -211,7 +224,7 @@ impl Place {
             | Place::OtherCache => Kind::Cache,
             Place::Clipboard | Place::History | Place::ColorHistory | Place::Timers => Kind::Data,
             Place::Logs | Place::BackupLogs | Place::AuditLog => Kind::Logs,
-            Place::Settings | Place::Records => Kind::Kept,
+            Place::Settings | Place::Notes | Place::Vault | Place::Records => Kind::Kept,
         }
     }
 
@@ -256,6 +269,8 @@ impl Place {
             ],
             Place::AuditLog => state("mouse-borders-audit.log"),
             Place::Settings => others(&roots.config, &["color-history.txt"]),
+            Place::Notes => vec![roots.data.join("notes")],
+            Place::Vault => vec![roots.data.join("vault")],
             Place::Records => others(&roots.state, &STATE_NAMED),
         }
     }
@@ -658,6 +673,7 @@ mod tests {
     fn roots(base: &Path) -> Roots {
         Roots {
             cache: base.join("cache"),
+            data: base.join("data"),
             state: base.join("state"),
             config: base.join("config"),
             patro: base.join("cache/patro"),

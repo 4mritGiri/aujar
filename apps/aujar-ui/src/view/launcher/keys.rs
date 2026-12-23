@@ -15,6 +15,11 @@ impl LauncherView {
         // letters typed while the actions menu is open.
         cx.stop_propagation();
 
+        // The master password is asked: the keys are for its field.
+        if self.on_question_key(event.keystroke.key.as_str(), window, cx) {
+            return;
+        }
+
         // Already fading out: ignore what is typed in the meantime.
         if self.closing {
             return;
@@ -252,6 +257,10 @@ impl LauncherView {
             _ => {}
         }
 
+        if ctrl && !alt && !shift && self.on_new_password_key(key, window, cx) {
+            return;
+        }
+
         // Ctrl chords (with or without Shift: Ctrl+Shift+C/V behave like Ctrl+C/V).
         if ctrl {
             match key {
@@ -272,6 +281,14 @@ impl LauncherView {
                         cx.write_to_clipboard(ClipboardItem::new_string(
                             self.selected_text().to_owned(),
                         ));
+                    } else if let Some(hit) = self
+                        .results
+                        .get(self.selected)
+                        .filter(|hit| hit.kind == "secret")
+                        .cloned()
+                    {
+                        // Copied as a secret, or whatever else the row does.
+                        self.keep_enter(&hit, window, cx);
                     } else if let Some(hit) = self.results.get(self.selected) {
                         cx.write_to_clipboard(self.clipboard_item_for(hit));
                         self.close(window, cx);

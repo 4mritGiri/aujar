@@ -7,6 +7,7 @@ pub mod emoji;
 mod emoji_data;
 pub mod file_ops;
 pub mod files;
+pub mod keep;
 pub mod network;
 pub mod network_native;
 pub mod open_with;
@@ -14,6 +15,7 @@ pub mod snippets;
 pub mod terminal;
 pub mod text;
 pub mod time;
+pub mod vault_session;
 pub mod web;
 
 // endregion: --- Modules

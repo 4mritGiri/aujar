@@ -7,19 +7,10 @@ use super::file_view::{CopyText, DocText, Pages, has_text_to_copy};
 use super::launcher_view::LauncherView;
 use super::preview::Preview;
 use crate::model::kind_meta;
-use crate::theme::{picture_full_width, rounded_px};
+use crate::theme::{MONO, picture_full_width, rounded_px};
 use aujar_ipc::SearchHit;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px, rgb, rgba};
 use std::path::PathBuf;
-
-/// A monospace font every desktop has.
-const MONO: &str = if cfg!(windows) {
-    "Consolas"
-} else if cfg!(target_os = "macos") {
-    "Menlo"
-} else {
-    "DejaVu Sans Mono"
-};
 
 /// What a preview button does.
 #[derive(Clone, Copy)]

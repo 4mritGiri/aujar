@@ -124,6 +124,11 @@ impl ClipHistory {
 
     /// A copied text, from `app` when known.
     pub fn add_text(&mut self, text: String, app: Option<String>) {
+        // Passwords copied from the vault, and the empty text that later replaces them.
+        if text.is_empty() || aujar_mouse_borders::secret_copy::is_secret(&text) {
+            return;
+        }
+
         if self.refuses(app.as_deref()) {
             return;
         }

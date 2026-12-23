@@ -2,7 +2,7 @@
 
 use super::{EditTarget, SettingsView, nepse_key_status, save_nepse_key};
 use crate::support::snippets;
-use gpui::{AnyElement, Context, SharedString, div, prelude::*};
+use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb};
 
 impl SettingsView {
     pub(super) fn plugins_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -139,6 +139,16 @@ impl SettingsView {
                     toggle_row!(self, cx, "p-calc", "Calculator", "Math: 2*(3+4), 2^10, 10 % 3", plugins.calculator),
                     toggle_row!(self, cx, "p-units", "Unit converter", "10 km to mi, 100 f to c, 2 gb to mb", plugins.units),
                     toggle_row!(self, cx, "p-emoji", "Emoji & symbols", ":fire, emoji heart, symbol arrow: Enter copies it. The list is built in", plugins.emoji),
+                ],
+            ),
+            self.section(
+                "Notes and passwords",
+                vec![
+                    toggle_row!(self, cx, "p-notes", "Notes", "note buy milk adds a note, notes milk finds it. Looked up on this computer only", plugins.notes),
+                    toggle_row!(self, cx, "p-vault", "Vault", "pw mail shows a login from the encrypted vault and copies its password", plugins.vault),
+                    toggle_row!(self, cx, "vault-ask", "Ask before showing passwords", "The launcher asks for the master password before it shows or copies a secret, once each time you open it", vault.ask_in_launcher),
+                    stepper_row!(self, cx, "vault-lock", "Lock the vault after", "Minutes without use", 1, " min", vault.lock_minutes),
+                    stepper_row!(self, cx, "vault-clear", "Clear copied passwords after", "Unless something else was copied meanwhile", 10, " s", vault.clear_seconds),
                 ],
             ),
             self.section("Snippets", self.snippet_rows(cx)),

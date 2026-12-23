@@ -1,0 +1,1301 @@
+//! What opens above the window: the command palette, the map of links, the password generator,
+//! the shortcuts, the stash, the menu of `/`, questions, messages, and the cover.
+
+use super::{Notebook, feed::EntryKind, look::corners};
+use crate::{support::vault_session, text_area::TextArea, theme::rounded_px};
+use aujar_vault::{
+    Kind, Secret, generate,
+    notes::{Note, stash::Stash},
+};
+use gpui::{
+    AnyElement, Bounds, ClipboardItem, Context, Entity, Focusable, FontWeight, MouseButton,
+    MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels, ScrollHandle, SharedString, Window,
+    canvas, div, point, prelude::*, px, rgb, rgba,
+};
+use std::{cell::Cell, rc::Rc};
+
+/// Things the palette lists above the commands.
+const FOUND: usize = 30;
+/// Things on the map; those with links come first.
+const NODES: usize = 36;
+const MAP: (f32, f32) = (720., 440.);
+const LENGTHS: std::ops::RangeInclusive<usize> = 10..=40;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Dialog {
+    Palette,
+    Graph,
+    Generator,
+    Keys,
+}
+
+/// The menu of `/` in a note.
+pub(super) struct Slash {
+    /// The bytes typed, `/` included: they go when something is chosen.
+    typed: usize,
+    query: String,
+    picked: usize,
+}
+
+pub(super) struct Overlays {
+    dialog: Option<Dialog>,
+    pub(super) command: Entity<TextArea>,
+    /// The highlighted row of the palette.
+    pub(super) picked: usize,
+    rows: ScrollHandle,
+    pub(super) stash: bool,
+    scraps: Stash,
+    pub(super) scrap: Entity<TextArea>,
+    length: usize,
+    symbols: bool,
+    made: Secret,
+    /// Where the length's slider is.
+    slider: Rc<Cell<Bounds<Pixels>>>,
+    pub(super) slash: Option<Slash>,
+}
+
+impl Overlays {
+    pub(super) fn new(command: Entity<TextArea>, scrap: Entity<TextArea>) -> Self {
+        Self {
+            dialog: None,
+            command,
+            picked: 0,
+            rows: ScrollHandle::new(),
+            stash: false,
+            scraps: Stash::default(),
+            scrap,
+            length: 20,
+            symbols: true,
+            made: Secret::default(),
+            slider: Rc::default(),
+            slash: None,
+        }
+    }
+
+    pub(super) fn fields(&self) -> [Entity<TextArea>; 2] {
+        [self.command.clone(), self.scrap.clone()]
+    }
+
+    pub(super) fn toggle(&mut self, dialog: Dialog) {
+        let open = self.dialog == Some(dialog);
+
+        self.close();
+        self.dialog = (!open).then_some(dialog);
+    }
+
+    /// Close what is on top: `false` when nothing was open.
+    pub(super) fn close(&mut self) -> bool {
+        self.made = Secret::default();
+        self.slash.take().is_some()
+            || self.dialog.take().is_some()
+            || std::mem::take(&mut self.stash)
+    }
+}
+
+type Act = fn(&mut Notebook, &mut Window, &mut Context<Notebook>);
+
+/// What the palette can do: the name, its shortcut, and the thing itself.
+const COMMANDS: [(&str, &str, Act); 22] = [
+    ("New Quick Note", "Ctrl+N", |this, window, cx| {
+        this.create(false, window, cx);
+    }),
+    ("New Login", "Ctrl+Shift+N", |this, window, cx| {
+        this.create(true, window, cx);
+    }),
+    ("New Secure Note", "", |this, window, cx| {
+        this.new_item(Kind::Note, window, cx);
+    }),
+    ("Go to All Items", "", |this, window, cx| {
+        this.go(super::Page::All, window, cx);
+    }),
+    ("Go to Security Audit", "", |this, window, cx| {
+        this.go(super::Page::Audit, window, cx);
+    }),
+    ("Go to Reminders", "", |this, window, cx| {
+        this.go(super::Page::Reminders, window, cx);
+    }),
+    ("Go to Archive", "", |this, window, cx| {
+        this.go(super::Page::Archive, window, cx);
+    }),
+    ("Go to Trash", "", |this, window, cx| {
+        this.go(super::Page::Trash, window, cx);
+    }),
+    ("Toggle Sidebar", "Ctrl+\\", |this, _, _| {
+        this.sidebar = !this.sidebar;
+    }),
+    ("Toggle Focus Mode", "", |this, _, _| {
+        this.focus = !this.focus;
+    }),
+    ("Show Links Between Items", "", |this, _, _| {
+        this.over.toggle(Dialog::Graph);
+    }),
+    ("Toggle Stash", "Alt+S", |this, window, cx| {
+        this.toggle_stash(window, cx);
+    }),
+    ("Toggle Diagram & Sketch Pad", "", |this, _, cx| {
+        this.keep_words(cx);
+        this.toggle_pad(cx);
+    }),
+    ("Password Generator", "", |this, _, cx| {
+        this.open_generator(cx);
+    }),
+    ("Switch Light or Dark", "", |this, _, cx| {
+        this.switch_theme(cx);
+    }),
+    ("Lock or Unlock the Vault", "Ctrl+L", |this, window, cx| {
+        this.lock_vault(window, cx);
+    }),
+    ("Hide Everything", "Shift+Esc", |this, window, cx| {
+        this.cover(window, cx);
+    }),
+    ("Import from Google Keep", "", |this, _, cx| {
+        this.import_keep(cx);
+    }),
+    ("Import Passwords (CSV)", "", |this, window, cx| {
+        this.import_csv(window, cx);
+    }),
+    ("Export Passwords", "", |this, window, cx| {
+        if this.has_vault(window, cx) {
+            this.ask(super::Confirm::ExportCsv, window, cx);
+        }
+    }),
+    ("Change Master Password", "", |this, window, cx| {
+        this.change_master(window, cx);
+    }),
+    ("Keyboard Shortcuts", "Ctrl+/", |this, _, _| {
+        this.over.toggle(Dialog::Keys);
+    }),
+];
+
+/// What `/` offers in a note.
+const SLASH: [(&str, &str, Act); 9] = [
+    ("Heading", "icons/type.svg", |this, window, cx| {
+        this.format(window, cx, |text, cx| text.toggle_prefix("## ", cx));
+    }),
+    ("List", "icons/list.svg", |this, window, cx| {
+        this.format(window, cx, |text, cx| text.toggle_prefix("- ", cx));
+    }),
+    ("Quote", "icons/chevron-right.svg", |this, window, cx| {
+        this.format(window, cx, |text, cx| text.toggle_prefix("> ", cx));
+    }),
+    ("Bold", "icons/type.svg", |this, window, cx| {
+        this.format(window, cx, |text, cx| text.toggle_mark("**", cx));
+    }),
+    ("Code", "icons/type.svg", |this, window, cx| {
+        this.format(window, cx, |text, cx| text.toggle_mark("`", cx));
+    }),
+    ("Checklist", "icons/checklist.svg", |this, window, cx| {
+        this.add_check(usize::MAX, window, cx);
+    }),
+    ("Sketch pad", "icons/pen.svg", |this, _, cx| {
+        this.keep_words(cx);
+        this.toggle_pad(cx);
+    }),
+    ("Paper style", "icons/file-text.svg", |this, _, cx| {
+        this.next_paper(cx);
+    }),
+    ("Today's date", "icons/clock.svg", |this, window, cx| {
+        let today = super::when::today();
+
+        this.format(window, cx, |text, cx| text.insert(&today, cx));
+    }),
+];
+
+/// What is after `/` when the caret is in such a word: `/`, `/head`, but not `a/b` or `1/2`.
+fn slash_word(line: &str) -> Option<&str> {
+    let at = line.rfind('/')?;
+    let before = line[..at].chars().next_back();
+    let word = &line[at + 1..];
+
+    (before.is_none_or(char::is_whitespace) && word.chars().all(char::is_alphabetic))
+        .then_some(word)
+}
+
+/// The rows of `/` that match what was typed.
+fn slash_rows(query: &str) -> impl Iterator<Item = &'static (&'static str, &'static str, Act)> {
+    let query = query.to_lowercase();
+
+    SLASH
+        .iter()
+        .filter(move |(name, _, _)| name.to_lowercase().starts_with(&query))
+}
+
+/// One row of the palette.
+enum Row {
+    Thing(EntryKind, String, String),
+    Command(&'static str, &'static str, Act),
+}
+
+impl Notebook {
+    // ---- The palette -----------------------------------------------------------------------
+
+    pub(super) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.over.toggle(Dialog::Palette);
+
+        if self.over.dialog.is_none() {
+            window.focus(&self.focus_handle, cx);
+        } else {
+            self.menu = false;
+            self.over.picked = 0;
+            self.over
+                .command
+                .update(cx, |command, cx| command.set_text("", cx));
+            window.focus(&self.over.command.focus_handle(cx), cx);
+        }
+
+        cx.notify();
+    }
+
+    fn palette_rows(&self, cx: &Context<Self>) -> Vec<Row> {
+        let query = self.over.command.read(cx).text().to_lowercase();
+        let found = |text: &str| {
+            let text = text.to_lowercase();
+
+            query.split_whitespace().all(|word| text.contains(word))
+        };
+        let things = self
+            .named()
+            .into_iter()
+            .filter(|(_, _, title)| found(title))
+            .take(if query.is_empty() { 6 } else { FOUND })
+            .map(|(kind, id, title)| Row::Thing(kind, id, title));
+        let commands = COMMANDS
+            .iter()
+            .filter(|(name, _, _)| found(name))
+            .map(|(name, key, act)| Row::Command(name, key, *act));
+
+        things.chain(commands).collect()
+    }
+
+    pub(super) fn step_picked(&mut self, back: bool, cx: &mut Context<Self>) {
+        let count = self.palette_rows(cx).len().max(1);
+        let picked = self.over.picked.min(count - 1);
+
+        self.over.picked = if back {
+            (picked + count - 1) % count
+        } else {
+            (picked + 1) % count
+        };
+        self.over.rows.scroll_to_item(self.over.picked);
+        cx.notify();
+    }
+
+    pub(super) fn run_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut rows = self.palette_rows(cx);
+
+        if self.over.picked < rows.len() {
+            let row = rows.swap_remove(self.over.picked);
+
+            self.run(row, window, cx);
+        }
+    }
+
+    fn run(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
+        self.over.close();
+        window.focus(&self.focus_handle, cx);
+
+        match row {
+            Row::Thing(kind, id, _) => self.open_entry(kind, &id, window, cx),
+            Row::Command(_, _, act) => act(self, window, cx),
+        }
+
+        cx.notify();
+    }
+
+    fn palette(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = self.look;
+        let rows = self.palette_rows(cx);
+        let none = rows.is_empty();
+        let picked = self.over.picked.min(rows.len().saturating_sub(1));
+        let rows: Vec<AnyElement> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let (icon, name, about) = match &row {
+                    Row::Thing(kind, _, title) => match kind {
+                        EntryKind::Note => ("icons/note.svg", title.clone(), "note"),
+                        EntryKind::Login => ("icons/key.svg", title.clone(), "login"),
+                        EntryKind::Secure => ("icons/shield.svg", title.clone(), "secure note"),
+                    },
+                    Row::Command(name, key, _) => {
+                        ("icons/chevron-right.svg", (*name).to_owned(), *key)
+                    }
+                };
+                let row = Rc::new(Cell::new(Some(row)));
+
+                rounded_px(div(), 7.)
+                    .id(("command", index))
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .gap(px(9.))
+                    .h(px(34.))
+                    .px(px(10.))
+                    .cursor_pointer()
+                    .text_size(px(13.))
+                    .when(index == picked, |this| this.bg(rgba(look.selected)))
+                    .when(index != picked, |this| {
+                        this.hover(move |style| style.bg(rgba(look.fill)))
+                    })
+                    .child(self.icon(icon, 14., look.ink2))
+                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(look.ink3))
+                            .child(about),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(row) = row.take() {
+                            this.run(row, window, cx);
+                        }
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+
+        self.raised(14.)
+            .w(px(560.))
+            .max_w_full()
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(48.))
+                    .px_4()
+                    .border_b_1()
+                    .border_color(rgba(look.line))
+                    .child(self.icon("icons/search.svg", 16., look.ink3))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .child(self.over.command.clone()),
+                    )
+                    .child(self.key("Esc")),
+            )
+            .child(
+                div()
+                    .id("commands")
+                    .track_scroll(&self.over.rows)
+                    .max_h(px(380.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .p(px(6.))
+                    .children(rows)
+                    .when(none, |this| {
+                        this.child(self.dim("Nothing found").p_4().text_center())
+                    }),
+            )
+            .into_any_element()
+    }
+
+    // ---- The map of links ------------------------------------------------------------------
+
+    fn graph(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = self.look;
+        let links = self.links_of();
+        let named = self.named();
+        let mut nodes: Vec<(EntryKind, String, String, bool)> = named
+            .iter()
+            .map(|(kind, id, title)| {
+                let name = title.trim().to_lowercase();
+                let linked = links
+                    .iter()
+                    .any(|(from, links)| from != id && links.contains(&name))
+                    || links.get(id).is_some_and(|links| {
+                        named
+                            .iter()
+                            .any(|(_, _, other)| links.contains(&other.trim().to_lowercase()))
+                    });
+
+                (*kind, id.clone(), title.clone(), linked)
+            })
+            .collect();
+
+        nodes.sort_by_key(|(_, _, _, linked)| !linked);
+
+        let left_out = nodes.len().saturating_sub(NODES);
+
+        nodes.truncate(NODES);
+
+        let count = nodes.len().max(1) as f32;
+        let places: Vec<(f32, f32)> = (0..nodes.len())
+            .map(|index| {
+                let angle = std::f32::consts::TAU * index as f32 / count;
+
+                (
+                    MAP.0 / 2. + angle.cos() * (MAP.0 / 2. - 90.),
+                    MAP.1 / 2. - 8. + angle.sin() * (MAP.1 / 2. - 48.),
+                )
+            })
+            .collect();
+        let mut lines = Vec::new();
+
+        for (from, (_, id, _, _)) in nodes.iter().enumerate() {
+            let Some(links) = links.get(id) else {
+                continue;
+            };
+
+            for (to, (_, _, title, _)) in nodes.iter().enumerate() {
+                if from != to && links.contains(&title.trim().to_lowercase()) {
+                    lines.push((places[from], places[to]));
+                }
+            }
+        }
+
+        let empty = lines.is_empty();
+        let dots: Vec<AnyElement> = nodes
+            .into_iter()
+            .zip(places)
+            .map(|((kind, id, title, _), (x, y))| {
+                let color = match kind {
+                    EntryKind::Note => 0x10b981,
+                    EntryKind::Login => 0x4f8cff,
+                    EntryKind::Secure => 0xf59e0b,
+                };
+
+                div()
+                    .id(SharedString::from(format!("node-{id}")))
+                    .absolute()
+                    .left(px(x - 60.))
+                    .top(px(y - 13.))
+                    .w(px(120.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(2.))
+                    .cursor_pointer()
+                    .hover(|style| style.opacity(0.75))
+                    .child(div().size(px(26.)).rounded_full().bg(rgb(color)))
+                    .child(
+                        div()
+                            .max_w_full()
+                            .truncate()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(title),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.over.close();
+                        this.open_entry(kind, &id, window, cx);
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        let about = if empty {
+            "Write [[title]] in a note to link it to another item".to_owned()
+        } else if left_out > 0 {
+            format!("Click one to open it. {left_out} more are not shown")
+        } else {
+            "Click one to open it".to_owned()
+        };
+
+        self.dialog_box("Knowledge Graph", about, MAP.0 + 2., cx)
+            .child(
+                div()
+                    .relative()
+                    .w(px(MAP.0))
+                    .h(px(MAP.1))
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, (), window, _| {
+                                for (from, to) in lines {
+                                    let mut line = PathBuilder::stroke(px(1.5));
+
+                                    line.move_to(bounds.origin + point(px(from.0), px(from.1)));
+                                    line.line_to(bounds.origin + point(px(to.0), px(to.1)));
+
+                                    if let Ok(path) = line.build() {
+                                        window.paint_path(path, rgba((look.accent << 8) | 0x77));
+                                    }
+                                }
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .children(dots),
+            )
+            .into_any_element()
+    }
+
+    // ---- The generator ---------------------------------------------------------------------
+
+    pub(super) fn open_generator(&mut self, cx: &mut Context<Self>) {
+        self.over.toggle(Dialog::Generator);
+
+        if self.over.dialog.is_some() {
+            self.make_password();
+        }
+
+        cx.notify();
+    }
+
+    fn make_password(&mut self) {
+        match generate::password(self.over.length, self.over.symbols) {
+            Ok(made) => self.over.made = made,
+            Err(error) => self.fail(format!("No password: {error}")),
+        }
+    }
+
+    fn slide(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let bounds = self.over.slider.get();
+        let part =
+            (f32::from(x - bounds.left()) / f32::from(bounds.size.width).max(1.)).clamp(0., 1.);
+        let (least, most) = (*LENGTHS.start(), *LENGTHS.end());
+        let length = least + (part * (most - least) as f32).round() as usize;
+
+        if length != self.over.length {
+            self.over.length = length;
+            self.make_password();
+            cx.notify();
+        }
+    }
+
+    fn generator(&self, active: bool, cx: &mut Context<Self>) -> AnyElement {
+        let look = self.look;
+        let part =
+            (self.over.length - LENGTHS.start()) as f32 / (LENGTHS.end() - LENGTHS.start()) as f32;
+        let slider = self.over.slider.clone();
+        let made = if active {
+            self.colored(self.over.made.reveal())
+        } else {
+            div().child("\u{2022}".repeat(self.over.length))
+        };
+
+        self.dialog_box("Password Generator", "", 460., cx)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .p(px(18.))
+                    .child(
+                        rounded_px(div(), 10.)
+                            .p_3()
+                            .min_h(px(68.))
+                            .border_1()
+                            .border_color(rgba(look.line2))
+                            .bg(rgba(look.fill))
+                            .text_size(px(15.))
+                            .child(made),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .text_size(px(13.))
+                            .child("Length")
+                            .child(
+                                div()
+                                    .id("length")
+                                    .relative()
+                                    .flex_1()
+                                    .h(px(20.))
+                                    .cursor_pointer()
+                                    .child(
+                                        canvas(
+                                            move |bounds, _, _| slider.set(bounds),
+                                            |_, (), _, _| (),
+                                        )
+                                        .absolute()
+                                        .inset_0(),
+                                    )
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .top(px(8.))
+                                            .left_0()
+                                            .right_0()
+                                            .h(px(4.))
+                                            .rounded_full()
+                                            .bg(rgba(look.fill2))
+                                            .child(
+                                                div()
+                                                    .h_full()
+                                                    .rounded_full()
+                                                    .w(gpui::relative(part))
+                                                    .bg(rgb(look.accent)),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .top(px(2.))
+                                            .left(gpui::relative(part))
+                                            .ml(px(-8.))
+                                            .size(px(16.))
+                                            .rounded_full()
+                                            .border_2()
+                                            .border_color(rgb(look.raise))
+                                            .bg(rgb(look.accent)),
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                            this.slide(event.position.x, cx);
+                                        }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w(px(20.))
+                                    .text_right()
+                                    .child(self.over.length.to_string()),
+                            )
+                            .child(self.chip("symbols", self.over.symbols, "Symbols").on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.over.symbols = !this.over.symbols;
+                                    this.make_password();
+                                    cx.notify();
+                                }),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            .child(
+                                self.button("again", "Regenerate", false)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.make_password();
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(self.button("copy-made", "Copy Password", true).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    let made = this.over.made.clone();
+
+                                    this.copy_secret(&made, cx);
+                                }),
+                            )),
+                    ),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                let near = this.over.slider.get().dilate(px(12.));
+
+                if event.pressed_button == Some(MouseButton::Left) && near.contains(&event.position)
+                {
+                    this.slide(event.position.x, cx);
+                }
+            }))
+            .into_any_element()
+    }
+
+    // ---- The shortcuts ---------------------------------------------------------------------
+
+    fn keys(&self, cx: &mut Context<Self>) -> AnyElement {
+        const KEYS: [(&str, &str); 15] = [
+            ("Command palette", "Ctrl+K"),
+            ("New quick note", "Ctrl+N"),
+            ("New login", "Ctrl+Shift+N"),
+            ("Filter the list", "Ctrl+F"),
+            ("Save now", "Ctrl+S"),
+            ("Show or hide the sidebar", "Ctrl+\\"),
+            ("Stash", "Alt+S"),
+            ("Lock or unlock the vault", "Ctrl+L"),
+            ("Hide everything", "Shift+Esc"),
+            ("Bold, italic (in a note)", "Ctrl+B, Ctrl+I"),
+            ("Undo, redo (in a note)", "Ctrl+Z, Ctrl+Y"),
+            ("More (in a note)", "/"),
+            ("Next field", "Tab"),
+            ("Close what is open", "Esc"),
+            ("Close the window", "Ctrl+W"),
+        ];
+
+        self.dialog_box("Keyboard Shortcuts", "", 440., cx)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(7.))
+                    .px(px(18.))
+                    .py(px(14.))
+                    .text_size(px(13.))
+                    .children(KEYS.map(|(name, key)| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(name)
+                            .child(self.key(key))
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// A dialog with a title, a hint beside it and a close button.
+    fn dialog_box(
+        &self,
+        title: &'static str,
+        about: impl Into<SharedString>,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let look = self.look;
+
+        self.raised(14.).w(px(width)).overflow_hidden().child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .h(px(46.))
+                .pl_4()
+                .pr(px(10.))
+                .border_b_1()
+                .border_color(rgba(look.line))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(self.dim(about).flex_1().min_w_0().truncate())
+                .child(
+                    self.icon_button("dialog-close", "icons/x.svg", "Close   Esc", false)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.over.close();
+                            window.focus(&this.focus_handle, cx);
+                            cx.notify();
+                        })),
+                ),
+        )
+    }
+
+    // ---- The stash -------------------------------------------------------------------------
+
+    fn read_stash(&mut self) {
+        match Stash::open(&aujar_vault::stash_path()) {
+            Ok(scraps) => self.over.scraps = scraps,
+            Err(error) => self.fail(format!("The stash could not be read: {error}")),
+        }
+    }
+
+    pub(super) fn toggle_stash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.over.stash = !self.over.stash;
+
+        if self.over.stash {
+            self.read_stash();
+            window.focus(&self.over.scrap.focus_handle(cx), cx);
+        } else {
+            window.focus(&self.focus_handle, cx);
+        }
+
+        cx.notify();
+    }
+
+    /// Put `text` in the stash, and show it there.
+    pub(super) fn stash(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.read_stash();
+
+        let added = self.over.scraps.add(text);
+
+        if self.report(added.map_err(|error| format!("Not in the stash: {error}"))) {
+            self.over.stash = true;
+        }
+
+        cx.notify();
+    }
+
+    pub(super) fn keep_scrap(&mut self, cx: &mut Context<Self>) {
+        let text = self.over.scrap.read(cx).text().to_owned();
+
+        if text.trim().is_empty() {
+            return;
+        }
+
+        self.over
+            .scrap
+            .update(cx, |scrap, cx| scrap.set_text("", cx));
+        self.stash(&text, cx);
+    }
+
+    pub(super) fn drop_scrap(&mut self, index: usize, text: &str) {
+        let removed = self.over.scraps.remove(index, text);
+
+        self.report(removed.map_err(|error| error.to_string()));
+    }
+
+    fn scrap_to_note(
+        &mut self,
+        index: usize,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.may_leave(window, cx) {
+            return;
+        }
+
+        let note = Note {
+            text: text.to_owned(),
+            ..Note::default()
+        };
+
+        match self.notes.add(note, crate::support::time::now_secs()) {
+            Ok(id) => {
+                // Out of the stash only once it is a note.
+                self.drop_scrap(index, text);
+                self.open_note(&id, window, cx);
+                self.say("Now a quick note");
+            }
+            Err(error) => self.fail(format!("The note is not saved: {error}")),
+        }
+
+        cx.notify();
+    }
+
+    fn stash_drawer(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = self.look;
+        let cards: Vec<AnyElement> = self
+            .over
+            .scraps
+            .scraps()
+            .iter()
+            .enumerate()
+            .map(|(index, text)| {
+                let (copy, note, gone) = (text.clone(), text.clone(), text.clone());
+
+                rounded_px(div(), 10.)
+                    .flex_shrink_0()
+                    .p(px(10.))
+                    .border_1()
+                    .border_color(rgba(look.line2))
+                    .bg(rgba(look.fill))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .line_height(px(19.))
+                            .line_clamp(6)
+                            .child(text.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .pt_2()
+                            .child(
+                                self.button(format!("scrap-copy-{index}"), "Copy", false)
+                                    .h(px(25.))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            copy.clone(),
+                                        ));
+                                        this.say("Copied from the stash");
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                self.button(format!("scrap-note-{index}"), "To Note", false)
+                                    .h(px(25.))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.scrap_to_note(index, &note, window, cx);
+                                    })),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                self.icon_button(
+                                    format!("scrap-drop-{index}"),
+                                    "icons/x.svg",
+                                    "Delete",
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        this.ask(
+                                            super::Confirm::DropScrap(index, gone.clone()),
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                )),
+                            ),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let empty = cards.is_empty();
+
+        corners(div(), [0., 0., self.corner, 0.])
+            .occlude()
+            .absolute()
+            .top(px(46.))
+            .right_0()
+            .bottom_0()
+            .w(px(300.))
+            .flex()
+            .flex_col()
+            .bg(rgb(look.raise))
+            .border_l_1()
+            .border_color(rgba(look.line2))
+            .shadow(look.shadow())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_shrink_0()
+                    .h(px(46.))
+                    .pl_4()
+                    .pr(px(10.))
+                    .border_b_1()
+                    .border_color(rgba(look.line))
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Stash")
+                    .child(
+                        self.icon_button("stash-close", "icons/x.svg", "Close   Alt+S", false)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.toggle_stash(window, cx)),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .id("scraps")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .children(cards)
+                    .when(empty, |this| {
+                        this.child(self.dim("The stash is empty").p_4().text_center())
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .p_3()
+                    .border_t_1()
+                    .border_color(rgba(look.line))
+                    .child(self.boxed(self.over.scrap.clone()))
+                    .child(
+                        self.button("scrap-add", "Add", true)
+                            .on_click(cx.listener(|this, _, _, cx| this.keep_scrap(cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    // ---- The menu of `/` -------------------------------------------------------------------
+
+    /// The text of a note changed: open, narrow or close the menu.
+    pub(super) fn look_for_slash(&mut self, area: &Entity<TextArea>, cx: &mut Context<Self>) {
+        let in_text = self.form.as_ref().is_some_and(|form| form.text == *area);
+
+        self.over.slash = slash_word(area.read(cx).before_caret())
+            .filter(|word| in_text && slash_rows(word).next().is_some())
+            .map(|word| Slash {
+                typed: word.len() + 1,
+                query: word.to_owned(),
+                picked: 0,
+            });
+    }
+
+    pub(super) fn slash_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(slash) = self.over.slash.as_mut() else {
+            return;
+        };
+        let count = slash_rows(&slash.query).count().max(1);
+
+        match key {
+            "up" => slash.picked = (slash.picked + count - 1) % count,
+            "down" => slash.picked = (slash.picked + 1) % count,
+            "enter" => {
+                let picked = slash.picked;
+
+                self.run_slash(picked, window, cx);
+            }
+            _ => self.over.slash = None,
+        }
+    }
+
+    fn run_slash(&mut self, picked: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(slash) = self.over.slash.take() else {
+            return;
+        };
+
+        if let Some((_, _, act)) = slash_rows(&slash.query).nth(picked) {
+            self.format(window, cx, |text, cx| text.remove_before(slash.typed, cx));
+            act(self, window, cx);
+        }
+
+        cx.notify();
+    }
+
+    fn slash_menu(
+        &self,
+        slash: &Slash,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let look = self.look;
+        let at = self.form.as_ref()?.text.read(cx).caret_point()?;
+        let rows: Vec<AnyElement> = slash_rows(&slash.query)
+            .enumerate()
+            .map(|(index, (name, icon, _))| {
+                rounded_px(div(), 6.)
+                    .id(("slash", index))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(28.))
+                    .px_2()
+                    .cursor_pointer()
+                    .text_size(px(13.))
+                    .when(index == slash.picked, |this| this.bg(rgba(look.selected)))
+                    .when(index != slash.picked, |this| {
+                        this.hover(move |style| style.bg(rgba(look.fill)))
+                    })
+                    .child(self.icon(icon, 14., look.ink2))
+                    .child(*name)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.run_slash(index, window, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        let size = window.viewport_size();
+        let height = px(rows.len() as f32 * 28. + 12.);
+        // Above the line when there is no room under it.
+        let top = if at.y + height + px(12.) > size.height {
+            at.y - height - px(30.)
+        } else {
+            at.y + px(4.)
+        };
+
+        Some(
+            self.raised(10.)
+                .occlude()
+                .absolute()
+                .left(at.x.min(size.width - px(210.)))
+                .top(top.max(px(0.)))
+                .w(px(200.))
+                .p(px(5.))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
+    // ---- Questions, messages, the cover ----------------------------------------------------
+
+    fn question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (question, verb) = self.confirm.as_ref()?.text();
+
+        Some(
+            self.raised(14.)
+                .w(px(400.))
+                .p_5()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .line_height(px(21.))
+                        .child(question),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(self.button("no", "Cancel", false).on_click(cx.listener(
+                            |this, _, window, cx| {
+                                this.confirm = None;
+                                window.focus(&this.focus_handle, cx);
+                                cx.notify();
+                            },
+                        )))
+                        .child(self.danger_button("yes", verb).on_click(
+                            cx.listener(|this, _, window, cx| this.confirmed(window, cx)),
+                        )),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// `content` in the middle over a dimmed window; a click beside it closes it.
+    fn modal(&self, content: AnyElement, high: bool, cx: &mut Context<Self>) -> AnyElement {
+        rounded_px(div(), self.look.radius)
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .justify_center()
+            .p_4()
+            .map(|this| {
+                if high {
+                    this.items_start().pt(px(90.))
+                } else {
+                    this.items_center()
+                }
+            })
+            .bg(rgba(0x00000077))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    if this.confirm.take().is_none() {
+                        this.over.close();
+                    }
+
+                    window.focus(&this.focus_handle, cx);
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(content),
+            )
+            .into_any_element()
+    }
+
+    fn toast_pill(&self) -> Option<AnyElement> {
+        let look = self.look;
+        let toast = self.toast.as_ref()?;
+        let (back, ink) = if toast.error {
+            (look.bad, if look.dark { 0x0b0d11 } else { 0xffffff })
+        } else {
+            (look.ink, look.canvas)
+        };
+
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(52.))
+                .px_6()
+                .flex()
+                .justify_center()
+                .child(
+                    rounded_px(div(), 10.)
+                        .max_w(px(560.))
+                        .px(px(14.))
+                        .py(px(8.))
+                        .bg(rgb(back))
+                        .text_color(rgb(ink))
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .shadow(look.shadow())
+                        .child(toast.text.clone()),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Everything that is open above the window, the topmost last.
+    pub(super) fn overlays(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut layers = Vec::new();
+
+        if self.over.stash {
+            layers.push(self.stash_drawer(cx));
+        }
+
+        if let Some(slash) = &self.over.slash {
+            layers.extend(self.slash_menu(slash, window, cx));
+        }
+
+        if self.menu && !self.focus {
+            layers.push(self.new_menu(self.list_left(window), cx));
+        }
+
+        let dialog = self.over.dialog.map(|dialog| match dialog {
+            Dialog::Palette => self.palette(cx),
+            Dialog::Graph => self.graph(cx),
+            Dialog::Generator => self.generator(window.is_window_active(), cx),
+            Dialog::Keys => self.keys(cx),
+        });
+
+        if let Some(dialog) = dialog {
+            let high = self.over.dialog == Some(Dialog::Palette);
+
+            layers.push(self.modal(dialog, high, cx));
+        }
+
+        if let Some(question) = self.question(cx) {
+            layers.push(self.modal(question, false, cx));
+        }
+
+        layers.extend(self.toast_pill());
+        layers
+    }
+
+    /// What is seen while everything is hidden.
+    pub(super) fn cover_page(&self, radius: f32, cx: &mut Context<Self>) -> AnyElement {
+        let look = self.look;
+        let about = if vault_session::is_unlocked() {
+            "An entry has unsaved changes, so the vault is still unlocked. Press any key to go on."
+        } else if !vault_session::exists() {
+            "Press any key to go on."
+        } else {
+            "The vault is locked. Press any key to go on."
+        };
+
+        rounded_px(div(), radius)
+            .id("cover")
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .bg(rgb(look.canvas))
+            .child(
+                div()
+                    .text_size(px(18.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Session Paused"),
+            )
+            .child(self.dim(about))
+            .child(self.button("resume", "Resume Aujar", true))
+            .on_click(cx.listener(|this, _, window, cx| this.uncover(window, cx)))
+            .into_any_element()
+    }
+}
+
+// region:    --- Tests
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slash_opens_the_menu_only_where_a_word_starts() {
+        assert_eq!(slash_word("/"), Some(""));
+        assert_eq!(slash_word("buy /he"), Some("he"));
+        assert_eq!(slash_word("1/2"), None);
+        assert_eq!(slash_word("https://a"), None);
+        assert_eq!(slash_word("/home/sita"), None);
+        assert_eq!(slash_word("/heading done"), None);
+    }
+
+    #[test]
+    fn what_is_typed_after_a_slash_narrows_the_menu() {
+        let names = |query| -> Vec<&str> { slash_rows(query).map(|(name, _, _)| *name).collect() };
+
+        assert_eq!(names(""), SLASH.map(|(name, _, _)| name));
+        assert_eq!(names("C"), ["Code", "Checklist"]);
+        assert!(names("zzz").is_empty());
+    }
+}
+
+// endregion: --- Tests

@@ -24,7 +24,7 @@ aujar nexdesk open       # open the manager (nothing new if Aujar already opened
 
 ## Settings page
 
-Settings -> *NexDesk* shows whether NexDesk is installed (and where from), whether the manager Aujar
+Settings -> _NexDesk_ shows whether NexDesk is installed (and where from), whether the manager Aujar
 started is open, an **Open NexDesk** button, and the switch for `rdp <name>` in the launcher. The
 status comes from the daemon and refreshes every two seconds while the page is open.
 
@@ -41,8 +41,8 @@ instead of starting a second copy.
   opens NexDesk's vault, and no password passes through Aujar or its IPC socket.
 - Only a name that exists as a saved connection can be started; the launcher refuses anything
   else, including names that look like paths or options.
-- Switch it off on the *NexDesk* settings page, under Settings -> Search plugins -> *NexDesk
-  connections*, or with `nexdesk = false` in `[plugins]`.
+- Switch it off on the _NexDesk_ settings page, under Settings -> Search plugins -> _NexDesk
+  connections_, or with `nexdesk = false` in `[plugins]`.
 - Needs a NexDesk that understands `--connect` (it was added together with this feature). An older
   `nexdesk` ignores the argument and just opens the manager.
 
@@ -88,10 +88,10 @@ Bump the pinned revision deliberately, in its own commit.
 
 The module declares `execute_command` and `network`.
 
-| Request | Capability |
-|---|---|
-| `aujar nexdesk status` | none |
-| `aujar nexdesk open` | `execute_command` |
+| Request                | Capability        |
+| ---------------------- | ----------------- |
+| `aujar nexdesk status` | none              |
+| `aujar nexdesk open`   | `execute_command` |
 
 Denying `execute_command` in `/etc/aujar/policy.toml` stops Aujar from opening NexDesk
 (see [POLICY](POLICY.md)). It cannot stop a user from starting NexDesk themselves. The module does
@@ -110,7 +110,7 @@ not itself open sockets; `network` is declared because the program it starts doe
 NexDesk keeps its own packaging (`integrations/nexdesk/packaging/`: a `.deb` builder, a desktop
 entry, an icon) and its own CI and release workflows. Aujar reuses them instead of copying them.
 
-- **Packages.** The `.deb` of Aujar *suggests* `nexdesk` (the name of NexDesk's own `.deb`), plus
+- **Packages.** The `.deb` of Aujar _suggests_ `nexdesk` (the name of NexDesk's own `.deb`), plus
   `ffmpegthumbnailer`, `poppler-utils`, `libgsf-bin` and `gnome-control-center` for video, PDF and
   document previews and the settings pages; the Arch `PKGBUILD` lists the same as `optdepends`.
   Nothing is pulled in unless you ask for it.
@@ -130,4 +130,3 @@ entry, an icon) and its own CI and release workflows. Aujar reuses them instead 
   (`gitsubmodule` in `.github/dependabot.yml`); the CI above runs on it. By hand:
   `git -C integrations/nexdesk fetch && git -C integrations/nexdesk checkout <tag-or-commit>`,
   then commit the changed `integrations/nexdesk`.
-

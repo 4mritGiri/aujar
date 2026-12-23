@@ -4,7 +4,8 @@ use super::launcher_view::LauncherView;
 use crate::bridge::UiRequest;
 use crate::clips::{ClipEntry, ClipView, clip_view};
 use crate::model::{
-    definition_parts, is_inert, kind_meta, scoreboard, stock_rows, suggestion_query, weather_parts,
+    definition_parts, is_inert, keep_action, kind_meta, scoreboard, stock_rows, suggestion_query,
+    weather_parts,
 };
 use crate::support::files::{
     IMAGE_EXTENSIONS, TEXT_EXTENSIONS, file_kind, human_size, pretty_folder, read_text_preview,
@@ -62,7 +63,7 @@ pub fn action_label_for(hit: &SearchHit) -> &'static str {
         // A settings page opens in the launcher; nothing is run.
         "Open"
     } else {
-        kind_meta(&hit.kind).1
+        keep_action(&hit.id).unwrap_or(kind_meta(&hit.kind).1)
     }
 }
 
@@ -246,6 +247,13 @@ fn build_preview(hit: &SearchHit, clips: &[ClipEntry]) -> Preview {
                 }
                 None => {}
             }
+        }
+        "note" => {
+            if let Some(about) = &hit.subtitle {
+                preview.rows.push(("About", about.clone()));
+            }
+
+            preview.text = hit.detail.as_deref().map(|text| first_chars(text, 20_000));
         }
         "calculation" => {
             if let Some(expression) = &hit.subtitle {
@@ -548,6 +556,15 @@ impl LauncherView {
             hit.kind.as_str(),
             "definition" | "weather" | "stock" | "sports"
         );
+
+        // A vault entry, or the password generator: its fields, each with its buttons.
+        if hit.kind == "secret"
+            && let Some(pane) = self
+                .render_secret_pane(hit, cx)
+                .or_else(|| self.render_new_password(hit, cx))
+        {
+            return Some(self.preview_frame(pane, cx));
+        }
 
         // Files, folders, applications, clips: the item pane (header, actions, contents).
         if !rich {

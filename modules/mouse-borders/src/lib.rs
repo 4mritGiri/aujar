@@ -27,6 +27,7 @@ pub mod permissions;
 pub mod protocol;
 pub mod report;
 pub mod router;
+pub mod secret_copy;
 pub mod secure;
 pub mod service;
 pub mod settings_edit;

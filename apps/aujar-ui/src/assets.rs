@@ -19,6 +19,7 @@ const ICONS: &[(&str, &[u8])] = &[
         "icons/zoom-in.svg",
         include_bytes!("../assets/icons/zoom-in.svg"),
     ),
+    ("icons/note.svg", include_bytes!("../assets/icons/note.svg")),
     ("icons/lock.svg", include_bytes!("../assets/icons/lock.svg")),
     ("icons/eye.svg", include_bytes!("../assets/icons/eye.svg")),
     (
@@ -28,6 +29,42 @@ const ICONS: &[(&str, &[u8])] = &[
     (
         "icons/check.svg",
         include_bytes!("../assets/icons/check.svg"),
+    ),
+    (
+        "icons/graph.svg",
+        include_bytes!("../assets/icons/graph.svg"),
+    ),
+    ("icons/grid.svg", include_bytes!("../assets/icons/grid.svg")),
+    ("icons/list.svg", include_bytes!("../assets/icons/list.svg")),
+    ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
+    (
+        "icons/duplicate.svg",
+        include_bytes!("../assets/icons/duplicate.svg"),
+    ),
+    (
+        "icons/clear-format.svg",
+        include_bytes!("../assets/icons/clear-format.svg"),
+    ),
+    (
+        "icons/eraser.svg",
+        include_bytes!("../assets/icons/eraser.svg"),
+    ),
+    (
+        "icons/diamond.svg",
+        include_bytes!("../assets/icons/diamond.svg"),
+    ),
+    (
+        "icons/refresh.svg",
+        include_bytes!("../assets/icons/refresh.svg"),
+    ),
+    (
+        "icons/inbox.svg",
+        include_bytes!("../assets/icons/inbox.svg"),
+    ),
+    ("icons/key.svg", include_bytes!("../assets/icons/key.svg")),
+    (
+        "icons/checklist.svg",
+        include_bytes!("../assets/icons/checklist.svg"),
     ),
     ("icons/pen.svg", include_bytes!("../assets/icons/pen.svg")),
     (

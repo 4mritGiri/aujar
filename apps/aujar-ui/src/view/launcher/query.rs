@@ -284,6 +284,8 @@ impl LauncherView {
     fn render_query_field(&self, cx: &mut Context<Self>) -> AnyElement {
         let pal = self.palette;
         let caret_bounds = self.caret_bounds.clone();
+        // The master password's field has the caret then.
+        let asking = self.is_asking_master();
 
         let caret = move || {
             let caret_bounds = caret_bounds.clone();
@@ -292,7 +294,7 @@ impl LauncherView {
                 .w(px(2.))
                 .h(px(26.))
                 .flex_shrink_0()
-                .bg(rgb(pal.accent))
+                .when(!asking, |this| this.bg(rgb(pal.accent)))
                 .child(
                     canvas(
                         |_, _, _| (),

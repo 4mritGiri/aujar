@@ -1,0 +1,62 @@
+//! Notes and the vault.
+//!
+//! * [`notes`]: quick notes and checklists (colors, labels, pins, archive, trash, reminders),
+//!   in a file only you can read. Not encrypted, so they are there without a password.
+//! * [`vault`]: passwords, one-time codes and private notes in one file, encrypted with a key
+//!   made from the master password. Nothing in it is readable without that password, and there
+//!   is no way to recover it.
+//! * [`import`]: passwords from a browser's or another manager's CSV export.
+
+pub mod disk;
+pub mod generate;
+pub mod import;
+pub mod notes;
+pub mod secret;
+pub mod totp;
+pub mod vault;
+
+pub use secret::Secret;
+pub use vault::{Item, Kind, Vault, VaultError};
+
+/// Where the notes and the vault are kept, each in a folder of its own:
+/// `$XDG_DATA_HOME/aujar` (`~/.local/share/aujar`), `%APPDATA%\aujar` on Windows.
+pub fn data_dir() -> std::path::PathBuf {
+    use std::path::PathBuf;
+
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+            })
+    };
+
+    base.unwrap_or_else(std::env::temp_dir).join("aujar")
+}
+
+/// The notes file.
+pub fn notes_path() -> std::path::PathBuf {
+    data_dir().join("notes").join("notes.json")
+}
+
+/// The stash's file, beside the notes.
+pub fn stash_path() -> std::path::PathBuf {
+    data_dir().join("notes").join("stash.json")
+}
+
+/// The vault file.
+pub fn vault_path() -> std::path::PathBuf {
+    data_dir().join("vault").join("vault")
+}
+
+/// A new random id: 16 hex digits (it is part of result ids, never a path).
+pub fn new_id() -> std::io::Result<String> {
+    let mut bytes = [0u8; 8];
+
+    getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
+
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}

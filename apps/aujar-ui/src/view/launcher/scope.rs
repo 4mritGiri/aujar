@@ -108,6 +108,8 @@ impl LauncherView {
             "clipboard" => plugins.clipboard,
             "windows" => plugins.windows,
             "shell" => plugins.shell,
+            "notes" => plugins.notes,
+            "vault" => plugins.vault,
             _ => false,
         };
         let shortcuts: Vec<(String, String)> = self

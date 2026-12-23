@@ -9,17 +9,9 @@ use super::launcher_view::LauncherView;
 use crate::bridge::{UI_SENDER, UiMessage};
 use crate::support::text::first_chars;
 use crate::text_area::{TextArea, TextAreaEvent, TextAreaStyle};
+use crate::theme::MONO;
 use gpui::{
     AppContext, Context, Entity, Focusable, FontWeight, Subscription, Window, px, rgb, rgba,
-};
-
-/// A monospace font every desktop has.
-pub const MONO: &str = if cfg!(windows) {
-    "Consolas"
-} else if cfg!(target_os = "macos") {
-    "Menlo"
-} else {
-    "DejaVu Sans Mono"
 };
 
 /// The text areas of the current preview.
@@ -258,7 +250,7 @@ impl LauncherView {
             TextAreaEvent::Escape => self.close_find(window, cx),
             // Up/Down: the previous or next match.
             TextAreaEvent::Step { back } => self.find_next(*back, cx),
-            TextAreaEvent::Unhandled => {}
+            TextAreaEvent::Unhandled | TextAreaEvent::Link(_) => {}
         }
     }
 
@@ -340,7 +332,7 @@ impl LauncherView {
             TextAreaEvent::Escape | TextAreaEvent::Unhandled | TextAreaEvent::Submit => {
                 window.focus(&self.focus_handle, cx);
             }
-            TextAreaEvent::Step { .. } => {}
+            TextAreaEvent::Step { .. } | TextAreaEvent::Link(_) => {}
         }
     }
 
@@ -394,7 +386,7 @@ impl LauncherView {
             TextAreaEvent::Submit | TextAreaEvent::Escape | TextAreaEvent::Unhandled => {
                 window.focus(&self.focus_handle, cx);
             }
-            TextAreaEvent::Step { .. } => {}
+            TextAreaEvent::Step { .. } | TextAreaEvent::Link(_) => {}
         }
     }
 }

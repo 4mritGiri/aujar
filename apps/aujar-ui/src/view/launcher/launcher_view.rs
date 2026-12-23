@@ -213,6 +213,10 @@ pub struct LauncherView {
     pub preview_text: Option<super::preview_text::PreviewText>,
     /// Ctrl+F: the find bar over the preview's text.
     pub find: Option<super::preview_text::Find>,
+    /// The vault entry in the preview pane, and the question for the master password.
+    pub(super) secrets: super::secrets::Secrets,
+    /// The password generator, once its result was selected.
+    pub(super) new_password: Option<super::new_password::NewPassword>,
     pub menu: Option<ContextMenu>,
     pub settings: Settings,
     pub palette: Palette,
@@ -327,6 +331,8 @@ impl LauncherView {
             preview: None,
             preview_text: None,
             find: None,
+            secrets: Default::default(),
+            new_password: None,
             menu: None,
             palette: Palette::from_settings(&settings),
             history: History::load_or_default(),
@@ -351,6 +357,7 @@ impl LauncherView {
         self.notice = None;
         self.confirming = None;
         self.menu = None;
+        self.drop_question();
 
         let query = self.search_text();
 
@@ -368,6 +375,14 @@ impl LauncherView {
 
         // Marks belong to the clipboard view.
         self.clip_marks.clear();
+
+        // Notes and passwords are looked up here: the daemon (and its online lookups) must not
+        // see what is typed after `note` or `pw`.
+        if self.keep_query(&query).is_some() {
+            self.paging.started(&query, 0);
+            self.set_results(Vec::new());
+            return;
+        }
 
         let limit = super::paging::first_limit(&query);
 
@@ -818,6 +833,7 @@ impl LauncherView {
                 match section {
                     Section::Answer => 2,
                     Section::Emoji | Section::Snippets => 40,
+                    Section::Notes | Section::Vault => usize::MAX,
                     Section::Lookup => 6,
                     Section::Suggestions => 8,
                     Section::Windows => 8,
@@ -873,6 +889,10 @@ impl LauncherView {
     /// The emoji picker's or the snippets' results, when the query asks for one of them
     /// (never inside a folder or a scope, where the query filters what is listed).
     fn picker_hits(&self, query: &str) -> Option<Vec<SearchHit>> {
+        if let Some(keep) = self.keep_query(query) {
+            return Some(crate::support::keep::hits(keep, &self.settings.plugins));
+        }
+
         if self.folder.is_some() || self.scope.is_some() || self.keyword.is_some() {
             return None;
         }
@@ -948,6 +968,7 @@ impl LauncherView {
         }
 
         match hit.kind.as_str() {
+            "note" => hit.detail.clone().unwrap_or_else(|| hit.title.clone()),
             "definition" => match hit.detail.as_deref().map(definition_parts) {
                 Some((first, _)) if !first.is_empty() => format!("{}: {first}", hit.title),
                 _ => hit.title.clone(),
@@ -993,6 +1014,11 @@ impl LauncherView {
     /// Ctrl+L (Spotlight's Cmd+L): define the selected text, else the query, else the word in
     /// the selected result's title.
     pub fn look_up(&mut self, cx: &mut Context<Self>) {
+        // The dictionary is online: no word of a note or a vault entry goes there.
+        if self.private_selected() {
+            return;
+        }
+
         let selected = if self.has_selection() {
             self.selected_text().to_owned()
         } else {
@@ -1013,6 +1039,13 @@ impl LauncherView {
         }
     }
 
+    /// A note or a vault entry is selected.
+    fn private_selected(&self) -> bool {
+        self.results
+            .get(self.selected)
+            .is_some_and(|hit| matches!(hit.kind.as_str(), "note" | "secret"))
+    }
+
     /// Whether a dictionary word is available for the selected result (menu entry).
     pub fn can_look_up(&self) -> bool {
         let title = self
@@ -1021,7 +1054,9 @@ impl LauncherView {
             .map(|hit| hit.title.as_str())
             .unwrap_or("");
 
-        self.settings.plugins.dictionary && define_query(&[self.query.as_str(), title]).is_some()
+        self.settings.plugins.dictionary
+            && !self.private_selected()
+            && define_query(&[self.query.as_str(), title]).is_some()
     }
 
     /// Remember a launch so it shows up under Recent and ranks a little higher next time.
@@ -1080,6 +1115,12 @@ impl LauncherView {
         // Your events and notes on the Nepali calendar: saved, or shown, right here.
         if hit.id.starts_with("nepnote:") {
             self.patro_enter(&hit, cx);
+            return;
+        }
+
+        // Notes and passwords: before `record_launch`, so nothing of them is remembered.
+        if matches!(hit.kind.as_str(), "note" | "secret") {
+            self.keep_enter(&hit, window, cx);
             return;
         }
 

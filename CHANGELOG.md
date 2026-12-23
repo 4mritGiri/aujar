@@ -5,6 +5,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Notes & Vault.** A place for quick notes and passwords, in one window with a sidebar, a list
+  (rows or cards) and the open item, in light and dark ([guide](docs/NOTES_AND_VAULT.md)).
+  Notes have formatting, checklists, tags, colors, reminders, ruled or dotted paper, a sketch
+  pad (pen, shapes, arrows, text, PNG export) and `[[links]]` to other items, with a map of them.
+  They can be imported from Google Keep. The vault keeps logins, one-time codes and secure notes
+  encrypted with a master password; it locks itself when unused, copied passwords leave the
+  clipboard after 30 seconds, and weak or reused passwords are listed. Passwords can be imported
+  from and exported to CSV. Also: a command palette (Ctrl+K), a password generator, a stash for
+  scraps of text, and Shift+Esc to hide everything and lock. In the launcher: `note buy milk`,
+  `notes milk`, `pw mail` (the login with its password, strength and one-time code; showing or
+  copying them asks for the master password first). In a terminal: `aujar notes`, `aujar vault`.
 - **Change the global shortcuts in Settings.** Settings › General › Global shortcuts lists the
   launcher, Snip, Text Extractor, Screen Ruler, clipboard history and Color Picker keys: click
   Change and press the new keys. Keys another Aujar shortcut already uses, or that would fire

@@ -518,17 +518,7 @@ fn drawn_svg(path: &Path, final_png: &Path) -> bool {
         &mut pixmap.as_mut(),
     );
 
-    // tiny-skia keeps colors multiplied by their alpha; PNG wants them plain.
-    let pixels: Vec<u8> = pixmap
-        .pixels()
-        .iter()
-        .flat_map(|pixel| {
-            let color = pixel.demultiply();
-
-            [color.red(), color.green(), color.blue(), color.alpha()]
-        })
-        .collect();
-    let Some(picture) = image::RgbaImage::from_raw(width, height, pixels) else {
+    let Some(picture) = plain_colors(&pixmap) else {
         return false;
     };
 
@@ -549,6 +539,45 @@ fn drawn_svg(path: &Path, final_png: &Path) -> bool {
     let _ = fs::remove_file(&part);
 
     false
+}
+
+/// tiny-skia keeps colors multiplied by their alpha; PNG wants them plain.
+fn plain_colors(pixmap: &tiny_skia::Pixmap) -> Option<image::RgbaImage> {
+    let pixels: Vec<u8> = pixmap
+        .pixels()
+        .iter()
+        .flat_map(|pixel| {
+            let color = pixel.demultiply();
+
+            [color.red(), color.green(), color.blue(), color.alpha()]
+        })
+        .collect();
+
+    image::RgbaImage::from_raw(pixmap.width(), pixmap.height(), pixels)
+}
+
+/// An SVG picture as a PNG file's bytes, `scale` times its size. Slow the first time (fonts).
+pub fn svg_to_png(svg: &str, scale: f32) -> Option<Vec<u8>> {
+    let options = resvg::usvg::Options {
+        fontdb: svg_fonts(),
+        ..resvg::usvg::Options::default()
+    };
+    let tree = resvg::usvg::Tree::from_data(svg.as_bytes(), &options).ok()?;
+    let side = |length: f32| (length * scale).round().clamp(1.0, 8_192.0) as u32;
+    let mut pixmap = tiny_skia::Pixmap::new(side(tree.size().width()), side(tree.size().height()))?;
+
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+
+    let mut png = std::io::Cursor::new(Vec::new());
+
+    plain_colors(&pixmap)?
+        .write_to(&mut png, image::ImageFormat::Png)
+        .ok()?;
+    Some(png.into_inner())
 }
 
 /// A reduced copy of a picture at `final_png`, at most `PICTURE_SIZE` pixels on its long side.

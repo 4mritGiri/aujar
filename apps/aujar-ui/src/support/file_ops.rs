@@ -506,6 +506,38 @@ pub fn set_clipboard_files(paths: &[PathBuf]) -> Result<(), String> {
     with_clipboard(|clipboard| clipboard.set().file_list(paths))
 }
 
+/// Put a password on the clipboard, marked so clipboard histories (Windows' own and its cloud
+/// sync, macOS and Linux managers) leave it alone.
+pub fn set_clipboard_secret(text: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    use arboard::SetExtApple as _;
+    #[cfg(target_os = "linux")]
+    use arboard::SetExtLinux as _;
+    #[cfg(windows)]
+    use arboard::SetExtWindows as _;
+
+    with_clipboard(|clipboard| {
+        let set = clipboard.set();
+        #[cfg(windows)]
+        let set = set.exclude_from_monitoring();
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let set = set.exclude_from_history();
+
+        set.text(text)
+    })
+}
+
+/// Empty the clipboard if it still holds `text`.
+pub fn clear_clipboard_secret(text: &str) {
+    let _ = with_clipboard(|clipboard| {
+        if clipboard.get_text().is_ok_and(|current| current == text) {
+            clipboard.clear()?;
+        }
+
+        Ok(())
+    });
+}
+
 /// The files on the system clipboard, if it holds files.
 pub fn clipboard_files() -> Vec<PathBuf> {
     with_clipboard(|clipboard| clipboard.get().file_list()).unwrap_or_default()

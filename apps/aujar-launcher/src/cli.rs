@@ -95,6 +95,22 @@ pub enum ClipboardAction {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum NotesAction {
+    /// Add a note.
+    Add {
+        /// The note's text.
+        #[arg(required = true)]
+        text: Vec<String>,
+    },
+
+    /// Print your notes, or those with these words (`#label` for a label).
+    List { words: Vec<String> },
+
+    /// Bring in notes from Google Keep: an unpacked Google Takeout folder.
+    Import { folder: PathBuf },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum ExtensionAction {
     /// Copy the extension into your GNOME Shell extensions and enable it.
     Install,
@@ -174,6 +190,15 @@ pub enum Command {
         /// Result id, e.g. `apps:firefox.desktop`.
         id: String,
     },
+
+    /// Your notes: opens their window, or adds, lists and imports them here.
+    Notes {
+        #[command(subcommand)]
+        action: Option<NotesAction>,
+    },
+
+    /// Open the encrypted vault (passwords and private notes) in the Aujar UI.
+    Vault,
 
     /// Show, hide or toggle the launcher UI. Bind this to a keyboard shortcut.
     Launcher {

@@ -102,6 +102,9 @@ token with its own icon and hint. Aujar's own utilities run from here too.
 | `mwb ` | mouse | Mouse Borders settings |
 | `rdp `, `nexdesk ` | monitor | Saved remote desktop connections |
 | `clip `, `cb ` | clipboard | Search the clipboard history |
+| `note ` | note | Add a note, or open one ([NOTES_AND_VAULT](NOTES_AND_VAULT.md)) |
+| `notes ` | note | Search your notes |
+| `pw `, `vault ` | lock | See and copy a login from the vault |
 | `<` | window | Switch windows |
 | `>` | terminal | Run a shell command |
 | your web shortcut (`g `, `yt `...) | globe | Search that site |
@@ -159,8 +162,10 @@ The rules behind the panel (pages, groups, filtering, badges, Esc and Backspace)
 | `rdp`, `rdp office`, `nexdesk office` | Your saved NexDesk connections; Enter opens NexDesk's password prompt for it (see [NEXDESK](NEXDESK.md)) |
 | `clip`, `cb foo` | Clipboard history (opt-in, kept in memory only) |
 | `miti`, `bs 2083-08-27`, `ad 2026-12-13` | Nepali date, with its month's calendar in the preview (see Patro below) |
-| `event 2083-08-27 Wedding \| at 4 pm`, `note today Pay rent` | Add an event or note to the patro (Enter saves it) |
-| `notes`, `notes rent` | Your coming events and notes, or those with these words |
+| `event 2083-08-27 Wedding \| at 4 pm`, `note today Pay rent`, `note 2083-08-27 ...` | Add an event or note to the patro (Enter saves it). With a date first, `note` is the patro's |
+| `note buy milk #home` | Add a quick note (Enter saves it); `#home` labels it. See [NOTES_AND_VAULT](NOTES_AND_VAULT.md) |
+| `notes`, `notes rent` | Your notes, or those with these words; Enter opens one. With the `notes` plugin off: your coming patro events and notes |
+| `pw mail`, `vault mail` | Logins in the vault, with their details; Enter copies the password, and it leaves the clipboard after 30 seconds. Asks for the master password first |
 | *(empty box)* | Recent and frequently used items |
 | anything | A "Search the web" row at the bottom |
 
@@ -292,6 +297,14 @@ nexdesk = true        # `rdp name` lists saved NexDesk connections
 settings_panels = true # `wifi`, `bluetooth`... open that page of GNOME Settings
 emoji = true          # `:fire`, `emoji heart`: emoji and symbols to copy (built in)
 snippets = true       # `;keyword` copies a snippet below
+notes = true          # `note buy milk`, `notes milk`: quick notes
+vault = true          # `pw mail`: passwords from the encrypted vault
+
+[vault]
+lock_minutes = 5      # 1..240; lock the vault after this long without use
+clear_seconds = 30    # 10..300; take a copied password off the clipboard after this
+ask_in_launcher = true # the launcher asks for the master password before it shows or copies a
+                      # secret, once per opening; false: only when the vault is locked
 
 [snip]
 ruler_shortcut = "CTRL+SHIFT+SUPER+M" # Screen Ruler; CTRL+SHIFT+M on macOS

@@ -1,6 +1,6 @@
 # Threat Model (initial)
 
-**Assets:** user files (rename), clipboard contents, screen contents, window titles.
+**Assets:** user files (rename), clipboard contents, screen contents, window titles, notes, and the passwords in the vault.
 
 **Trust boundary:** the daemon runs as the user and listens on a Unix socket under
 `$XDG_RUNTIME_DIR`. Anything that can connect can act as the user.
@@ -23,6 +23,11 @@
 | Paired machine sends a hostile file | Single-component names, no overwrite, `.part` then SHA-256 check, 100 MB cap, never executable | ✅ |
 | Local malware reads keystrokes through input devices | Requires the `input` group, which Mouse Borders needs. Mitigation: run only the least-privilege system service and keep your user out of the group | ⚠️ inherent to Linux input access |
 | NexDesk integration leaks or mishandles remote-session secrets | NexDesk runs as a separate process; Aujar only starts it and never sees profiles, passwords or the vault; `nexdesk open` is gated by `execute_command`; `AUJAR_NEXDESK_BIN` is read from the daemon's own environment ([NEXDESK](NEXDESK.md)) | ✅ |
+| Someone reads the vault file (a stolen disk, a backup, another process) | XChaCha20-Poly1305 with a random key, wrapped by the master password (Argon2id) and by a recovery key shown once; padded, so its size does not tell how many entries it has; `0600` ([NOTES_AND_VAULT](NOTES_AND_VAULT.md)) | ✅ as strong as the master password |
+| An unlocked vault is left open | The launcher asks for the master password again before it shows or copies a secret (setting); the Notes & Vault window does not. Locks after 5 minutes without use (setting), on Ctrl+L and on Shift+Esc; secrets are hidden while another window has the focus; keys and entries are wiped from memory | ✅ |
+| A copied password stays on the clipboard or in the history | Marked as a password for clipboard managers, kept out of Aujar's history and Mouse Borders, cleared after 30 seconds unless something else was copied | ✅ other clipboard managers may ignore the mark |
+| Malware running as the user reads an unlocked vault, or keystrokes | Out of scope: it can do what the user can | ⚠️ inherent |
+| Quick notes and the stash are read from the disk | They are not encrypted (`0600`); private text belongs in the vault | ⚠️ by design |
 | Supply chain | `cargo-deny`, Dependabot, locked builds, signed releases, SBOM | 🚧 |
 
 Report vulnerabilities per [SECURITY.md](../SECURITY.md).

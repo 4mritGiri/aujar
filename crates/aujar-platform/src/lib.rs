@@ -1,3 +1,5 @@
+pub mod notify;
+
 use aujar_core::{DesktopFeature, FeatureSupport, Platform, Session, SupportLevel};
 
 pub const fn current_platform() -> Platform {

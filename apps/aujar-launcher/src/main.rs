@@ -15,7 +15,7 @@ mod gnome_extension;
 mod mouse_borders;
 mod nepali_date;
 mod nexdesk;
-mod notify;
+mod notes;
 mod output;
 mod setup;
 mod shortcut;

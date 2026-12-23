@@ -172,6 +172,12 @@ pub async fn run() -> Result<()> {
             action: ClipboardAction::Show,
         } => deliver(LauncherCommand::Clipboard).await?,
 
+        Command::Vault => deliver(LauncherCommand::Vault).await?,
+        Command::Notes { action: None } => deliver(LauncherCommand::Notes).await?,
+        Command::Notes {
+            action: Some(action),
+        } => crate::notes::run(action)?,
+
         Command::GnomeExtension { action } => match action {
             ExtensionAction::Install => gnome_extension::install()?,
             ExtensionAction::Remove => gnome_extension::remove()?,

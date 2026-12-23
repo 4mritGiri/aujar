@@ -21,6 +21,7 @@ use gpui_platform::application;
 use crate::bridge::{UiMessage, UiRequest, socket_path, spawn_bridge, spawn_clipboard_watcher};
 use crate::clips::ClipHistory;
 use crate::model::has_loading;
+use crate::notebook::Target;
 use crate::support::time::now_ms;
 use crate::view::{
     BLUR_IGNORE_UNTIL, DRAG_ACTIVE, LAUNCHER_ALIVE, LAUNCHER_GENERATION, LauncherView, MAX_POLLS,
@@ -100,6 +101,8 @@ pub fn run() {
         {
             crate::snip_result::open(cx, picture.to_rgba8());
         }
+
+        start_keeper(cx);
 
         cx.spawn(async move |cx| {
             let state: SharedState = Rc::default();
@@ -417,6 +420,71 @@ fn show_clipboard(
     );
 }
 
+/// The Notes & Vault window on `target`: the open one, or a new one.
+fn show_notebook(cx: &mut App, shared: &SharedState, state: &mut UiState, target: Target) {
+    let shown = state.notebook.as_ref().is_some_and(|handle| {
+        let target = target.clone();
+
+        handle
+            .update(cx, |view, window, cx| view.show(target, window, cx))
+            .is_ok()
+    });
+
+    if shown || state.notebook_opening {
+        return;
+    }
+
+    state.notebook_opening = true;
+
+    let shared = Rc::clone(shared);
+
+    crate::notebook::open_window(cx, target, move |handle, _cx| {
+        let mut state = shared.borrow_mut();
+
+        state.notebook_opening = false;
+        state.notebook = handle;
+    });
+}
+
+/// How often reminders are looked at, and whether the vault should lock itself.
+const KEEPER_EVERY: Duration = Duration::from_secs(10);
+
+/// While the UI runs: note reminders, and the vault's lock. A reminder that came due while Aujar
+/// was not running shows when it starts.
+fn start_keeper(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        loop {
+            let minutes = Settings::load_or_default().vault.lock_minutes;
+
+            cx.update(|_| crate::support::vault_session::lock_when_idle(minutes));
+            cx.background_executor()
+                .spawn(async { show_due_reminders() })
+                .await;
+            cx.background_executor().timer(KEEPER_EVERY).await;
+        }
+    })
+    .detach();
+}
+
+fn show_due_reminders() {
+    let due = aujar_vault::notes::Notes::open(&aujar_vault::notes_path())
+        .and_then(|mut notes| notes.take_due(crate::support::time::now_secs()));
+
+    match due {
+        Ok(due) => {
+            for note in due {
+                let title = crate::support::text::first_chars(note.heading(), 80);
+                let body = crate::support::text::first_chars(&note.plain_text(), 300);
+
+                if !aujar_platform::notify::show(&title, &body, true) {
+                    tracing::warn!("could not show a note's reminder");
+                }
+            }
+        }
+        Err(error) => tracing::warn!(%error, "could not read the notes for reminders"),
+    }
+}
+
 #[derive(Default)]
 pub struct UiState {
     launcher: Option<WindowHandle<LauncherView>>,
@@ -425,6 +493,9 @@ pub struct UiState {
     /// What to do with the launcher once it is open (see [`with_launcher`]).
     launcher_then: Vec<LauncherThen>,
     pub color_editor: Option<WindowHandle<color_editor::ColorEditorView>>,
+    notebook: Option<WindowHandle<crate::notebook::Notebook>>,
+    /// The notes window has been asked for and is not open yet.
+    notebook_opening: bool,
     /// The snipping overlays (one per monitor), while they are open.
     snip: Vec<WindowHandle<snip::SnipView>>,
     /// Clipboard history (pinned first, newest first), saved when remembered.
@@ -510,6 +581,13 @@ fn handle_message(
     }
 
     match message {
+        UiMessage::Launcher(LauncherCommand::Notes) => {
+            show_notebook(cx, shared, state, Target::Notes)
+        }
+        UiMessage::Launcher(LauncherCommand::Vault) => {
+            show_notebook(cx, shared, state, Target::Vault)
+        }
+        UiMessage::Notebook(target) => show_notebook(cx, shared, state, target),
         UiMessage::Launcher(LauncherCommand::Settings) => {
             show_settings(cx, shared, state, requests, None)
         }

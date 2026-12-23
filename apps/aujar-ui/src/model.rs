@@ -12,6 +12,10 @@ pub enum Section {
     Recent,
     RecentFiles,
     Frequent,
+    /// Your notes (`note`, `notes`).
+    Notes,
+    /// Entries of the vault (`pw`): never their secrets.
+    Vault,
     Answer,
     /// The emoji and symbol picker (`:fire`).
     Emoji,
@@ -30,13 +34,15 @@ pub enum Section {
     Web,
 }
 
-pub const SECTION_COUNT: usize = 15;
+pub const SECTION_COUNT: usize = 17;
 
 pub fn section_of(kind: &str) -> Section {
     match kind {
         "calculation" => Section::Answer,
         "emoji" => Section::Emoji,
         "snippet" => Section::Snippets,
+        "note" => Section::Notes,
+        "secret" => Section::Vault,
         "definition" | "weather" | "stock" | "sports" | "loading" | "notice" => Section::Lookup,
         "suggestion" => Section::Suggestions,
         "clip" => Section::Clipboard,
@@ -56,6 +62,8 @@ pub fn section_title(section: Section) -> &'static str {
         Section::Answer => "Answer",
         Section::Emoji => "Emoji & Symbols",
         Section::Snippets => "Snippets",
+        Section::Notes => "Notes",
+        Section::Vault => "Vault",
         Section::Lookup => "Lookup",
         Section::Suggestions => "Suggestions",
         Section::TopHit => "Top Hit",
@@ -75,6 +83,8 @@ pub fn kind_meta(kind: &str) -> (&'static str, &'static str) {
         "calculation" => ("Answer", "Copy"),
         "emoji" => ("Emoji", "Copy"),
         "snippet" => ("Snippet", "Copy"),
+        "note" => ("Note", "Open"),
+        "secret" => ("Vault", "Open"),
         "clip" => ("Clipboard", "Copy"),
         "file" => ("File", "Open"),
         "folder" => ("Folder", "Open"),
@@ -92,6 +102,18 @@ pub fn kind_meta(kind: &str) -> (&'static str, &'static str) {
         "suggestion" => ("Suggestion", "Show"),
         "tool" => ("Aujar", "Run"),
         _ => ("Web", "Open"),
+    }
+}
+
+/// What Enter does on a note or vault result, where it is not "Open".
+pub fn keep_action(id: &str) -> Option<&'static str> {
+    match id.split(':').nth(1)? {
+        "new" if id.starts_with("keep:") => Some("Save"),
+        "password" | "user" | "code" | "generate" if id.starts_with("vault:") => Some("Copy"),
+        "lock" if id.starts_with("vault:") => Some("Lock"),
+        "unlock" if id.starts_with("vault:") => Some("Unlock"),
+        "reveal" if id.starts_with("vault:") => Some("Show"),
+        _ => None,
     }
 }
 
@@ -128,6 +150,8 @@ pub fn icon_for_kind(kind: &str, id: &str) -> &'static str {
         "application" => "icons/app.svg",
         "calculation" => "icons/calculator.svg",
         "snippet" => "icons/type.svg",
+        "note" => "icons/note.svg",
+        "secret" => "icons/lock.svg",
         "system" => "icons/power.svg",
         "command" => "icons/terminal.svg",
         "clip" => "icons/clipboard.svg",
@@ -247,6 +271,8 @@ pub fn tile_color(kind: &str, id: &str, accent: u32) -> u32 {
         "loading" | "notice" => 0x71717a,
         "tool" => 0x6b5bd6,
         "snippet" => 0x30a46c,
+        "note" => 0xd9a514,
+        "secret" => 0x4a6fa5,
         _ => 0x2f8fd8,
     }
 }
@@ -431,7 +457,7 @@ pub fn menu_items_in(hit: &SearchHit, can_look_up: bool, in_folder: bool) -> Vec
     let primary = if hit.id.starts_with("tool:settings:") {
         "Open"
     } else {
-        primary
+        keep_action(&hit.id).unwrap_or(primary)
     };
     let mut items = Vec::new();
 
@@ -528,14 +554,15 @@ pub fn menu_items_in(hit: &SearchHit, can_look_up: bool, in_folder: bool) -> Vec
             items.push(item(Action::PinClip, pin, ""));
             items.push(item(Action::RemoveClip, "Remove from History", ""));
         }
-        "application" | "system" | "command" | "action" | "window" => {}
+        "application" | "system" | "command" | "action" | "window" | "secret" => {}
         _ => items.push(item(Action::Copy, "Copy", "Ctrl+C")),
     }
 
     let is_file = matches!(hit.kind.as_str(), "file" | "folder");
 
-    // A file manager's menu has no dictionary or web search; everything else does.
-    if !is_file {
+    // A file manager's menu has no dictionary or web search, and notes and passwords stay off
+    // the internet; everything else does.
+    if !is_file && !matches!(hit.kind.as_str(), "note" | "secret") {
         if can_look_up {
             items.push(item(Action::LookUp, "Look Up in Dictionary", "Ctrl+L"));
         }

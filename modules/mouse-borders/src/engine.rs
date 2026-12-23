@@ -286,7 +286,8 @@ impl Engine {
             notes: backend_notes,
         } = backends;
         let desktop: Arc<dyn Desktop> = Arc::from(desktop);
-        let clipboard: Option<Arc<dyn Clipboard>> = clipboard.map(Arc::from);
+        let clipboard: Option<Arc<dyn Clipboard>> =
+            clipboard.map(crate::secret_copy::without_secrets);
         let locker: Arc<dyn ScreenLocker> = Arc::from(locker);
 
         let mut notes = backend_notes;

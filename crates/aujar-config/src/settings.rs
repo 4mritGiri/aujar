@@ -328,12 +328,16 @@ pub struct Plugins {
     pub emoji: bool,
     /// `;sig`: your saved snippets of text to copy (see [`Snippet`]).
     pub snippets: bool,
+    /// `note buy milk`: add and find notes (kept in a file only you can read).
+    pub notes: bool,
+    /// `pw mail`: copy passwords from the encrypted vault, once it is unlocked.
+    pub vault: bool,
 }
 
 impl Plugins {
     /// Every provider switch, in declaration order. Adding a field to [`Plugins`] means adding
     /// it here too, so counts such as [`Plugins::enabled_count`] stay correct.
-    pub const fn flags(&self) -> [bool; 20] {
+    pub const fn flags(&self) -> [bool; 22] {
         [
             self.applications,
             self.calculator,
@@ -355,6 +359,8 @@ impl Plugins {
             self.nepali_date,
             self.emoji,
             self.snippets,
+            self.notes,
+            self.vault,
         ]
     }
 
@@ -389,6 +395,8 @@ impl Default for Plugins {
             nepali_date: true,
             emoji: true,
             snippets: true,
+            notes: true,
+            vault: true,
         }
     }
 }
@@ -717,8 +725,37 @@ pub struct Settings {
     pub snip: Snip,
     pub clipboard: Clipboard,
     pub patro: Patro,
+    pub vault: Vault,
     /// Saved text for `;keyword` in the launcher (kept last: TOML writes tables after values).
     pub snippets: Vec<Snippet>,
+}
+
+/// The encrypted vault (passwords and private notes).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Vault {
+    /// Lock it after this many minutes without use.
+    pub lock_minutes: u32,
+    /// Take a copied password off the clipboard after this many seconds.
+    pub clear_seconds: u32,
+    /// The launcher asks for the master password before it shows or copies a secret, once each
+    /// time it is opened, even while the vault is unlocked.
+    pub ask_in_launcher: bool,
+}
+
+impl Vault {
+    pub const LOCK_RANGE: std::ops::RangeInclusive<u32> = 1..=240;
+    pub const CLEAR_RANGE: std::ops::RangeInclusive<u32> = 10..=300;
+}
+
+impl Default for Vault {
+    fn default() -> Self {
+        Self {
+            lock_minutes: 5,
+            clear_seconds: 30,
+            ask_in_launcher: true,
+        }
+    }
 }
 
 /// What the Nepali date in the top bar says.
@@ -1229,6 +1266,8 @@ impl Settings {
             Appearance::CORNER_RADIUS_RANGE,
         );
         self.files.max_depth = self.files.max_depth.clamp(1, 8);
+        self.vault.lock_minutes = clamp(self.vault.lock_minutes, Vault::LOCK_RANGE);
+        self.vault.clear_seconds = clamp(self.vault.clear_seconds, Vault::CLEAR_RANGE);
         self.weather.places.retain(|place| {
             let place = place.trim();
 
@@ -1337,7 +1376,7 @@ mod tests {
         let mut plugins = Plugins::default();
         let (on, total) = plugins.enabled_count();
 
-        assert_eq!(total, 20);
+        assert_eq!(total, 22);
         // currency, clipboard and shell are off by default.
         assert_eq!(on, total - 3);
 

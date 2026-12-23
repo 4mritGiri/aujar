@@ -65,6 +65,8 @@ pub enum UiMessage {
     ColorPick,
     /// A color was picked: copy it, remember it and show it in the editor.
     ColorPicked(aujar_color::Rgb),
+    /// Open the Notes & Vault window on a note, a vault entry, ...
+    Notebook(crate::notebook::Target),
     /// Open the color editor.
     ColorEditor,
     /// Aujar Snip has the picture of the screen: open the overlay.
