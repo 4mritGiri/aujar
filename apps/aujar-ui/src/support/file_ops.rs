@@ -449,6 +449,7 @@ end tell"#;
 
 /// Explorer's Properties dialog for `path`.
 #[cfg(windows)]
+#[allow(unsafe_code)]
 pub fn show_properties(path: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::{SHOP_FILEPATH, SHObjectProperties};
