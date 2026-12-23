@@ -283,7 +283,7 @@ mod tests {
 
         assert_eq!(nav.step(-1), None);
         assert_eq!(nav.step(1), Some(PageId::Search));
-        assert_eq!(nav.step(100), Some(PageId::History));
+        assert_eq!(nav.step(100), Some(PageId::Storage));
         assert_eq!(nav.step(1), None);
 
         Ok(())

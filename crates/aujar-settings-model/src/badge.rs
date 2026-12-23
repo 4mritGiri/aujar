@@ -41,6 +41,8 @@ pub struct LiveStatus {
     pub android: Option<AndroidLive>,
     /// Configured backup jobs.
     pub backup_jobs: Option<usize>,
+    /// Bytes Aujar keeps on disk (Storage), once measured.
+    pub storage_bytes: Option<u64>,
 }
 
 /// The badge for `page`, or `None` when the page has nothing worth summarising.
@@ -74,6 +76,26 @@ pub fn badge(page: PageId, settings: &Settings, live: &LiveStatus) -> Option<Str
         }),
         PageId::Backup => live.backup_jobs.map(|n| count(n, "job", "jobs")),
         PageId::History => settings.plugins.clipboard.then(|| "Clip".to_owned()),
+        PageId::Storage => live.storage_bytes.map(short_size),
+    }
+}
+
+/// `34 MB`, `512 KB`, `1.2 GB`: whole numbers below 10 of a unit get one decimal.
+pub fn short_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+
+    let mut value = bytes as f64;
+    let mut unit = 0;
+
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+
+    if unit == 0 || value >= 10.0 {
+        format!("{value:.0} {}", UNITS[unit])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
     }
 }
 
@@ -173,6 +195,7 @@ mod tests {
             nexdesk_installed: Some(false),
             android: Some(AndroidLive::Devices(2)),
             backup_jobs: Some(3),
+            storage_bytes: Some(34 * 1024 * 1024),
         };
         let settings = settings();
 
@@ -187,6 +210,10 @@ mod tests {
         assert_eq!(
             badge(PageId::Android, &settings, &live).as_deref(),
             Some("2 devices")
+        );
+        assert_eq!(
+            badge(PageId::Storage, &settings, &live).as_deref(),
+            Some("34 MB")
         );
         assert_eq!(
             badge(PageId::Backup, &settings, &live).as_deref(),
@@ -205,6 +232,10 @@ mod tests {
             Some("RDP")
         );
         assert_eq!(badge(PageId::Backup, &settings, &live), None);
+        assert_eq!(badge(PageId::Storage, &settings, &live), None);
+        assert_eq!(short_size(512), "512 B");
+        assert_eq!(short_size(34 * 1024 * 1024 + 300_000), "34 MB");
+        assert_eq!(short_size(1_288_490_189), "1.2 GB");
     }
 
     #[test]

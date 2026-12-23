@@ -239,6 +239,7 @@ fn page_icon(page: PageId) -> &'static str {
         PageId::Android => "icons/smartphone.svg",
         PageId::Backup => "icons/database.svg",
         PageId::History => "icons/history.svg",
+        PageId::Storage => "icons/hard-drive.svg",
     }
 }
 
@@ -260,6 +261,7 @@ pub struct SettingsView {
     text_extractor: text_extractor::State,
     awake: awake::State,
     backup: backup::State,
+    storage: storage::State,
     /// The inline text editor, while one is open.
     editing: Option<Editing>,
     /// Whether a NEPSE key is available, and the line describing it.
@@ -309,6 +311,7 @@ impl SettingsView {
             text_extractor: text_extractor::State::default(),
             awake: awake::State::default(),
             backup: backup::State::default(),
+            storage: storage::State::default(),
             editing: None,
             recording: None,
             nepse_key: nepse_key_status(),
@@ -490,6 +493,7 @@ impl SettingsView {
             PageId::Awake => self.refresh_awake(cx),
             PageId::TextExtractor => self.refresh_text_extractor(cx),
             PageId::Backup => self.refresh_backup(cx),
+            PageId::Storage => self.refresh_storage(cx),
             _ => {}
         }
     }
@@ -512,6 +516,7 @@ impl SettingsView {
             nexdesk_installed: self.nexdesk_installed(),
             android: self.android_live(),
             backup_jobs: self.backup_job_count(),
+            storage_bytes: self.storage.total(),
         }
     }
 
@@ -1431,6 +1436,7 @@ mod patro;
 mod plugins;
 mod shortcut_keys;
 mod slider;
+mod storage;
 mod text_extractor;
 mod web;
 
@@ -1454,6 +1460,7 @@ impl Render for SettingsView {
             PageId::History => self.history_page(cx),
             PageId::Backup => self.backup_page(cx),
             PageId::General => self.general_page(cx),
+            PageId::Storage => self.storage_page(cx),
         };
 
         let pane = div()

@@ -19,6 +19,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   it was unsure of, in a picture with Nepali in it, is read again on its own in English and in
   Nepali, and the Nepali reading is kept when it is clearly the better one. Pictures with no
   Nepali in them are not touched, and take no longer.
+- **Settings › Storage.** Shows what Aujar keeps on this computer and how much room it takes,
+  with the total in the sidebar. Caches (file previews, document pages, NEPSE documents,
+  calendar months, exchange rates, app icons) can be deleted one by one or all at once with
+  Clean caches; Aujar makes them again when needed. The clipboard history (pinned entries
+  stay), launch history, picked colors and logs (Aujar's, backups', the Mouse Borders audit
+  log) are cleared after asking. Settings, keys and Aujar's own records are shown, with Open,
+  but never deleted there. Only Aujar's own folders are touched, and links are removed without
+  following them.
 - **Long lists load as you scroll.** A folder, the Files view and the Applications list show
   their first 100 rows at once and load the next 100 whenever you scroll (or move the
   selection) near the end, keeping your place; a line at the bottom says more is coming.

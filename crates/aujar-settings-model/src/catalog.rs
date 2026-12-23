@@ -99,6 +99,8 @@ pub enum PageId {
     Backup,
     /// Launch and clipboard history.
     History,
+    /// What Aujar keeps on disk: caches, history, logs; clean or delete them.
+    Storage,
 }
 
 /// Static description of a page.
@@ -118,7 +120,7 @@ pub struct PageMeta {
 
 impl PageId {
     /// Every page in sidebar order: grouped by [`Section`], then as listed here.
-    pub const ALL: [PageId; 14] = [
+    pub const ALL: [PageId; 15] = [
         PageId::Appearance,
         PageId::Search,
         PageId::Web,
@@ -133,6 +135,7 @@ impl PageId {
         PageId::Android,
         PageId::Backup,
         PageId::History,
+        PageId::Storage,
     ];
 
     /// The page's static description.
@@ -254,6 +257,13 @@ impl PageId {
                 group: Group::Data,
                 keywords: "history recent frequent clear clipboard clip launch",
             },
+            Self::Storage => PageMeta {
+                title: "Storage",
+                heading: "Storage",
+                blurb: "What Aujar keeps on this computer, and cleaning it up",
+                group: Group::Data,
+                keywords: "storage disk space size cache caches clean cleanup clear delete free                            thumbnails previews logs data folder usage",
+            },
         }
     }
 
@@ -274,6 +284,7 @@ impl PageId {
             Self::Android => "android",
             Self::Backup => "backup",
             Self::History => "history",
+            Self::Storage => "storage",
         }
     }
 
