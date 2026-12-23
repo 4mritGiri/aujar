@@ -1,7 +1,9 @@
 //! Recognising text: from the screen, a file or a picture, with the native engine or
 //! Tesseract.
 
-use crate::{Backend, Engine, capture, languages as langs, layout, native, ocr, redact, tidy};
+use crate::{
+    Backend, Engine, capture, languages as langs, layout, mixed, native, ocr, redact, tidy,
+};
 use anyhow::{Context, Result};
 use image::DynamicImage;
 use std::path::Path;
@@ -70,12 +72,20 @@ fn words_in(
     let (png, factor) = ocr::prepare_scaled(&dynamic)?;
     // Rows, left to right (see `extract_from_image`): a label and its value share a line, which
     // Auto-Redact's `PASSWORD: ...` rule relies on.
-    let mut words = ocr::recognize_words(&png, &languages, ocr::PSM_ROWS)?;
+    let mut words = mixed::parse_scored(&ocr::recognize_tsv(&png, &languages, ocr::PSM_ROWS)?);
 
     if words.is_empty() {
         // Sparse text: find as much as possible in no particular order.
-        words = ocr::recognize_words(&png, &languages, 11)?;
+        words = mixed::parse_scored(&ocr::recognize_tsv(&png, &languages, 11)?);
     }
+
+    if let Some(scripts) = mixed::devanagari_part(&languages) {
+        if let Err(error) = mixed::correct(&png, &mut words, &scripts) {
+            tracing::warn!(error = %format!("{error:#}"), "could not check mixed-script words");
+        }
+    }
+
+    let mut words: Vec<ocr::Word> = words.into_iter().map(|scored| scored.word).collect();
 
     // Back from the enlarged picture's pixels.
     for word in &mut words {
@@ -126,8 +136,26 @@ pub fn extract_from_image(picture: &DynamicImage, options: &Options) -> Result<E
     // one uniform block of text.
     let mut raw = ocr::recognize(&png, &languages, ocr::PSM_ROWS)?;
 
+    let mut psm = ocr::PSM_ROWS;
+
     if raw.trim().is_empty() {
-        raw = ocr::recognize(&png, &languages, 6)?;
+        psm = 6;
+        raw = ocr::recognize(&png, &languages, psm)?;
+    }
+
+    // Nepali words misread as Latin letters beside Nepali ones: read them again.
+    if let Some(scripts) = mixed::devanagari_part(&languages)
+        && mixed::has_devanagari(&raw)
+    {
+        match ocr::recognize_tsv(&png, &languages, psm)
+            .map(|tsv| mixed::parse_scored(&tsv))
+            .and_then(|mut words| mixed::correct(&png, &mut words, &scripts))
+        {
+            Ok(fixes) => raw = mixed::apply(&raw, &fixes),
+            Err(error) => {
+                tracing::warn!(error = %format!("{error:#}"), "could not check mixed-script words");
+            }
+        }
     }
 
     Ok(Extracted {

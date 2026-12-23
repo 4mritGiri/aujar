@@ -43,6 +43,14 @@ how to add it. The `.deb` and `.rpm` install Tesseract with English and Nepali b
 (recommended packages). Settings › Text Extractor › Languages switches between Auto and
 languages of your own choosing.
 
+Reading both at once, Tesseract sometimes takes a Nepali word for Latin letters (`बैंक:` as
+`adm:`), most often a label alone on its line. So in a picture that has Nepali in it, each
+Latin word Tesseract was unsure of is read again on its own, once in English and once in
+Nepali, and the Nepali reading replaces it when it is clearly the better one
+(`modules/text-extractor/src/mixed.rs`). Real English stays: Tesseract is sure of it in English
+and unsure in Nepali. Pictures without Nepali are left as they are, and take no longer. This
+covers Snip's OCR Text tab and Auto-Redact too.
+
 ## Install Tesseract
 
 Needed on Linux, and on Windows/macOS for Nepali and other languages the built-in engine does

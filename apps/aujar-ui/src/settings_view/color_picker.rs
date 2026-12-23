@@ -2,12 +2,11 @@
 
 use super::SettingsView;
 use aujar_color::Rgb;
-use gpui::{AnyElement, ClipboardItem, Context, SharedString, div, prelude::*, rgba};
+use gpui::{AnyElement, ClipboardItem, Context, SharedString, div, prelude::*};
 
 impl SettingsView {
     pub(super) fn color_picker_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let color = Rgb::parse_hex(&self.color_hex).unwrap_or(Rgb::new(108, 140, 255));
-        let pal = self.palette;
         let picker_settings = self.settings.color_picker.clone();
 
         let sample = self
@@ -66,52 +65,17 @@ impl SettingsView {
                     settings.color_picker.show_color_name = !settings.color_picker.show_color_name
                 });
             }));
-        let shortcut_text = picker_settings.shortcut.clone();
-        let shortcut_label = shortcut_text.replace('+', " + ");
-        let shortcut = self
-            .pill(
-                "assign-color-shortcut".into(),
-                super::shortcut_keys::BUTTON,
-                false,
-            )
-            .on_click(cx.listener(move |this, _event, _window, cx| {
-                if !super::shortcut_keys::INSTALLS_KEYS {
-                    this.check_shortcut("color-picker", shortcut_text.clone(), cx);
-                    return;
-                }
-
-                this.status = Some(match install_gnome_color_shortcut(&shortcut_text) {
-                    Ok(()) => format!(
-                        "{} now runs `aujar color pick`",
-                        shortcut_text.replace('+', " + ")
-                    ),
-                    Err(error) => error,
-                });
-                cx.notify();
-            }));
         let mut settings_rows = vec![
             self.row(
                 "Enable Color Picker",
                 "Screen eyedropper and color editor",
                 enable_picker,
             ),
-            self.row(
+            self.global_key_row(
+                super::global_keys::HotkeyId::ColorPicker,
                 "Activation shortcut",
                 &super::shortcut_keys::hint("color pick"),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .px_3()
-                            .py_2()
-                            .rounded_md()
-                            .bg(rgba(pal.hover))
-                            .text_sm()
-                            .child(shortcut_label),
-                    )
-                    .child(shortcut),
+                cx,
             ),
             self.row(
                 "Activation behavior",
@@ -316,26 +280,6 @@ impl SettingsView {
             self.section("Picker", picker_rows),
             self.section("Color formats", format_rows),
         ]
-    }
-}
-
-fn install_gnome_color_shortcut(shortcut: &str) -> Result<(), String> {
-    let executable = crate::bridge::aujar_cli().ok_or_else(|| {
-        "The `aujar` command is missing beside the Aujar app; reinstall Aujar".to_owned()
-    })?;
-    let output = std::process::Command::new(executable)
-        .args(["color", "shortcut-install", "--keys", shortcut])
-        .output()
-        .map_err(|error| format!("Could not run shortcut installer: {error}"))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        Err(if message.is_empty() {
-            "Shortcut installation failed".into()
-        } else {
-            message
-        })
     }
 }
 

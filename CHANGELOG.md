@@ -10,8 +10,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   Change and press the new keys. Keys another Aujar shortcut already uses, or that would fire
   while typing, are refused. On Windows and macOS the daemon lets go of the old keys and binds
   the new ones within a few seconds, without a restart, and the row says whether it worked;
-  on GNOME the keys become its custom shortcut. The launcher's keys are a setting now
-  (`appearance.launcher_shortcut`).
+  on GNOME the keys become its custom shortcut. The same row (Change, plus Check or Assign)
+  is on the Text Extractor, Snip, Color Picker and Clipboard pages. The launcher's keys are a
+  setting now (`appearance.launcher_shortcut`).
+- **Nepali words misread as English letters are read again.** When Text Extractor reads
+  English and Nepali together, Tesseract sometimes turns a Nepali word into Latin letters
+  (`बैंक:` as `adm:`, `जम्मा` as `OFT`), often a label alone on its line. Now every Latin word
+  it was unsure of, in a picture with Nepali in it, is read again on its own in English and in
+  Nepali, and the Nepali reading is kept when it is clearly the better one. Pictures with no
+  Nepali in them are not touched, and take no longer.
 - **Screen Ruler shortcut.** Ctrl+Shift+Super+M (Ctrl+Shift+M on macOS) opens the ruler;
   `snip.ruler_shortcut` changes it and `aujar ruler shortcut-install` sets it up on GNOME.
 - **Text Extractor reads Nepali and English together.** The new default language, Auto, reads

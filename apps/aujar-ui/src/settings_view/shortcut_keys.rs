@@ -12,13 +12,6 @@ use gpui::Context;
 /// shortcuts) rather than from the daemon.
 pub(super) const INSTALLS_KEYS: bool = cfg!(target_os = "linux");
 
-/// The button on the shortcut row.
-pub(super) const BUTTON: &str = if INSTALLS_KEYS {
-    "Assign shortcut"
-} else {
-    "Check shortcut"
-};
-
 /// The row's description.
 pub(super) fn hint(command: &str) -> String {
     if INSTALLS_KEYS {

@@ -45,8 +45,14 @@ impl SettingsView {
                         cx,
                         "hist-clip",
                         "Clipboard history",
-                        "clip in the launcher, or Super+Shift+V (aujar clipboard shortcut-install). On GNOME it needs the Aujar Shell extension (aujar gnome-extension install)",
+                        "clip in the launcher, or the shortcut below. On GNOME it needs the Aujar Shell extension (aujar gnome-extension install)",
                         plugins.clipboard
+                    ),
+                    self.global_key_row(
+                        super::global_keys::HotkeyId::Clipboard,
+                        "Clipboard shortcut",
+                        &super::shortcut_keys::hint("clipboard show"),
+                        cx,
                     ),
                     {
                         let on = self.settings.clipboard.allowed();

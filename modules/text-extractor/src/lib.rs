@@ -17,6 +17,7 @@ pub mod ocr;
 pub mod redact;
 
 mod extract;
+mod mixed;
 mod module;
 mod text;
 

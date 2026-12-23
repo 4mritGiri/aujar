@@ -292,6 +292,11 @@ pub fn recognize_words(png: &[u8], languages: &[String], psm: u8) -> Result<Vec<
     run_tesseract(png, languages, psm, Some("tsv")).map(|tsv| parse_tsv(&tsv))
 }
 
+/// Tesseract's TSV for `png`, unparsed (with each word's confidence).
+pub(crate) fn recognize_tsv(png: &[u8], languages: &[String], psm: u8) -> Result<String> {
+    run_tesseract(png, languages, psm, Some("tsv"))
+}
+
 /// Parse Tesseract's TSV: `level page block par line word left top width height conf text`,
 /// keeping the words (level 5) that have text.
 pub fn parse_tsv(tsv: &str) -> Vec<Word> {

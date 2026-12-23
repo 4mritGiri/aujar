@@ -5,7 +5,7 @@
 //! without the daemon. Extracting goes through `aujar text`, like the shortcut does.
 
 use aujar_text_extractor::{Backend, ocr, permission};
-use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb, rgba};
+use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb};
 use std::path::PathBuf;
 
 use super::{EditTarget, SettingsView};
@@ -34,25 +34,6 @@ fn backend_hint(backend: Backend) -> &'static str {
 /// The `aujar` command: beside this program, or on the PATH.
 fn aujar_command() -> PathBuf {
     crate::bridge::aujar_cli().unwrap_or_else(|| PathBuf::from("aujar"))
-}
-
-fn install_shortcut(keys: &str) -> Result<(), String> {
-    let output = std::process::Command::new(aujar_command())
-        .args(["text", "shortcut-install", "--keys", keys])
-        .output()
-        .map_err(|error| format!("Could not run `aujar`: {error}"))?;
-
-    if output.status.success() {
-        Ok(())
-    } else {
-        let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-
-        Err(if message.is_empty() {
-            "The shortcut could not be installed".to_owned()
-        } else {
-            message
-        })
-    }
 }
 
 impl SettingsView {
@@ -165,6 +146,18 @@ impl SettingsView {
         };
 
         let mut rows = vec![
+            self.global_key_row(
+                super::global_keys::HotkeyId::Snip,
+                "Snip shortcut",
+                &super::shortcut_keys::hint("snip"),
+                cx,
+            ),
+            self.global_key_row(
+                super::global_keys::HotkeyId::Ruler,
+                "Screen Ruler shortcut",
+                &super::shortcut_keys::hint("ruler"),
+                cx,
+            ),
             self.row(
                 "Selection",
                 "aujar: Aujar's overlay (Redact, Pin, QR, Color, Window). desktop: your desktop's own screenshot tool, then copy. auto: desktop on GNOME, Aujar elsewhere",
@@ -431,21 +424,6 @@ impl SettingsView {
         ];
 
         // Shortcut and a way to try it.
-        let keys = settings.shortcut.clone();
-        let assign = self
-            .pill("ocr-shortcut".into(), super::shortcut_keys::BUTTON, false)
-            .on_click(cx.listener(move |this, _event, _window, cx| {
-                if !super::shortcut_keys::INSTALLS_KEYS {
-                    this.check_shortcut("text-extractor", keys.clone(), cx);
-                    return;
-                }
-
-                this.status = Some(match install_shortcut(&keys) {
-                    Ok(()) => format!("{} now runs `aujar text`", keys.replace('+', " + ")),
-                    Err(error) => error,
-                });
-                cx.notify();
-            }));
         let try_now =
             self.pill("ocr-try".into(), "Extract text now", true)
                 .on_click(cx.listener(|this, _event, _window, cx| {
@@ -492,23 +470,11 @@ impl SettingsView {
         let mut shortcut = vec![];
         shortcut.extend(permission_row);
         shortcut.extend([
-            self.row(
+            self.global_key_row(
+                super::global_keys::HotkeyId::Text,
                 "Activation shortcut",
                 &super::shortcut_keys::hint("text"),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .px_3()
-                            .py_2()
-                            .rounded_md()
-                            .bg(rgba(pal.hover))
-                            .text_sm()
-                            .child(settings.shortcut.replace('+', " + ")),
-                    )
-                    .child(assign),
+                cx,
             ),
             self.row(
                 "Try it",

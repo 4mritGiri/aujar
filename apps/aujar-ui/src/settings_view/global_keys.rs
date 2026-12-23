@@ -196,56 +196,70 @@ impl SettingsView {
     pub(super) fn global_key_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         HotkeyId::ALL
             .into_iter()
-            .map(|id| {
-                let recording = self.recording == Some(id);
-                let keys = id.keys(&self.settings).to_owned();
-                let shown = if recording {
-                    "Press the new keys\u{2026} (Esc: keep)".to_owned()
-                } else {
-                    pretty(&keys)
-                };
-                let controls = div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(self.keycap(&shown))
-                    .child(
-                        self.pill(
-                            SharedString::from(format!("hotkey-change-{}", id.daemon_id())),
-                            if recording { "Cancel" } else { "Change" },
-                            recording,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.recording = if this.recording == Some(id) {
-                                None
-                            } else {
-                                Some(id)
-                            };
-                            this.status = this.recording.map(|_| {
-                                "Press the keys for the shortcut, e.g. Ctrl+Shift+M".to_owned()
-                            });
-                            cx.notify();
-                        })),
-                    )
-                    .when(!shortcut_keys::INSTALLS_KEYS && !recording, |row| {
-                        row.child(
-                            self.pill(
-                                SharedString::from(format!("hotkey-check-{}", id.daemon_id())),
-                                "Check",
-                                false,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.check_shortcut(id.daemon_id(), keys.clone(), cx);
-                                },
-                            )),
-                        )
-                    });
-
-                self.row(id.name(), id.hint(), controls)
-            })
+            .map(|id| self.global_key_row(id, id.name(), id.hint(), cx))
             .collect()
+    }
+
+    /// One shortcut's row: its keys, Change, and Check (Windows, macOS) or Assign (GNOME, to
+    /// set the same keys up again). Also on the tool pages, under their own `label`.
+    pub(super) fn global_key_row(
+        &self,
+        id: HotkeyId,
+        label: &str,
+        hint: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let recording = self.recording == Some(id);
+        let keys = id.keys(&self.settings).to_owned();
+        let shown = if recording {
+            "Press the new keys\u{2026} (Esc: keep)".to_owned()
+        } else {
+            pretty(&keys)
+        };
+        let change = self
+            .pill(
+                SharedString::from(format!("hotkey-change-{}", id.daemon_id())),
+                if recording { "Cancel" } else { "Change" },
+                recording,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.recording = if this.recording == Some(id) {
+                    None
+                } else {
+                    Some(id)
+                };
+                this.status = this
+                    .recording
+                    .map(|_| "Press the keys for the shortcut, e.g. Ctrl+Shift+M".to_owned());
+                cx.notify();
+            }));
+        let again = self
+            .pill(
+                SharedString::from(format!("hotkey-again-{}", id.daemon_id())),
+                if shortcut_keys::INSTALLS_KEYS {
+                    "Assign"
+                } else {
+                    "Check"
+                },
+                false,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if shortcut_keys::INSTALLS_KEYS {
+                    this.install_gnome(id, keys.clone(), cx);
+                } else {
+                    this.check_shortcut(id.daemon_id(), keys.clone(), cx);
+                }
+            }));
+        let controls = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(self.keycap(&shown))
+            .child(change)
+            .when(!recording, |row| row.child(again));
+
+        self.row(label, hint, controls)
     }
 
     /// A key pressed while a shortcut waits for its new keys.
@@ -301,47 +315,7 @@ impl SettingsView {
         self.mutate(cx, move |settings| id.set(settings, saved.clone()));
 
         if shortcut_keys::INSTALLS_KEYS {
-            let Some(cli) = crate::bridge::aujar_cli() else {
-                self.status = Some(
-                    "Saved, but the `aujar` command is missing beside the Aujar app".to_owned(),
-                );
-                cx.notify();
-                return;
-            };
-            let args = id.gnome_install(&keys);
-            let shown = pretty(&keys);
-
-            self.status = Some(format!("Setting {shown} for {}\u{2026}", id.name()));
-            cx.spawn(async move |this, cx| {
-                let result = cx
-                    .background_executor()
-                    .spawn(async move {
-                        std::process::Command::new(cli)
-                            .args(&args)
-                            .stdin(std::process::Stdio::null())
-                            .output()
-                    })
-                    .await;
-                let line = match result {
-                    Ok(output) if output.status.success() => {
-                        format!("{shown} now opens {}", id.name())
-                    }
-                    Ok(output) => format!(
-                        "Saved; GNOME did not take it: {}",
-                        String::from_utf8_lossy(&output.stderr)
-                            .lines()
-                            .rfind(|line| !line.trim().is_empty())
-                            .unwrap_or("no details")
-                    ),
-                    Err(error) => format!("Saved; could not run aujar: {error}"),
-                };
-
-                let _ = this.update(cx, |this, cx| {
-                    this.status = Some(line);
-                    cx.notify();
-                });
-            })
-            .detach();
+            self.install_gnome(id, keys, cx);
         } else {
             self.status = Some(format!("Binding {}\u{2026}", pretty(&keys)));
             cx.spawn(async move |this, cx| {
@@ -354,6 +328,53 @@ impl SettingsView {
             .detach();
         }
 
+        cx.notify();
+    }
+
+    /// Make `keys` the GNOME custom shortcut for `id` (`aujar … shortcut-install`), in the
+    /// background, and say how it went.
+    fn install_gnome(&mut self, id: HotkeyId, keys: String, cx: &mut Context<Self>) {
+        let Some(cli) = crate::bridge::aujar_cli() else {
+            self.status = Some(
+                "The `aujar` command is missing beside the Aujar app; reinstall Aujar".to_owned(),
+            );
+            cx.notify();
+            return;
+        };
+        let args = id.gnome_install(&keys);
+        let shown = pretty(&keys);
+
+        self.status = Some(format!("Setting {shown} for {}\u{2026}", id.name()));
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    std::process::Command::new(cli)
+                        .args(&args)
+                        .stdin(std::process::Stdio::null())
+                        .output()
+                })
+                .await;
+            let line = match result {
+                Ok(output) if output.status.success() => {
+                    format!("{shown} now opens {}", id.name())
+                }
+                Ok(output) => format!(
+                    "GNOME did not take it: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                        .lines()
+                        .rfind(|line| !line.trim().is_empty())
+                        .unwrap_or("no details")
+                ),
+                Err(error) => format!("Could not run aujar: {error}"),
+            };
+
+            let _ = this.update(cx, |this, cx| {
+                this.status = Some(line);
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 }
