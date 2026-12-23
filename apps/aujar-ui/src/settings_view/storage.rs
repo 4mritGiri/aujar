@@ -620,19 +620,9 @@ impl SettingsView {
         let action: Option<AnyElement> = match place.clean() {
             Clean::Keep => None,
             _ if empty => None,
-            Clean::Cache => Some(
-                self.pill(
-                    SharedString::from(format!("storage-clean-{}", place.key())),
-                    "Delete",
-                    false,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.clean_storage(vec![place], cx);
-                }))
-                .into_any_element(),
-            ),
             clean => {
                 let (label, question) = match clean {
+                    Clean::Cache => ("Delete", "Delete? Aujar makes it again when needed"),
                     Clean::Clipboard => ("Clear", "Clear the clipboard history?"),
                     Clean::History => ("Clear", "Forget recent and frequent?"),
                     _ => ("Delete", "Delete for good?"),
