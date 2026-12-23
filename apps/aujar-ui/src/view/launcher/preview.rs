@@ -152,8 +152,17 @@ fn build_preview(hit: &SearchHit, clips: &[ClipEntry]) -> Preview {
                         .map(str::to_ascii_lowercase)
                         .unwrap_or_default();
 
+                    if thumbs::is_svg(&extension)
+                        && let Some((width, height)) = thumbs::svg_size(&path)
+                    {
+                        preview
+                            .rows
+                            .insert(1, ("Dimensions", format!("{width} \u{d7} {height}")));
+                    }
+
                     if thumbs::wanted(&extension) {
-                        // PDFs, videos and documents get a picture made (and cached) for them.
+                        // PDFs, videos, documents and SVG drawings get a picture made (and
+                        // cached) for them.
                         let png = thumb_prefix(&path).with_extension("png");
 
                         if png.is_file() {

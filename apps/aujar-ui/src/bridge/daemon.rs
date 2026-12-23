@@ -35,16 +35,13 @@ pub fn socket_path() -> PathBuf {
     aujar_config::platform::daemon_socket()
 }
 
-async fn search(socket: &Path, query: &str) -> Result<Vec<SearchHit>> {
+/// Results asked for the searches made here (previews, file history).
+const SMALL_LIMIT: usize = 40;
+
+async fn search(socket: &Path, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
     let request = Request::Search(SearchRequest {
         query: query.to_owned(),
-        // The UI caps each section itself; ask for enough to fill all of them. The Applications
-        // grid lists everything installed.
-        limit: Some(if query.trim().eq_ignore_ascii_case("kind:app") {
-            150
-        } else {
-            40
-        }),
+        limit: Some(limit),
     });
 
     match send(socket, request).await? {
@@ -85,7 +82,11 @@ async fn serve_requests(
 
     while let Ok(request) = requests.recv().await {
         match request {
-            UiRequest::Search { query, attempt } => {
+            UiRequest::Search {
+                query,
+                attempt,
+                limit,
+            } => {
                 // Searches run concurrently and only the newest one reports back: a slow
                 // query (cold file index, a lookup) must not hold up the keystrokes after it.
                 let id = latest.fetch_add(1, Ordering::SeqCst) + 1;
@@ -108,11 +109,12 @@ async fn serve_requests(
                         return;
                     }
 
-                    let message = match search(&socket, &query).await {
+                    let message = match search(&socket, &query, limit).await {
                         Ok(results) => UiMessage::Results {
                             query,
                             results,
                             attempt,
+                            limit,
                         },
                         Err(error) => UiMessage::Failed(format!("{error:#}")),
                     };
@@ -142,7 +144,7 @@ async fn serve_requests(
                     let message = if attempt == 0 && latest.load(Ordering::SeqCst) != id {
                         UiMessage::LookaheadDropped(query)
                     } else {
-                        match search(&socket, &query).await {
+                        match search(&socket, &query, SMALL_LIMIT).await {
                             Ok(results) => UiMessage::Lookahead {
                                 query,
                                 results,
@@ -170,7 +172,7 @@ async fn serve_requests(
             }
             UiRequest::Recents => {
                 // File history: what the desktop says you opened recently, newest first.
-                if let Ok(mut results) = search(&socket, "kind:recent").await {
+                if let Ok(mut results) = search(&socket, "kind:recent", SMALL_LIMIT).await {
                     results.retain(|hit| hit.kind == "file" || hit.kind == "folder");
 
                     if tx.send(UiMessage::RecentFiles(results)).await.is_err() {

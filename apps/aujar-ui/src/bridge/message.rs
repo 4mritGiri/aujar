@@ -18,6 +18,8 @@ pub enum UiMessage {
         results: Vec<SearchHit>,
         /// 0 for a fresh search; counts the re-asks made while a lookup is loading.
         attempt: u32,
+        /// How many results were asked for (a listing grows in pages).
+        limit: usize,
     },
     Failed(String),
     /// The answer to a `Lookahead` request.
@@ -77,6 +79,8 @@ pub enum UiRequest {
     Search {
         query: String,
         attempt: u32,
+        /// Most results wanted (see `view::launcher::paging`).
+        limit: usize,
     },
     Execute(String),
     /// Search a selected suggestion's query in the background, for its preview. `attempt`

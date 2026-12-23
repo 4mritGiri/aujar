@@ -982,6 +982,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "libc",
+ "resvg",
  "serde",
  "serde_json",
  "tiny-skia",

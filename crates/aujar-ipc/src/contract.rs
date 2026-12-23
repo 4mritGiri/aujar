@@ -175,10 +175,14 @@ pub struct ExecuteResponse {
     pub pid: Option<u32>,
 }
 
+/// The most results one search returns: long listings (a big folder, every application) are
+/// asked for in pages up to this many.
+pub const MAX_SEARCH_LIMIT: usize = 2000;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchRequest {
     pub query: String,
-    /// Maximum results (daemon clamps to 1..=200, default 10).
+    /// Maximum results (daemon clamps to 1..=[`MAX_SEARCH_LIMIT`], default 10).
     #[serde(default)]
     pub limit: Option<usize>,
 }

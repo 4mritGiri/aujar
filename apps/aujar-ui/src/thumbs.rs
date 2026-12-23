@@ -48,8 +48,18 @@ pub const VIDEO_EXTENSIONS: &[&str] = &[
     "m2ts",
 ];
 
+/// Drawings (SVG): drawn here at the preview's size, so they stay sharp however small they are.
+pub fn is_svg(extension: &str) -> bool {
+    matches!(extension, "svg" | "svgz")
+}
+
+/// Largest SVG file drawn.
+const MAX_SVG_BYTES: u64 = 10 * 1024 * 1024;
+
 /// Files that may get a picture, with their MIME type (what the `*.thumbnailer` files list).
 const MIME_TYPES: &[(&str, &str)] = &[
+    ("svg", "image/svg+xml"),
+    ("svgz", "image/svg+xml-compressed"),
     ("pdf", "application/pdf"),
     ("mp4", "video/mp4"),
     ("m4v", "video/mp4"),
@@ -246,7 +256,7 @@ fn program_exists(program: &str) -> bool {
 
 /// Whether this computer can make a picture for files with this extension.
 pub fn available(extension: &str) -> bool {
-    if is_picture(extension) {
+    if is_picture(extension) || is_svg(extension) {
         return true;
     }
 
@@ -445,6 +455,102 @@ fn from_thumbnailer(path: &Path, mime: &str, out: &Path) -> bool {
     run_with_timeout(command, TIMEOUT_SECS) && out.is_file()
 }
 
+/// The fonts SVG text is drawn with: the system's, loaded once (it takes a moment).
+fn svg_fonts() -> std::sync::Arc<resvg::usvg::fontdb::Database> {
+    static FONTS: std::sync::OnceLock<std::sync::Arc<resvg::usvg::fontdb::Database>> =
+        std::sync::OnceLock::new();
+
+    FONTS
+        .get_or_init(|| {
+            let mut fonts = resvg::usvg::fontdb::Database::new();
+
+            fonts.load_system_fonts();
+            std::sync::Arc::new(fonts)
+        })
+        .clone()
+}
+
+/// Parse the SVG at `path` (`.svgz` too). `fonts`: draw its text; without, only its size is
+/// wanted.
+fn svg_tree(path: &Path, fonts: bool) -> Option<resvg::usvg::Tree> {
+    if fs::metadata(path).map_or(true, |meta| meta.len() > MAX_SVG_BYTES) {
+        return None;
+    }
+
+    let data = fs::read(path).ok()?;
+    let mut options = resvg::usvg::Options {
+        // Pictures it links to are looked for beside it.
+        resources_dir: path.parent().map(Path::to_path_buf),
+        ..resvg::usvg::Options::default()
+    };
+
+    if fonts {
+        options.fontdb = svg_fonts();
+    }
+
+    resvg::usvg::Tree::from_data(&data, &options).ok()
+}
+
+/// Width and height an SVG says it has, for the preview's Dimensions row.
+pub fn svg_size(path: &Path) -> Option<(u32, u32)> {
+    let size = svg_tree(path, false)?.size();
+
+    Some((size.width().round() as u32, size.height().round() as u32))
+}
+
+/// The SVG at `path` drawn to `final_png`, `SIZE` pixels on its long side (small icons are
+/// enlarged, being drawings), on a transparent background.
+fn drawn_svg(path: &Path, final_png: &Path) -> bool {
+    let Some(tree) = svg_tree(path, true) else {
+        return false;
+    };
+    let size = tree.size();
+    let scale = SIZE as f32 / size.width().max(size.height()).max(1.0);
+    let width = (size.width() * scale).round().clamp(1.0, SIZE as f32) as u32;
+    let height = (size.height() * scale).round().clamp(1.0, SIZE as f32) as u32;
+    let Some(mut pixmap) = tiny_skia::Pixmap::new(width, height) else {
+        return false;
+    };
+
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+
+    // tiny-skia keeps colors multiplied by their alpha; PNG wants them plain.
+    let pixels: Vec<u8> = pixmap
+        .pixels()
+        .iter()
+        .flat_map(|pixel| {
+            let color = pixel.demultiply();
+
+            [color.red(), color.green(), color.blue(), color.alpha()]
+        })
+        .collect();
+    let Some(picture) = image::RgbaImage::from_raw(width, height, pixels) else {
+        return false;
+    };
+
+    if let Some(parent) = final_png.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+
+    let part = final_png.with_extension("part.png");
+
+    if picture
+        .save_with_format(&part, image::ImageFormat::Png)
+        .is_ok()
+        && fs::rename(&part, final_png).is_ok()
+    {
+        return true;
+    }
+
+    let _ = fs::remove_file(&part);
+
+    false
+}
+
 /// A reduced copy of a picture at `final_png`, at most `PICTURE_SIZE` pixels on its long side.
 fn reduced_picture(path: &Path, final_png: &Path) -> bool {
     if fs::metadata(path).map_or(true, |meta| meta.len() > MAX_PICTURE_BYTES) {
@@ -490,6 +596,10 @@ fn generate(path: &Path, final_png: &Path) -> bool {
 
     if is_picture(&extension) {
         return reduced_picture(path, final_png);
+    }
+
+    if is_svg(&extension) {
+        return drawn_svg(path, final_png);
     }
 
     let Some(mime) = mime_for(&extension) else {
@@ -603,6 +713,7 @@ mod tests {
 
         assert!(!is_video("pdf") && !is_video("docx"));
         assert!(wanted("mov") && !wanted("png"));
+        assert!(wanted("svg") && available("svg") && is_svg("svgz"));
     }
 
     #[test]
@@ -762,6 +873,36 @@ MimeType=video/mp4;video/webm;;
         let fake = dir.join("fake.png");
         let _ = fs::write(&fake, b"not a picture");
         assert!(!generate(&fake, &dir.join("fake-small.png")));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn svg_drawings_are_drawn_large_and_sharp() {
+        let dir = std::env::temp_dir().join(format!("aujar-thumbs-svg-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let icon = dir.join("icon.SVG");
+        let out = dir.join("icon.png");
+
+        // A 24 x 12 icon: left half red, right half see-through.
+        let _ = fs::write(
+            &icon,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="12"><rect width="12" height="12" fill="red"/></svg>"#,
+        );
+
+        assert_eq!(svg_size(&icon), Some((24, 12)));
+        assert!(generate(&icon, &out));
+
+        let drawn = image::open(&out).expect("drawn").to_rgba8();
+        assert_eq!(drawn.dimensions(), (SIZE, SIZE / 2));
+        assert_eq!(drawn.get_pixel(10, 10).0, [255, 0, 0, 255]);
+        assert_eq!(drawn.get_pixel(SIZE - 10, 10).0[3], 0);
+
+        // Not an SVG after all: nothing is made.
+        let broken = dir.join("broken.svg");
+        let _ = fs::write(&broken, b"<svg");
+        assert!(!generate(&broken, &dir.join("broken.png")));
+        assert_eq!(svg_size(&broken), None);
 
         let _ = fs::remove_dir_all(dir);
     }

@@ -19,6 +19,7 @@ impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.track_weather();
         self.sync_preview_text(window, cx);
+        self.load_more_if_near_end();
         let pal = self.palette;
 
         let mut rows: Vec<AnyElement> = Vec::new();
@@ -62,6 +63,22 @@ impl Render for LauncherView {
 
         if grid {
             rows = self.render_grid(cx);
+        }
+
+        // A long listing loads its next rows as it is scrolled near the end.
+        if self.paging.more() && !rows.is_empty() {
+            rows.push(
+                div()
+                    .px_5()
+                    .py_2()
+                    .text_xs()
+                    .text_color(rgb(pal.text_faint))
+                    .child(format!(
+                        "{} shown \u{b7} loading more as you scroll\u{2026}",
+                        self.results.len()
+                    ))
+                    .into_any_element(),
+            );
         }
 
         let show_footer = self.settings.appearance.show_footer;

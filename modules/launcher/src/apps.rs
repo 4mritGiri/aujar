@@ -308,9 +308,9 @@ fn collect(
 const MAX_RESULTS: usize = 16;
 
 /// `kind:app` lists the installed applications A to Z (the launcher's Applications button).
-/// The daemon never returns more than 200 results to one search.
+/// The launcher asks for it in pages as you scroll.
 const LIST_TRIGGER: &str = "kind:app";
-const LIST_MAX: usize = 150;
+const LIST_MAX: usize = 2000;
 /// How often the application directories are checked for changes.
 const RECHECK: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -531,6 +531,11 @@ impl Provider for AppsProvider {
     }
 
     fn search(&self, query: &str) -> Vec<SearchResult> {
+        self.search_limited(query, usize::MAX)
+    }
+
+    fn search_limited(&self, query: &str, limit: usize) -> Vec<SearchResult> {
+        let list_max = LIST_MAX.min(limit.max(1));
         let query = query.trim().to_lowercase();
 
         if query.is_empty() {
@@ -553,7 +558,7 @@ impl Provider for AppsProvider {
             let mut all: Vec<&DesktopEntry> = snapshot.entries.iter().collect();
 
             all.sort_by_key(|entry| entry.name.to_lowercase());
-            all.truncate(LIST_MAX);
+            all.truncate(list_max);
 
             // Scores count down so the merged, score-sorted result list stays A to Z, and all
             // stay below the "top hit" threshold. The group tells the UI which chip to file the
@@ -597,7 +602,7 @@ impl Provider for AppsProvider {
             .collect();
 
         ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        ranked.truncate(if scoped { LIST_MAX } else { MAX_RESULTS });
+        ranked.truncate(if scoped { list_max } else { MAX_RESULTS });
 
         ranked
             .into_iter()

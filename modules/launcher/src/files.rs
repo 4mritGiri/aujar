@@ -30,11 +30,12 @@ const REFRESH: Duration = Duration::from_secs(300);
 /// Maximum files/folders returned for one query.
 const MAX_RESULTS: usize = 8;
 
-/// A search with a `kind:` filter is a listing (the Files view): it may fill the UI's list.
-const LIST_MAX: usize = 40;
+/// A search with a `kind:` filter is a listing (the Files view): it may fill the UI's list,
+/// which asks for it in pages as you scroll (the search's limit cuts it).
+const LIST_MAX: usize = 2000;
 
-/// Most entries one folder listing (`in:<folder>`) returns.
-const FOLDER_MAX: usize = 500;
+/// Most entries one folder listing (`in:<folder>`) returns (paged like `LIST_MAX`).
+const FOLDER_MAX: usize = 2000;
 
 const SKIPPED_DIRS: [&str; 8] = [
     "node_modules",
@@ -442,7 +443,13 @@ impl FilesProvider {
 
     /// One folder's contents for `in:<folder>`: folders first, then A to Z, hidden files left
     /// out. Read from the disk each time, so it is never stale.
-    fn list_folder(&self, folder: &Path, text: &str, filters: &[Filter]) -> Vec<SearchResult> {
+    fn list_folder(
+        &self,
+        folder: &Path,
+        text: &str,
+        filters: &[Filter],
+        limit: usize,
+    ) -> Vec<SearchResult> {
         if !self.in_roots(folder) {
             return Vec::new();
         }
@@ -480,7 +487,8 @@ impl FilesProvider {
                 .then_with(|| a.name_lower.cmp(&b.name_lower))
                 .then_with(|| a.name.cmp(&b.name))
         });
-        entries.truncate(FOLDER_MAX);
+        // Only the page asked for is described (each folder's item count reads it).
+        entries.truncate(FOLDER_MAX.min(limit));
 
         let count = entries.len() as u32;
         // Every folder says how many items it holds ("8 items"), as in a file manager; not on
@@ -570,13 +578,17 @@ impl Provider for FilesProvider {
     }
 
     fn search(&self, query: &str) -> Vec<SearchResult> {
+        self.search_limited(query, usize::MAX)
+    }
+
+    fn search_limited(&self, query: &str, limit: usize) -> Vec<SearchResult> {
         let (text, filters) = parse_query(query);
 
         if let Some(folder) = filters.iter().find_map(|filter| match filter {
             Filter::In(folder) => Some(folder.clone()),
             _ => None,
         }) {
-            return self.list_folder(&folder, &text, &filters);
+            return self.list_folder(&folder, &text, &filters, limit);
         }
 
         // Plain searches need two characters (and never fire for `10 km to mi`);
@@ -624,7 +636,8 @@ impl Provider for FilesProvider {
             MAX_RESULTS
         } else {
             LIST_MAX
-        };
+        }
+        .min(limit.max(1));
 
         // A broad query can match tens of thousands of names; only the best few matter, so
         // partition instead of sorting everything.
@@ -940,6 +953,30 @@ mod tests {
                 .is_none()
         );
         assert!(provider.search("in:/etc").is_empty());
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_big_folder_lists_in_pages() {
+        let dir = temp_folder("pages");
+
+        for n in 0..250 {
+            fs::write(dir.join(format!("file{n:03}.txt")), "x").unwrap();
+        }
+
+        let provider = FilesProvider::with_roots(Vec::new(), vec![dir.clone()]);
+        let here = folder_token(&dir);
+        let first = provider.search_limited(&here, 100);
+        let more = provider.search_limited(&here, 200);
+
+        // The first page, then a bigger one that continues it.
+        assert_eq!(first.len(), 100);
+        assert_eq!(more.len(), 200);
+        assert_eq!(first[99].title, more[99].title);
+        assert_eq!(more[100].title, "file100.txt");
+        // Everything when asked for enough (more than the old 40-row cut).
+        assert_eq!(provider.search(&here).len(), 250);
 
         fs::remove_dir_all(dir).unwrap();
     }

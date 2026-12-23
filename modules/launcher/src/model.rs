@@ -148,6 +148,12 @@ pub trait Provider: Send + Sync {
     /// Return unranked-limit results for `query`; the launcher sorts and truncates.
     fn search(&self, query: &str) -> Vec<SearchResult>;
 
+    /// Like [`Self::search`] when at most `limit` results are kept: a provider whose results
+    /// each cost something (disk reads, icon lookups) makes no more than that.
+    fn search_limited(&self, query: &str, _limit: usize) -> Vec<SearchResult> {
+        self.search(query)
+    }
+
     /// Resolve a result id produced by this provider into a launch command.
     /// `None` means the provider does not own `id`; `Some(Err(..))` means it
     /// does but the result cannot be launched.

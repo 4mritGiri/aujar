@@ -600,13 +600,19 @@ fn handle_message(
             query,
             results,
             attempt,
+            limit,
         } => {
             if let Some(handle) = state.launcher.as_ref() {
                 let _ = handle.update(cx, |view, _, cx| {
                     // Ignore answers for a query the user has already edited.
                     // Settings mode shows no results: a search still in flight is dropped.
                     if view.search_text() == query && !view.settings_mode() {
-                        view.set_results(results);
+                        if view.paging.answered(&query, limit, results.len()) {
+                            // A further page of the same listing: stay where you were.
+                            view.add_page(results);
+                        } else {
+                            view.set_results(results);
+                        }
 
                         // A lookup (definition, weather, ...) is still being fetched: ask
                         // again shortly; the daemon answers from its cache once it is done.
@@ -614,6 +620,7 @@ fn handle_message(
                             let _ = view.requests.try_send(UiRequest::Search {
                                 query,
                                 attempt: attempt + 1,
+                                limit,
                             });
                         }
 

@@ -38,6 +38,7 @@ mod launcher_view;
 mod menu;
 mod nepali_calendar;
 mod network_page;
+mod paging;
 mod patro_day;
 mod patro_jump;
 mod preview;

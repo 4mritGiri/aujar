@@ -19,6 +19,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   it was unsure of, in a picture with Nepali in it, is read again on its own in English and in
   Nepali, and the Nepali reading is kept when it is clearly the better one. Pictures with no
   Nepali in them are not touched, and take no longer.
+- **Long lists load as you scroll.** A folder, the Files view and the Applications list show
+  their first 100 rows at once and load the next 100 whenever you scroll (or move the
+  selection) near the end, keeping your place; a line at the bottom says more is coming.
+  Folders and file listings used to stop at 40 rows, and every search at 200; a listing now
+  grows to 2,000. Only the rows asked for are read from the disk, so a big folder opens as
+  fast as a small one.
+- **SVG previews.** SVG (and `.svgz`) files now show the drawing in the launcher's preview, with
+  its size, and as their own icon in file lists and the grid. They are drawn sharp at the
+  preview's size, small icons included, on a transparent background, and cached like other
+  previews. Uses the SVG renderer the UI already had, so nothing new is installed.
 - **Screen Ruler shortcut.** Ctrl+Shift+Super+M (Ctrl+Shift+M on macOS) opens the ruler;
   `snip.ruler_shortcut` changes it and `aujar ruler shortcut-install` sets it up on GNOME.
 - **Text Extractor reads Nepali and English together.** The new default language, Auto, reads

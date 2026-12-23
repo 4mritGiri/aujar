@@ -160,7 +160,10 @@ pub(crate) async fn dispatch(request: Request, shared: &Shared) -> Response {
         },
 
         Request::Search(request) => {
-            let limit = request.limit.unwrap_or(10).clamp(1, 200);
+            let limit = request
+                .limit
+                .unwrap_or(10)
+                .clamp(1, aujar_ipc::MAX_SEARCH_LIMIT);
 
             // Providers read the disk and spawn helpers: keep that off the async workers.
             let launcher = current_launcher(shared);

@@ -163,7 +163,7 @@ impl Launcher {
         let mut results: Vec<SearchResult> = self
             .providers
             .iter()
-            .flat_map(|provider| provider.search(query))
+            .flat_map(|provider| provider.search_limited(query, limit))
             .collect();
 
         results.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.title.cmp(&b.title)));

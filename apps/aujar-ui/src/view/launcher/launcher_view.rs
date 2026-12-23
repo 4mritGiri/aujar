@@ -131,6 +131,8 @@ pub struct LauncherView {
     pub folder: Option<std::path::PathBuf>,
     /// A result to select once the next results arrive (the folder you just came up from).
     pub reselect: Option<String>,
+    /// How far a long listing has loaded (more comes as you scroll).
+    pub paging: super::paging::Paging,
     /// F2 / Rename: the search field holds the new name until Enter or Esc.
     pub renaming: Option<super::file_actions::Renaming>,
     /// How many tiles at the front of the Files grid are "Suggestions".
@@ -284,6 +286,7 @@ impl LauncherView {
             file_kind: None,
             folder: None,
             reselect: None,
+            paging: Default::default(),
             renaming: None,
             suggested: 0,
             closing: false,
@@ -366,9 +369,15 @@ impl LauncherView {
         // Marks belong to the clipboard view.
         self.clip_marks.clear();
 
-        let _ = self
-            .requests
-            .try_send(UiRequest::Search { query, attempt: 0 });
+        let limit = super::paging::first_limit(&query);
+
+        self.paging.started(&query, limit);
+
+        let _ = self.requests.try_send(UiRequest::Search {
+            query,
+            attempt: 0,
+            limit,
+        });
     }
 
     pub fn install(&mut self, hits: Vec<SearchHit>, sections: Vec<Section>) {
@@ -502,7 +511,11 @@ impl LauncherView {
 
         self.confirming = None;
         self.refresh_preview();
-        self.scroll_to_selected();
+
+        // A further page of a listing keeps the scroll position (see `add_page`).
+        if !self.paging.keeps_scroll() {
+            self.scroll_to_selected();
+        }
     }
 
     pub fn scroll_to_selected(&self) {
@@ -556,7 +569,23 @@ impl LauncherView {
     }
 
     /// Add the UI-side results (settings, web), group into sections and cap each section.
-    pub fn set_results(&mut self, mut hits: Vec<SearchHit>) {
+    pub fn set_results(&mut self, hits: Vec<SearchHit>) {
+        self.install_results(hits);
+    }
+
+    /// A bigger page of the same listing: the same selection and scroll position, so the rows
+    /// simply continue below.
+    pub fn add_page(&mut self, hits: Vec<SearchHit>) {
+        let offset = self.scroll.offset();
+
+        self.reselect = self.results.get(self.selected).map(|hit| hit.id.clone());
+        self.paging.keep_scroll(true);
+        self.install_results(hits);
+        self.paging.keep_scroll(false);
+        self.scroll.set_offset(offset);
+    }
+
+    fn install_results(&mut self, mut hits: Vec<SearchHit>) {
         let query = self.search_text().trim().to_owned();
         let lower = query.to_lowercase();
         let is_shell = query.starts_with('>');
