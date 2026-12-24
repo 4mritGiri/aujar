@@ -35,6 +35,8 @@ pub(super) enum Popup {
     AsideNew(String),
     /// What to do with a tab.
     Tab(usize),
+    /// How sums in the open note are answered.
+    Math,
 }
 
 /// How wide the menu with the orders is.

@@ -57,6 +57,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   lined up, locked and linked. New: frames, pictures, draw to shape, bucket, lasso, laser pointer, a
   library, find on the board, flowcharts from Mermaid text and with Ctrl+arrow keys, snapping and a
   grid, zen and view mode, a command palette, and export as PNG, SVG or `.excalidraw`.
+- **Notes: sums with answers, in the text and in tables.** Type `240 * 1.13 =` in a note and the
+  answer stands behind it; Tab or Enter writes it in. Lines give names (`rent = 25000`) that lines
+  below use, and answers follow when a name changes. It knows percentages (`13% on 500`), units
+  (`5 km in mi`), roots, trigonometry and `sum` or `total` of the lines above. A table cell takes
+  `=Qty * Price`, `=B2 * C3` or `=sum`, also from the new Σ menu over picked cells. The calculator
+  button over a note has Insert Results, Suggest Results and Off, the decimals, and 12,50,000 grouping.
+- **Notes: pictures and the block menu.** One click on a picture in a document picks it, the next
+  one shows it large. The menu left of a block begins with signs for what it can turn into, and has
+  Comment. Fixed: 25% to 100% did nothing for a picture whose file has another format than its name says.
 - **Change the global shortcuts in Settings.** Settings › General › Global shortcuts lists the
   launcher, Snip, Text Extractor, Screen Ruler, clipboard history and Color Picker keys: click
   Change and press the new keys. Keys another Aujar shortcut already uses, or that would fire

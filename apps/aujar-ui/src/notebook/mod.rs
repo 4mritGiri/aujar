@@ -33,6 +33,7 @@ mod passwords;
 mod picture;
 mod prefs;
 mod remarks;
+mod sums;
 mod tabs;
 mod tree;
 mod viewer;
@@ -900,7 +901,8 @@ impl Notebook {
             return;
         }
 
-        if self.doc_event(area, event, window, cx)
+        if self.sums_event(area, event, cx)
+            || self.doc_event(area, event, window, cx)
             || self.db_event(area, event, window, cx)
             || self.board_event(area, event, window, cx)
         {
@@ -923,6 +925,7 @@ impl Notebook {
             }
             TextAreaEvent::Changed => {
                 if self.form.is_some() {
+                    self.work_out(true, cx);
                     self.look_for_slash(area, cx);
                     self.note_changed(cx);
                     self.look_again(false, cx);
@@ -1025,6 +1028,7 @@ impl Notebook {
                 self.slash_key(key, window, cx);
                 true
             }
+            _ if free && self.sum_key(event, window, cx) => true,
             _ if free
                 && (self.doc_key(event, window, cx)
                     || self.db_key(event, window, cx)

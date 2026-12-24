@@ -124,6 +124,7 @@ impl Look {
                 [0x8b32b8, 0x1a7f37, 0x767b87, 0xb45309]
             }
             .map(|color| rgb(color).into()),
+            tip: [(self.raise << 8) | 0xff, self.ink, self.line2],
         }
     }
 

@@ -79,6 +79,8 @@ pub(super) struct NoteForm {
     opened_as: String,
     /// Counts edits, so only the last one's timer saves.
     edits: u64,
+    /// Its sums.
+    pub(super) worked: super::sums::Worked,
     /// The block to go back to, wherever it moves.
     pub(super) mark: Option<gpui::EntityId>,
 }
@@ -371,8 +373,10 @@ impl Notebook {
             tray: None,
             dirty: false,
             edits: 0,
+            worked: super::sums::Worked::default(),
             mark,
         });
+        self.work_out(false, cx);
         self.focus_text(window, cx);
         cx.notify();
     }
@@ -607,6 +611,7 @@ impl Notebook {
             form.note = Note { sketch, ..note };
         }
 
+        self.work_out(false, cx);
         self.look_again(false, cx);
         cx.notify();
     }
@@ -906,7 +911,7 @@ impl Notebook {
         );
 
         if form.writes() {
-            head = head.child(
+            head = head.child(self.math_button(cx)).child(
                 self.icon_button(
                     "note-find",
                     "icons/search.svg",

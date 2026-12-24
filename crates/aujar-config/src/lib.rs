@@ -7,10 +7,10 @@ mod state;
 pub use history::{History, HistoryEntry};
 pub use settings::{
     Accent, Appearance, Awake, Clipboard, ColorFormat, ColorPicker, ColorPickerActivation,
-    EasyMouse, Engine, Files, IconStyle, LauncherPosition, Machine, MatrixMode, MouseBorders,
-    MouseBordersHotkeys, Notes, NotesBoard, NotesOrder, NotesStart, NotesView, NotesWidth, Patro,
-    PatroLabel, Plugins, PreviewSide, Settings, Snip, Snippet, SwitchKeys, TextExtractor, Theme,
-    Vault, Weather, Web, WebShortcut,
+    EasyMouse, Engine, Files, IconStyle, LauncherPosition, Machine, MathResults, MatrixMode,
+    MouseBorders, MouseBordersHotkeys, Notes, NotesBoard, NotesOrder, NotesStart, NotesView,
+    NotesWidth, Patro, PatroLabel, Plugins, PreviewSide, Settings, Snip, Snippet, SwitchKeys,
+    TextExtractor, Theme, Vault, Weather, Web, WebShortcut,
 };
 pub use state::{AwakeMode, AwakeState, State};
 

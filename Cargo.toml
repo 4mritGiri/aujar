@@ -41,6 +41,7 @@ members = [
     "modules/nexdesk",
     "modules/adb",
     "modules/vault",
+    "modules/math",
 ]
 
 default-members = [
@@ -75,6 +76,7 @@ default-members = [
     "modules/nexdesk",
     "modules/adb",
     "modules/vault",
+    "modules/math",
 ]
 
 [workspace.package]
@@ -153,6 +155,7 @@ aujar-nexdesk = { path = "modules/nexdesk", version = "0.2.1" }
 aujar-platform = { path = "crates/aujar-platform", version = "0.2.1" }
 aujar-rename = { path = "modules/rename", version = "0.2.1" }
 aujar-vault = { path = "modules/vault", version = "0.2.1" }
+aujar-math = { path = "modules/math", version = "0.2.1" }
 aujar-runtime = { path = "crates/aujar-runtime", version = "0.2.1" }
 aujar-settings-model = { path = "crates/aujar-settings-model", version = "0.2.1" }
 aujar-market = { path = "crates/aujar-market", version = "0.2.1" }

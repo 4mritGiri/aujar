@@ -110,7 +110,7 @@ impl Overlays {
 type Act = fn(&mut Notebook, &mut Window, &mut Context<Notebook>);
 
 /// What the palette can do: the name, its shortcut, and the thing itself.
-const COMMANDS: [(&str, &str, Act); 43] = [
+const COMMANDS: [(&str, &str, Act); 44] = [
     ("New Quick Note", "Ctrl+N", |this, window, cx| {
         this.create(false, window, cx);
     }),
@@ -209,6 +209,15 @@ const COMMANDS: [(&str, &str, Act); 43] = [
     }),
     ("Find and Replace in Note", "Ctrl+F", |this, window, cx| {
         this.toggle_find(window, cx);
+    }),
+    ("Math Results\u{2026}", "", |this, _, _| {
+        if this
+            .form
+            .as_ref()
+            .is_some_and(super::notes::NoteForm::writes)
+        {
+            this.pop = Some(super::cards::Popup::Math);
+        }
     }),
     ("Toggle Reading Mode", "Ctrl+Alt+V", |this, window, cx| {
         this.toggle_reading(window, cx);
@@ -1173,8 +1182,12 @@ impl Notebook {
                 .is_none_or(|(at, cell)| cell.is_some() || doc.pieces[at].kind.keeps_lines())
         });
 
-        self.over.slash = slash_word(area.read(cx).before_caret())
+        let line = area.read(cx).before_caret();
+
+        self.over.slash = slash_word(line)
             .filter(|word| in_text && !in_code && !slash_rows(word, page).is_empty())
+            // `10 /` divides.
+            .filter(|word| !word.is_empty() || !self.is_dividing(&line[..line.len() - 1]))
             .map(|word| Slash {
                 typed: word.len() + 1,
                 query: word.to_owned(),

@@ -798,6 +798,30 @@ pub enum NotesWidth {
     Full,
 }
 
+/// What happens to a sum with an `=` behind it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MathResults {
+    /// The answer is shown, and Enter or Space writes it into the note.
+    Insert,
+    /// It is shown, and only Tab or Enter writes it.
+    #[default]
+    Suggest,
+    Off,
+}
+
+impl MathResults {
+    pub const ALL: [Self; 3] = [Self::Insert, Self::Suggest, Self::Off];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Insert => "Insert Results",
+            Self::Suggest => "Suggest Results",
+            Self::Off => "Off",
+        }
+    }
+}
+
 /// The Notes & Vault window: how it is when it opens.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -818,6 +842,12 @@ pub struct Notes {
     pub paragraph: bool,
     /// What links to a note stands under it.
     pub references: bool,
+    /// What a sum in a note is answered with.
+    pub math: MathResults,
+    /// The most digits after the point in an answer.
+    pub math_places: u8,
+    /// `12,50,000` rather than `1,250,000`.
+    pub math_lakh: bool,
     /// How boards are drawn on (kept last: TOML writes tables after values).
     pub board: NotesBoard,
 }
@@ -858,6 +888,10 @@ impl Default for NotesBoard {
     }
 }
 
+impl Notes {
+    pub const MATH_PLACES: std::ops::RangeInclusive<u32> = 0..=8;
+}
+
 impl Default for Notes {
     fn default() -> Self {
         Self {
@@ -871,6 +905,9 @@ impl Default for Notes {
             typewriter: false,
             paragraph: false,
             references: true,
+            math: MathResults::default(),
+            math_places: 2,
+            math_lakh: false,
             board: NotesBoard::default(),
         }
     }
@@ -1384,6 +1421,7 @@ impl Settings {
             Appearance::CORNER_RADIUS_RANGE,
         );
         self.files.max_depth = self.files.max_depth.clamp(1, 8);
+        self.notes.math_places = clamp(u32::from(self.notes.math_places), Notes::MATH_PLACES) as u8;
         self.vault.lock_minutes = clamp(self.vault.lock_minutes, Vault::LOCK_RANGE);
         self.vault.clear_seconds = clamp(self.vault.clear_seconds, Vault::CLEAR_RANGE);
         self.weather.places.retain(|place| {
@@ -1670,6 +1708,20 @@ mod tests {
         assert_eq!(settings.appearance.preview_width, 220);
         assert_eq!(settings.appearance.chart_height, 460);
         assert_eq!(settings.appearance.max_results, 12);
+    }
+
+    #[test]
+    fn math_results_are_kept_and_bounded() {
+        let settings: Settings =
+            toml::from_str("[notes]\nmath = \"insert\"\nmath_places = 40\n").unwrap();
+        let settings = settings.sanitized();
+
+        assert_eq!(settings.notes.math, MathResults::Insert);
+        assert_eq!(settings.notes.math_places, 8);
+
+        let text = toml::to_string_pretty(&settings).unwrap();
+
+        assert_eq!(toml::from_str::<Settings>(&text).unwrap(), settings);
     }
 
     #[test]

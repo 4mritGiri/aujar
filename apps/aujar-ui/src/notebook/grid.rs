@@ -249,6 +249,31 @@ impl Notebook {
         });
     }
 
+    /// Put what the cells picked come to under them, or right of a row of them. In a cell alone
+    /// it is of those above.
+    fn sum_cells(&mut self, what: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(cells) = self.picked_cells() else {
+            return;
+        };
+        let mut put = None;
+
+        self.table(cells.at, window, cx, |table| {
+            put = put_sum(table, &cells, what)
+        });
+
+        match put {
+            Some((row, column)) => self.go_to_cell((cells.at, row, column), window, cx),
+            None => {
+                self.pick_cells(cells, window, cx);
+                self.fail("Pick the numbers, or an empty cell under them");
+            }
+        }
+
+        // The answer is seen, not what makes it.
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
     fn merge_cells(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.change_cells(window, cx, |table, cells| {
             if is_one(table, cells) {
@@ -994,6 +1019,29 @@ impl Notebook {
 
             self.popup("cell-align", 150., rows, cx)
         });
+        let sums = (doc.open == Some(Open::CellSum)).then(|| {
+            let rows = [
+                ("Sum", "sum"),
+                ("Average", "average"),
+                ("Smallest", "min"),
+                ("Largest", "max"),
+                ("Count", "count"),
+            ]
+            .map(|(label, what)| {
+                self.menu_row(label, None, label)
+                    .child(
+                        self.dim(format!("={what}"))
+                            .font_family(crate::theme::MONO)
+                            .text_size(px(11.)),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.sum_cells(what, window, cx);
+                    }))
+                    .into_any_element()
+            });
+
+            self.popup("cell-sum", 170., rows, cx)
+        });
         let (drop, tip) = match cells.way {
             Way::Columns => ("cells-drop-columns", "Delete columns"),
             Way::Rows => ("cells-drop-rows", "Delete rows"),
@@ -1033,6 +1081,11 @@ impl Notebook {
                         cx,
                     ))
                     .children(aligns),
+            )
+            .child(
+                div()
+                    .child(menu("cells-sum", "\u{3a3} \u{25be}", Open::CellSum, cx))
+                    .children(sums),
             )
             .child(self.separator())
             .child(mark(
@@ -1117,9 +1170,195 @@ fn whole(width: f32) -> u16 {
     ) as u16
 }
 
+/// `B3` for the third row's second cell.
+fn cell_name(row: usize, column: usize) -> String {
+    let mut letters = String::new();
+    let mut rest = column + 1;
+
+    while rest > 0 {
+        letters.insert(0, char::from(b'A' + ((rest - 1) % 26) as u8));
+        rest = (rest - 1) / 26;
+    }
+
+    format!("{letters}{}", row + 1)
+}
+
+/// Write `=sum` (or `what`) of `cells` into `table`; returns where the first one went. `None`
+/// when there is nothing to count.
+fn put_sum(table: &mut Block, cells: &Cells, what: &str) -> Option<(usize, usize)> {
+    let head = usize::from(!table.shape.no_header);
+    let formula = |text: &str| text.trim_start().starts_with('=');
+    let counts = |text: &str| formula(text) || text.chars().any(char::is_numeric);
+    // Empty, or an answer like it.
+    let free = |text: &str| {
+        let text = text.trim().to_lowercase();
+
+        text.is_empty()
+            || ["=sum", "=average", "=min", "=max", "=count"]
+                .iter()
+                .any(|start| text.starts_with(start))
+    };
+    let (first, columns) = (cells.rows.start.max(head), cells.columns.clone());
+
+    // One cell: of what is above it.
+    if cells.rows.len() * columns.len() == 1 {
+        let (row, column) = (cells.rows.start, columns.start);
+        let above = table.rows.get(head..row)?;
+
+        if !free(&table.rows[row][column]) || !above.iter().any(|cells| counts(&cells[column])) {
+            return None;
+        }
+
+        table.rows[row][column] = format!("={what}");
+        return Some((row, column));
+    }
+
+    if cells.rows.len() == 1 && cells.way != Way::Columns {
+        let row = cells.rows.start;
+        let start = columns
+            .clone()
+            .find(|column| row >= head && counts(&table.rows[row][*column]))?;
+        let mut end = columns.end;
+
+        // The last one is for the answer when it is empty.
+        if end - start > 1 && table.rows[row][end - 1].trim().is_empty() {
+            end -= 1;
+        }
+
+        if end >= table.columns() || !free(&table.rows[row][end]) {
+            table.insert_column(end);
+        }
+
+        table.rows[row][end] = format!(
+            "={what}({}:{})",
+            cell_name(row, start),
+            cell_name(row, end - 1)
+        );
+        return Some((row, end));
+    }
+
+    let mut end = cells.rows.end;
+
+    // The last row is for the answers when it has none but those.
+    if end > first + 1
+        && table.rows[end - 1][columns.clone()]
+            .iter()
+            .all(|text| free(text))
+    {
+        end -= 1;
+    }
+
+    let numbers: Vec<usize> = columns
+        .filter(|column| {
+            table.rows[first.min(end)..end]
+                .iter()
+                .any(|row| counts(&row[*column]))
+        })
+        .collect();
+    let place = (end, *numbers.first()?);
+
+    if end >= table.rows.len() || !numbers.iter().all(|column| free(&table.rows[end][*column])) {
+        table.insert_row(end);
+    }
+
+    for column in numbers {
+        table.rows[end][column] = if first == head {
+            format!("={what}")
+        } else {
+            format!(
+                "={what}({}:{})",
+                cell_name(first, column),
+                cell_name(end - 1, column)
+            )
+        };
+    }
+
+    Some(place)
+}
+
 /// Whether the cells picked are merged ones, and nothing else.
 fn is_one(table: &Block, cells: &Cells) -> bool {
     table
         .merged_at(cells.rows.start, cells.columns.start)
         .is_some_and(|area| (area.rows, area.columns) == (cells.rows.len(), cells.columns.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table(rows: &[&[&str]]) -> Block {
+        let mut table = Block::table(rows[0].len(), rows.len() - 1);
+
+        for (row, cells) in table.rows.iter_mut().zip(rows) {
+            for (cell, text) in row.iter_mut().zip(*cells) {
+                *cell = (*text).to_owned();
+            }
+        }
+
+        table
+    }
+
+    fn cells(rows: Range<usize>, columns: Range<usize>, way: Way) -> Cells {
+        Cells {
+            at: 0,
+            rows,
+            columns,
+            way,
+        }
+    }
+
+    #[test]
+    fn a_sum_goes_under_a_column() {
+        let mut bill = table(&[&["Item", "Price"], &["Rice", "80"], &["Oil", "240"]]);
+
+        assert_eq!(
+            put_sum(&mut bill, &cells(0..3, 0..2, Way::Columns), "sum"),
+            Some((3, 1))
+        );
+        assert_eq!(bill.rows[3], ["", "=sum"]);
+
+        // Again: in the same row, not one more.
+        put_sum(&mut bill, &cells(0..4, 1..2, Way::Columns), "max");
+        assert_eq!(bill.rows.len(), 4);
+        assert_eq!(bill.rows[3][1], "=max");
+
+        // A number alone is not written over; an empty cell is of what is above it.
+        let alone = cells(2..3, 1..2, Way::Cells);
+
+        assert_eq!(put_sum(&mut bill, &alone, "sum"), None);
+        bill.rows[2][1].clear();
+        assert_eq!(put_sum(&mut bill, &alone, "sum"), Some((2, 1)));
+        assert_eq!(bill.rows[2][1], "=sum");
+    }
+
+    #[test]
+    fn a_sum_goes_right_of_a_row() {
+        let mut marks = table(&[&["Name", "1", "2"], &["Sita", "40", "35"]]);
+
+        assert_eq!(
+            put_sum(&mut marks, &cells(1..2, 0..3, Way::Rows), "sum"),
+            Some((1, 3))
+        );
+        assert_eq!(marks.rows[1][3], "=sum(B2:C2)");
+    }
+
+    #[test]
+    fn a_part_of_a_column_is_named_and_words_have_no_sum() {
+        let mut bill = table(&[&["Item"], &["1"], &["2"], &["3"], &["x"]]);
+
+        put_sum(&mut bill, &cells(2..4, 0..1, Way::Cells), "sum");
+        // What was there is not written over.
+        assert_eq!(bill.rows[4][0], "=sum(A3:A4)");
+        assert_eq!(bill.rows[5][0], "x");
+
+        let mut words = table(&[&["Item"], &["Rice"], &["Oil"]]);
+
+        assert_eq!(
+            put_sum(&mut words, &cells(1..3, 0..1, Way::Cells), "sum"),
+            None
+        );
+        assert_eq!(cell_name(0, 25), "Z1");
+        assert_eq!(cell_name(11, 26), "AA12");
+    }
 }

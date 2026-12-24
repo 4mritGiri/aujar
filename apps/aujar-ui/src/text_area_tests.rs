@@ -121,14 +121,7 @@ fn marks_go_on_and_off() {
 #[test]
 fn places_go_through_what_is_folded() {
     // `ab **cd** $x^2$ e`: the marks are gone, and six letters stand for the formula.
-    let folds = [
-        Fold::gone(3..5),
-        Fold::gone(7..9),
-        Fold {
-            range: 10..15,
-            shown: 6,
-        },
-    ];
+    let folds = [Fold::gone(3..5), Fold::gone(7..9), Fold::room(10..15, 6)];
 
     assert_eq!(folded_at(&folds, 0), 0);
     assert_eq!(folded_at(&folds, 5), 3);
@@ -142,12 +135,26 @@ fn places_go_through_what_is_folded() {
     assert_eq!(unfolded(&folds, 14), 17);
 
     // An indent stands for nothing in the text.
-    let indent = [Fold {
-        range: 0..0,
-        shown: 4,
-    }];
+    let indent = [Fold::room(0..0, 4)];
 
     assert_eq!(folded_at(&indent, 2), 6);
     assert_eq!(unfolded(&indent, 6), 2);
     assert_eq!(unfolded(&indent, 1), 0);
+}
+
+#[test]
+fn the_caret_stands_before_an_answer() {
+    // `2+2=` with ` 4` shown behind it, and a line under it.
+    let folds = [Fold {
+        range: 4..4,
+        shown: 2,
+        ghost: Some(0),
+    }];
+
+    assert_eq!(folded_at(&folds, 4), 4);
+    assert_eq!(folded_at(&folds, 5), 7);
+    // A click on the answer, and behind it.
+    assert_eq!(unfolded(&folds, 5), 4);
+    assert_eq!(unfolded(&folds, 6), 4);
+    assert_eq!(unfolded(&folds, 7), 5);
 }

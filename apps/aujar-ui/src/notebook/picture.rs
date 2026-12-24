@@ -41,9 +41,9 @@ impl Notebook {
                     .absolute()
                     .size(px(HANDLE))
                     .rounded_full()
-                    .bg(rgb(look.accent))
+                    .bg(rgb(0x00ff_ffff))
                     .border_2()
-                    .border_color(rgb(look.canvas))
+                    .border_color(rgb(look.accent))
                     .map(|this| {
                         let out = px(-HANDLE / 2.);
                         let this = if right {
@@ -112,6 +112,9 @@ impl Notebook {
                     this.style().aspect_ratio = Some(wide / high);
                     this.child(img(file).size_full().rounded(px(10.)))
                 }
+                None if shape.share > 0 => this
+                    .w(relative(f32::from(shape.share) / 100.))
+                    .child(img(file).w_full().rounded(px(10.))),
                 None => this.child(img(file).max_w_full().max_h(px(HIGHEST)).rounded(px(10.))),
             })
             .child(Self::lay(doc, (at, false, 0)))
@@ -129,8 +132,13 @@ impl Notebook {
             .children(address)
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                    // Once to change it, twice to see it.
-                    if fixed || event.click_count() > 1 {
+                    let again = this.doc().is_some_and(|doc| doc.again);
+
+                    // Once to change it, and once more to see it.
+                    if fixed {
+                        this.view_in_note(&link, window, cx);
+                    } else if again || event.click_count() > 1 {
+                        this.pick(at, at, window, cx);
                         this.view_in_note(&link, window, cx);
                     } else {
                         this.pick(at, at, window, cx);
@@ -269,7 +277,8 @@ impl Notebook {
         let look = self.look;
         let doc = self.doc().filter(|doc| doc.open.is_none())?;
 
-        if self.is_fixed() {
+        // Not over the picture shown large.
+        if self.is_fixed() || self.viewer.is_some() {
             return None;
         }
 
@@ -359,7 +368,7 @@ impl Notebook {
                 self.icon_button(
                     "picture-view",
                     "icons/maximize.svg",
-                    "See it large   Double click",
+                    "See it large   Click it again",
                     false,
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {

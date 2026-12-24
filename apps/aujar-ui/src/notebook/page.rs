@@ -426,6 +426,28 @@ impl Notebook {
         label: impl Into<SharedString>,
         can: bool,
     ) -> gpui::Stateful<gpui::Div> {
+        let color = self.look.ink2;
+
+        self.menu_row_of(id, icon.map(|icon| (icon, color)), label, can)
+    }
+
+    /// One whose sign has a color of its own.
+    pub(super) fn menu_row_colored(
+        &self,
+        id: impl Into<SharedString>,
+        icon: (&'static str, u32),
+        label: impl Into<SharedString>,
+    ) -> gpui::Stateful<gpui::Div> {
+        self.menu_row_of(id, Some(icon), label, true)
+    }
+
+    fn menu_row_of(
+        &self,
+        id: impl Into<SharedString>,
+        icon: Option<(&'static str, u32)>,
+        label: impl Into<SharedString>,
+        can: bool,
+    ) -> gpui::Stateful<gpui::Div> {
         let look = self.look;
 
         rounded_px(div(), 6.)
@@ -443,7 +465,7 @@ impl Notebook {
                 this.cursor_pointer()
                     .hover(move |style| style.bg(rgba(look.selected)))
             })
-            .children(icon.map(|icon| self.icon(icon, 14., look.ink2)))
+            .children(icon.map(|(icon, color)| self.icon(icon, 14., color)))
             .child(div().flex_1().min_w_0().truncate().child(label.into()))
     }
 
@@ -563,6 +585,7 @@ impl Notebook {
             };
             let group = SharedString::from(format!("block-{at}"));
             let picked = range.is_some_and(|(first, last)| (first..=last).contains(&at));
+            let picture = matches!(piece.kind, Kind::File { picture: true, .. });
             let space = match (&piece.kind, before) {
                 (_, None) => 0.,
                 (Kind::Heading(1), _) => 24.,
@@ -587,6 +610,7 @@ impl Notebook {
                         move |this, event: &gpui::MouseDownEvent, _, cx| {
                             if let Some(doc) = this.doc_mut() {
                                 doc.from = Some(at);
+                                doc.again = doc.picked == Some((at, at));
 
                                 // With Shift more of them are picked.
                                 if !event.modifiers.shift
@@ -625,7 +649,10 @@ impl Notebook {
                         rounded_px(div(), 6.)
                             .relative()
                             .w_full()
-                            .when(picked, |this| this.bg(rgba(look.selected)))
+                            // A picture alone has a frame instead.
+                            .when(picked && !(picture && range == Some((at, at))), |this| {
+                                this.bg(rgba(look.selected))
+                            })
                             .when(bright.is_some_and(|bright| bright != at), |this| {
                                 this.opacity(0.32)
                             })
@@ -838,6 +865,10 @@ impl Notebook {
                     .min_w_0()
                     .h_full()
                     .overflow_y_scroll()
+                    // The toolbars over a table or a picture go by where that was drawn last.
+                    .on_scroll(cx.listener(|_, _: &gpui::ScrollEvent, window, cx| {
+                        cx.on_next_frame(window, |_, _, cx| cx.notify());
+                    }))
                     .on_drop(cx.listener(|this, dropped: &ExternalPaths, window, cx| {
                         this.add_files(dropped.paths().to_vec(), window, cx);
                     }))

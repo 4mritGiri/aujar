@@ -1,0 +1,12 @@
+[package]
+name = "aujar-math"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Sums written in notes: the reader, the units and the sheet that keeps every answer up to date"
+
+[lints]
+workspace = true
+
+[dependencies]

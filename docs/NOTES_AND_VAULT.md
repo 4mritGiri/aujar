@@ -119,7 +119,8 @@ what was open. What you choose is kept in Aujar's settings file, under `[notes]`
 - **General**: what the window opens on, how folders are shown and sorted, import and export
 - **Appearance**: the theme of this window, whether it opens with the sidebar, and animations (one
   switch for all of Aujar)
-- **Editing**: what Ctrl+N makes, the page width of new documents, typewriter mode, paragraph focus
+- **Editing**: what Ctrl+N makes, the page width of new documents, typewriter mode, paragraph
+  focus, and [how sums are answered](#sums)
 - **Agent**: instructions to paste for an AI agent that should work with your notes
 - **Vault & Privacy**: when the vault locks itself and copied passwords are cleared, the master
   password, importing and exporting passwords
@@ -131,8 +132,8 @@ New ▾ makes one in the folder shown:
 
 - A **document** is a page of blocks. Type `/` for headings, lists, to-dos, quotes, callouts, code
   in colors, equations, tables, dividers, pictures and files; or write Markdown (`# `, `- `, `[] `,
-  `> `, three backticks) and it turns into one. Left of a block, `+` adds one under it and the dots move it
-  (drag) or open its menu. Select words for bold, links and highlights. Ctrl+Shift+Up and Down
+  `> `, three backticks) and it turns into one. The sign left of a block moves it (drag)
+  or opens its menu: what it turns into, indent, copy, comment, delete, and what to add below. Select words for bold, links and highlights. Ctrl+Shift+Up and Down
   move a block; Ctrl+A twice picks all of them. The outline button lists the headings.
   Equations are TeX and drawn as formulas, also inside a sentence between `$` signs:
   `$E = mc^2$`. Letters the formula fonts do not have, such as Nepali, are shown as plain text.
@@ -167,7 +168,9 @@ Notes and folders in a folder named **Templates** are offered under New ▾; `{{
   stand beside the text, are resolved or deleted there, and are not part of what is exported.
 - **Lock** a note or its folder and it cannot be typed in, moved or deleted until it is unlocked.
   That is against mistakes. It is not encryption: put private text in the vault.
-- **Pictures**: click one to see it large. Go through those of the note with the arrow keys, zoom
+- **Pictures**: in a document, click one to pick it: drag its corners, or use the tools over it
+  (crop, caption, where it stands, 25% to 100% of the page's width, copy, link). Click it again to
+  see it large; a click beside it, or Esc, closes that. Go through those of the note with the arrow keys, zoom
   with the wheel or `+` and `-`, turn it with `R`, copy or save it. `E` opens the editor of the
   snipping tool to crop, draw, write or hide parts; Save puts the result into the note, and an
   earlier version of the note has the picture as it was.
@@ -176,6 +179,37 @@ Notes and folders in a folder named **Templates** are offered under New ▾; `{{
 - **Reminders** (the clock under a note): `2h`, `18:30`, `tomorrow 9am`, `2026-12-24 18:00`. They
   come as a notification while Aujar's daemon runs.
 - Deleted items stay in the Trash for 7 days.
+
+### Sums
+
+Write a sum with `=` behind it, in a document or a Markdown note, and the answer stands after it in
+a soft color:
+
+| You write | It says |
+| --- | --- |
+| `240 * 1.13 =` | 271.2 |
+| `rent = 25000`, and below `rent * 12 =` | 300,000 |
+| `13% of 500 =`, `13% on 500 =`, `20% off 500 =` | 65, 565, 400 |
+| `5 km in mi =`, `120 km / 2 hr =` | 3.11 mi, 60 km/h |
+| `sqrt(2) * pi =`, `2^10 =`, `sin(30°) =` | 4.44, 1,024, 0.5 |
+| `sum =` or `total =` | the lines above, up to an empty line or a heading |
+
+- **The calculator button** over the note says what happens to an answer. *Suggest Results*: Tab or
+  Enter writes it, Esc hides it. *Insert Results*: Enter or Space writes it as you type on. *Off*:
+  none are shown. The decimals and grouping as 12,50,000 are there too. *Math Results…* in the
+  command palette opens the same.
+- **Names** go from top to bottom. Given again, a name has the new value from there on. When a name
+  changes, answers already written below change with it. An answer that was written as something
+  else gets an arrow with the right one, and Tab puts it in.
+- With the mouse on a name or an answer, the lines that belong to it are marked.
+- A sum that is not finished says nothing. One that cannot be, such as a division by zero or
+  `5 km + 3 kg`, shows a `?` that tells why under the mouse.
+- **In tables** a cell that begins with `=` shows its value: `=Qty * Price` uses the columns of its
+  row by their names, `=B2 * C3` single cells (row 1 is the header), `=sum(B2:B5)` a range, `=sum(Price)` a
+  column, and `=sum`, `=average`, `=min`, `=max` or `=count` alone the cells above it. Pick cells
+  and choose from **Σ** to have it written. Click into the cell to see and change the formula.
+  Names like `B2` stay as they are when rows are added or moved; `=sum` and column names go along.
+- In an exported file or on the clipboard, formulas and sums are as you wrote them.
 
 ### Boards
 

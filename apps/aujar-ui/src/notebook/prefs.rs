@@ -8,7 +8,8 @@ use super::{
 };
 use crate::{support::vault_session, theme::rounded_px};
 use aujar_config::{
-    Notes as Choices, NotesOrder, NotesStart, NotesView, NotesWidth, Settings, Theme, Vault,
+    MathResults, Notes as Choices, NotesOrder, NotesStart, NotesView, NotesWidth, Settings, Theme,
+    Vault,
 };
 use aujar_vault::notes::{NoteKind, Width};
 use gpui::{
@@ -247,7 +248,11 @@ impl Notebook {
         for part in self.guests() {
             let settings = self.settings.clone();
 
-            part.update(cx, |part, _| part.settings = settings);
+            part.update(cx, |part, cx| {
+                let before = std::mem::replace(&mut part.settings, settings);
+
+                part.take_sums(&before.notes, cx);
+            });
         }
 
         cx.notify();
@@ -280,6 +285,17 @@ impl Notebook {
 
         if now.theme != before.theme {
             self.set_theme(now.theme.unwrap_or(self.settings.appearance.theme), cx);
+        }
+
+        self.take_sums(before, cx);
+    }
+
+    /// Answer the sums as the settings say now.
+    fn take_sums(&mut self, before: &Choices, cx: &mut Context<Self>) {
+        let of = |notes: &Choices| (notes.math, notes.math_places, notes.math_lakh);
+
+        if of(before) != of(&self.settings.notes) {
+            self.work_out(false, cx);
         }
     }
 
@@ -854,6 +870,43 @@ impl Notebook {
                         ("Linked references", "What links to a note stands under it"),
                         notes.references,
                         |settings| settings.notes.references = !settings.notes.references,
+                        cx,
+                    ),
+                ],
+            ),
+            self.pref_group(
+                "Math Results",
+                vec![
+                    self.pref_choice(
+                        (
+                            "Answers",
+                            "Of a sum with = behind it. Insert: Enter or Space writes it. \
+                             Suggest: Tab or Enter does",
+                        ),
+                        [
+                            ("Insert", notes.math == MathResults::Insert, |settings| {
+                                settings.notes.math = MathResults::Insert;
+                            }),
+                            ("Suggest", notes.math == MathResults::Suggest, |settings| {
+                                settings.notes.math = MathResults::Suggest;
+                            }),
+                            ("Off", notes.math == MathResults::Off, |settings| {
+                                settings.notes.math = MathResults::Off;
+                            }),
+                        ],
+                        cx,
+                    ),
+                    self.pref_number(
+                        ("Decimals", "At most this many"),
+                        (u32::from(notes.math_places), "", 1),
+                        Choices::MATH_PLACES,
+                        |settings, places| settings.notes.math_places = places as u8,
+                        cx,
+                    ),
+                    self.pref_switch(
+                        ("Group as 12,50,000", "Lakhs and crores, not 1,250,000"),
+                        notes.math_lakh,
+                        |settings| settings.notes.math_lakh = !settings.notes.math_lakh,
                         cx,
                     ),
                 ],

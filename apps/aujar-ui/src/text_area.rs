@@ -50,6 +50,59 @@ pub struct RichInk {
     pub code_bg: Hsla,
     /// Of code: its keywords, texts, comments and numbers.
     pub code: [Hsla; 4],
+    /// Of a tooltip: what is behind it, its letters, its border.
+    pub tip: [u32; 3],
+}
+
+/// Something shown in the text that is not in it: what a sum comes to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ghost {
+    pub at: usize,
+    /// Stands in place of the whole text while that is not typed in.
+    pub stands: bool,
+    pub text: String,
+    pub look: GhostLook,
+    /// What the mouse is told on it.
+    pub tip: Option<String>,
+    /// What Tab puts into the text, and in place of what.
+    pub commits: Option<(Range<usize>, String)>,
+}
+
+impl Ghost {
+    /// What is drawn in place of `range`: behind a formula that is typed in, its answer.
+    fn drawn(&self, range: &Range<usize>) -> std::borrow::Cow<'_, str> {
+        if self.stands && range.is_empty() {
+            format!("  = {}", self.text).into()
+        } else {
+            self.text.as_str().into()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhostLook {
+    Answer,
+    /// Something else is written there than the sum comes to.
+    Stale,
+    /// There is no answer, and `tip` says why.
+    Trouble,
+}
+
+/// What a piece of a sum is, to be softly colored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tint {
+    Name,
+    Unit,
+}
+
+/// The sums in a text.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sums {
+    /// From first to last.
+    pub ghosts: Vec<Ghost>,
+    pub tints: Vec<(Range<usize>, Tint)>,
+    /// Space writes an answer into the text too.
+    pub eager: bool,
 }
 
 /// Undo steps kept.
@@ -83,6 +136,8 @@ pub enum TextAreaEvent {
     Paste,
     /// Ctrl+Z in a part, or (`again`) Ctrl+Y: the page has the steps.
     Undo { again: bool },
+    /// The mouse is on this place in a text with sums, or left it.
+    Over(Option<usize>),
     /// A key the area left to the window (a read-only area and a letter, Up, Enter, ...).
     Unhandled,
 }
@@ -93,11 +148,21 @@ struct Fold {
     range: Range<usize>,
     /// How many letters stand for it: none, or as many as make room for its formula.
     shown: usize,
+    /// The answer that stands there, by its number.
+    ghost: Option<usize>,
 }
 
 impl Fold {
     fn gone(range: Range<usize>) -> Self {
-        Self { range, shown: 0 }
+        Self::room(range, 0)
+    }
+
+    fn room(range: Range<usize>, shown: usize) -> Self {
+        Self {
+            range,
+            shown,
+            ghost: None,
+        }
     }
 }
 
@@ -131,6 +196,11 @@ fn folded_at(folds: &[Fold], offset: usize) -> usize {
     let (mut gone, mut more) = (0, 0);
 
     for fold in folds {
+        // The caret stands before an answer, not behind it.
+        if fold.ghost.is_some() && fold.range == (offset..offset) {
+            break;
+        }
+
         if fold.range.end <= offset {
             gone += fold.range.len();
             more += fold.shown;
@@ -200,6 +270,15 @@ pub struct TextArea {
     /// The last edit typed on from here: the next letter joins its undo step.
     typing: Option<usize>,
     style: TextAreaStyle,
+    /// What its sums come to, once it was asked for.
+    sums: Option<Sums>,
+    /// Esc: the answers are not shown until the text changes.
+    hushed: bool,
+    /// Softly marked: what belongs to what the mouse is on.
+    glow: Vec<Range<usize>>,
+    /// Where the mouse is, and what it is told there.
+    over: Option<usize>,
+    tip: Option<String>,
     /// Search matches, and which one is current.
     highlights: Vec<Range<usize>>,
     current: Option<usize>,
@@ -252,6 +331,11 @@ impl TextArea {
             redo: Vec::new(),
             typing: None,
             style,
+            sums: None,
+            hushed: false,
+            glow: Vec::new(),
+            over: None,
+            tip: None,
             highlights: Vec::new(),
             current: None,
             lines: Vec::new(),
@@ -339,6 +423,8 @@ impl TextArea {
         let end = self.selection.end;
         let rest = self.text.split_off(end);
 
+        self.forget_sums();
+
         self.text.truncate(self.selection.start);
         self.put_caret(self.selection.start, cx);
         rest
@@ -396,21 +482,45 @@ impl TextArea {
 
     /// What is not shown as written while the text is not being edited: marks, and formulas.
     fn folded(&self, window: &Window) -> Vec<Fold> {
-        let fold = self.part
-            && self.rich
-            && self.marked.is_none()
-            && self.highlights.is_empty()
-            && !(self.editable && self.focus_handle.is_focused(window));
+        let at_rest =
+            self.highlights.is_empty() && !(self.editable && self.focus_handle.is_focused(window));
+        let mut folds = self.folded_marks(at_rest, window);
+
+        for (index, ghost) in self.ghosts().iter().enumerate() {
+            let range = if ghost.stands && at_rest {
+                folds.retain(|fold| fold.range == (0..0));
+                0..self.text.len()
+            } else {
+                ghost.at..ghost.at
+            };
+            let inside =
+                |fold: &Fold| fold.range.start < range.start && range.start < fold.range.end;
+
+            if !folds.iter().any(inside) {
+                folds.push(Fold {
+                    shown: ghost.drawn(&range).len(),
+                    range,
+                    ghost: Some(index),
+                });
+            }
+        }
+
+        folds.sort_by_key(|fold| (fold.range.start, fold.range.end));
+        folds
+    }
+
+    fn folded_marks(&self, at_rest: bool, window: &Window) -> Vec<Fold> {
+        let fold = self.part && self.rich && self.marked.is_none() && at_rest;
         let mut hidden: Vec<Fold> = Vec::new();
         let mut filler = None;
 
         if self.indent > px(0.) && !self.text.is_empty() && self.marked.is_none() {
             let wide = *filler.get_or_insert_with(|| self.filler(window));
 
-            hidden.push(Fold {
-                range: 0..0,
-                shown: (f32::from(self.indent) / wide).round() as usize,
-            });
+            hidden.push(Fold::room(
+                0..0,
+                (f32::from(self.indent) / wide).round() as usize,
+            ));
         }
 
         if !fold {
@@ -434,10 +544,10 @@ impl TextArea {
                     if let Some(room) =
                         formula::room(inside(&self.text[span.range.clone()]), false, size)
                     {
-                        hidden.push(Fold {
-                            range: span.range,
-                            shown: (room.wide / wide).ceil().max(1.) as usize,
-                        });
+                        hidden.push(Fold::room(
+                            span.range,
+                            (room.wide / wide).ceil().max(1.) as usize,
+                        ));
                     }
                 }
                 _ => {}
@@ -445,6 +555,215 @@ impl TextArea {
         }
 
         hidden
+    }
+
+    // ---- Sums --------------------------------------------------------------------------
+
+    /// What the sums in the text come to. `None` when nobody works them out.
+    pub fn set_sums(&mut self, sums: Option<Sums>, cx: &mut Context<Self>) {
+        if self.sums != sums {
+            self.sums = sums;
+            self.tip = None;
+            cx.notify();
+        }
+    }
+
+    /// Mark these places softly.
+    pub fn set_glow(&mut self, glow: Vec<Range<usize>>, cx: &mut Context<Self>) {
+        if self.glow != glow {
+            self.glow = glow;
+            cx.notify();
+        }
+    }
+
+    /// Their places are not right any more.
+    fn forget_sums(&mut self) {
+        self.hushed = false;
+        self.glow.clear();
+        self.tip = None;
+
+        if let Some(sums) = &mut self.sums {
+            sums.ghosts.clear();
+            sums.tints.clear();
+        }
+    }
+
+    /// Text `range` becomes `len` long: what is after it moves along.
+    fn shift_sums(&mut self, range: &Range<usize>, len: usize) {
+        self.hushed = false;
+        self.glow.clear();
+        self.tip = None;
+
+        let Some(sums) = &mut self.sums else {
+            return;
+        };
+        let moved = |at: usize| at - range.end + range.start + len;
+
+        // The one typed at is not known yet: it is worked out before this is drawn, except in
+        // a very long note.
+        sums.ghosts.retain_mut(|ghost| {
+            ghost.commits = None;
+
+            if ghost.stands {
+                return false;
+            }
+
+            if ghost.at > range.end {
+                ghost.at = moved(ghost.at);
+                return true;
+            }
+
+            ghost.at < range.start
+        });
+        sums.tints.retain_mut(|(tint, _)| {
+            if tint.start >= range.end {
+                *tint = moved(tint.start)..moved(tint.end);
+                return true;
+            }
+
+            tint.end <= range.start
+        });
+    }
+
+    fn ghosts(&self) -> &[Ghost] {
+        match &self.sums {
+            Some(sums) if !self.hushed && self.marked.is_none() && !self.masked => &sums.ghosts,
+            _ => &[],
+        }
+    }
+
+    /// The answer the caret stands before, when it can be written there.
+    fn offered(&self) -> Option<&Ghost> {
+        let caret = self.caret();
+
+        self.ghosts()
+            .iter()
+            .find(|ghost| ghost.at == caret && ghost.commits.is_some())
+            .filter(|_| self.editable && self.selection.is_empty())
+    }
+
+    fn write_answer(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((range, text)) = self.offered().and_then(|ghost| ghost.commits.clone()) else {
+            return false;
+        };
+
+        self.replace(range, &text, cx);
+        true
+    }
+
+    /// A key pressed while an answer is offered at the caret; `true` when it was for that.
+    /// Tab writes it, Esc hides it, and Enter writes it, and then goes on when `eager`.
+    pub fn sum_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let modifiers = &event.keystroke.modifiers;
+
+        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift {
+            return false;
+        }
+
+        let Some(look) = self.offered().map(|ghost| ghost.look) else {
+            return false;
+        };
+        let eager = self.sums.as_ref().is_some_and(|sums| sums.eager);
+        let fresh = look == GhostLook::Answer;
+
+        match event.keystroke.key.as_str() {
+            "tab" => self.write_answer(cx),
+            "enter" if fresh => self.write_answer(cx) && !eager,
+            "space" if fresh && eager => {
+                self.write_answer(cx);
+                false
+            }
+            "escape" => {
+                self.hushed = true;
+                cx.notify();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Change a part of the text that follows from another: no edit of its own, and the caret
+    /// stays where it is.
+    pub fn follow(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
+        if self.text.get(range.clone()).is_none() {
+            return;
+        }
+
+        let moved = |at: usize| {
+            if at >= range.end {
+                at - range.end + range.start + text.len()
+            } else {
+                at.min(range.start)
+            }
+        };
+
+        self.selection = moved(self.selection.start)..moved(self.selection.end);
+        self.typing = self.typing.map(moved);
+        self.shift_sums(&range, text.len());
+        self.text.replace_range(range, text);
+        self.highlights.clear();
+        self.current = None;
+        cx.notify();
+    }
+
+    /// The mouse is at `position`, or not on the text: tell what is there.
+    fn look_at(&mut self, position: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        let busy = self
+            .sums
+            .as_ref()
+            .is_some_and(|sums| !sums.ghosts.is_empty() || !sums.tints.is_empty());
+
+        if !busy && self.over.is_none() && self.tip.is_none() {
+            return;
+        }
+
+        let index = position.filter(|_| busy).and_then(|at| self.letter_at(at));
+        let ghost = index.and_then(|index| {
+            let fold = self.hidden.iter().find(|fold| {
+                let start = folded_at(&self.hidden, fold.range.start);
+
+                fold.ghost.is_some() && (start..start + fold.shown).contains(&index)
+            })?;
+
+            self.ghosts().get(fold.ghost?)
+        });
+        let tip = ghost.and_then(|ghost| ghost.tip.clone());
+        let over = match ghost {
+            Some(ghost) => Some(ghost.at),
+            None => index.map(|index| self.unfolded(index)),
+        };
+
+        if self.tip != tip {
+            self.tip = tip;
+            cx.notify();
+        }
+
+        if self.over != over {
+            self.over = over;
+            cx.emit(TextAreaEvent::Over(over));
+        }
+    }
+
+    /// The letter drawn at a window position, by its place in what is drawn.
+    fn letter_at(&self, position: Point<Pixels>) -> Option<usize> {
+        let bounds = self.bounds?;
+        let line = self.lines.iter().find(|line| {
+            line.top <= position.y - bounds.top() && {
+                let height = line.layout.size(self.style.line_height).height;
+
+                position.y < bounds.top() + line.top + height
+            }
+        })?;
+        let local = point(
+            position.x - bounds.left(),
+            position.y - bounds.top() - line.top,
+        );
+        let index = line
+            .layout
+            .index_for_position(local, self.style.line_height)
+            .ok()?;
+
+        Some(line.start + index)
     }
 
     /// How wide one [`FILLER`] is.
@@ -524,6 +843,7 @@ impl TextArea {
     /// Replace the text (the selection goes to its end). Not reported as an edit.
     pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.text = text.into();
+        self.forget_sums();
         self.selection = self.text.len()..self.text.len();
         self.marked = None;
         self.highlights.clear();
@@ -569,6 +889,7 @@ impl TextArea {
         };
 
         to.push((std::mem::replace(&mut self.text, text), self.selection.end));
+        self.forget_sums();
         self.selection = caret..caret;
         self.reversed = false;
         self.marked = None;
@@ -826,6 +1147,7 @@ impl TextArea {
         };
 
         self.remember(&range, &new_text);
+        self.shift_sums(&range, new_text.len());
 
         self.text.replace_range(range.clone(), &new_text);
 
@@ -1147,6 +1469,14 @@ impl TextArea {
             self.select_to(offset, cx);
         } else if self.selecting {
             self.selecting = false;
+        } else {
+            self.look_at(Some(event.position), cx);
+        }
+    }
+
+    fn on_hover(&mut self, over: &bool, _window: &mut Window, cx: &mut Context<Self>) {
+        if !*over {
+            self.look_at(None, cx);
         }
     }
 
@@ -1167,23 +1497,8 @@ impl TextArea {
 
     /// The link drawn at a window position: only on its letters, past them is for the caret.
     fn link_at(&self, position: Point<Pixels>) -> Option<TextAreaEvent> {
-        let bounds = self.bounds.filter(|_| self.rich)?;
-        let line = self.lines.iter().find(|line| {
-            line.top <= position.y - bounds.top() && {
-                let height = line.layout.size(self.style.line_height).height;
-
-                position.y < bounds.top() + line.top + height
-            }
-        })?;
-        let local = point(
-            position.x - bounds.left(),
-            position.y - bounds.top() - line.top,
-        );
-        let index = line
-            .layout
-            .index_for_position(local, self.style.line_height)
-            .ok()?;
-        let at = self.unfolded(line.start + index);
+        let index = self.letter_at(position).filter(|_| self.rich)?;
+        let at = self.unfolded(index);
         let link = self
             .spans()
             .into_iter()
@@ -1228,7 +1543,7 @@ impl TextArea {
 
         self.hidden
             .iter()
-            .filter(|fold| fold.shown > 0 && !fold.range.is_empty())
+            .filter(|fold| fold.shown > 0 && !fold.range.is_empty() && fold.ghost.is_none())
             .filter_map(|fold| {
                 let at = self.shown_at(fold.range.start);
                 let line = lines.iter().rev().find(|line| line.start <= at)?;
@@ -1381,10 +1696,16 @@ impl TextArea {
     }
 
     fn runs(&self, len: usize) -> Vec<TextRun> {
-        let font = gpui::Font {
+        let mut font = gpui::Font {
             weight: self.style.font_weight,
             ..gpui::font(self.style.font_family.clone())
         };
+
+        // Numbers under each other line up.
+        if self.sums.is_some() {
+            font.features = gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".to_owned(), 1)]));
+        }
+
         let base = TextRun {
             len,
             font,
@@ -1399,7 +1720,12 @@ impl TextArea {
         };
 
         if (self.rich || self.code.is_some()) && self.marked.is_none() && !self.text.is_empty() {
-            return self.rich_runs(&base);
+            let runs = self.rich_runs(&base);
+
+            return match &self.sums {
+                Some(sums) if !sums.tints.is_empty() => self.tinted(runs, &sums.tints),
+                _ => runs,
+            };
         }
 
         match self.marked.as_ref() {
@@ -1431,6 +1757,55 @@ impl TextArea {
 }
 
 impl TextArea {
+    /// The names and units of sums in their colors, where the text has no other.
+    fn tinted(&self, runs: Vec<TextRun>, tints: &[(Range<usize>, Tint)]) -> Vec<TextRun> {
+        let mut cutter = Cutter::new(runs);
+        let mut out = Vec::new();
+
+        for (range, tint) in tints {
+            if range.start < cutter.at || range.end > self.text.len() {
+                continue;
+            }
+
+            cutter.until(range.start, &mut out);
+
+            let from = out.len();
+
+            cutter.until(range.end, &mut out);
+
+            for run in &mut out[from..] {
+                if run.color == self.style.text {
+                    run.color = self.ink.code[match tint {
+                        Tint::Name => 0,
+                        Tint::Unit => 1,
+                    }]
+                    .opacity(0.85);
+                }
+            }
+        }
+
+        cutter.until(usize::MAX, &mut out);
+        out
+    }
+
+    /// The colors of an answer.
+    fn ghost_run(&self, ghost: &Ghost, fold: &Fold, like: &TextRun) -> TextRun {
+        TextRun {
+            len: fold.shown,
+            font: like.font.clone(),
+            color: match ghost.look {
+                // The value of a cell: what is read there.
+                GhostLook::Answer if !fold.range.is_empty() => self.style.text,
+                GhostLook::Answer => self.ink.link.opacity(0.85),
+                GhostLook::Stale => self.ink.code[3].opacity(0.85),
+                GhostLook::Trouble => self.style.placeholder,
+            },
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        }
+    }
+
     fn spans(&self) -> Vec<Span> {
         match &self.code {
             Some(language) => crate::code_ink::parts(&self.text, language)
@@ -1524,6 +1899,14 @@ impl Render for TextArea {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .when(self.sums.is_some(), |this| {
+                this.on_hover(cx.listener(Self::on_hover))
+            })
+            .when_some(self.tip.clone(), |this, tip| {
+                let [back, letters, border] = self.ink.tip;
+
+                this.tooltip(crate::theme::tooltip(tip, back, letters, border))
+            })
             .child(TextAreaElement { area: cx.entity() })
     }
 }
@@ -1595,6 +1978,17 @@ impl EntityInputHandler for TextArea {
             return;
         }
 
+        // An input method kept the key to itself.
+        if new_text == " "
+            && range_utf16.is_none()
+            && self.sums.as_ref().is_some_and(|sums| sums.eager)
+            && self
+                .offered()
+                .is_some_and(|ghost| ghost.look == GhostLook::Answer)
+        {
+            self.write_answer(cx);
+        }
+
         let range = range_utf16
             .map(|range| range_to_byte(&self.text, &range))
             .or_else(|| self.marked.clone())
@@ -1620,6 +2014,7 @@ impl EntityInputHandler for TextArea {
             .or_else(|| self.marked.clone())
             .unwrap_or_else(|| self.selection.clone());
 
+        self.shift_sums(&range, new_text.len());
         self.text.replace_range(range.clone(), new_text);
         self.marked = (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
 
@@ -1715,60 +2110,83 @@ fn drawn(area: &TextArea, window: &Window) -> (SharedString, Vec<TextRun>, Vec<F
     }
 
     let mut shown = String::with_capacity(text.len());
+    let mut cutter = Cutter::new(runs);
+    let mut woven = Vec::new();
     let mut at = 0;
 
     for fold in &hidden {
         shown.push_str(&text[at..fold.range.start]);
-        shown.push_str(&FILLER.repeat(fold.shown));
+        cutter.until(fold.range.start, &mut woven);
         at = fold.range.end;
+
+        if fold.shown > 0
+            && let Some(like) = cutter.next().cloned().or_else(|| woven.last().cloned())
+        {
+            let ghost = fold.ghost.and_then(|ghost| area.ghosts().get(ghost));
+
+            match ghost {
+                Some(ghost) => shown.push_str(&ghost.drawn(&fold.range)),
+                None => shown.push_str(&FILLER.repeat(fold.shown)),
+            }
+
+            woven.push(match ghost {
+                Some(ghost) => area.ghost_run(ghost, fold, &like),
+                // Room for a formula, or before the first line.
+                None => TextRun {
+                    len: fold.shown,
+                    color: gpui::transparent_black(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                    ..like
+                },
+            });
+        }
+
+        cutter.until(fold.range.end, &mut Vec::new());
     }
 
     shown.push_str(&text[at..]);
+    cutter.until(usize::MAX, &mut woven);
+    (shown.into(), woven, hidden)
+}
 
-    // What stands before the first line.
-    let first = hidden
-        .first()
-        .filter(|fold| fold.range == (0..0))
-        .zip(runs.first())
-        .map(|(fold, run)| TextRun {
-            len: fold.shown,
-            color: gpui::transparent_black(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-            ..run.clone()
-        });
-    let mut start = 0;
-    let runs = first
-        .into_iter()
-        .chain(runs.into_iter().filter_map(|mut run| {
-            let range = start..start + run.len;
+/// Runs of a text, given out from its start in pieces that end where it is asked for.
+struct Cutter {
+    runs: std::collections::VecDeque<TextRun>,
+    at: usize,
+}
 
-            start = range.end;
+impl Cutter {
+    fn new(runs: Vec<TextRun>) -> Self {
+        Self {
+            runs: runs.into(),
+            at: 0,
+        }
+    }
 
-            // A formula is a run of its own.
-            if let Some(fold) = hidden
-                .iter()
-                .find(|fold| fold.shown > 0 && fold.range == range)
-            {
-                run.len = fold.shown;
-                run.color = gpui::transparent_black();
-                return Some(run);
+    fn next(&self) -> Option<&TextRun> {
+        self.runs.front()
+    }
+
+    fn until(&mut self, end: usize, out: &mut Vec<TextRun>) {
+        while self.at < end
+            && let Some(run) = self.runs.front_mut()
+        {
+            let len = run.len.min(end - self.at);
+
+            if len > 0 {
+                out.push(TextRun { len, ..run.clone() });
             }
 
-            run.len -= hidden
-                .iter()
-                .map(|gone| {
-                    let from = gone.range.start.max(range.start);
+            run.len -= len;
+            self.at += len;
 
-                    gone.range.end.min(range.end).saturating_sub(from)
-                })
-                .sum::<usize>();
-            (run.len > 0).then_some(run)
-        }))
-        .collect();
-
-    (shown.into(), runs, hidden)
+            if run.len == 0 {
+                self.runs.pop_front();
+            }
+        }
+    }
 }
 
 /// Stars for `text`, as many bytes long as it is, so every offset into it stays valid.
@@ -1902,6 +2320,15 @@ impl Element for TextAreaElement {
         let mut quads = Vec::new();
 
         if !empty {
+            for range in &area.glow {
+                for rect in area.rects_for(range, bounds) {
+                    let mut quad = fill(rect.dilate(px(1.)), area.ink.link_bg);
+
+                    quad.corner_radii = gpui::Corners::all(px(4.));
+                    quads.push(quad);
+                }
+            }
+
             for (index, range) in area.highlights.iter().enumerate() {
                 let color = if Some(index) == area.current {
                     style.highlight_current

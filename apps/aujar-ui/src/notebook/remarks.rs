@@ -53,6 +53,35 @@ impl Notebook {
         }
     }
 
+    /// Comment on the picked blocks.
+    pub(super) fn remark_on_blocks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let words = self
+            .doc()
+            .and_then(|doc| {
+                let (first, last) = doc.range()?;
+                let blocks = doc.blocks(cx);
+                let words = blocks[first..=last].iter().map(|block| {
+                    let cells = block.rows.iter().flatten();
+
+                    std::iter::once(&block.text)
+                        .chain(cells)
+                        .map(|text| crate::text_area::without_marks(text))
+                        .filter(|text| !text.trim().is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                });
+
+                Some(words.collect::<Vec<_>>().join(" "))
+            })
+            .unwrap_or_default();
+
+        self.open_remarks(false, window, cx);
+
+        if let Some(remarks) = &mut self.remarks {
+            remarks.about = crate::support::text::first_chars(words.trim(), 160);
+        }
+    }
+
     pub(super) fn is_remark(&self, area: &Entity<TextArea>) -> bool {
         self.remarks
             .as_ref()

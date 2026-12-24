@@ -722,6 +722,7 @@ version = "0.2.1"
 dependencies = [
  "aujar-config",
  "aujar-market",
+ "aujar-math",
  "aujar-nepali-date",
  "aujar-nexdesk",
  "aujar-screen",
@@ -784,6 +785,10 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
 ]
+
+[[package]]
+name = "aujar-math"
+version = "0.2.1"
 
 [[package]]
 name = "aujar-mouse-borders"
@@ -986,6 +991,7 @@ dependencies = [
  "aujar-ipc",
  "aujar-log",
  "aujar-market",
+ "aujar-math",
  "aujar-mouse-borders",
  "aujar-nepali-date",
  "aujar-platform",

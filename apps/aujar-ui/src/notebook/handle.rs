@@ -5,11 +5,11 @@ use super::{
     Notebook,
     database::Ghost,
     document::{Doc, Open, Piece},
-    page::{Carried, TURNS},
+    page::Carried,
 };
 use crate::theme::{rounded_px, tooltip};
 use aujar_vault::notes::{
-    blocks::{Block, Kind},
+    blocks::{Block, Kind, Tone},
     shape,
 };
 use gpui::{
@@ -21,7 +21,6 @@ use gpui::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Side {
     Indent,
-    Turn,
     Add,
     /// How large a table, beside [`Side::Add`].
     Size,
@@ -30,7 +29,7 @@ pub(super) enum Side {
 type Act = fn(&mut Notebook, &mut Window, &mut Context<Notebook>);
 
 /// The largest table the menu makes.
-const LARGEST: (usize, usize) = (8, 8);
+const LARGEST: (usize, usize) = (9, 9);
 
 /// What stands on a block's handle.
 fn sign(kind: &Kind) -> Result<&'static str, String> {
@@ -164,63 +163,162 @@ impl Notebook {
         let look = self.look;
         let open = now == Some(side) || (side == Side::Add && now == Some(Side::Size));
 
-        self.menu_row(label, Some(icon), label)
-            .relative()
-            .when(open, |this| this.bg(rgba(look.selected)))
-            .child(self.icon("icons/chevron-right.svg", 13., look.ink3))
-            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                if *over && !open {
-                    this.show_side(Some(side), cx);
+        self.menu_row_colored(
+            label,
+            (
+                icon,
+                if side == Side::Size {
+                    look.warn
+                } else {
+                    look.ink2
+                },
+            ),
+            label,
+        )
+        .relative()
+        .when(open, |this| this.bg(rgba(look.selected)))
+        .child(self.icon("icons/chevron-right.svg", 13., look.ink3))
+        .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+            if *over && !open {
+                this.show_side(Some(side), cx);
+            }
+        }))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.show_side(Some(side), cx);
+        }))
+        .when(open, |this| {
+            let place = if side == Side::Size {
+                self.further.clone()
+            } else {
+                self.beside.clone()
+            };
+            let menu = menu(self, cx);
+
+            this.child(
+                div().absolute().right(px(-9.)).top(px(-5.)).child(
+                    deferred(
+                        anchored()
+                            .anchor(Anchor::TopLeft)
+                            .snap_to_window_with_margin(px(8.))
+                            .child(
+                                self.raised(10.)
+                                    .id(SharedString::from(format!("beside-{side:?}")))
+                                    .occlude()
+                                    .relative()
+                                    .flex()
+                                    .flex_col()
+                                    .p(px(5.))
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation();
+                                    })
+                                    .child(
+                                        canvas(
+                                            move |bounds, _, _| place.set(bounds),
+                                            |_, (), _, _| (),
+                                        )
+                                        .absolute()
+                                        .inset_0(),
+                                    )
+                                    .child(menu),
+                            ),
+                    )
+                    .with_priority(if side == Side::Size { 3 } else { 2 }),
+                ),
+            )
+        })
+        .into_any_element()
+    }
+
+    /// A sign of a kind of block, to click.
+    fn kind_square(
+        &self,
+        (what, tip): (&'static str, &'static str),
+        kind: &Kind,
+        on: bool,
+    ) -> gpui::Stateful<gpui::Div> {
+        let look = self.look;
+        let sign = sign(kind);
+
+        rounded_px(div(), 6.)
+            .id(SharedString::from(format!("{what}-{tip}")))
+            .size(px(30.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .text_size(px(12.))
+            .text_color(rgb(if on { look.accent_ink } else { look.ink }))
+            .when(on, |this| this.bg(rgba(look.selected)))
+            .hover(move |style| style.bg(rgba(look.selected)))
+            .tooltip(tooltip(tip, (look.raise << 8) | 0xff, look.ink, look.line2))
+            .map(|this| match sign {
+                Ok(icon) => {
+                    this.child(self.icon(icon, 15., if on { look.accent_ink } else { look.ink2 }))
+                }
+                Err(letters) => this.child(letters),
+            })
+    }
+
+    /// What the block at `at` can be instead, with what it is marked.
+    fn turn_squares(&self, at: usize, now: &Kind, cx: &mut Context<Self>) -> AnyElement {
+        let row = |kinds: [(&'static str, Kind); 6], cx: &mut Context<Self>| {
+            div()
+                .flex()
+                .justify_between()
+                .children(kinds.map(|(tip, kind)| {
+                    let on = match (&kind, now) {
+                        (Kind::Heading(level), Kind::Heading(other)) => level == other,
+                        (kind, now) => std::mem::discriminant(kind) == std::mem::discriminant(now),
+                    };
+
+                    self.kind_square(("turn", tip), &kind, on)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.act_from_menu(at, window, cx, |this, window, cx| {
+                                if on {
+                                    this.enter(at, true, None, window, cx);
+                                } else {
+                                    this.turn(&kind, window, cx);
+                                }
+                            });
+                        }))
+                }))
+        };
+
+        div()
+            .id("turn-squares")
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                if *over {
+                    this.show_side(None, cx);
                 }
             }))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.show_side(Some(side), cx);
-            }))
-            .when(open, |this| {
-                let place = if side == Side::Size {
-                    self.further.clone()
-                } else {
-                    self.beside.clone()
-                };
-                let menu = menu(self, cx);
-
-                this.child(
-                    div().absolute().right(px(-9.)).top(px(-5.)).child(
-                        deferred(
-                            anchored()
-                                .anchor(Anchor::TopLeft)
-                                .snap_to_window_with_margin(px(8.))
-                                .child(
-                                    self.raised(10.)
-                                        .id(SharedString::from(format!("beside-{side:?}")))
-                                        .occlude()
-                                        .relative()
-                                        .flex()
-                                        .flex_col()
-                                        .p(px(5.))
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation();
-                                        })
-                                        .child(
-                                            canvas(
-                                                move |bounds, _, _| place.set(bounds),
-                                                |_, (), _, _| (),
-                                            )
-                                            .absolute()
-                                            .inset_0(),
-                                        )
-                                        .child(menu),
-                                ),
-                        )
-                        .with_priority(if side == Side::Size {
-                            3
-                        } else {
-                            2
-                        }),
-                    ),
-                )
-            })
+            .child(row(
+                [
+                    ("Text", Kind::Text),
+                    ("Heading 1", Kind::Heading(1)),
+                    ("Heading 2", Kind::Heading(2)),
+                    ("Heading 3", Kind::Heading(3)),
+                    ("Heading 4", Kind::Heading(4)),
+                    ("Heading 5", Kind::Heading(5)),
+                ],
+                cx,
+            ))
+            .child(row(
+                [
+                    ("Numbered list", Kind::Number(1)),
+                    ("Bulleted list", Kind::Bullet),
+                    ("To-do list", Kind::Todo(false)),
+                    ("Code", Kind::Code(String::new())),
+                    ("Quote", Kind::Quote),
+                    ("Callout", Kind::Callout(Tone::Note)),
+                ],
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -233,25 +331,6 @@ impl Notebook {
                 .pt(px(4.))
                 .pb(px(3.))
                 .text_size(px(11.))
-        };
-        let square = |tip: &'static str, kind: &Kind| {
-            let sign = sign(kind);
-
-            rounded_px(div(), 6.)
-                .id(SharedString::from(format!("add-{tip}")))
-                .size(px(30.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .text_size(px(12.))
-                .text_color(rgb(look.ink))
-                .hover(move |style| style.bg(rgba(look.selected)))
-                .tooltip(tooltip(tip, (look.raise << 8) | 0xff, look.ink, look.line2))
-                .map(|this| match sign {
-                    Ok(icon) => this.child(self.icon(icon, 15., look.ink2)),
-                    Err(letters) => this.child(letters),
-                })
         };
         let basic: [(&'static str, Kind); 11] = [
             ("Text", Kind::Text),
@@ -269,7 +348,7 @@ impl Notebook {
         let mut squares: Vec<AnyElement> = basic
             .into_iter()
             .map(|(tip, kind)| {
-                square(tip, &kind)
+                self.kind_square(("add", tip), &kind, false)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
 
@@ -308,10 +387,13 @@ impl Notebook {
                 .into_any_element(),
         );
 
-        let row = |label: &'static str, icon: &'static str, kind: Kind, cx: &mut Context<Self>| {
-            self.menu_row(
+        let row = |label: &'static str,
+                   (icon, color): (&'static str, u32),
+                   kind: Kind,
+                   cx: &mut Context<Self>| {
+            self.menu_row_colored(
                 SharedString::from(format!("add-row-{label}")),
-                Some(icon),
+                (icon, color),
                 label,
             )
             .on_hover(cx.listener(|this, over: &bool, _, cx| {
@@ -338,9 +420,14 @@ impl Notebook {
             .child(div().flex().flex_wrap().children(squares))
             .child(self.menu_line())
             .child(title("Common"))
-            .child(row("Task", "icons/checklist.svg", Kind::Todo(false), cx))
+            .child(row(
+                "Task",
+                ("icons/checklist.svg", look.accent),
+                Kind::Todo(false),
+                cx,
+            ))
             .child(
-                self.menu_row("add-image", Some("icons/image.svg"), "Image")
+                self.menu_row_colored("add-image", ("icons/image.svg", look.good), "Image")
                     .on_hover(cx.listener(|this, over: &bool, _, cx| {
                         if *over {
                             this.show_side(Some(Side::Add), cx);
@@ -359,7 +446,12 @@ impl Notebook {
                 |this, cx| this.size_menu(at, cx),
                 cx,
             ))
-            .child(row("Equation", "icons/sigma.svg", Kind::Math, cx))
+            .child(row(
+                "Equation",
+                ("icons/sigma.svg", look.bad),
+                Kind::Math,
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -375,17 +467,13 @@ impl Notebook {
                     .id(SharedString::from(format!("size-{column}-{row}")))
                     .p(px(1.5))
                     .cursor_pointer()
-                    .child(
-                        rounded_px(div(), 3.)
-                            .size(px(17.))
-                            .border_1()
-                            .border_color(if on {
-                                rgb(look.accent)
-                            } else {
-                                rgba(look.line2)
-                            })
-                            .when(on, |this| this.bg(rgba((look.accent << 8) | 0x40))),
-                    )
+                    .child(rounded_px(div(), 3.).size(px(17.)).map(|this| {
+                        if on {
+                            this.bg(rgb(look.accent))
+                        } else {
+                            this.bg(rgba(look.fill2))
+                        }
+                    }))
                     .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                         if let Some(doc) = this.doc_mut().filter(|_| *over) {
                             doc.size = (column, row);
@@ -406,38 +494,20 @@ impl Notebook {
             .p(px(5.))
             .flex()
             .flex_col()
-            .child(self.dim("Insert a table").pb(px(6.)))
-            .children(rows)
             .child(
-                self.dim(if wide == 0 {
-                    "Columns \u{d7} rows".to_owned()
-                } else {
-                    format!("{wide} \u{d7} {high}")
-                })
-                .pt(px(6.))
-                .text_center(),
+                div()
+                    .flex()
+                    .justify_between()
+                    .pb(px(6.))
+                    .px(px(1.5))
+                    .child(self.dim("Insert a table"))
+                    .child(self.dim(if wide == 0 {
+                        "\u{2014}".to_owned()
+                    } else {
+                        format!("{wide} \u{d7} {high}")
+                    })),
             )
-            .into_any_element()
-    }
-
-    fn turn_menu(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .w(px(180.))
-            .flex()
-            .flex_col()
-            .children(TURNS.into_iter().map(|(label, icon, kind)| {
-                self.menu_row(
-                    SharedString::from(format!("turn-{label}")),
-                    Some(icon),
-                    label,
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.act_from_menu(at, window, cx, |this, window, cx| {
-                        this.turn(&kind, window, cx);
-                    });
-                }))
-            }))
+            .children(rows)
             .into_any_element()
     }
 
@@ -547,7 +617,13 @@ impl Notebook {
         (piece, side): (&Piece, Option<Side>),
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut rows = vec![
+        let mut rows = Vec::new();
+
+        if piece.kind.has_text() {
+            rows.extend([self.turn_squares(at, &piece.kind, cx), self.menu_line()]);
+        }
+
+        rows.extend([
             self.beside_row(
                 ("Indent", "icons/indent.svg", Side::Indent),
                 side,
@@ -565,23 +641,20 @@ impl Notebook {
                 },
                 cx,
             ),
+            self.act_row(
+                at,
+                ("Comment", "icons/comment.svg"),
+                Self::remark_on_blocks,
+                cx,
+            ),
             self.act_row(at, ("Delete", "icons/trash.svg"), Self::drop_blocks, cx),
-        ];
+        ]);
 
         if piece.kind == Kind::Table {
             rows.extend(self.table_rows(at, &piece.shape, cx));
         }
 
         rows.push(self.menu_line());
-
-        if piece.kind.has_text() {
-            rows.push(self.beside_row(
-                ("Turn into", "icons/swap.svg", Side::Turn),
-                side,
-                |this, cx| this.turn_menu(at, cx),
-                cx,
-            ));
-        }
 
         rows.extend([
             self.act_row(

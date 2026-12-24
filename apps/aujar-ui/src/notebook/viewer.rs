@@ -6,8 +6,8 @@ use crate::theme::rounded_px;
 use aujar_vault::notes::{NoteKind, blocks, files};
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Image, ImageFormat, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollEvent, SharedString, Window,
-    div, img, point, prelude::*, px, rgb, rgba,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent,
+    SharedString, Window, div, img, point, prelude::*, px, rgb, rgba,
 };
 use image::RgbaImage;
 use std::path::{Path, PathBuf};
@@ -49,7 +49,13 @@ fn size_of(path: &Path) -> Option<(f32, f32)> {
     let (wide, high) = if is_drawing(path) {
         crate::thumbs::svg_size(path)?
     } else {
-        image::image_dimensions(path).ok()?
+        // By what is in it: many a `.png` is a WebP.
+        image::ImageReader::open(path)
+            .ok()?
+            .with_guessed_format()
+            .ok()?
+            .into_dimensions()
+            .ok()?
     };
 
     (wide > 0 && high > 0).then_some((wide as f32, high as f32))
@@ -212,6 +218,21 @@ impl Notebook {
                 ),
             )
         })
+    }
+
+    /// Whether `at`, from the corner of this part of the window, is on the picture.
+    fn is_on_shot(&self, at: Point<Pixels>, window: &Window) -> bool {
+        let Some(viewer) = &self.viewer else {
+            return false;
+        };
+        let Some((wide, high)) = viewer.size else {
+            return false;
+        };
+        let zoom = self.zoom_of(viewer, window);
+        let room = self.room(window);
+        let off = at - viewer.pan - point(room.width / 2., room.height / 2.);
+
+        off.x.abs() <= px(wide * zoom / 2.) && off.y.abs() <= px(high * zoom / 2.)
     }
 
     /// Zoom, with what is at `around` staying there; `None` for the middle.
@@ -679,7 +700,7 @@ impl Notebook {
                 .inset_0()
                 .occlude()
                 .overflow_hidden()
-                .bg(rgba(0x0b0c0ff2))
+                .bg(rgba(0x0b0c0fd6))
                 .cursor(if viewer.zoom.is_some() {
                     gpui::CursorStyle::OpenHand
                 } else {
@@ -701,6 +722,27 @@ impl Notebook {
                             );
                         } else if let Some(viewer) = &mut this.viewer {
                             viewer.drag = Some((event.position, viewer.pan));
+                        }
+                    }),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                        let from = this
+                            .viewer
+                            .as_mut()
+                            .and_then(|viewer| viewer.drag.take())
+                            .map(|(from, _)| from);
+                        let still = from.is_some_and(|from| {
+                            let way = event.position - from;
+
+                            way.x.abs() < px(4.) && way.y.abs() < px(4.)
+                        });
+
+                        // A click beside the picture closes it.
+                        if still && !this.is_on_shot(event.position - this.origin(), window) {
+                            this.viewer = None;
+                            cx.notify();
                         }
                     }),
                 )
@@ -780,6 +822,22 @@ mod tests {
         assert_eq!(stepped(1., false), 0.75);
         assert_eq!(stepped(8., true), 8.);
         assert_eq!(stepped(0.1, false), 0.1);
+    }
+
+    #[test]
+    fn a_picture_is_measured_by_what_is_in_it() {
+        let file = std::env::temp_dir().join(format!("aujar-webp-{}.png", std::process::id()));
+        let mut bytes = std::io::Cursor::new(Vec::new());
+
+        RgbaImage::new(30, 20)
+            .write_to(&mut bytes, image::ImageFormat::WebP)
+            .unwrap();
+        std::fs::write(&file, bytes.into_inner()).unwrap();
+
+        let size = size_of(&file);
+
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(size, Some((30., 20.)));
     }
 
     #[test]

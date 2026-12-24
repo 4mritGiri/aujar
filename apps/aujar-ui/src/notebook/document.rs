@@ -73,6 +73,8 @@ pub(super) enum Open {
     /// How the words of the cells picked look, or where they are in their column.
     CellWords,
     CellAlign,
+    /// What the cells picked come to.
+    CellSum,
 }
 
 /// Where a line of a table or a picture was last drawn: its block, whether it is a column
@@ -83,6 +85,8 @@ pub(super) struct Doc {
     pub(super) pieces: Vec<Piece>,
     /// Whole blocks picked: where that began, and where it goes to.
     pub(super) picked: Option<(usize, usize)>,
+    /// The mouse went down on what was picked already.
+    pub(super) again: bool,
     /// The mouse went down in this one, and may drag over others.
     pub(super) from: Option<usize>,
     pub(super) open: Option<Open>,
@@ -215,6 +219,11 @@ impl Doc {
                 self.folded.remove(&id);
             }
         }
+    }
+
+    /// The blocks as they are now belong to the last step.
+    pub(super) fn settle(&mut self, cx: &App) {
+        self.now = self.blocks(cx);
     }
 
     /// The first and the last picked block.
@@ -429,6 +438,7 @@ impl Notebook {
             active: pieces.first()?.area.entity_id(),
             pieces,
             picked: None,
+            again: false,
             from: None,
             open: None,
             side: None,
@@ -525,7 +535,14 @@ impl Notebook {
     /// The document changed: a step to undo, and saved soon. Letters typed in a row in one
     /// field are one step.
     pub(super) fn doc_changed(&mut self, typed: Option<EntityId>, cx: &mut Context<Self>) {
-        let Some(doc) = self.form.as_mut().and_then(|form| form.doc.as_mut()) else {
+        if self.doc().is_none() {
+            return;
+        }
+
+        // Answers that follow the edit are in its step.
+        self.work_out(true, cx);
+
+        let Some(doc) = self.doc_mut() else {
             return;
         };
         let now = doc.blocks(cx);
@@ -575,6 +592,7 @@ impl Notebook {
         to.push(std::mem::replace(&mut doc.now, blocks.clone()));
         doc.typing = None;
         self.show_blocks(blocks, window, cx);
+        self.work_out(false, cx);
         self.enter(at, true, None, window, cx);
         self.note_changed(cx);
     }
@@ -1701,6 +1719,7 @@ impl Notebook {
             form.doc = doc;
         }
 
+        self.work_out(false, cx);
         self.note_changed(cx);
         self.focus_text(window, cx);
     }
