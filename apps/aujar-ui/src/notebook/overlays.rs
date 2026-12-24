@@ -211,11 +211,7 @@ const COMMANDS: [(&str, &str, Act); 44] = [
         this.toggle_find(window, cx);
     }),
     ("Math Results\u{2026}", "", |this, _, _| {
-        if this
-            .form
-            .as_ref()
-            .is_some_and(super::notes::NoteForm::writes)
-        {
+        if this.form.as_ref().is_some_and(super::notes::NoteForm::sums) {
             this.pop = Some(super::cards::Popup::Math);
         }
     }),

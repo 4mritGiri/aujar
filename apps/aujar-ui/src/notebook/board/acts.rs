@@ -1244,6 +1244,8 @@ impl Notebook {
             ui.cropping = None;
             ui.points = None;
             ui.touched = true;
+            // As it was, answers too: nothing follows from this.
+            self.work_out(false, cx);
             self.note_changed(cx);
         }
 

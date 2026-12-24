@@ -1,6 +1,11 @@
 //! How a board is drawn on screen.
 
-use super::{BoardUi, CORNER, GRID, Hold, Tool, between, corners_of, family, pictures::Store, run};
+use super::{
+    BoardUi, CORNER, GRID, Hold, Tool, between, corners_of, family,
+    pictures::Store,
+    run,
+    sums::{Said, pieces_of, turned_with},
+};
 use crate::{notebook::Notebook, theme::rounded_px};
 use aujar_vault::notes::{
     arrange::{Area, DAY, Face, PAD, Side},
@@ -8,7 +13,7 @@ use aujar_vault::notes::{
 };
 use gpui::{
     AnyElement, Bounds, Canvas, Context, MouseButton, PathBuilder, Pixels, Point, SharedString,
-    TextAlign, Window, canvas, div, fill, point, prelude::*, px, rgb, rgba, size,
+    TextAlign, TextRun, Window, canvas, div, fill, point, prelude::*, px, rgb, rgba, size,
 };
 use std::time::Duration;
 
@@ -45,6 +50,8 @@ pub(super) struct Drawn {
     dark: bool,
     family: SharedString,
     day: Option<String>,
+    /// What its sums come to.
+    said: Vec<Said>,
 }
 
 /// Get the board's elements ready to be drawn.
@@ -59,6 +66,7 @@ pub(super) fn drawn(board: &Board, tint: Tint, cx: &gpui::App) -> Vec<Drawn> {
             day: element.made().map(day),
             strokes: board.strokes_of(element),
             element: element.clone(),
+            said: Vec::new(),
         })
         .collect()
 }
@@ -81,8 +89,10 @@ pub(super) fn paint(
         let element = &drawn.element;
         let seen = eye.see_area(element.bounds());
 
-        // With some room for thick lines, arrowheads and what is turned.
-        if element.angle == 0. && !seen.dilate(px(40.)).intersects(&bounds) {
+        // With some room for thick lines, arrowheads, what is turned, and answers.
+        let room = if drawn.said.is_empty() { 40. } else { 600. };
+
+        if element.angle == 0. && !seen.dilate(px(room)).intersects(&bounds) {
             continue;
         }
 
@@ -99,7 +109,15 @@ pub(super) fn paint(
 
         if !element.text.is_empty() && element.angle != 0. {
             if let Some(ink) = drawn.ink {
-                store.paint_turned(element, (ink, &drawn.family), eye, window);
+                let ink = (ink, &drawn.family);
+
+                if drawn.said.is_empty() {
+                    store.paint_turned(element, ink, eye, window);
+                } else {
+                    let element = turned_with(element, &drawn.said, &drawn.family, window);
+
+                    store.paint_turned(&element, ink, eye, window);
+                }
             }
         } else {
             paint_words(drawn, eye, window, cx);
@@ -173,7 +191,8 @@ fn paint_words(drawn: &Drawn, eye: Eye, window: &mut Window, cx: &mut gpui::App)
     let zoom = eye.zoom as f32;
     let alpha = alpha(element);
     let plain = family(&Face::Normal, cx);
-    let mut write = |text: &str, at: At, size: f64, side: Side, family, color: u32| {
+    let tone = |color: u32| gpui::Hsla::from(rgba((color << 8) | alpha));
+    let mut write = |text: &str, at: At, size: f64, side: Side, runs: &[TextRun]| {
         let text_size = px(size as f32 * zoom);
 
         // Too small to read.
@@ -181,11 +200,10 @@ fn paint_words(drawn: &Drawn, eye: Eye, window: &mut Window, cx: &mut gpui::App)
             return;
         }
 
-        let run = run(text, family, rgba((color << 8) | alpha).into());
         let line = window.text_system().shape_line(
             SharedString::from(text.to_owned()),
             text_size,
-            &[run],
+            runs,
             None,
         );
         let shift = match side {
@@ -212,8 +230,11 @@ fn paint_words(drawn: &Drawn, eye: Eye, window: &mut Window, cx: &mut gpui::App)
             (left, top - size * LINE - 3. / eye.zoom),
             size,
             Side::Start,
-            &plain,
-            drawn.ink.unwrap_or(0x0088_8888),
+            &[run(
+                element.name(),
+                &plain,
+                tone(drawn.ink.unwrap_or(0x0088_8888)),
+            )],
         );
     }
 
@@ -235,8 +256,7 @@ fn paint_words(drawn: &Drawn, eye: Eye, window: &mut Window, cx: &mut gpui::App)
             (right - PAD, bottom - PAD - DAY * LINE),
             DAY,
             Side::End,
-            &plain,
-            ink,
+            &[run(day, &plain, tone(ink))],
         );
     }
 
@@ -250,11 +270,27 @@ fn paint_words(drawn: &Drawn, eye: Eye, window: &mut Window, cx: &mut gpui::App)
         Side::End => right,
     };
 
-    for (index, text) in element.text.split('\n').enumerate() {
-        if !text.is_empty() {
-            let y = top + element.font_size * LINE * index as f64;
+    let mut start = 0;
 
-            write(text, (x, y), element.font_size, side, &drawn.family, ink);
+    for (index, text) in element.text.split('\n').enumerate() {
+        let pieces = pieces_of(text, start, &drawn.said);
+
+        start += text.len() + 1;
+
+        if !pieces.is_empty() {
+            let y = top + element.font_size * LINE * index as f64;
+            let line: String = pieces.iter().map(|(text, _)| *text).collect();
+            let runs: Vec<TextRun> = pieces
+                .into_iter()
+                .map(|(text, color)| {
+                    let color =
+                        color.map_or_else(|| tone(ink), |color| color.opacity(alpha as f32 / 255.));
+
+                    run(text, &drawn.family, color)
+                })
+                .collect();
+
+            write(&line, (x, y), element.font_size, side, &runs);
         }
     }
 }
@@ -573,7 +609,12 @@ impl Notebook {
     pub(super) fn surface(&self, ui: &BoardUi, cx: &mut Context<Self>) -> Painted {
         let look = self.look;
         let paper = self.board_paper(ui);
-        let elements = drawn(&ui.board, self.tint(), cx);
+        let mut elements = drawn(&ui.board, self.tint(), cx);
+
+        for drawn in &mut elements {
+            drawn.said = ui.said(&drawn.element, look.rich_ink(), self.tint());
+        }
+
         let typing = ui.typing.as_ref().map(|(id, _)| id.clone());
         let (offset, zoom) = (ui.offset, ui.zoom);
         let marks = ui.marks(self.is_fixed() || ui.view);

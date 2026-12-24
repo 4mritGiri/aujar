@@ -1,7 +1,11 @@
 //! Sums in a note: what `aujar-math` works out is handed to the fields, and the menu that says
 //! how answers are given.
 
-use super::{Notebook, cards::Popup, notes::NoteForm};
+use super::{
+    Notebook,
+    cards::Popup,
+    notes::{Data, NoteForm},
+};
 use crate::text_area::{Ghost, GhostLook, Sums, TextArea, TextAreaEvent, Tint};
 use aujar_config::{MathResults, Notes as Choices};
 use aujar_math::{Answer, Cell, Line, Options, Row, Sheet, rows_of, table};
@@ -19,6 +23,8 @@ enum Spot {
     Nowhere,
     /// In this field, from this byte on.
     Line(Entity<TextArea>, usize),
+    /// In this text on a board, from this byte on, with the line.
+    Board(String, usize, String),
     /// A table's cells.
     Table(Vec<Vec<Entity<TextArea>>>),
 }
@@ -32,8 +38,60 @@ pub(super) struct Worked {
     round: u64,
 }
 
+/// The lines of `words`, and where each starts.
+fn lines_of(words: &str) -> impl Iterator<Item = (Row, usize)> + '_ {
+    let mut start = 0;
+
+    words.split('\n').map(move |line| {
+        let row = if line.trim().is_empty() {
+            Row::Break
+        } else {
+            Row::Words(line.to_owned())
+        };
+        let at = start;
+
+        start += line.len() + 1;
+        (row, at)
+    })
+}
+
+/// The fields of a note that can have sums.
+fn fields(form: &NoteForm) -> Vec<Entity<TextArea>> {
+    match (&form.doc, &form.data) {
+        (Some(doc), _) => doc.fields().cloned().collect(),
+        (None, Some(Data::Board(board))) => board.typing_field().cloned().into_iter().collect(),
+        _ => vec![form.text.clone()],
+    }
+}
+
+/// The rows of a board: its texts, each apart from the next.
+fn board_rows(board: &super::board::BoardUi, cx: &App) -> (Vec<Row>, Vec<Spot>) {
+    let mut rows = Vec::new();
+    let mut spots = Vec::new();
+
+    for piece in board.pieces(cx) {
+        for (row, start) in lines_of(&piece.words) {
+            spots.push(match (&piece.field, &row) {
+                (Some(field), _) => Spot::Line(field.clone(), start),
+                (None, Row::Words(line)) => Spot::Board(piece.id.clone(), start, line.clone()),
+                _ => Spot::Nowhere,
+            });
+            rows.push(row);
+        }
+
+        rows.push(Row::Break);
+        spots.push(Spot::Nowhere);
+    }
+
+    (rows, spots)
+}
+
 /// A note's rows, and where each is.
 fn rows(form: &NoteForm, cx: &App) -> (Vec<Row>, Vec<Spot>) {
+    if let Some(Data::Board(board)) = &form.data {
+        return board_rows(board, cx);
+    }
+
     let Some(doc) = &form.doc else {
         let mut start = 0;
         let text = form.text.read(cx).text();
@@ -77,16 +135,10 @@ fn rows(form: &NoteForm, cx: &App) -> (Vec<Row>, Vec<Spot>) {
             spots.push(Spot::Nowhere);
             continue;
         };
-        let mut start = 0;
 
-        for line in words.split('\n') {
-            rows.push(if line.trim().is_empty() {
-                Row::Break
-            } else {
-                Row::Words(line.to_owned())
-            });
+        for (row, start) in lines_of(words) {
+            rows.push(row);
             spots.push(Spot::Line(piece.area.clone(), start));
-            start += line.len() + 1;
         }
     }
 
@@ -219,7 +271,7 @@ impl Worked {
 
         for (line, spot) in self.sheet.lines().iter().zip(&self.spots) {
             match spot {
-                Spot::Nowhere => {}
+                Spot::Nowhere | Spot::Board(..) => {}
                 Spot::Line(area, start) => {
                     let (ghosts, tints) = (
                         if line.answers.is_empty() {
@@ -257,6 +309,23 @@ impl Worked {
 
         for sums in shown.values_mut() {
             sums.eager = eager;
+        }
+
+        shown
+    }
+
+    /// What is shown on a board, by the text.
+    fn on_board(&self) -> HashMap<String, Vec<Ghost>> {
+        let mut shown: HashMap<String, Vec<Ghost>> = HashMap::new();
+
+        for (line, spot) in self.sheet.lines().iter().zip(&self.spots) {
+            if let Spot::Board(id, start, text) = spot {
+                let ghosts = ghosts(text, &line.answers, *start);
+
+                if !ghosts.is_empty() {
+                    shown.entry(id.clone()).or_default().extend(ghosts);
+                }
+            }
         }
 
         shown
@@ -340,12 +409,13 @@ impl Notebook {
     /// Work out the sums of the open note. After an edit (`typed`) the answers written in the
     /// text follow what was changed, and a long note waits for a pause.
     pub(super) fn work_out(&mut self, typed: bool, cx: &mut Context<Self>) {
-        let Some(form) = self.form.as_mut().filter(|form| form.writes()) else {
+        let Some(form) = self.form.as_mut().filter(|form| form.sums()) else {
             return;
         };
-        let long = match &form.doc {
-            Some(doc) => doc.pieces.len() > MANY,
-            None => form.text.read(cx).text().split('\n').nth(MANY).is_some(),
+        let long = match (&form.doc, &form.data) {
+            (Some(doc), _) => doc.pieces.len() > MANY,
+            (None, Some(Data::Board(board))) => board.texts() > MANY,
+            _ => form.text.read(cx).text().split('\n').nth(MANY).is_some(),
         };
 
         form.worked.round += 1;
@@ -387,10 +457,7 @@ impl Notebook {
         let Some(form) = self.form.as_mut() else {
             return false;
         };
-        let fields: Vec<Entity<TextArea>> = match &form.doc {
-            Some(doc) => doc.fields().cloned().collect(),
-            None => vec![form.text.clone()],
-        };
+        let fields = fields(form);
 
         if mode == MathResults::Off {
             form.worked = Worked {
@@ -403,6 +470,10 @@ impl Notebook {
                     field.set_sums(None, cx);
                     field.set_glow(Vec::new(), cx);
                 });
+            }
+
+            if let Some(Data::Board(board)) = &mut form.data {
+                board.take_answers(HashMap::new());
             }
 
             return false;
@@ -426,6 +497,15 @@ impl Notebook {
 
             for follow in follows.into_iter().rev() {
                 let (area, start) = match (form.worked.spots.get(follow.row), follow.cell) {
+                    (Some(Spot::Board(id, start, _)), None) => {
+                        let range = start + follow.range.start..start + follow.range.end;
+
+                        if let Some(Data::Board(board)) = &mut form.data {
+                            followed |= board.follow(id, range, &follow.text);
+                        }
+
+                        continue;
+                    }
                     (Some(Spot::Line(area, start)), None) => (area, *start),
                     (Some(Spot::Table(cells)), Some((row, column))) => {
                         match cells.get(row).and_then(|row| row.get(column)) {
@@ -455,6 +535,10 @@ impl Notebook {
             field.update(cx, |field, cx| field.set_sums(Some(sums), cx));
         }
 
+        if let Some(Data::Board(board)) = &mut form.data {
+            board.take_answers(form.worked.on_board());
+        }
+
         followed
     }
 
@@ -471,11 +555,15 @@ impl Notebook {
             return false;
         }
 
+        // On a board Esc ends the typing, as always.
         let Some(area) = self
             .form
             .as_ref()
-            .filter(|form| form.writes())
-            .map(|form| form.area().clone())
+            .and_then(|form| match &form.data {
+                Some(Data::Board(board)) => board.typing_field().filter(|_| key != "escape"),
+                _ => form.writes().then(|| form.area()),
+            })
+            .cloned()
             .filter(|area| gpui::Focusable::focus_handle(area, cx).is_focused(window))
         else {
             return false;
@@ -510,12 +598,7 @@ impl Notebook {
             }
         }
 
-        let fields: Vec<Entity<TextArea>> = match &form.doc {
-            Some(doc) => doc.fields().cloned().collect(),
-            None => vec![form.text.clone()],
-        };
-
-        for field in fields {
+        for field in fields(form) {
             let glow = glow.remove(&field.entity_id()).unwrap_or_default();
 
             field.update(cx, |field, cx| field.set_glow(glow, cx));

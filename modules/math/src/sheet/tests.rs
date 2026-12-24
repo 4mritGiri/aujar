@@ -469,3 +469,10 @@ fn an_answer_waits_while_its_name_is_empty() {
     sheet.update(note("", "11"), Options::default());
     assert_eq!(sheet.update(note("3", "11"), Options::default()).len(), 1);
 }
+
+#[test]
+fn names_are_known_before_they_have_a_value() {
+    let text = "Monthly rent = 500\nc = b * 2\nc * 2 =\nc =\nlet x = 1\nplan";
+
+    assert_eq!(names_given(text), ["monthly rent", "c", "x"]);
+}

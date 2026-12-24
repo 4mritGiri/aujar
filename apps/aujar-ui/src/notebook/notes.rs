@@ -155,6 +155,11 @@ impl NoteForm {
         self.note.kind.is_text()
     }
 
+    /// Whether sums are worked out in it: in all but a database.
+    pub(super) fn sums(&self) -> bool {
+        self.writes() || matches!(self.data, Some(Data::Board(_)))
+    }
+
     /// The fields that are the note itself.
     pub(super) fn content(&self) -> Vec<Entity<TextArea>> {
         let mut fields = vec![
@@ -422,6 +427,14 @@ impl Notebook {
         form.dirty = true;
         form.edits += 1;
 
+        // Whatever changed on a board, a text can be new, gone or somewhere else.
+        if form.note.kind == NoteKind::Board {
+            self.work_out(true, cx);
+        }
+
+        let Some(form) = self.form.as_ref() else {
+            return;
+        };
         let edits = form.edits;
 
         cx.spawn(async move |this, cx| {
@@ -910,8 +923,12 @@ impl Notebook {
                 })),
         );
 
+        if form.sums() {
+            head = head.child(self.math_button(cx));
+        }
+
         if form.writes() {
-            head = head.child(self.math_button(cx)).child(
+            head = head.child(
                 self.icon_button(
                     "note-find",
                     "icons/search.svg",

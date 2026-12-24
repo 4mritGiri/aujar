@@ -63,6 +63,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   (`5 km in mi`), roots, trigonometry and `sum` or `total` of the lines above. A table cell takes
   `=Qty * Price`, `=B2 * C3` or `=sum`, also from the new Σ menu over picked cells. The calculator
   button over a note has Insert Results, Suggest Results and Off, the decimals, and 12,50,000 grouping.
+- **Notes: sums on boards.** The same in the texts, shapes and sticky notes of a board, which share
+  their names wherever they stand. Written answers follow there too.
 - **Notes: pictures and the block menu.** One click on a picture in a document picks it, the next
   one shows it large. The menu left of a block begins with signs for what it can turn into, and has
   Comment. Fixed: 25% to 100% did nothing for a picture whose file has another format than its name says.

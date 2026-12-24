@@ -324,6 +324,19 @@ fn given_name(tokens: &[Lexed]) -> Option<(Range<usize>, String)> {
     Some((first.range.start..last.range.end, words.join(" ")))
 }
 
+/// The names a text gives a value to, or tries to: what is behind their `=` is not looked at.
+pub fn names_given(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| {
+            let tokens = lex(&line[beginning(line)..]);
+            let first = tokens.iter().position(|token| token.is('='))?;
+
+            tokens.get(first + 1)?;
+            Some(given_name(&tokens[..first])?.1)
+        })
+        .collect()
+}
+
 fn work_line(row: &Row, env: &Env, run: &[Value], options: Options) -> Line {
     let text = match row {
         Row::Break => return Line::default(),

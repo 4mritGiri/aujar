@@ -1991,6 +1991,10 @@ impl Render for Notebook {
         let look = self.look;
         let filled = window.is_maximized() || window.is_fullscreen();
 
+        if let Some(ui) = self.board_mut() {
+            ui.refit(window, cx);
+        }
+
         self.corner = if filled {
             0.
         } else {

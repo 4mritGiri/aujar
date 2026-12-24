@@ -232,6 +232,20 @@ Ctrl+Shift+P finds any command by name.
   mode. *Open* adds what is in a file to the board; it does not replace it. *Reset the canvas* asks
   first
 
+**Sums on a board** work as in notes ([Sums](#sums)): write `240 * 1.13 =` in a text, a shape or a
+sticky note and the answer stands behind it. The calculator button over the board has the same
+choices.
+
+- All texts on a board belong together. `rent = 25000` in one is known in all others, wherever they
+  stand. When a name is given more than once, the one before it in reading order counts
+- `sum` and `total` add up the lines above them in the same text
+- Tab or Enter writes an answer, and Esc ends the typing as always. Written answers follow when a
+  name changes. In a locked text, or when a new text gives the name again, you may get an arrow
+  with the right answer instead
+- To see why there is a `?`, open the text and hold the mouse on it
+- An answer that is only shown is not in the text: it is not in an exported picture, a copy, or the
+  small picture of the board. Write it with Tab to have it there
+
 Boards are kept in Excalidraw's format, so copy and paste works between the two.
 
 ### Google Keep

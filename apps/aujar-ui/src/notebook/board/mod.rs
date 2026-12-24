@@ -9,11 +9,12 @@ mod paint;
 mod panels;
 mod pictures;
 mod shelf;
+mod sums;
 
 use super::{Notebook, notes::NoteForm};
 use crate::{
     support::time::now_secs,
-    text_area::{TextArea, TextAreaEvent},
+    text_area::{Ghost, TextArea, TextAreaEvent},
     theme::{HAND, MONO, ui_font},
 };
 use aujar_config::NotesBoard;
@@ -27,7 +28,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollEvent, SharedString, TextRun,
     Window, div, point, prelude::*, px, rgb,
 };
-use std::{cell::Cell, cell::RefCell, rc::Rc, time::Instant};
+use std::{cell::Cell, cell::RefCell, collections::HashMap, rc::Rc, time::Instant};
 
 const UNDO: usize = 100;
 const ZOOMS: std::ops::RangeInclusive<f64> = 0.1..=8.0;
@@ -197,6 +198,10 @@ pub(super) struct BoardUi {
     hold: Option<Hold>,
     /// The text being typed: of an element, and its field.
     typing: Option<(String, Entity<TextArea>)>,
+    /// What the sums in the texts come to, by the text.
+    answers: HashMap<String, Vec<Ghost>>,
+    /// The texts to measure again before the board is drawn.
+    refit: Vec<String>,
     /// How new things look.
     style: Element,
     undo: Vec<Board>,
@@ -262,6 +267,8 @@ impl BoardUi {
             picked: Vec::new(),
             hold: None,
             typing: None,
+            answers: HashMap::new(),
+            refit: Vec::new(),
             style,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -654,7 +661,13 @@ impl BoardUi {
             });
         let family = family(&element.face(), cx);
         let text = match room {
-            Some(room) => wrapped(words_of(element), element.font_size, room, &family, window),
+            // With the room its answers need, which are not in it.
+            Some(room) => {
+                let ghosts = self.answers.get(id).map_or(&[][..], Vec::as_slice);
+                let words = sums::woven(words_of(element), ghosts);
+
+                sums::unwoven(&wrapped(&words, element.font_size, room, &family, window))
+            }
             None => element.text.clone(),
         };
         let (width, height) = measure(&text, element.font_size, &family, window);
@@ -824,7 +837,9 @@ fn wrapped(text: &str, size: f64, room: f64, family: &SharedString, window: &Win
                 format!("{current} {word}")
             };
 
-            if !current.is_empty() && measure(&longer, size, family, window).0 > room {
+            if !current.is_empty()
+                && measure(&sums::unmarked(&longer), size, family, window).0 > room
+            {
                 out.push(std::mem::replace(&mut current, word.to_owned()));
             } else {
                 current = longer;
@@ -1391,7 +1406,13 @@ impl Notebook {
             style.text = rgb(color).into();
         }
 
-        let area = cx.new(|cx| TextArea::new(text, style, cx).editable(true).hugging(true));
+        let ink = ui.sum_ink(element, look.rich_ink(), self.tint());
+        let area = cx.new(|cx| {
+            TextArea::new(text, style, cx)
+                .editable(true)
+                .hugging(true)
+                .sum_ink(ink)
+        });
 
         cx.subscribe_in(&area, window, Self::on_field).detach();
         area.update(cx, |area, cx| area.select_all(cx));
@@ -1401,6 +1422,7 @@ impl Notebook {
             ui.typing = Some((id, area));
         }
 
+        self.work_out(false, cx);
         cx.notify();
     }
 
@@ -1455,9 +1477,13 @@ impl Notebook {
         let typing = ui.typing.as_ref().is_some_and(|(_, typing)| typing == area);
 
         if typing {
-            if *event == TextAreaEvent::Escape {
-                self.keep_board_text(window, cx);
-                window.focus(&self.focus_handle, cx);
+            match event {
+                TextAreaEvent::Changed => self.work_out(true, cx),
+                TextAreaEvent::Escape => {
+                    self.keep_board_text(window, cx);
+                    window.focus(&self.focus_handle, cx);
+                }
+                _ => {}
             }
         } else if ui.ask.as_ref() == Some(area) {
             self.asked(event, window, cx);
@@ -1475,8 +1501,7 @@ impl Notebook {
     fn board_field(&self, ui: &BoardUi, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let (id, area) = ui.typing.as_ref()?;
         let element = ui.board.get(id)?;
-        let family = family(&element.face(), cx);
-        let (wide, high) = measure(area.read(cx).text(), element.font_size, &family, window);
+        let (wide, high) = sums::field_size(area.read(cx), element, window, cx);
         let shape = element
             .container_id
             .as_deref()

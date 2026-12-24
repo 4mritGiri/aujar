@@ -363,6 +363,12 @@ impl TextArea {
         self
     }
 
+    /// The colors of its sums, in a text without Markdown.
+    pub fn sum_ink(mut self, ink: RichInk) -> Self {
+        self.ink = ink;
+        self
+    }
+
     /// Show Markdown (`**bold**`, `# heading`, `[[link]]`) in the text as it is written.
     pub fn rich(mut self, ink: RichInk) -> Self {
         self.rich = true;
@@ -478,6 +484,19 @@ impl TextArea {
     /// The top left of the selection when last drawn.
     pub fn selection_point(&self) -> Option<Point<Pixels>> {
         self.position_for(self.selection.start)
+    }
+
+    /// The text with what its sums come to, as it is shown while it is typed in.
+    pub fn text_with_ghosts(&self) -> String {
+        let mut out = self.text.clone();
+
+        for ghost in self.ghosts().iter().rev() {
+            if out.is_char_boundary(ghost.at) {
+                out.insert_str(ghost.at, &ghost.drawn(&(ghost.at..ghost.at)));
+            }
+        }
+
+        out
     }
 
     /// What is not shown as written while the text is not being edited: marks, and formulas.
@@ -1701,8 +1720,8 @@ impl TextArea {
             ..gpui::font(self.style.font_family.clone())
         };
 
-        // Numbers under each other line up.
-        if self.sums.is_some() {
+        // Numbers under each other line up. Words on a board are drawn without this.
+        if self.sums.is_some() && !self.hugs {
             font.features = gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".to_owned(), 1)]));
         }
 
@@ -1751,7 +1770,12 @@ impl TextArea {
             .into_iter()
             .filter(|run| run.len > 0)
             .collect(),
-            _ => vec![base],
+            _ => match &self.sums {
+                Some(sums) if !sums.tints.is_empty() && !self.text.is_empty() => {
+                    self.tinted(vec![base], &sums.tints)
+                }
+                _ => vec![base],
+            },
         }
     }
 }

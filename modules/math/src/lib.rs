@@ -13,6 +13,6 @@ pub mod table;
 pub mod units;
 pub mod value;
 
-pub use sheet::{Answer, Follow, Line, Row, Sheet, rows_of};
+pub use sheet::{Answer, Follow, Line, Row, Sheet, names_given, rows_of};
 pub use table::{Cell, Place};
 pub use value::{Options, Trouble, Value};
