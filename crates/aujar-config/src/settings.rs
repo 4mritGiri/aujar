@@ -726,6 +726,7 @@ pub struct Settings {
     pub clipboard: Clipboard,
     pub patro: Patro,
     pub vault: Vault,
+    pub notes: Notes,
     /// Saved text for `;keyword` in the launcher (kept last: TOML writes tables after values).
     pub snippets: Vec<Snippet>,
 }
@@ -754,6 +755,123 @@ impl Default for Vault {
             lock_minutes: 5,
             clear_seconds: 30,
             ask_in_launcher: true,
+        }
+    }
+}
+
+/// What the Notes & Vault window opens on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotesStart {
+    #[default]
+    Home,
+    AllItems,
+}
+
+/// How its folders are shown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotesView {
+    #[default]
+    Folders,
+    List,
+    Cards,
+}
+
+/// The order of notes; pinned ones come first in each.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotesOrder {
+    #[default]
+    Edited,
+    Created,
+    Title,
+}
+
+/// How wide the page of a new document is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotesWidth {
+    #[default]
+    Standard,
+    Wide,
+    Full,
+}
+
+/// The Notes & Vault window: how it is when it opens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Notes {
+    pub start: NotesStart,
+    pub view: NotesView,
+    pub order: NotesOrder,
+    /// Light or dark; none is as the rest of Aujar.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme: Option<Theme>,
+    pub sidebar: bool,
+    /// Ctrl+N starts a document, not a Markdown note.
+    pub new_document: bool,
+    pub width: NotesWidth,
+    /// Keep the line being written in the middle.
+    pub typewriter: bool,
+    /// Only the paragraph written in is bright.
+    pub paragraph: bool,
+    /// What links to a note stands under it.
+    pub references: bool,
+    /// How boards are drawn on (kept last: TOML writes tables after values).
+    pub board: NotesBoard,
+}
+
+/// How one draws on the boards of Notes & Vault.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a switch of its own")]
+pub struct NotesBoard {
+    /// A box picks also what is only partly in it.
+    pub overlap: bool,
+    /// The wheel makes things larger; without, it moves the board, as two fingers do.
+    pub mouse: bool,
+    /// What is moved snaps in line with other things.
+    pub snap: bool,
+    pub grid: bool,
+    /// Arrows hold on to the shapes they point at, and to the middles of their sides.
+    pub binding: bool,
+    pub midpoints: bool,
+    /// What the tool does is written under the tools.
+    pub hints: bool,
+    /// The size and place of what is picked.
+    pub numbers: bool,
+}
+
+impl Default for NotesBoard {
+    fn default() -> Self {
+        Self {
+            overlap: false,
+            mouse: false,
+            snap: false,
+            grid: false,
+            binding: true,
+            midpoints: true,
+            hints: false,
+            numbers: false,
+        }
+    }
+}
+
+impl Default for Notes {
+    fn default() -> Self {
+        Self {
+            start: NotesStart::default(),
+            view: NotesView::default(),
+            order: NotesOrder::default(),
+            theme: None,
+            sidebar: true,
+            new_document: false,
+            width: NotesWidth::default(),
+            typewriter: false,
+            paragraph: false,
+            references: true,
+            board: NotesBoard::default(),
         }
     }
 }
@@ -1369,6 +1487,30 @@ mod tests {
 
         assert_eq!(hindi.sanitized().text_extractor.languages, ["hin"]);
         assert_eq!(Settings::default().text_extractor.languages, ["auto"]);
+    }
+
+    #[test]
+    fn the_notes_window_keeps_what_was_chosen() {
+        let mut settings = Settings::default();
+
+        assert!(
+            !toml::to_string(&settings)
+                .unwrap()
+                .contains("[notes]\ntheme")
+        );
+
+        settings.notes.theme = Some(Theme::Light);
+        settings.notes.order = NotesOrder::Title;
+
+        let written = toml::to_string_pretty(&settings).unwrap();
+        let read: Settings = toml::from_str(&written).unwrap();
+
+        assert_eq!(read.notes, settings.notes);
+        // A file from before there were any.
+        assert_eq!(
+            toml::from_str::<Settings>("").unwrap().notes,
+            Notes::default()
+        );
     }
 
     #[test]

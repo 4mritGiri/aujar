@@ -57,9 +57,16 @@ It opens on **Home**: your folders, each with its newest note looking out, and t
 in none. Click one to open it in the same place; the path over it leads back. Drag a note onto a
 folder to put it in.
 
-The **…** on a card opens it in a new tab, renames, duplicates, moves, pins, locks or deletes it, or
-saves it as a template; **+** on a folder starts a document in it. Deleting a folder puts its notes in the Trash for 7 days. Over the cards are **+**
-for something new, the view (folders, list or cards) and its order, the filter, and **…**:
+The **…** on a card, or a right click on it, has *Open in New Tab*, *Open to the Side*, *Comments*,
+*Rename*, *Duplicate*, *Save as Template*, *Move to*, *Sort*, *Pin*, *Lock* and *Delete*. The rows in
+the sidebar have the same menu. **+** on a folder starts a document in it. Deleting a folder puts
+its notes in the Trash for 7 days.
+
+- **Move to** asks for the place: search for a folder, or choose it from the tree, then OK (or
+  double-click it). A folder cannot go into itself, nor anything into the place it is already in
+- **Sort** gives one folder an order of its own; *As in other folders* takes it away again
+
+Over the cards are **+** for something new, the view (folders, list or cards) and its order, the filter, and **…**:
 
 - **Manage** picks many things at once, to move, pin or delete them
 - **Comments** lists those of all the notes in the folder
@@ -71,9 +78,18 @@ for something new, the view (folders, list or cards) and its order, the filter, 
   look around in. Delete that one folder to be rid of them
 
 **Tabs** are along the top: Ctrl+T or Ctrl+click on a card opens one, Ctrl+Tab goes to the next,
-Ctrl+W or a middle click closes one. They are not kept when the window closes.
+Ctrl+W or a middle click closes one. They are not kept when the window closes. Drag a tab to put it
+elsewhere; its right-click menu pins it, closes others, or opens it in a window of its own.
 
-Left: the views, your folders and tags. The other views, such as All Items, have the list in the
+**Several at once**: the window can be split into parts, and each part again, in any arrangement.
+Drag a tab to a side of a part (what is blue is where it will go), or use *Split Right*, *Down*,
+*Left* and *Up* in the tab's menu, or *Open to the Side* on a card. Each part has its own tabs; drop a
+tab in the middle of another part, or choose *Move to the Next Part*, to bring it there. Drag the
+line between two parts to resize them. A part goes away with its last tab or its **×**. When a part
+would get smaller than 250 × 170, it is not split further.
+
+Left: the views, your folders and tags. A folder there shows an arrow under the mouse, which opens
+it to the folders and notes in it, **…** with its menu, and **+** to make something in it. The other views, such as All Items, have the list in the
 middle (drag its edge to resize it) and what is open on the right.
 
 | Key | What it does |
@@ -86,13 +102,28 @@ middle (drag its edge to resize it) and what is open on the right.
 | Ctrl+Shift+F | Paragraph focus: only the block you write in is bright |
 | Ctrl+Shift+Enter | Focus mode: only the open note |
 | Ctrl+S | Save now (notes also save themselves as you type) |
-| Ctrl+\ | Show or hide the sidebar |
+| Ctrl+Alt+B or Ctrl+\ | Show or hide the sidebar |
+| Ctrl+, | Settings |
 | Ctrl+L | Lock or unlock the vault |
 | Alt+S | The stash: scraps of text, each can become a note |
 | Shift+Esc | Hide everything and lock the vault. Any key brings the window back |
 | Ctrl+/ | All shortcuts |
 | Ctrl+T, Ctrl+Tab, Ctrl+W | New tab, next tab, close the tab (the last one: the window) |
 | Esc | Close what is open, or go up a folder |
+
+### Settings
+
+**Settings** is at the bottom of the sidebar, over the vault's lock. Esc or the arrow goes back to
+what was open. What you choose is kept in Aujar's settings file, under `[notes]` and `[vault]`:
+
+- **General**: what the window opens on, how folders are shown and sorted, import and export
+- **Appearance**: the theme of this window, whether it opens with the sidebar, and animations (one
+  switch for all of Aujar)
+- **Editing**: what Ctrl+N makes, the page width of new documents, typewriter mode, paragraph focus
+- **Agent**: instructions to paste for an AI agent that should work with your notes
+- **Vault & Privacy**: when the vault locks itself and copied passwords are cleared, the master
+  password, importing and exporting passwords
+- **Shortcuts**, **Sync**, **Trash**, **Changelog** and **About**
 
 ### Five things to make
 
@@ -109,10 +140,7 @@ New ▾ makes one in the folder shown:
 - A **database** is a table with fields: text, number, choice, date, checkbox, link and more. Show
   the same rows as a table, as columns to drag cards between, or as a gallery; each view has its
   own filters, sorting, grouping and hidden fields. It can be exported as CSV.
-- A **board** is a surface without edges for shapes, arrows, drawings, text and sticky notes.
-  Arrows that end at a shape follow it. Press a letter for a tool (V H R D O A L P T N E),
-  double-click to write, hold Space to move the board, Ctrl+scroll to zoom. It is kept in
-  Excalidraw's format: copy and paste between the two, or export `.excalidraw` or PNG.
+- A **board** is a surface without edges to draw on: [see below](#boards).
 - A **folder** holds all of these, and other folders.
 
 Notes and folders in a folder named **Templates** are offered under New ▾; `{{date}}` in one becomes today.
@@ -148,6 +176,29 @@ Notes and folders in a folder named **Templates** are offered under New ▾; `{{
 - **Reminders** (the clock under a note): `2h`, `18:30`, `tomorrow 9am`, `2026-12-24 18:00`. They
   come as a notification while Aujar's daemon runs.
 - Deleted items stay in the Trash for 7 days.
+
+### Boards
+
+Shapes, arrows, lines, drawings, text, sticky notes, pictures and frames, as if drawn by hand. Each
+tool has a letter (V H R D O A L P T N E F), shown on its button; **?** lists all keys, and
+Ctrl+Shift+P finds any command by name.
+
+- **Move about**: hold Space and drag, or scroll. Ctrl+scroll zooms, Shift+1 shows everything
+- **Write**: double-click a shape or an empty place. Double-click a frame's name to change it
+- **Arrows** hold on to the shapes they touch and follow them. Click from point to point for a line
+  with corners. Ctrl+arrow key on a shape adds the next one of a flowchart
+- **The panel on the left** has the colors, width, style, corners, font and layers of what is picked
+- **… more tools**: draw to shape (a rough circle becomes a real one), laser pointer, bucket, lasso
+- **Mermaid to Excalidraw** draws a flowchart from Mermaid text. Other Mermaid diagrams are not read
+- **Web embed** puts a card on the board that opens the page in your browser. The page itself is not
+  shown on the board
+- **Library** (top right): keep what you draw often and put it on any board. It reads and writes
+  Excalidraw's `.excalidrawlib` files. Pictures are not kept in it
+- **☰** has export (PNG, SVG or `.excalidraw`), the background, snapping, the grid, and zen and view
+  mode. *Open* adds what is in a file to the board; it does not replace it. *Reset the canvas* asks
+  first
+
+Boards are kept in Excalidraw's format, so copy and paste works between the two.
 
 ### Google Keep
 

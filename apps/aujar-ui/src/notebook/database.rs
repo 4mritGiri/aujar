@@ -72,12 +72,18 @@ pub(super) struct Db {
 /// A row carried to another column.
 struct Card(u32);
 
-/// What follows the mouse while a card is dragged: its title, the ground and the ink.
-pub(super) struct Ghost(pub SharedString, pub u32, pub u32);
+/// What follows the mouse while a card is dragged: its title, the ground and the ink, and where
+/// the card was taken, so that it is under the mouse also when that was far down on a tall one.
+pub(super) struct Ghost(
+    pub SharedString,
+    pub u32,
+    pub u32,
+    pub gpui::Point<gpui::Pixels>,
+);
 
 impl Render for Ghost {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        rounded_px(div(), 9.)
+        let name = rounded_px(div(), 9.)
             .w(px(220.))
             .p(px(10.))
             .truncate()
@@ -86,7 +92,12 @@ impl Render for Ghost {
             .text_color(rgb(self.2))
             .opacity(0.92)
             .shadow_lg()
-            .child(self.0.clone())
+            .child(self.0.clone());
+
+        div()
+            .pl((self.3.x - px(24.)).max(px(0.)))
+            .pt((self.3.y - px(20.)).max(px(0.)))
+            .child(name)
     }
 }
 
@@ -2146,8 +2157,8 @@ impl Notebook {
             )
             .children(values)
             .on_click(cx.listener(move |this, _, window, cx| this.open_row(id, window, cx)))
-            .on_drag(Card(id), move |_, _, _, cx| {
-                let ghost = Ghost(ghost.clone(), look.raise, look.ink);
+            .on_drag(Card(id), move |_, offset, _, cx| {
+                let ghost = Ghost(ghost.clone(), look.raise, look.ink, offset);
 
                 cx.new(|_| ghost)
             })

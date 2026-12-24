@@ -200,7 +200,7 @@ impl Notebook {
     }
 
     fn zoom_of(&self, viewer: &Viewer, window: &Window) -> f32 {
-        let room = window.viewport_size();
+        let room = self.room(window);
         let size = viewer.size.unwrap_or((1., 1.));
 
         viewer.zoom.unwrap_or_else(|| {
@@ -226,7 +226,7 @@ impl Notebook {
             return;
         };
         let before = self.zoom_of(viewer, window);
-        let room = window.viewport_size();
+        let room = self.room(window);
         let middle = point(room.width / 2., room.height / 2.);
 
         if let Some(viewer) = &mut self.viewer {
@@ -278,9 +278,19 @@ impl Notebook {
     }
 
     fn copy_shot(&mut self, cx: &mut Context<Self>) {
-        let Some((_, _, file)) = self.shot() else {
-            return;
-        };
+        if let Some((_, _, file)) = self.shot() {
+            self.copy_file(&file, cx);
+        }
+    }
+
+    /// Copy a picture of the open note.
+    pub(super) fn copy_in_note(&mut self, path: &str, cx: &mut Context<Self>) {
+        if let Some(file) = self.file_of(path) {
+            self.copy_file(&file, cx);
+        }
+    }
+
+    fn copy_file(&mut self, file: &Path, cx: &mut Context<Self>) {
         let format = match file
             .extension()
             .map(|ending| ending.to_string_lossy().to_lowercase())
@@ -295,8 +305,8 @@ impl Notebook {
         };
         // Few programs take a drawing: they get a picture of it.
         let picture = match format {
-            Some(format) => std::fs::read(&file).ok().map(|bytes| (format, bytes)),
-            None => std::fs::read_to_string(&file)
+            Some(format) => std::fs::read(file).ok().map(|bytes| (format, bytes)),
+            None => std::fs::read_to_string(file)
                 .ok()
                 .and_then(|svg| crate::thumbs::svg_to_png(&svg, 2.))
                 .map(|bytes| (ImageFormat::Png, bytes)),
@@ -383,12 +393,41 @@ impl Notebook {
             return;
         }
 
-        let Some((_, shot, file)) = self.shot() else {
+        if let Some((_, shot, file)) = self.shot() {
+            self.edit_file(shot.clone(), &file, cx);
+        }
+    }
+
+    /// Open the editor on a picture of the open note.
+    pub(super) fn edit_in_note(
+        &mut self,
+        path: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The new one is put into the saved note.
+        self.save_note(cx);
+
+        let Some(file) = self.file_of(path) else {
             return;
         };
-        let shot = shot.clone();
+        let note = self.form.as_ref().and_then(|form| form.id());
+        let shot = Shot {
+            path: path.to_owned(),
+            caption: String::new(),
+            note: note.unwrap_or_default().to_owned(),
+        };
 
-        match image::open(&file) {
+        if is_drawing(&file) {
+            self.fail("A drawing (SVG) cannot be edited here");
+            cx.notify();
+        } else {
+            self.edit_file(shot, &file, cx);
+        }
+    }
+
+    fn edit_file(&mut self, shot: Shot, file: &Path, cx: &mut Context<Self>) {
+        match image::open(file) {
             Ok(picture) => {
                 let this = cx.entity().downgrade();
 
@@ -487,7 +526,7 @@ impl Notebook {
         let zoom = self.zoom_of(viewer, window);
         let count = viewer.shots.len();
         let fixed = self.shot_is_fixed().is_some();
-        let room = window.viewport_size();
+        let room = self.room(window);
         let ink = 0xe9ebf0;
         let tool = |id: &'static str, icon: &'static str, tip: &'static str| {
             rounded_px(div(), 8.)
@@ -656,7 +695,7 @@ impl Notebook {
 
                             this.zoom_shot(
                                 (!zoomed).then_some(1.),
-                                Some(event.position),
+                                Some(event.position - this.origin()),
                                 window,
                                 cx,
                             );
@@ -691,7 +730,7 @@ impl Notebook {
                         let zoom = this.zoom_of(viewer, window);
                         let to = (zoom * 1.25_f32.powf(up.clamp(-2., 2.))).clamp(0.05, 16.);
 
-                        this.zoom_shot(Some(to), Some(event.position), window, cx);
+                        this.zoom_shot(Some(to), Some(event.position - this.origin()), window, cx);
                     }
                 }))
                 .child(shown)

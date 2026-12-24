@@ -5,10 +5,11 @@ use crate::{
     support::{text::first_chars, time::now_secs, vault_session},
     theme::rounded_px,
 };
+use aujar_config::NotesOrder;
 use aujar_vault::{
     Item, Kind, Secret,
     generate::{self, Strength},
-    notes::{self, Color, Note, NoteKind, Place},
+    notes::{self, Color, Note, NoteKind, Order, Place},
 };
 use gpui::{
     AnyElement, App, Context, CursorStyle, FontWeight, MouseButton, MouseDownEvent, SharedString,
@@ -31,8 +32,34 @@ pub(super) enum Sort {
     Title,
 }
 
+impl From<NotesOrder> for Sort {
+    fn from(order: NotesOrder) -> Self {
+        match order {
+            NotesOrder::Edited => Self::Edited,
+            NotesOrder::Created => Self::Created,
+            NotesOrder::Title => Self::Title,
+        }
+    }
+}
+
 impl Sort {
     pub(super) const ALL: [Self; 3] = [Self::Edited, Self::Created, Self::Title];
+
+    fn of(order: Order) -> Self {
+        match order {
+            Order::Edited => Self::Edited,
+            Order::Created => Self::Created,
+            Order::Title => Self::Title,
+        }
+    }
+
+    pub(super) fn order(self) -> Order {
+        match self {
+            Self::Edited => Order::Edited,
+            Self::Created => Order::Created,
+            Self::Title => Order::Title,
+        }
+    }
 
     fn next(self) -> Self {
         match self {
@@ -204,7 +231,7 @@ fn note_entry(note: &Note) -> Entry {
 /// Something with a title: what it is, its id and the title.
 pub(super) type Named = (EntryKind, String, String);
 
-fn note_name(note: &Note) -> String {
+pub(super) fn note_name(note: &Note) -> String {
     first_chars(&unmarked(note.heading()), 80)
 }
 
@@ -231,7 +258,7 @@ fn unmarked(line: &str) -> String {
 
     let callout = line.starts_with("> [!") && line.ends_with(']');
 
-    if ruled || callout || line.starts_with("```") || line == "$$" {
+    if ruled || callout || notes::shape::is_note(line) || line.starts_with("```") || line == "$$" {
         return String::new();
     }
 
@@ -243,6 +270,7 @@ fn unmarked(line: &str) -> String {
             .filter(|cell| !cell.is_empty())
             .collect::<Vec<_>>()
             .join(" \u{b7} ")
+            .replace("<br>", " ")
     } else {
         let line = line.trim_start_matches(['#', '>']).trim();
         let line = ["- ", "* ", "+ "]
@@ -259,11 +287,7 @@ fn unmarked(line: &str) -> String {
 
     line = formulas(&line);
 
-    for mark in ["**", "~~", "==", "`"] {
-        line = line.replace(mark, "");
-    }
-
-    unlinked(&line)
+    unlinked(&crate::text_area::without_marks(&line))
 }
 
 /// A text as one reads it, without Markdown's marks.
@@ -501,6 +525,31 @@ impl Notebook {
         }
     }
 
+    /// The order of the notes directly in `folder`: its own, or that of all.
+    pub(super) fn sort_in(&self, folder: &str) -> Sort {
+        self.notes.folder_order(folder).map_or(self.sort, Sort::of)
+    }
+
+    /// Show the notes here in another order. A folder with an order of its own keeps to that.
+    pub(super) fn sort_by(&mut self, sort: Sort) {
+        match &self.page {
+            Page::Folder(folder) if self.notes.folder_order(folder).is_some() => {
+                let sorted = self.notes.order_folder(folder, Some(sort.order()));
+
+                self.report(sorted.map_err(|error| error.to_string()));
+            }
+            _ => self.sort = sort,
+        }
+    }
+
+    /// The order of what is shown now.
+    pub(super) fn sorted(&self) -> Sort {
+        match &self.page {
+            Page::Folder(folder) => self.sort_in(folder),
+            _ => self.sort,
+        }
+    }
+
     /// What this view lists: pinned first, then the newest. Reminders by when they come.
     pub(super) fn entries(&self, cx: &App) -> Vec<Entry> {
         let query = self.search.read(cx).text();
@@ -556,8 +605,10 @@ impl Notebook {
         });
 
         if self.page != Page::Reminders {
+            let sort = self.sorted();
+
             entries.sort_by(|a, b| {
-                let order = match self.sort {
+                let order = match sort {
                     Sort::Edited => b.changed.cmp(&a.changed),
                     Sort::Created => b.created.cmp(&a.created),
                     Sort::Title => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
@@ -905,7 +956,7 @@ impl Notebook {
             self.corner
         };
 
-        corners(div(), [0., 0., 0., left])
+        corners(div(), self.round([0., 0., 0., left]))
             .relative()
             .w(px(width))
             .h_full()
@@ -1065,10 +1116,12 @@ impl Notebook {
 
         if self.page != Page::Reminders {
             buttons.push(
-                self.icon_button("sort", "icons/sort.svg", self.sort.label(), false)
+                self.icon_button("sort", "icons/sort.svg", self.sorted().label(), false)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.sort = this.sort.next();
-                        this.say(this.sort.label());
+                        let next = this.sorted().next();
+
+                        this.sort_by(next);
+                        this.say(next.label());
                         cx.notify();
                     }))
                     .into_any_element(),

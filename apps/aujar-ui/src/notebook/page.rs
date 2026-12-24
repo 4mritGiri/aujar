@@ -1,5 +1,5 @@
-//! How a document looks: its blocks, the handle beside each, and the toolbar over selected
-//! words.
+//! How a document looks: its blocks, its outline, and the toolbar over selected words. `grid`
+//! draws tables, `picture` pictures, and `handle` what is left of each block.
 
 use super::{
     Notebook,
@@ -14,7 +14,7 @@ use aujar_vault::notes::{
 };
 use gpui::{
     AnyElement, ClipboardItem, Context, ExternalPaths, Focusable, FontWeight, MouseButton,
-    MouseMoveEvent, SharedString, Window, anchored, deferred, div, img, point, prelude::*, px, rgb,
+    MouseMoveEvent, SharedString, Window, anchored, deferred, div, point, prelude::*, px, rgb,
     rgba,
 };
 
@@ -23,10 +23,6 @@ const PAGE: f32 = 780.;
 const WIDE: f32 = 1040.;
 const GUTTER: f32 = 58.;
 const INDENT: f32 = 26.;
-/// Pictures are at most this high.
-const HIGHEST: f32 = 520.;
-/// The least a table's column takes.
-const COLUMN: f32 = 110.;
 const LANGUAGES: [&str; 20] = [
     "",
     "rust",
@@ -66,25 +62,7 @@ pub(super) const TURNS: [(&str, &str, Kind); 11] = [
 ];
 
 /// A block carried with the mouse.
-struct Carried(usize);
-
-struct Ghost(SharedString, u32, u32);
-
-impl Render for Ghost {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .max_w(px(320.))
-            .px_3()
-            .py_1()
-            .rounded(px(8.))
-            .truncate()
-            .text_size(px(13.))
-            .bg(rgb(self.1))
-            .text_color(rgb(self.2))
-            .opacity(0.9)
-            .child(self.0.clone())
-    }
-}
+pub(super) struct Carried(pub(super) usize);
 
 impl Notebook {
     fn tone(&self, tone: Tone) -> (u32, &'static str) {
@@ -224,203 +202,29 @@ impl Notebook {
             .into_any_element()
     }
 
-    fn table_block(
-        &self,
-        at: usize,
-        (piece, group): (&Piece, &SharedString),
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let look = self.look;
-        let columns = piece.cells.first().map_or(0, Vec::len);
-        let current = piece.cells.iter().enumerate().find_map(|(row, cells)| {
-            cells
-                .iter()
-                .position(|cell| cell.focus_handle(cx).is_focused(window))
-                .map(|column| (row, column))
-        });
-        let rows: Vec<AnyElement> = piece
-            .cells
-            .iter()
-            .enumerate()
-            .map(|(row, cells)| {
-                div()
-                    .flex()
-                    .when(row > 0, |this| {
-                        this.border_t_1().border_color(rgba(look.line2))
-                    })
-                    .when(row == 0, |this| {
-                        this.bg(rgba(look.fill2)).font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .children(cells.iter().enumerate().map(|(column, cell)| {
-                        let area = cell.clone();
-
-                        div()
-                            .id(SharedString::from(format!("cell-{at}-{row}-{column}")))
-                            .flex_1()
-                            .min_w(px(COLUMN))
-                            .px(px(10.))
-                            .py(px(6.))
-                            .cursor_text()
-                            .when(column > 0, |this| {
-                                this.border_l_1().border_color(rgba(look.line2))
-                            })
-                            .when(current == Some((row, column)), |this| {
-                                this.bg(rgba(look.selected))
-                            })
-                            .child(cell.clone())
-                            .on_click(move |_, window, cx| {
-                                window.focus(&area.focus_handle(cx), cx);
-                            })
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-        let tools = current.map(|(row, column)| {
-            div().absolute().top(px(-36.)).right_0().child(
-                self.raised(8.)
-                    .flex()
-                    .p(px(2.))
-                    .child(self.chip("row-under", false, "+ Row").on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            this.add_table_row(at, row + 1, window, cx);
-                        },
-                    )))
-                    .child(
-                        self.chip("column-after", false, "+ Column")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.add_table_column(at, column + 1, window, cx);
-                            })),
-                    )
-                    .child(
-                        self.chip("row-drop", false, "Delete row")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.drop_table_row(at, row, window, cx);
-                            })),
-                    )
-                    .child(
-                        self.chip("column-drop", false, "Delete column")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.drop_table_column(at, column, window, cx);
-                            })),
-                    ),
-            )
-        });
-        let last = piece.cells.len();
-        let add = |id: &'static str| {
-            rounded_px(div(), 6.)
-                .id(SharedString::from(format!("{id}-{at}")))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .invisible()
-                .group_hover(group.clone(), |style| style.visible())
-                .bg(rgba(look.fill))
-                .hover(move |style| style.bg(rgba(look.fill2)))
-                .child(self.icon("icons/plus.svg", 12., look.ink3))
-        };
-
-        div()
-            .relative()
-            .w_full()
-            .pb(px(18.))
-            .child(
-                div()
-                    .flex()
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("table-{at}")))
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_x_scroll()
-                            .child(
-                                rounded_px(div(), 8.)
-                                    .min_w(px(columns as f32 * COLUMN))
-                                    .border_1()
-                                    .border_color(rgba(look.line2))
-                                    .overflow_hidden()
-                                    .children(rows),
-                            ),
-                    )
-                    .child(
-                        add("column-add")
-                            .ml(px(4.))
-                            .w(px(16.))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.add_table_column(at, columns, window, cx);
-                            })),
-                    ),
-            )
-            .child(
-                add("row-add")
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .right(px(20.))
-                    .h(px(16.))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.add_table_row(at, last, window, cx);
-                    })),
-            )
-            .children(tools)
-            .into_any_element()
-    }
-
     fn file_block(
         &self,
         at: usize,
-        piece: &Piece,
+        (piece, doc): (&Piece, &Doc),
         (picture, path): (bool, &str),
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = self.look;
         let here = files::find(self.notes.path(), path);
+
+        if picture && let Some(file) = here {
+            return self.picture_block(at, (piece, doc), (file, path), cx);
+        }
+
         let web = path.starts_with("https://") || path.starts_with("http://");
         let link = path.to_owned();
-        let shown = picture && here.is_some();
-        let open = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-            if shown {
-                this.view_in_note(&link, window, cx);
-            } else if web {
+        let open = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+            if web {
                 this.open_address(&link, cx);
             } else {
                 this.open_attachment(&link, cx);
             }
         });
-
-        if picture && let Some(file) = &here {
-            return div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("picture-{at}")))
-                        .cursor_pointer()
-                        .map(|this| match self.shape_of(file) {
-                            // As wide as there is room, and as high as that makes it.
-                            Some((wide, high)) => {
-                                let widest = wide.min(HIGHEST * wide / high);
-                                let mut this = this.w_full().max_w(px(widest));
-
-                                this.style().aspect_ratio = Some(wide / high);
-                                this.child(img(file.clone()).size_full().rounded(px(10.)))
-                            }
-                            None => this.child(
-                                img(file.clone())
-                                    .max_w_full()
-                                    .max_h(px(HIGHEST))
-                                    .rounded(px(10.)),
-                            ),
-                        })
-                        .on_click(open),
-                )
-                .child(div().w_full().max_w(px(480.)).child(piece.area.clone()))
-                .into_any_element();
-        }
 
         let name = piece.area.read(cx).text();
         let name = if name.trim().is_empty() {
@@ -573,13 +377,13 @@ impl Notebook {
                 .bg(rgba(look.fill))
                 .child(self.math_or_field(piece, window, cx))
                 .into_any_element(),
-            Kind::Table => self.table_block(at, (piece, group), window, cx),
+            Kind::Table => self.table_block(at, (piece, group), doc, window, cx),
             Kind::Rule => div()
                 .w_full()
                 .py(px(11.))
                 .child(div().w_full().h(px(1.)).bg(rgba(look.line2)))
                 .into_any_element(),
-            Kind::File { picture, path } => self.file_block(at, piece, (*picture, path), cx),
+            Kind::File { picture, path } => self.file_block(at, (piece, doc), (*picture, path), cx),
         }
     }
 
@@ -611,6 +415,17 @@ impl Notebook {
         icon: Option<&'static str>,
         label: impl Into<SharedString>,
     ) -> gpui::Stateful<gpui::Div> {
+        self.menu_row_if(id, icon, label, true)
+    }
+
+    /// One, dim while it can do nothing.
+    pub(super) fn menu_row_if(
+        &self,
+        id: impl Into<SharedString>,
+        icon: Option<&'static str>,
+        label: impl Into<SharedString>,
+        can: bool,
+    ) -> gpui::Stateful<gpui::Div> {
         let look = self.look;
 
         rounded_px(div(), 6.)
@@ -621,11 +436,13 @@ impl Notebook {
             .gap_2()
             .h(px(28.))
             .px_2()
-            .cursor_pointer()
             .text_size(px(13.))
             .font_weight(FontWeight::NORMAL)
-            .text_color(rgb(look.ink))
-            .hover(move |style| style.bg(rgba(look.selected)))
+            .text_color(rgb(if can { look.ink } else { look.ink3 }))
+            .when(can, |this| {
+                this.cursor_pointer()
+                    .hover(move |style| style.bg(rgba(look.selected)))
+            })
             .children(icon.map(|icon| self.icon(icon, 14., look.ink2)))
             .child(div().flex_1().min_w_0().truncate().child(label.into()))
     }
@@ -640,9 +457,9 @@ impl Notebook {
     ) -> AnyElement {
         // The long one gets the room there is.
         let most = if id == "note-menu" {
-            self.tall
+            self.menu_tall
         } else {
-            self.tall.min(420.)
+            self.menu_tall.min(420.)
         };
         let menu = deferred(
             anchored().snap_to_window_with_margin(px(8.)).child(
@@ -659,7 +476,9 @@ impl Notebook {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_down_out(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
                         // In the menu beside it is not outside.
-                        if !this.beside.get().contains(&event.position) {
+                        if !this.beside.get().contains(&event.position)
+                            && !this.further.get().contains(&event.position)
+                        {
                             this.close_popups();
                             cx.notify();
                         }
@@ -681,51 +500,11 @@ impl Notebook {
     /// Close the small menus of what is open: `false` when there were none.
     pub(super) fn close_popups(&mut self) -> bool {
         self.pop.take().is_some()
-            || self.doc_mut().is_some_and(|doc| doc.open.take().is_some())
-            || self.db_mut().is_some_and(super::database::Db::close_menu)
-    }
-
-    fn block_menu(&self, at: usize, has_text: bool, cx: &mut Context<Self>) -> AnyElement {
-        type Act = fn(&mut Notebook, &mut Window, &mut Context<Notebook>);
-
-        let acts: [(&'static str, &'static str, Act); 5] = [
-            ("Duplicate", "icons/duplicate.svg", |this, window, cx| {
-                this.copy_under(window, cx);
-            }),
-            ("Copy", "icons/copy.svg", |this, _, cx| this.copy_blocks(cx)),
-            ("Move up", "icons/chevron-up.svg", |this, _, cx| {
-                this.move_blocks(true, cx);
-            }),
-            ("Move down", "icons/chevron-down.svg", |this, _, cx| {
-                this.move_blocks(false, cx);
-            }),
-            ("Delete", "icons/trash.svg", |this, window, cx| {
-                this.drop_blocks(window, cx);
-            }),
-        ];
-        let mut rows: Vec<AnyElement> = acts
-            .into_iter()
-            .map(|(label, icon, act)| {
-                self.menu_row(label, Some(icon), label)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if let Some(doc) = this.doc_mut() {
-                            doc.open = None;
-                            doc.picked = Some(doc.range().unwrap_or((at, at)));
-                        }
-
-                        act(this, window, cx);
-                        cx.notify();
-                    }))
-                    .into_any_element()
+            || self.doc_mut().is_some_and(|doc| {
+                doc.side = None;
+                doc.open.take().is_some()
             })
-            .collect();
-
-        if has_text {
-            rows.push(self.menu_line());
-            rows.extend(self.turn_rows(cx));
-        }
-
-        self.popup("block-menu", 200., rows, cx)
+            || self.db_mut().is_some_and(super::database::Db::close_menu)
     }
 
     pub(super) fn menu_line(&self) -> AnyElement {
@@ -748,86 +527,6 @@ impl Notebook {
             .collect()
     }
 
-    /// The `+` and the grip left of a block.
-    fn handle(
-        &self,
-        at: usize,
-        (piece, group): (&Piece, &SharedString),
-        open: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let look = self.look;
-        let top = match piece.kind {
-            Kind::Heading(1) => 6.,
-            Kind::Heading(2) => 3.,
-            Kind::Callout(_) | Kind::Code(_) | Kind::Table => 8.,
-            _ => 1.,
-        };
-        let words = piece.area.read(cx).text();
-        let ghost = SharedString::from(match words.trim() {
-            "" => "Block".to_owned(),
-            words => crate::support::text::first_chars(words, 40),
-        });
-        let small = |id: String, icon: &'static str| {
-            rounded_px(div(), 5.)
-                .id(SharedString::from(id))
-                .size(px(22.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |style| style.bg(rgba(look.fill2)))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(self.icon(icon, 14., look.ink3))
-        };
-
-        div()
-            .absolute()
-            .left(px(-50.))
-            .top(px(top))
-            .flex()
-            .when(!open, |this| {
-                this.invisible()
-                    .group_hover(group.clone(), |style| style.visible())
-            })
-            .child(
-                small(format!("block-add-{at}"), "icons/plus.svg").on_click(
-                    cx.listener(move |this, _, window, cx| this.add_under(at, window, cx)),
-                ),
-            )
-            .child(
-                div()
-                    .child(
-                        small(format!("block-grip-{at}"), "icons/dots.svg")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                let inside = this
-                                    .doc()
-                                    .and_then(Doc::range)
-                                    .is_some_and(|(first, last)| (first..=last).contains(&at));
-
-                                if !inside {
-                                    this.pick(at, at, window, cx);
-                                }
-
-                                if let Some(doc) = this.doc_mut() {
-                                    doc.open = Some(Open::Block(at));
-                                }
-
-                                cx.notify();
-                            }))
-                            .on_drag(Carried(at), move |_, _, _, cx| {
-                                let ghost = Ghost(ghost.clone(), look.raise, look.ink);
-
-                                cx.new(|_| ghost)
-                            }),
-                    )
-                    .when(open, |this| {
-                        this.child(self.block_menu(at, piece.kind.has_text(), cx))
-                    }),
-            )
-            .into_any_element()
-    }
-
     /// The document's blocks, with their handles.
     pub(super) fn page(&self, doc: &Doc, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
@@ -847,10 +546,21 @@ impl Notebook {
         // Only the paragraph written in is bright.
         let bright = (self.view.paragraph && !fixed).then(|| doc.at());
         let marked = self.form.as_ref().and_then(NoteForm::marked_at);
+        let hidden = doc.hidden();
         let mut before: Option<&Kind> = None;
         let mut rows = Vec::with_capacity(doc.pieces.len());
 
         for (at, (piece, number)) in doc.pieces.iter().zip(numbers).enumerate() {
+            if hidden[at] {
+                continue;
+            }
+
+            // A list item knows itself how far in it is.
+            let further = if piece.kind.is_list() {
+                0.
+            } else {
+                f32::from(piece.indent) * INDENT
+            };
             let group = SharedString::from(format!("block-{at}"));
             let picked = range.is_some_and(|(first, last)| (first..=last).contains(&at));
             let space = match (&piece.kind, before) {
@@ -872,20 +582,31 @@ impl Notebook {
                     .pt(px(space))
                     // Over the gutter too, so that the handle stays while the mouse goes there.
                     .ml(px(-GUTTER))
-                    .pl(px(GUTTER))
-                    .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
-                        if let Some(doc) = this.doc_mut() {
-                            doc.from = Some(at);
+                    .pl(px(GUTTER + further))
+                    .capture_any_mouse_down(cx.listener(
+                        move |this, event: &gpui::MouseDownEvent, _, cx| {
+                            if let Some(doc) = this.doc_mut() {
+                                doc.from = Some(at);
 
-                            if doc.open.is_none() && doc.picked.take().is_some() {
-                                cx.notify();
+                                // With Shift more of them are picked.
+                                if !event.modifiers.shift
+                                    && doc.open.is_none()
+                                    && doc.cells.take().is_some()
+                                {
+                                    cx.notify();
+                                }
+
+                                if doc.open.is_none() && doc.picked.take().is_some() {
+                                    cx.notify();
+                                }
                             }
-                        }
-                    }))
+                        },
+                    ))
                     .on_mouse_move(
                         cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
                             let dragging = event.pressed_button == Some(MouseButton::Left)
-                                && !cx.has_active_drag();
+                                && !cx.has_active_drag()
+                                && this.grab.is_none();
                             let from = this.doc().and_then(|doc| doc.from).filter(|_| dragging);
 
                             if let Some(from) = from
@@ -909,12 +630,7 @@ impl Notebook {
                                 this.opacity(0.32)
                             })
                             .when(!fixed, |this| {
-                                this.child(self.handle(
-                                    at,
-                                    (piece, &group),
-                                    doc.open == Some(Open::Block(at)),
-                                    cx,
-                                ))
+                                this.child(self.handle(at, (piece, &group), doc, window, cx))
                             })
                             .when(marked == Some(at), |this| {
                                 this.child(
@@ -943,61 +659,127 @@ impl Notebook {
             .into_any_element()
     }
 
-    /// The headings, to go to them.
-    fn outline(&self, doc: &Doc, cx: &mut Context<Self>) -> AnyElement {
+    /// The headings left of the page, to go to them. Closed, only a sign to open it.
+    fn outline(&self, form: &NoteForm, doc: &Doc, cx: &mut Context<Self>) -> Option<AnyElement> {
         let look = self.look;
-        let rows: Vec<AnyElement> = doc
+        let headings: Vec<(usize, u8)> = doc
             .pieces
             .iter()
             .enumerate()
-            .filter_map(|(at, piece)| {
-                let Kind::Heading(level) = piece.kind else {
-                    return None;
-                };
-                let title = piece.area.read(cx).text().to_owned();
-
-                Some(
-                    self.menu_row(format!("outline-{at}"), None, title)
-                        .pl(px(8. + f32::from(level.min(4) - 1) * 12.))
-                        .text_size(px(12.5))
-                        .text_color(rgb(if level == 1 { look.ink } else { look.ink2 }))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            let top = this
-                                .doc()
-                                .and_then(|doc| doc.pieces.get(at))
-                                .and_then(|piece| piece.area.read(cx).bounds());
-
-                            this.enter(at, true, None, window, cx);
-
-                            if let Some(bounds) = top {
-                                this.scroll_note_to(bounds.top(), 0.08);
-                            }
-                        }))
-                        .into_any_element(),
-                )
+            .filter_map(|(at, piece)| match piece.kind {
+                Kind::Heading(level) => Some((at, level)),
+                _ => None,
             })
             .collect();
-        let none = rows.is_empty();
 
-        div()
-            .id("outline")
-            .w(px(210.))
-            .h_full()
-            .flex_shrink_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(px(1.))
-            .px_2()
-            .py_3()
-            .border_r_1()
-            .border_color(rgba(look.line))
-            .child(self.dim("Outline").px_2().pb_2())
-            .children(rows)
-            .when(none, |this| {
-                this.child(self.dim("Headings show up here").px_2())
+        if headings.is_empty() {
+            return None;
+        }
+
+        let toggle = |icon: &'static str, tip: &'static str, cx: &mut Context<Self>| {
+            self.icon_button("outline-toggle", icon, tip, false)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.outlined = !this.outlined;
+                    cx.notify();
+                }))
+        };
+
+        if !self.outlined {
+            return Some(
+                div()
+                    .absolute()
+                    .left(px(8.))
+                    .top(px(12.))
+                    .child(toggle("icons/outline.svg", "Outline", cx))
+                    .into_any_element(),
+            );
+        }
+
+        // Where the page is now: the last heading over its upper part.
+        let page = self.note_scroll.bounds();
+        let line = page.top() + page.size.height * 0.2;
+        let here = headings
+            .iter()
+            .rev()
+            .find(|(at, _)| {
+                doc.pieces[*at]
+                    .area
+                    .read(cx)
+                    .bounds()
+                    .is_some_and(|bounds| bounds.top() <= line)
             })
-            .into_any_element()
+            .map(|(at, _)| *at);
+        let highest = headings.iter().map(|(_, level)| *level).min().unwrap_or(1);
+        let rows: Vec<AnyElement> = headings
+            .into_iter()
+            .map(|(at, level)| {
+                let title = crate::text_area::without_marks(doc.pieces[at].area.read(cx).text());
+                let on = here == Some(at);
+
+                self.menu_row(format!("outline-{at}"), None, title)
+                    .pl(px(8. + f32::from((level - highest).min(4)) * 12.))
+                    .text_size(px(12.5))
+                    .text_color(rgb(if on { look.ink } else { look.ink2 }))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(doc) = this.doc_mut() {
+                            doc.reveal(at);
+                        }
+
+                        let top = this
+                            .doc()
+                            .and_then(|doc| doc.pieces.get(at))
+                            .and_then(|piece| piece.area.read(cx).bounds());
+
+                        if !this.is_fixed() {
+                            this.enter(at, true, None, window, cx);
+                        }
+
+                        if let Some(bounds) = top {
+                            this.scroll_note_to(bounds.top(), 0.08);
+                        }
+
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        let title = form.title.read(cx).text().trim().to_owned();
+
+        Some(
+            div()
+                .w(px(230.))
+                .h_full()
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .pl(px(8.))
+                .pt(px(12.))
+                .child(toggle("icons/chevrons-left.svg", "Close the outline", cx))
+                .child(
+                    div()
+                        .id("outline")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.))
+                        .pt(px(8.))
+                        .pb_4()
+                        .when(!title.is_empty(), |this| {
+                            this.child(
+                                self.menu_row("outline-title", None, title)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.note_scroll.set_offset(point(px(0.), px(0.)));
+                                        cx.notify();
+                                    })),
+                            )
+                        })
+                        .children(rows),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Everything under the bar of an open document.
@@ -1045,8 +827,9 @@ impl Notebook {
         div()
             .flex_1()
             .min_h_0()
+            .relative()
             .flex()
-            .when(doc.outline, |this| this.child(self.outline(doc, cx)))
+            .children(self.outline(form, doc, cx).filter(|_| self.outlined))
             .child(
                 div()
                     .id("page-body")
@@ -1063,6 +846,8 @@ impl Notebook {
                         this.child(div().h(self.note_scroll.bounds().size.height * 0.5))
                     }),
             )
+            // Over the page, which goes under it.
+            .children(self.outline(form, doc, cx).filter(|_| !self.outlined))
             .into_any_element()
     }
 
@@ -1092,6 +877,19 @@ impl Notebook {
             return None;
         }
 
+        let under = self
+            .chip("words-under", false, div().underline().child("U"))
+            .tooltip(crate::theme::tooltip(
+                "Underline   Ctrl+U",
+                (self.look.raise << 8) | 0xff,
+                self.look.ink,
+                self.look.line2,
+            ))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.format(window, cx, |area, cx| {
+                    area.toggle_mark_around("<u>", "</u>", cx);
+                });
+            }));
         let mark = |id: &'static str,
                     label: gpui::Div,
                     tip: &'static str,
@@ -1180,6 +978,7 @@ impl Notebook {
                 "*",
                 cx,
             ))
+            .child(under)
             .child(mark(
                 "words-strike",
                 div().line_through().child("S"),
@@ -1228,18 +1027,5 @@ impl Notebook {
             .child(comment);
 
         Some(place(bar))
-    }
-
-    /// The button that shows the headings.
-    pub(super) fn outline_button(&self, doc: &Doc, cx: &mut Context<Self>) -> AnyElement {
-        self.icon_button("outline-toggle", "icons/list.svg", "Outline", doc.outline)
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(doc) = this.doc_mut() {
-                    doc.outline = !doc.outline;
-                }
-
-                cx.notify();
-            }))
-            .into_any_element()
     }
 }

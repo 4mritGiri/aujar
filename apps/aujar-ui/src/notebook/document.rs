@@ -11,13 +11,17 @@ use aujar_vault::notes::{
     Note, NoteKind,
     blocks::{self, Block, Kind, Tone},
     files,
+    shape::{Align, Shape},
 };
 use gpui::{
-    App, ClipboardEntry, ClipboardItem, Context, Entity, EntityId, Focusable, FontWeight,
+    App, Bounds, ClipboardEntry, ClipboardItem, Context, Entity, EntityId, Focusable, FontWeight,
     ImageFormat, KeyDownEvent, PathPromptOptions, Pixels, Window, prelude::*, px, rgb,
 };
 use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -37,6 +41,24 @@ pub(super) struct Piece {
     pub(super) area: Entity<TextArea>,
     /// Of a table, the header first.
     pub(super) cells: Vec<Vec<Entity<TextArea>>>,
+    pub(super) shape: Shape,
+}
+
+impl Piece {
+    /// Of a table: its cells without their words, for what is asked of its shape.
+    pub(super) fn bare(&self) -> Block {
+        Block {
+            kind: self.kind.clone(),
+            indent: self.indent,
+            rows: self
+                .cells
+                .iter()
+                .map(|row| vec![String::new(); row.len()])
+                .collect(),
+            shape: self.shape.clone(),
+            ..Block::default()
+        }
+    }
 }
 
 /// What is open at a block.
@@ -48,7 +70,14 @@ pub(super) enum Open {
     Language(usize),
     /// What the selected text's block turns into.
     Turn(usize),
+    /// How the words of the cells picked look, or where they are in their column.
+    CellWords,
+    CellAlign,
 }
+
+/// Where a line of a table or a picture was last drawn: its block, whether it is a column
+/// (or, of a picture, all of the page's width), and which one.
+pub(super) type Laid = Rc<RefCell<HashMap<(usize, bool, usize), Bounds<Pixels>>>>;
 
 pub(super) struct Doc {
     pub(super) pieces: Vec<Piece>,
@@ -57,7 +86,19 @@ pub(super) struct Doc {
     /// The mouse went down in this one, and may drag over others.
     pub(super) from: Option<usize>,
     pub(super) open: Option<Open>,
-    pub(super) outline: bool,
+    /// The menu open beside the block's menu.
+    pub(super) side: Option<super::handle::Side>,
+    /// How large a table the mouse is on in that menu.
+    pub(super) size: (usize, usize),
+    /// Cells of a table that are picked.
+    pub(super) cells: Option<super::grid::Cells>,
+    /// The mouse went down in this cell: its block, row and column.
+    pub(super) cell_from: Option<(usize, usize, usize)>,
+    /// The mouse is on the button that deletes the cells picked.
+    pub(super) doomed: bool,
+    pub(super) laid: Laid,
+    /// Headings whose text is folded away.
+    pub(super) folded: HashSet<EntityId>,
     /// The last field that had the focus.
     pub(super) active: EntityId,
     undo: Vec<Vec<Block>>,
@@ -86,6 +127,7 @@ impl Doc {
                     .iter()
                     .map(|row| row.iter().map(read).collect())
                     .collect(),
+                shape: piece.shape.clone(),
             })
             .collect()
     }
@@ -126,6 +168,55 @@ impl Doc {
         self.spot(self.active).map_or(0, |(at, _)| at)
     }
 
+    /// The blocks under the heading at `at`, down to the next one that is as high.
+    pub(super) fn under(&self, at: usize) -> std::ops::Range<usize> {
+        let Some(Kind::Heading(level)) = self.pieces.get(at).map(|piece| &piece.kind) else {
+            return at..at;
+        };
+        let count = self.pieces[at + 1..]
+            .iter()
+            .take_while(|piece| !matches!(piece.kind, Kind::Heading(other) if other <= *level))
+            .count();
+
+        at + 1..at + 1 + count
+    }
+
+    pub(super) fn is_folded(&self, at: usize) -> bool {
+        self.pieces
+            .get(at)
+            .is_some_and(|piece| self.folded.contains(&piece.area.entity_id()))
+    }
+
+    /// Which blocks are folded away.
+    pub(super) fn hidden(&self) -> Vec<bool> {
+        let mut hidden = vec![false; self.pieces.len()];
+
+        if !self.folded.is_empty() {
+            for at in 0..self.pieces.len() {
+                if self.is_folded(at) {
+                    hidden[self.under(at)].fill(true);
+                }
+            }
+        }
+
+        hidden
+    }
+
+    /// Unfold what the block at `at` is in.
+    pub(super) fn reveal(&mut self, at: usize) {
+        if self.folded.is_empty() {
+            return;
+        }
+
+        for heading in 0..at {
+            if self.is_folded(heading) && self.under(heading).contains(&at) {
+                let id = self.pieces[heading].area.entity_id();
+
+                self.folded.remove(&id);
+            }
+        }
+    }
+
     /// The first and the last picked block.
     pub(super) fn range(&self) -> Option<(usize, usize)> {
         let (a, b) = self.picked?;
@@ -147,7 +238,7 @@ pub(super) fn is_picture(path: &str) -> bool {
 }
 
 /// The picture on the clipboard, and its file name's extension.
-fn picture(item: &ClipboardItem) -> Option<(Vec<u8>, &'static str)> {
+pub(super) fn picture(item: &ClipboardItem) -> Option<(Vec<u8>, &'static str)> {
     item.entries().iter().find_map(|entry| {
         let ClipboardEntry::Image(image) = entry else {
             return None;
@@ -193,6 +284,7 @@ impl Notebook {
             Kind::Heading(4) => (16.5, FontWeight::SEMIBOLD),
             Kind::Heading(_) => (15., FontWeight::BOLD),
             Kind::Code(_) | Kind::Math | Kind::File { .. } => (13., FontWeight::NORMAL),
+            Kind::Table if !cell => (13., FontWeight::NORMAL),
             _ if cell => (14., FontWeight::NORMAL),
             _ => (15.5, FontWeight::NORMAL),
         };
@@ -202,7 +294,7 @@ impl Notebook {
             style.font_family = MONO.into();
         }
 
-        if let Kind::File { .. } = kind {
+        if !cell && matches!(kind, Kind::File { .. } | Kind::Table) {
             style.text = rgb(self.look.ink2).into();
         }
 
@@ -224,7 +316,7 @@ impl Notebook {
             Kind::Callout(_) => ("Good to know\u{2026}".to_owned(), false),
             Kind::Code(_) => ("Code".to_owned(), false),
             Kind::Math => ("e = mc^2".to_owned(), false),
-            Kind::File { .. } => ("Caption".to_owned(), true),
+            Kind::File { .. } | Kind::Table => ("Caption".to_owned(), true),
             _ if only => ("Write, or type / for more".to_owned(), false),
             _ => ("Type / for more".to_owned(), true),
         };
@@ -242,11 +334,20 @@ impl Notebook {
 
     fn piece(&self, block: &Block, window: &mut Window, cx: &mut Context<Self>) -> Piece {
         let ink = self.look.rich_ink();
-        let field = |text: &str, cell: bool, window: &mut Window, cx: &mut Context<Self>| {
-            let mut style = self.look_of(&block.kind, cell, cx);
+        // Of a cell: whether it is a header, and where its words are.
+        let field = |text: &str,
+                     cell: Option<(bool, Align)>,
+                     window: &mut Window,
+                     cx: &mut Context<Self>| {
+            let mut style = self.look_of(&block.kind, cell.is_some(), cx);
+            let align = cell.map_or(Align::Auto, |(_, align)| align);
 
-            if cell {
+            if let Some((header, _)) = cell {
                 style.line_height = px(21.);
+
+                if header {
+                    style.font_weight = FontWeight::SEMIBOLD;
+                }
             }
 
             let area = cx.new(|cx| {
@@ -254,18 +355,27 @@ impl Notebook {
                     .editable(true)
                     .rich(ink)
                     .part()
+                    .hugging(matches!(align, Align::Center | Align::Right))
             });
 
             cx.subscribe_in(&area, window, Self::on_field).detach();
             area
         };
-        let area = field(&block.text, false, window, cx);
+        let area = field(&block.text, None, window, cx);
+        let shape = &block.shape;
         let cells = block
             .rows
             .iter()
-            .map(|row| {
+            .enumerate()
+            .map(|(r, row)| {
                 row.iter()
-                    .map(|text| field(text, true, window, cx))
+                    .enumerate()
+                    .map(|(c, text)| {
+                        let header = (r == 0 && !shape.no_header) || (c == 0 && shape.side);
+                        let align = shape.aligns.get(c).copied().unwrap_or_default();
+
+                        field(text, Some((header, align)), window, cx)
+                    })
                     .collect()
             })
             .collect();
@@ -274,6 +384,7 @@ impl Notebook {
             indent: block.indent,
             area,
             cells,
+            shape: block.shape.clone(),
         };
 
         self.dress(&piece, false, cx);
@@ -320,7 +431,13 @@ impl Notebook {
             picked: None,
             from: None,
             open: None,
-            outline: false,
+            side: None,
+            size: (0, 0),
+            cells: None,
+            cell_from: None,
+            doomed: false,
+            laid: Laid::default(),
+            folded: HashSet::new(),
             undo: Vec::new(),
             redo: Vec::new(),
             now: blocks,
@@ -363,6 +480,7 @@ impl Notebook {
             doc.pieces = pieces;
             doc.picked = None;
             doc.open = None;
+            doc.cells = None;
 
             if doc.spot(doc.active).is_none()
                 && let Some(piece) = doc.pieces.get(head).or(doc.pieces.last())
@@ -373,7 +491,7 @@ impl Notebook {
     }
 
     /// Replace the blocks `from..to`; returns where they end now.
-    fn put_blocks(
+    pub(super) fn put_blocks(
         &mut self,
         range: std::ops::Range<usize>,
         blocks: &[Block],
@@ -406,7 +524,7 @@ impl Notebook {
 
     /// The document changed: a step to undo, and saved soon. Letters typed in a row in one
     /// field are one step.
-    fn doc_changed(&mut self, typed: Option<EntityId>, cx: &mut Context<Self>) {
+    pub(super) fn doc_changed(&mut self, typed: Option<EntityId>, cx: &mut Context<Self>) {
         let Some(doc) = self.form.as_mut().and_then(|form| form.doc.as_mut()) else {
             return;
         };
@@ -463,10 +581,20 @@ impl Notebook {
 
     // ---- Going around ----------------------------------------------------------------------
 
-    fn focus_area(&mut self, area: &Entity<TextArea>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn focus_area(
+        &mut self,
+        area: &Entity<TextArea>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(doc) = self.doc_mut() {
             doc.active = area.entity_id();
             doc.picked = None;
+            doc.cells = None;
+
+            if let Some((at, _)) = doc.spot(area.entity_id()) {
+                doc.reveal(at);
+            }
         }
 
         window.focus(&area.focus_handle(cx), cx);
@@ -515,7 +643,13 @@ impl Notebook {
         }
     }
 
-    fn put_caret(&mut self, at: usize, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn put_caret(
+        &mut self,
+        at: usize,
+        offset: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(area) = self
             .doc()
             .and_then(|doc| doc.pieces.get(at))
@@ -539,6 +673,7 @@ impl Notebook {
 
             doc.picked = Some((from.min(last), to.min(last)));
             doc.open = None;
+            doc.cells = None;
         }
 
         window.focus(&self.focus_handle, cx);
@@ -569,6 +704,27 @@ impl Notebook {
             } else {
                 Some(index + step).filter(|index| *index < cells.len() * columns)
             };
+
+            // Merged cells are one: past those that have no words of their own.
+            let bare = doc.pieces[at].bare();
+            let mut next = next;
+
+            while let Some(index) = next {
+                let (r, c) = (index / columns, index % columns);
+                let covered = bare
+                    .merged_at(r, c)
+                    .is_some_and(|area| (area.row, area.column) != (r, c));
+
+                if !covered {
+                    break;
+                }
+
+                next = if back {
+                    index.checked_sub(step)
+                } else {
+                    Some(index + step).filter(|index| *index < cells.len() * columns)
+                };
+            }
 
             if let Some(next) = next {
                 let area = cells[next / columns][next % columns].clone();
@@ -657,6 +813,7 @@ impl Notebook {
                 }
 
                 self.look_for_slash(area, cx);
+                self.look_again(false, cx);
                 self.center_caret(window, cx);
                 cx.notify();
             }
@@ -730,7 +887,7 @@ impl Notebook {
 
     fn set_kind(&mut self, at: usize, kind: Kind, cx: &mut Context<Self>) {
         if let Some(piece) = self.doc_mut().and_then(|doc| doc.pieces.get_mut(at)) {
-            if !kind.is_list() {
+            if kind.is_list() != piece.kind.is_list() {
                 piece.indent = 0;
             }
 
@@ -1017,30 +1174,9 @@ impl Notebook {
         self.doc_changed(None, cx);
     }
 
-    fn last_block(&self) -> usize {
+    pub(super) fn last_block(&self) -> usize {
         self.doc()
             .map_or(0, |doc| doc.pieces.len().saturating_sub(1))
-    }
-
-    /// An empty paragraph under block `at`, with the menu of `/` open.
-    pub(super) fn add_under(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let empty = self.doc().is_some_and(|doc| {
-            doc.pieces.get(at).is_some_and(|piece| {
-                piece.kind == Kind::Text && piece.area.read(cx).text().is_empty()
-            })
-        });
-        let to = if empty { at } else { at + 1 };
-
-        if !empty {
-            self.put_blocks(to..to, &[Block::default()], window, cx);
-        }
-
-        self.enter(to, false, None, window, cx);
-
-        if let Some(area) = self.doc().and_then(Doc::field).cloned() {
-            // Its event opens the menu.
-            area.update(cx, |area, cx| area.insert("/", cx));
-        }
     }
 
     pub(super) fn copy_blocks(&mut self, cx: &mut Context<Self>) {
@@ -1053,6 +1189,11 @@ impl Notebook {
 
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
+    }
+
+    pub(super) fn cut_blocks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.copy_blocks(cx);
+        self.drop_blocks(window, cx);
     }
 
     /// The picture `old` of the open note is the file `new` now.
@@ -1147,6 +1288,12 @@ impl Notebook {
                 first.kind.is_list() && piece.kind.is_list() && piece.indent > first.indent
             })
             .count();
+        // A folded heading all of what is under it.
+        let under = if doc.is_folded(from) {
+            doc.under(from).len()
+        } else {
+            under
+        };
         let end = from + 1 + under;
 
         if (from..end).contains(&to) {
@@ -1162,11 +1309,15 @@ impl Notebook {
         cx.notify();
     }
 
-    /// Put list items further in, or (`back`) out.
-    fn indent(&mut self, range: std::ops::Range<usize>, back: bool, cx: &mut Context<Self>) {
+    /// Put blocks further in, or (`back`) out: list items at most one deeper than the one above.
+    pub(super) fn indent(
+        &mut self,
+        range: std::ops::Range<usize>,
+        back: bool,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(doc) = self.doc_mut() {
             for at in range {
-                // At most one deeper than the item above.
                 let most = at
                     .checked_sub(1)
                     .and_then(|above| doc.pieces.get(above))
@@ -1174,7 +1325,9 @@ impl Notebook {
                     .map_or(0, |above| above.indent + 1)
                     .min(DEEPEST);
 
-                if let Some(piece) = doc.pieces.get_mut(at).filter(|piece| piece.kind.is_list()) {
+                if let Some(piece) = doc.pieces.get_mut(at) {
+                    let most = if piece.kind.is_list() { most } else { DEEPEST };
+
                     piece.indent = if back {
                         piece.indent.saturating_sub(1)
                     } else {
@@ -1225,93 +1378,6 @@ impl Notebook {
         }
 
         self.doc_changed(None, cx);
-    }
-
-    // ---- Tables ----------------------------------------------------------------------------
-
-    /// Change the cells of the table at `at`, through its block.
-    fn table(
-        &mut self,
-        at: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        change: impl FnOnce(&mut Vec<Vec<String>>),
-    ) {
-        let Some(mut block) = self
-            .doc()
-            .and_then(|doc| doc.blocks(cx).into_iter().nth(at))
-        else {
-            return;
-        };
-
-        change(&mut block.rows);
-
-        if block.rows.first().is_none_or(Vec::is_empty) {
-            self.put_blocks(at..at + 1, &[], window, cx);
-            self.enter(at.min(self.last_block()), false, None, window, cx);
-        } else {
-            self.put_blocks(at..at + 1, &[block], window, cx);
-        }
-
-        self.doc_changed(None, cx);
-        cx.notify();
-    }
-
-    pub(super) fn add_table_row(
-        &mut self,
-        at: usize,
-        row: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.table(at, window, cx, |rows| {
-            let columns = rows.first().map_or(1, Vec::len);
-
-            rows.insert(row.min(rows.len()), vec![String::new(); columns]);
-        });
-    }
-
-    pub(super) fn add_table_column(
-        &mut self,
-        at: usize,
-        column: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.table(at, window, cx, |rows| {
-            for row in rows {
-                row.insert(column.min(row.len()), String::new());
-            }
-        });
-    }
-
-    /// Take a row out; without a header there is no table.
-    pub(super) fn drop_table_row(
-        &mut self,
-        at: usize,
-        row: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.table(at, window, cx, |rows| {
-            if row < rows.len() {
-                rows.remove(row);
-            }
-        });
-    }
-
-    pub(super) fn drop_table_column(
-        &mut self,
-        at: usize,
-        column: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.table(at, window, cx, |rows| {
-            for row in rows.iter_mut().filter(|row| column < row.len()) {
-                row.remove(column);
-            }
-        });
     }
 
     /// Tab in a table goes to the next cell, in a list further in, in code it is spaces.
@@ -1376,6 +1442,10 @@ impl Notebook {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.cells_key(event, window, cx) {
+            return true;
+        }
+
         let Some(doc) = self.doc() else {
             return false;
         };
@@ -1428,10 +1498,7 @@ impl Notebook {
             "up" | "left" | "down" | "right" => {}
             "a" if command => self.pick(0, last, window, cx),
             "c" if command => self.copy_blocks(cx),
-            "x" if command => {
-                self.copy_blocks(cx);
-                self.drop_blocks(window, cx);
-            }
+            "x" if command => self.cut_blocks(window, cx),
             "z" | "y" if command => self.doc_step(shift || key == "y", window, cx),
             "backspace" | "delete" => self.drop_blocks(window, cx),
             // The menu of a block first.
@@ -1636,37 +1703,5 @@ impl Notebook {
 
         self.note_changed(cx);
         self.focus_text(window, cx);
-    }
-
-    /// Find and replace works on the text: show a document as Markdown for as long.
-    pub(super) fn show_source(
-        &mut self,
-        source: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(form) = &self.form else {
-            return;
-        };
-
-        if form.note.kind != NoteKind::Document || form.doc.is_none() == source {
-            return;
-        }
-
-        let note = form.note(cx);
-        let doc = if source {
-            None
-        } else {
-            self.make_doc(&note, window, cx)
-        };
-
-        if let Some(form) = self.form.as_mut() {
-            if source {
-                form.text
-                    .update(cx, |area, cx| area.set_text(note.text, cx));
-            }
-
-            form.doc = doc;
-        }
     }
 }

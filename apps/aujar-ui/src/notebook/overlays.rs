@@ -1,12 +1,16 @@
 //! What opens above the window: the command palette, the map of links, the password generator,
 //! the shortcuts, the stash, the menu of `/`, questions, messages, and the cover.
 
-use super::{Notebook, feed::EntryKind, look::corners, page::TURNS};
-use crate::{support::vault_session, text_area::TextArea, theme::rounded_px};
+use super::{Confirm, Notebook, feed::EntryKind, look::corners, page::TURNS, prefs::Section};
+use crate::{
+    support::{text::first_chars, vault_session},
+    text_area::TextArea,
+    theme::rounded_px,
+};
 use aujar_vault::{
     Kind, Secret, generate,
     notes::{
-        Note, NoteKind,
+        Note, NoteKind, Place,
         blocks::{self, Block},
         stash::Stash,
     },
@@ -106,7 +110,7 @@ impl Overlays {
 type Act = fn(&mut Notebook, &mut Window, &mut Context<Notebook>);
 
 /// What the palette can do: the name, its shortcut, and the thing itself.
-const COMMANDS: [(&str, &str, Act); 39] = [
+const COMMANDS: [(&str, &str, Act); 43] = [
     ("New Quick Note", "Ctrl+N", |this, window, cx| {
         this.create(false, window, cx);
     }),
@@ -153,7 +157,7 @@ const COMMANDS: [(&str, &str, Act); 39] = [
     ("Go to Trash", "", |this, window, cx| {
         this.go(super::Page::Trash, window, cx);
     }),
-    ("Toggle Sidebar", "Ctrl+\\", |this, _, _| {
+    ("Toggle Sidebar", "Ctrl+Alt+B", |this, _, _| {
         this.sidebar = !this.sidebar;
     }),
     ("Toggle Focus Mode", "Ctrl+Shift+Enter", |this, _, _| {
@@ -164,6 +168,12 @@ const COMMANDS: [(&str, &str, Act); 39] = [
     }),
     ("Toggle Stash", "Alt+S", |this, window, cx| {
         this.toggle_stash(window, cx);
+    }),
+    ("Split Right", "", |this, window, cx| {
+        this.split_tab(this.tab, super::layout::Side::Right, window, cx);
+    }),
+    ("Split Down", "", |this, window, cx| {
+        this.split_tab(this.tab, super::layout::Side::Down, window, cx);
     }),
     ("Toggle Diagram & Sketch Pad", "", |this, _, cx| {
         this.keep_words(cx);
@@ -240,9 +250,47 @@ const COMMANDS: [(&str, &str, Act); 39] = [
     ("Change Master Password", "", |this, window, cx| {
         this.change_master(window, cx);
     }),
+    ("Settings", "Ctrl+,", |this, window, cx| {
+        this.open_prefs(Section::General, window, cx);
+    }),
+    ("What Is New", "", |this, window, cx| {
+        this.open_prefs(Section::Changes, window, cx);
+    }),
     ("Keyboard Shortcuts", "Ctrl+/", |this, _, _| {
         this.over.toggle(Dialog::Keys);
     }),
+];
+
+/// The window's shortcuts.
+pub(super) const KEYS: [(&str, &str); 28] = [
+    ("Command palette", "Ctrl+K"),
+    ("New quick note", "Ctrl+N"),
+    ("New login", "Ctrl+Shift+N"),
+    ("Filter the list (no note open)", "Ctrl+F"),
+    ("Find and replace (in a note)", "Ctrl+F, Ctrl+H"),
+    ("Reading mode", "Ctrl+Alt+V"),
+    ("Typewriter mode", "Alt+Shift+T"),
+    ("Paragraph focus", "Ctrl+Shift+F"),
+    ("Focus mode", "Ctrl+Shift+Enter"),
+    ("Zoom, turn, edit (a picture)", "+ - 0 1, R, E"),
+    ("Save now", "Ctrl+S"),
+    ("Show or hide the sidebar", "Ctrl+Alt+B"),
+    ("Settings", "Ctrl+,"),
+    ("Stash", "Alt+S"),
+    ("Lock or unlock the vault", "Ctrl+L"),
+    ("Hide everything", "Shift+Esc"),
+    ("Bold, italic, underline (in a note)", "Ctrl+B, I, U"),
+    ("Undo, redo (in a note)", "Ctrl+Z, Ctrl+Y"),
+    ("More (in a note)", "/"),
+    ("Next field, or further in (in a list)", "Tab"),
+    ("Move a block (in a document)", "Ctrl+Shift+Up, Down"),
+    ("Pick every block (in a document)", "Ctrl+A twice"),
+    ("Tools (on a board)", "V H R D O A L P T N E"),
+    ("Move, zoom (on a board)", "Space+drag, Ctrl+scroll"),
+    ("All other keys (on a board)", "?"),
+    ("Close what is open, or go up", "Esc"),
+    ("New tab, next tab", "Ctrl+T, Ctrl+Tab"),
+    ("Close the tab, or the window", "Ctrl+W"),
 ];
 
 /// What `/` offers in a note written as Markdown, and in a document.
@@ -825,38 +873,12 @@ impl Notebook {
     // ---- The shortcuts ---------------------------------------------------------------------
 
     fn keys(&self, cx: &mut Context<Self>) -> AnyElement {
-        const KEYS: [(&str, &str); 26] = [
-            ("Command palette", "Ctrl+K"),
-            ("New quick note", "Ctrl+N"),
-            ("New login", "Ctrl+Shift+N"),
-            ("Filter the list (no note open)", "Ctrl+F"),
-            ("Find and replace (in a note)", "Ctrl+F, Ctrl+H"),
-            ("Reading mode", "Ctrl+Alt+V"),
-            ("Typewriter mode", "Alt+Shift+T"),
-            ("Paragraph focus", "Ctrl+Shift+F"),
-            ("Focus mode", "Ctrl+Shift+Enter"),
-            ("Zoom, turn, edit (a picture)", "+ - 0 1, R, E"),
-            ("Save now", "Ctrl+S"),
-            ("Show or hide the sidebar", "Ctrl+\\"),
-            ("Stash", "Alt+S"),
-            ("Lock or unlock the vault", "Ctrl+L"),
-            ("Hide everything", "Shift+Esc"),
-            ("Bold, italic (in a note)", "Ctrl+B, Ctrl+I"),
-            ("Undo, redo (in a note)", "Ctrl+Z, Ctrl+Y"),
-            ("More (in a note)", "/"),
-            ("Next field, or further in (in a list)", "Tab"),
-            ("Move a block (in a document)", "Ctrl+Shift+Up, Down"),
-            ("Pick every block (in a document)", "Ctrl+A twice"),
-            ("Tools (on a board)", "V H R D O A L P T N E"),
-            ("Move, zoom (on a board)", "Space+drag, Ctrl+scroll"),
-            ("Close what is open, or go up", "Esc"),
-            ("New tab, next tab", "Ctrl+T, Ctrl+Tab"),
-            ("Close the tab, or the window", "Ctrl+W"),
-        ];
-
         self.dialog_box("Keyboard Shortcuts", "", 440., cx)
             .child(
                 div()
+                    .id("keys-list")
+                    .max_h(px((self.tall - 60.).max(200.)))
+                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .gap(px(7.))
@@ -866,6 +888,7 @@ impl Notebook {
                     .children(KEYS.map(|(name, key)| {
                         div()
                             .flex()
+                            .flex_shrink_0()
                             .items_center()
                             .justify_between()
                             .child(name)
@@ -1071,7 +1094,7 @@ impl Notebook {
             .collect();
         let empty = cards.is_empty();
 
-        corners(div(), [0., 0., self.corner, 0.])
+        corners(div(), self.round([0., 0., self.corner, 0.]))
             .occlude()
             .absolute()
             .top(px(46.))
@@ -1208,7 +1231,7 @@ impl Notebook {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let look = self.look;
-        let at = self.form.as_ref()?.area().read(cx).caret_point()?;
+        let at = self.form.as_ref()?.area().read(cx).caret_point()? - self.origin();
         let rows: Vec<AnyElement> = slash_rows(&slash.query, self.doc().is_some())
             .into_iter()
             .enumerate()
@@ -1237,7 +1260,7 @@ impl Notebook {
                     .into_any_element()
             })
             .collect();
-        let size = window.viewport_size();
+        let size = self.room(window);
         let height = px((rows.len() as f32 * 28. + 12.).min(SLASH_HEIGHT));
         // Above the line when there is no room under it.
         let top = if at.y + height + px(12.) > size.height {
@@ -1268,8 +1291,59 @@ impl Notebook {
 
     // ---- Questions, messages, the cover ----------------------------------------------------
 
+    /// The title over a question about deleting, and how much is inside what goes.
+    fn what_goes(&self, confirm: &Confirm) -> Option<(String, Option<String>)> {
+        let documents = |folder: &str| {
+            let count = self
+                .notes
+                .all()
+                .iter()
+                .filter(|note| note.place != Place::Trash && note.is_in(folder))
+                .count();
+
+            match count {
+                0 => None,
+                1 => Some("1 document".to_owned()),
+                count => Some(format!("{count} documents")),
+            }
+        };
+
+        Some(match confirm {
+            Confirm::TrashNote(id) => {
+                let name = first_chars(self.notes.get(id)?.heading(), 60);
+
+                (format!("Delete \u{201c}{name}\u{201d}?"), None)
+            }
+            Confirm::TrashItem(_) => ("Delete this entry?".to_owned(), None),
+            Confirm::TrashFolder(folder) => {
+                let name = folder.rsplit('/').next().unwrap_or(folder);
+
+                (format!("Delete {name}?"), documents(folder))
+            }
+            Confirm::TrashMany(things) => (
+                match things.len() {
+                    1 => "Delete 1 item?".to_owned(),
+                    count => format!("Delete {count} items?"),
+                },
+                None,
+            ),
+            _ => return None,
+        })
+    }
+
     fn question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (question, verb) = self.confirm.as_ref()?.text();
+        let confirm = self.confirm.as_ref()?;
+        let (question, verb) = confirm.text();
+        let about = self.what_goes(confirm);
+        let title = about.as_ref().map(|(title, _)| title.clone());
+        let question = match about.and_then(|(_, inside)| inside) {
+            Some(inside) => format!(
+                "This includes the {inside} inside. Deleted items will be moved to the Trash \
+                 and permanently deleted after 7 days."
+            ),
+            None => question,
+        };
+        let titled = title.is_some();
 
         Some(
             self.raised(14.)
@@ -1280,9 +1354,23 @@ impl Notebook {
                 .gap_4()
                 .child(
                     div()
-                        .text_size(px(14.))
-                        .line_height(px(21.))
-                        .child(question),
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .children(title.map(|title| {
+                            div()
+                                .text_size(px(16.))
+                                .line_height(px(22.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(title)
+                        }))
+                        .child(
+                            div()
+                                .text_size(px(if titled { 13. } else { 14. }))
+                                .line_height(px(20.))
+                                .when(titled, |this| this.text_color(rgb(self.look.ink2)))
+                                .child(question),
+                        ),
                 )
                 .child(
                     div()
@@ -1296,7 +1384,7 @@ impl Notebook {
                                 cx.notify();
                             },
                         )))
-                        .child(self.danger_button("yes", verb).on_click(
+                        .child(self.delete_button("yes", verb).on_click(
                             cx.listener(|this, _, window, cx| this.confirmed(window, cx)),
                         )),
                 )
@@ -1324,7 +1412,10 @@ impl Notebook {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    if this.confirm.take().is_none() && !this.close_row() {
+                    if this.confirm.take().is_none()
+                        && this.moving.take().is_none()
+                        && !this.close_row()
+                    {
                         this.over.close();
                     }
 
@@ -1387,10 +1478,12 @@ impl Notebook {
         }
 
         layers.extend(self.words_bar(window, cx));
+        layers.extend(self.cells_bar(cx));
+        layers.extend(self.picture_bar(cx));
 
         if self.menu && (!self.focus || self.in_gallery()) {
             let right = if self.in_gallery() {
-                f32::from(window.viewport_size().width) - 10.
+                f32::from(self.room(window).width) - 10.
             } else {
                 self.list_left(window) + self.list_px()
             };
@@ -1419,6 +1512,10 @@ impl Notebook {
         }
 
         layers.extend(self.picture_viewer(window, cx));
+
+        if let Some(moving) = self.moving_dialog(window, cx) {
+            layers.push(self.modal(moving, false, cx));
+        }
 
         if let Some(question) = self.question(cx) {
             layers.push(self.modal(question, false, cx));

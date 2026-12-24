@@ -40,6 +40,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   menu picks many things at once, shows all its pictures and files, takes it out of the sidebar,
   and keeps a one-way Markdown copy in a cloud folder. Sixteen demo folders can be added to look
   around in.
+- **Notes: settings, a folder tree and folders that open.** Settings, over the vault's lock in the
+  sidebar (Ctrl+,), has what the window opens on, its theme, the kind and width of new notes, the
+  writing modes, instructions for AI agents, the shortcuts, the cloud copy, the vault's times, the
+  Trash, this changelog and where files are kept. A folder in the sidebar opens to the folders and
+  notes in it, with **…** and **+** under the mouse. The pages of a folder on Home come out of it
+  under the mouse. Ctrl+Alt+B slides the sidebar in and out (Ctrl+\ still does).
+- **Notes: split windows, tabs to drag, and more tools in documents.** A tab can be dragged, pinned,
+  dropped at any side of the window or of a part of it to split that, as often as there is room,
+  or opened in its own window. The menu of a card (**…** or a right click) also has Open to the
+  Side, Comments and an order for that folder alone, and Move to asks for the place in a window
+  with a search and the folder tree. A folder opens under the mouse. Documents have a
+  menu on each block, a panel for find and replace, an outline, tools over a picture, and tools for
+  the picked columns, rows and cells of a table.
+- **Notes: boards like Excalidraw's.** Things look drawn by hand and can be turned, grouped, flipped,
+  lined up, locked and linked. New: frames, pictures, draw to shape, bucket, lasso, laser pointer, a
+  library, find on the board, flowcharts from Mermaid text and with Ctrl+arrow keys, snapping and a
+  grid, zen and view mode, a command palette, and export as PNG, SVG or `.excalidraw`.
 - **Change the global shortcuts in Settings.** Settings › General › Global shortcuts lists the
   launcher, Snip, Text Extractor, Screen Ruler, clipboard history and Color Picker keys: click
   Change and press the new keys. Keys another Aujar shortcut already uses, or that would fire
@@ -192,6 +209,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   in the settings.
 
 ### Fixed
+- **Copied pictures came out empty in other programs on Linux.** A snip, a picture from the clipboard
+  history or one from a note was only on the clipboard for Aujar itself. Other programs now get it.
 - **Words in SVG previews.** On a system without Arial (most Linux ones) the text in an SVG picture
   was left out of its preview. It is drawn with a font that is there.
 - **Windows: clicking in the Applications grid crashed the launcher** ("attempt to subtract

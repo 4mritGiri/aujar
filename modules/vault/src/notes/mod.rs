@@ -1,6 +1,7 @@
 //! Notes and checklists, like Google Keep's: colors, labels, pins, an archive, a trash that
 //! empties itself, and reminders. One JSON file, readable by its owner only, not encrypted.
 
+pub mod arrange;
 pub mod blocks;
 pub mod board;
 pub mod database;
@@ -8,9 +9,12 @@ pub mod diff;
 pub mod files;
 pub mod history;
 pub mod library;
+pub mod mermaid;
 pub mod mirror;
+pub mod shape;
 pub mod sketch;
 pub mod stash;
+pub mod stock;
 pub mod takeout;
 
 use crate::{disk, new_id};
@@ -309,6 +313,15 @@ impl Note {
     /// The text as one reads it: a database is a table in Markdown, a board its words.
     pub fn words(&self) -> Cow<'_, str> {
         let read = match self.kind {
+            NoteKind::Document if self.text.lines().any(shape::is_note) => {
+                let lines: Vec<&str> = self
+                    .text
+                    .lines()
+                    .filter(|line| !shape::is_note(line))
+                    .collect();
+
+                return Cow::Owned(lines.join("\n"));
+            }
             NoteKind::Markdown | NoteKind::Document => return Cow::Borrowed(&self.text),
             _ if self.text.trim().is_empty() => return Cow::Borrowed(""),
             NoteKind::Database => {
@@ -341,7 +354,7 @@ impl Note {
             .chain(self.text.lines())
             .chain(self.checks.iter().map(|check| check.text.as_str()))
             .map(str::trim)
-            .find(|line| !line.is_empty())
+            .find(|line| !line.is_empty() && !shape::is_note(line))
             .unwrap_or("Empty note")
     }
 
@@ -514,11 +527,33 @@ struct Marks {
     /// Left out of the sidebar.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     unlisted: Vec<String>,
+    /// Those whose notes have an order of their own.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    by_edit: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    by_date: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    by_title: Vec<String>,
+}
+
+/// The order of the notes in a folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    Edited,
+    Created,
+    Title,
 }
 
 impl Marks {
-    fn all(&mut self) -> [&mut Vec<String>; 3] {
-        [&mut self.pins, &mut self.locks, &mut self.unlisted]
+    fn all(&mut self) -> [&mut Vec<String>; 6] {
+        [
+            &mut self.pins,
+            &mut self.locks,
+            &mut self.unlisted,
+            &mut self.by_edit,
+            &mut self.by_date,
+            &mut self.by_title,
+        ]
     }
 }
 
@@ -822,6 +857,31 @@ impl Notes {
 
     pub fn pin_folder(&mut self, folder: &str, on: bool) -> io::Result<()> {
         self.change_file(|file| set(&mut file.marks.pins, folder, on))
+    }
+
+    /// The order chosen for the notes directly in `folder`, if one was.
+    pub fn folder_order(&self, folder: &str) -> Option<Order> {
+        let has = |list: &[String]| list.iter().any(|known| known == folder);
+
+        if has(&self.marks.by_edit) {
+            Some(Order::Edited)
+        } else if has(&self.marks.by_date) {
+            Some(Order::Created)
+        } else if has(&self.marks.by_title) {
+            Some(Order::Title)
+        } else {
+            None
+        }
+    }
+
+    pub fn order_folder(&mut self, folder: &str, order: Option<Order>) -> io::Result<()> {
+        self.change_file(|file| {
+            let marks = &mut file.marks;
+
+            set(&mut marks.by_edit, folder, order == Some(Order::Edited));
+            set(&mut marks.by_date, folder, order == Some(Order::Created));
+            set(&mut marks.by_title, folder, order == Some(Order::Title));
+        })
     }
 
     /// Whether `folder` or one around it is locked.
@@ -1191,6 +1251,27 @@ mod tests {
         notes.edit(&id, None, |note| note.locked = true).unwrap();
         assert!(notes.trash_folder("Work", 2).is_err());
         assert_eq!(Notes::open(&path).unwrap().get(&id).unwrap().text, "b!");
+    }
+
+    #[test]
+    fn a_folder_can_have_an_order_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.json");
+        let mut notes = Notes::open(&path).unwrap();
+
+        notes.add_folder("Work").unwrap();
+        assert_eq!(notes.folder_order("Work"), None);
+        notes.order_folder("Work", Some(Order::Title)).unwrap();
+        notes.order_folder("Work", Some(Order::Created)).unwrap();
+        // It goes where the folder goes, and is kept.
+        notes.move_folder("Work", "Job").unwrap();
+
+        let mut notes = Notes::open(&path).unwrap();
+
+        assert_eq!(notes.folder_order("Work"), None);
+        assert_eq!(notes.folder_order("Job"), Some(Order::Created));
+        notes.order_folder("Job", None).unwrap();
+        assert_eq!(notes.folder_order("Job"), None);
     }
 
     #[test]

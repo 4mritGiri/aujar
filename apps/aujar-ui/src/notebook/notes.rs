@@ -11,7 +11,7 @@ use crate::{
 };
 use aujar_vault::{
     Item, Kind, Secret,
-    notes::{Check, Color, Note, NoteKind, Paper, Place, clean_folder, library, takeout},
+    notes::{Check, Color, Note, NoteKind, Paper, Place, Width, clean_folder, library, takeout},
 };
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, Focusable, FontWeight, PathPromptOptions,
@@ -124,7 +124,7 @@ impl NoteForm {
 
         match &self.data {
             Some(Data::Db(db)) => fields.extend(db.fields()),
-            Some(Data::Board(board)) => fields.extend(board.field()),
+            Some(Data::Board(board)) => fields.extend(board.fields()),
             _ => {}
         }
 
@@ -222,6 +222,11 @@ impl Notebook {
         self.start_note(
             Note {
                 kind,
+                width: if kind == NoteKind::Document {
+                    super::prefs::page_width(self.settings.notes.width)
+                } else {
+                    Width::default()
+                },
                 ..Note::default()
             },
             window,
@@ -284,7 +289,12 @@ impl Notebook {
             &note.title,
             "Title",
             false,
-            (28., FontWeight::SEMIBOLD),
+            // The one of a board is in the bar above it.
+            if note.kind == NoteKind::Board {
+                (13., FontWeight::SEMIBOLD)
+            } else {
+                (28., FontWeight::SEMIBOLD)
+            },
             window,
             cx,
         );
@@ -825,7 +835,26 @@ impl Notebook {
     fn note_head(&self, form: &NoteForm, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
         let place = form.note.place;
-        let mut head = if self.in_gallery() {
+        let mut head = if form.note.kind == NoteKind::Board {
+            let bar = self.head_bar();
+
+            if self.in_gallery() {
+                bar.child(self.crumbs(Some(String::new()), cx))
+                    .child(self.icon("icons/chevron-right.svg", 12., look.ink3))
+            } else {
+                bar.child(self.icon(kind_icon(NoteKind::Board), 14., look.ink2))
+            }
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px(px(6.))
+                    .child(form.title.clone()),
+            )
+            .when(self.is_open_locked(), |this| {
+                this.child(self.icon("icons/lock.svg", 13., look.ink3))
+            })
+        } else if self.in_gallery() {
             let title = form.title.read(cx).text().trim().to_owned();
             let title = if title.is_empty() {
                 form.note.kind.label().to_owned()
@@ -840,10 +869,6 @@ impl Notebook {
                     this.child(self.icon("icons/lock.svg", 13., look.ink3))
                 })
         };
-
-        if let Some(doc) = &form.doc {
-            head = head.child(self.outline_button(doc, cx));
-        }
 
         if let (Place::Trash, Some(id)) = (place, form.id.clone()) {
             let gone = id.clone();
@@ -917,6 +942,13 @@ impl Notebook {
 
                     cx.notify();
                 })),
+            );
+        }
+
+        if form.note.kind == NoteKind::Board {
+            head = head.child(
+                self.icon_button("board-find", "icons/search.svg", "Find   Ctrl+F", false)
+                    .on_click(cx.listener(|this, _, window, cx| this.find_on_board(window, cx))),
             );
         }
 
@@ -1490,7 +1522,16 @@ impl Notebook {
             .flex_col()
             .when_some(look.tint(form.note.color), |this, tint| this.bg(tint))
             .child(self.note_head(form, cx))
-            .child(body)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(body)
+                    .children(form.find.as_ref().map(|find| self.find_panel(find, cx))),
+            )
             .children(form.tray.map(|tray| self.tray(form, tray, cx)))
             .child(self.note_foot(form, cx))
             .into_any_element()
@@ -1555,7 +1596,6 @@ impl Notebook {
             .when(!trashed && !fixed, |this| {
                 this.child(self.format_bar(form, cx))
             })
-            .children(form.find.as_ref().map(|find| self.find_bar(find, cx)))
             .child(
                 div()
                     .id("note-body")

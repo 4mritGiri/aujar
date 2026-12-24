@@ -67,6 +67,10 @@ const fn mix_white(color: u32, percent: u32) -> u32 {
         | channel(color, 0, percent)
 }
 
+/// The typeface that looks written by hand, on boards: Kalam, which has Nepali letters too.
+pub const HAND: &str = "Kalam";
+pub static HAND_BYTES: &[u8] = include_bytes!("../assets/fonts/Kalam-Regular.ttf");
+
 /// A monospace font every desktop has.
 pub const MONO: &str = if cfg!(windows) {
     "Consolas"

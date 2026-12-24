@@ -9,8 +9,8 @@ use crate::{
 use aujar_config::{Settings, Theme};
 use aujar_vault::notes::Color;
 use gpui::{
-    AnyElement, App, BoxShadow, Div, FontWeight, MouseButton, SharedString, Stateful, div, point,
-    prelude::*, px, rgb, rgba, svg,
+    AnimationPhase, AnyElement, App, BoxShadow, Div, FontWeight, MouseButton, SharedString,
+    SpringAnimation, SpringConfig, Stateful, div, point, prelude::*, px, rgb, rgba, svg,
 };
 
 /// Plain colors are `0xRRGGBB`; those that let the surface below through are `0xRRGGBBAA`.
@@ -160,6 +160,11 @@ pub(super) fn corners<E: gpui::Styled>(mut element: E, radii: [f32; 4]) -> E {
     element
 }
 
+/// How something slides or lifts to where it is, or back: quick, and hardly past the end.
+pub(super) fn spring(on: bool) -> SpringAnimation<AnimationPhase> {
+    SpringAnimation::new(SpringConfig::new(420., 36., 1.)).to(AnimationPhase::from(on))
+}
+
 impl Notebook {
     pub(super) fn icon(
         &self,
@@ -200,8 +205,29 @@ impl Notebook {
             .size(px(28.))
             .hover(move |style| style.bg(rgba(look.fill2)))
             .when(on, |this| this.bg(rgba(look.selected)))
-            .tooltip(tooltip(tip, (look.raise << 8) | 0xff, look.ink, look.line2))
+            // A tip would lie on the first row of an open menu.
+            .when(self.pop.is_none(), |this| {
+                this.tooltip(tooltip(tip, (look.raise << 8) | 0xff, look.ink, look.line2))
+            })
             .child(self.icon(icon, 15., if on { look.accent_ink } else { look.ink2 }))
+    }
+
+    /// The red button of a dialog that asks before something goes.
+    pub(super) fn delete_button(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+    ) -> Stateful<Div> {
+        self.press(id)
+            .justify_center()
+            .h(px(30.))
+            .px_3()
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .bg(rgb(self.look.bad))
+            .text_color(rgb(0x00ff_ffff))
+            .hover(|style| style.opacity(0.88))
+            .child(label.into())
     }
 
     /// A text button; `main` is the one that does what the page is for.

@@ -3,18 +3,19 @@
 
 use super::{
     Notebook, Page,
-    cards::{Popup, Thing},
+    cards::{Popup, Thing, joined, last},
     database::Ghost,
     feed::Entry,
+    look::spring,
     notes::kind_icon,
     when,
 };
 use crate::{support::time::now_secs, theme::rounded_px};
 use aujar_vault::notes::NoteKind;
 use gpui::{
-    AnyElement, Bounds, ClickEvent, Context, FontWeight, MouseButton, PathBuilder, Pixels,
-    SharedString, Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px,
-    rgb, rgba,
+    AnimationExt, AnyElement, Bounds, ClickEvent, Context, FontWeight, MouseButton, PathBuilder,
+    Pixels, SharedString, Window, canvas, div, linear_color_stop, linear_gradient, point,
+    prelude::*, px, rgb, rgba,
 };
 
 /// A card is at least this wide; as many as fit are in a row.
@@ -24,12 +25,27 @@ const HIGH: f32 = 236.;
 const FLAP: f32 = 116.;
 const GAP: f32 = 18.;
 const EDGE: f32 = 26.;
+/// How far its pages come out of a folder under the mouse, and its front goes down.
+const LIFT: f32 = 24.;
+const OPENS: f32 = 8.;
+/// How far all of it rises then, and how much wider its front gets at the top, which leans out.
+const RISE: f32 = 4.;
+const LEAN: f32 = 3.5;
 /// The pages that look out of a folder.
 const PEEKS: usize = 3;
 
-/// A note being dragged into a folder.
+/// A note or a folder being dragged into a folder, or into the tabs.
 #[derive(Debug, Clone)]
-struct Moved(String);
+pub(super) struct Moved(pub(super) Thing);
+
+/// Keep which card is being carried.
+fn take(view: &gpui::WeakEntity<Notebook>, moved: &Moved, cx: &mut gpui::App) {
+    let thing = moved.0.clone();
+    let _ = view.update(cx, |view, cx| {
+        view.taken = Some(thing);
+        cx.notify();
+    });
+}
 
 /// The folder around `path`; Home for those that are in none.
 pub(super) fn parent(path: &str) -> &str {
@@ -55,10 +71,17 @@ fn fitted(room: f32) -> (usize, f32) {
     )
 }
 
-/// The outline of a folder with its tab, from `top` down; without the lower part when it is
-/// only the `edge` to be drawn.
-fn outline(mut path: PathBuilder, bounds: Bounds<Pixels>, top: Pixels, edge: bool) -> PathBuilder {
-    let (left, right, bottom) = (bounds.left(), bounds.right(), bounds.bottom());
+/// The outline of a folder with its tab; without the lower part when it is only the `edge` to be
+/// drawn. It is `lean` wider at the top, at each side.
+fn outline(mut path: PathBuilder, bounds: Bounds<Pixels>, lean: f32, edge: bool) -> PathBuilder {
+    let (left, right, top, bottom) = (bounds.left(), bounds.right(), bounds.top(), bounds.bottom());
+    let middle = bounds.center().x;
+    let point = |x: Pixels, y: Pixels| {
+        let up = (bottom - y) / bounds.size.height.max(px(1.));
+        let out = (x - middle) / (bounds.size.width / 2.).max(px(1.));
+
+        point(x + px(lean * up * out), y)
+    };
     let (round, tab) = (px(14.), px(13.));
     let end = left + bounds.size.width * 0.4;
     // The edge fades into the sides.
@@ -94,24 +117,28 @@ fn outline(mut path: PathBuilder, bounds: Bounds<Pixels>, top: Pixels, edge: boo
 }
 
 /// The back of a folder, and the pages behind the first one, each a little askew.
+///
+/// `lift` is how far they are out of it, 0 to 1.
 fn paint_back(
     bounds: Bounds<Pixels>,
     (back, paper, line): (u32, u32, u32),
-    behind: usize,
+    (behind, lift): (usize, f32),
     window: &mut Window,
 ) {
-    if let Ok(path) = outline(PathBuilder::fill(), bounds, bounds.top(), false).build() {
+    if let Ok(path) = outline(PathBuilder::fill(), bounds, 0., false).build() {
         window.paint_path(path, rgb(back));
     }
 
     let middle = f32::from(bounds.center().x);
     let half = f32::from(bounds.size.width) / 2. - 19.;
     let (top, bottom) = (
-        f32::from(bounds.top()) + 31.,
-        f32::from(bounds.bottom()) - 20.,
+        f32::from(bounds.top()) + 31. - LIFT * 0.9 * lift,
+        f32::from(bounds.bottom()) - 20. - LIFT * 0.9 * lift,
     );
 
     for angle in [0.028_f32, -0.02].into_iter().take(behind).rev() {
+        // They spread as they come out.
+        let angle = angle * (1. + 1.7 * lift);
         let turned = |x: f32, y: f32| {
             let y = y - (bottom - top) / 2.;
 
@@ -144,10 +171,8 @@ fn paint_back(
 }
 
 /// The front: one sees the page through its upper part.
-fn paint_flap(bounds: Bounds<Pixels>, front: u32, line: u32, window: &mut Window) {
-    let top = bounds.top();
-
-    if let Ok(path) = outline(PathBuilder::fill(), bounds, top, false).build() {
+fn paint_flap(bounds: Bounds<Pixels>, (front, line): (u32, u32), lean: f32, window: &mut Window) {
+    if let Ok(path) = outline(PathBuilder::fill(), bounds, lean, false).build() {
         window.paint_path(
             path,
             linear_gradient(
@@ -158,7 +183,7 @@ fn paint_flap(bounds: Bounds<Pixels>, front: u32, line: u32, window: &mut Window
         );
     }
 
-    if let Ok(path) = outline(PathBuilder::stroke(px(1.)), bounds, top, true).build() {
+    if let Ok(path) = outline(PathBuilder::stroke(px(1.)), bounds, lean, true).build() {
         window.paint_path(path, rgba(line));
     }
 }
@@ -194,6 +219,7 @@ impl Notebook {
         let Page::Folder(folder) = &self.page else {
             return div();
         };
+        let named = open.as_ref().is_some_and(String::is_empty);
         let mut paths = vec![String::new()];
 
         for (at, _) in folder.match_indices('/') {
@@ -250,8 +276,11 @@ impl Notebook {
             })
             .collect();
 
+        // An open board has its name in a field after this.
+        let open = open.filter(|title| !title.is_empty());
+
         div()
-            .flex_1()
+            .when(!named, gpui::Styled::flex_1)
             .min_w_0()
             .flex()
             .items_center()
@@ -381,8 +410,6 @@ impl Notebook {
                 .absolute()
                 .left(px(16.))
                 .right(px(16.))
-                .top(px(36.))
-                .bottom(px(16.))
                 .p(px(13.))
                 .flex()
                 .bg(rgb(self.paper(entry)))
@@ -430,7 +457,13 @@ impl Notebook {
         let thing = Thing::Folder(path.to_owned());
         let tick = self.manage_tick(&thing);
 
-        rounded_px(div(), 14.)
+        let ghost = SharedString::from(last(path).to_owned());
+        let under = path.to_owned();
+        let view = cx.entity().downgrade();
+        // It stays open while its menu is.
+        let over = self.lifted.as_deref() == Some(path)
+            || matches!(&self.pop, Some(Popup::Card(open) | Popup::Sort(open, _)) if *open == thing);
+        let card = rounded_px(div(), 14.)
             .id(("folder-card", index))
             .group(group.clone())
             .relative()
@@ -439,78 +472,30 @@ impl Notebook {
             .cursor_pointer()
             .drag_over::<Moved>(move |style, _, _, _| style.bg(rgba(look.selected)))
             .on_drop(cx.listener(move |this, moved: &Moved, _, cx| {
-                this.put_in(&moved.0, &into, cx);
+                this.put_thing(&moved.0, &into, cx);
             }))
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, (), window, _| {
-                        paint_back(bounds, (back, paper, line), behind, window);
-                    },
-                )
-                .absolute()
-                .inset_0(),
+            // Its place stays empty while it is carried.
+            .when(self.is_carried(&thing, cx), |this| this.opacity(0.3))
+            .on_drag(Moved(thing.clone()), move |moved, offset, _, cx| {
+                take(&view, moved, cx);
+
+                let ghost = Ghost(ghost.clone(), look.raise, look.ink, offset);
+
+                cx.new(|_| ghost)
+            })
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                if *over {
+                    this.lifted = Some(under.clone());
+                } else if this.lifted.as_deref() == Some(under.as_str()) {
+                    this.lifted = None;
+                }
+
+                cx.notify();
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                self.opens_menu(Popup::Card(thing.clone()), cx),
             )
-            .children(page)
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(px(FLAP))
-                    .bottom_0()
-                    .child(
-                        canvas(
-                            |_, _, _| {},
-                            move |bounds, (), window, _| paint_flap(bounds, front, line, window),
-                        )
-                        .absolute()
-                        .inset_0(),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(14.))
-                            .right(px(9.))
-                            .bottom(px(11.))
-                            .child(name)
-                            .child(self.dim(match count {
-                                0 => "Empty".to_owned(),
-                                1 => "1 item".to_owned(),
-                                count => format!("{count} items"),
-                            })),
-                    )
-                    // Over the name's end, which has all of the width without them.
-                    .child(
-                        div()
-                            .absolute()
-                            .right(px(9.))
-                            .bottom(px(9.))
-                            .flex()
-                            .gap(px(6.))
-                            // Things are picked then, not opened.
-                            .when(self.manage.is_some(), |this| this.invisible())
-                            .child(
-                                self.ringed(
-                                    format!("folder-add-{index}"),
-                                    "icons/plus.svg",
-                                    "New document in it",
-                                    false,
-                                )
-                                .invisible()
-                                .group_hover(group, |style| style.visible())
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.go(Page::Folder(add.clone()), window, cx);
-                                        this.new_note(NoteKind::Document, window, cx);
-                                    },
-                                )),
-                            )
-                            .child(menu),
-                    ),
-            )
-            .children(tick)
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if this.manage.is_some() {
                     this.toggle_picked(&thing);
@@ -520,8 +505,100 @@ impl Notebook {
                 } else {
                     this.go(Page::Folder(open.clone()), window, cx);
                 }
+            }));
+        let flap = (front, line);
+        let front = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .child(
+                div()
+                    .absolute()
+                    .left(px(14.))
+                    .right(px(9.))
+                    .bottom(px(11.))
+                    .child(name)
+                    .child(self.dim(match count {
+                        0 => "Empty".to_owned(),
+                        1 => "1 item".to_owned(),
+                        count => format!("{count} items"),
+                    })),
+            )
+            // Over the name's end, which has all of the width without them.
+            .child(
+                div()
+                    .absolute()
+                    .right(px(9.))
+                    .bottom(px(9.))
+                    .flex()
+                    .gap(px(6.))
+                    // Things are picked then, not opened.
+                    .when(self.manage.is_some(), |this| this.invisible())
+                    .child(
+                        self.ringed(
+                            format!("folder-add-{index}"),
+                            "icons/plus.svg",
+                            "New document in it",
+                            false,
+                        )
+                        .invisible()
+                        .group_hover(group, |style| style.visible())
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.go(Page::Folder(add.clone()), window, cx);
+                                this.new_note(NoteKind::Document, window, cx);
+                            },
+                        )),
+                    )
+                    .child(menu),
+            );
+        // While the mouse is over it, it rises, its front leans out and its pages come up. Its box
+        // stays, or the mouse would no longer be over it at the lower edge.
+        let filled = move |card: gpui::Stateful<gpui::Div>, lift: f32| {
+            let rise = RISE * lift;
+
+            card.child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, (), window, _| {
+                        paint_back(bounds, (back, paper, line), (behind, lift), window);
+                    },
+                )
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(px(-rise))
+                .bottom(px(rise)),
+            )
+            .children(page.map(|page| {
+                page.top(px(36. - LIFT * lift - rise))
+                    .bottom(px(16. + LIFT * lift + rise))
             }))
-            .into_any_element()
+            // Under the name and the buttons of the front.
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, (), window, _| paint_flap(bounds, flap, LEAN * lift, window),
+                )
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(px(FLAP + OPENS * lift - rise))
+                .bottom(px(rise)),
+            )
+            .child(front.top(px(FLAP)).bottom(px(rise)))
+            .children(tick)
+        };
+
+        if self.settings.appearance.animations {
+            let id = SharedString::from(format!("lift-{path}"));
+
+            card.with_spring(id, spring(over), move |card, lift| filled(card, lift.0))
+                .into_any_element()
+        } else {
+            filled(card, if over { 1. } else { 0. }).into_any_element()
+        }
     }
 
     /// How many things are directly in a folder, and the newest notes anywhere in it.
@@ -535,6 +612,18 @@ impl Notebook {
             direct + inside(&self.notes.folders(), path).len(),
             notes.into_iter().take(PEEKS).map(Entry::of).collect(),
         )
+    }
+
+    fn put_thing(&mut self, thing: &Thing, folder: &str, cx: &mut Context<Self>) {
+        match thing {
+            Thing::Note(id) => self.put_in(id, folder, cx),
+            // Not into itself or what is in it.
+            Thing::Folder(path) if folder == path || folder.starts_with(&format!("{path}/")) => {}
+            Thing::Folder(path) => {
+                self.shift_folder(path, &joined(folder, last(path)));
+                cx.notify();
+            }
+        }
     }
 
     pub(super) fn put_in(&mut self, id: &str, folder: &str, cx: &mut Context<Self>) {
@@ -557,9 +646,18 @@ impl Notebook {
         cx.notify();
     }
 
+    fn is_carried(&self, thing: &Thing, cx: &gpui::App) -> bool {
+        self.taken.as_ref() == Some(thing) && cx.has_active_drag()
+    }
+
     fn note_card(&self, entry: Entry, wide: f32, now: u64, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
-        let (kind, id, moved) = (entry.kind, entry.id.clone(), Moved(entry.id.clone()));
+        let (kind, id, moved) = (
+            entry.kind,
+            entry.id.clone(),
+            Moved(Thing::Note(entry.id.clone())),
+        );
+        let view = cx.entity().downgrade();
         let ghost = SharedString::from(entry.title.clone());
         let group = SharedString::from(format!("note-{id}"));
         let menu = self.card_button(
@@ -587,6 +685,10 @@ impl Notebook {
             .border_1()
             .border_color(rgba(look.line2))
             .hover(move |style| style.border_color(rgba((look.accent << 8) | 0x88)))
+            .on_mouse_down(
+                MouseButton::Right,
+                self.opens_menu(Popup::Card(Thing::Note(id.clone())), cx),
+            )
             .child(self.written(&entry))
             .child(
                 div()
@@ -618,8 +720,11 @@ impl Notebook {
                     this.open_entry(kind, &id, window, cx);
                 }
             }))
-            .on_drag(moved, move |_, _, _, cx| {
-                let ghost = Ghost(ghost.clone(), look.raise, look.ink);
+            .when(self.is_carried(&moved.0, cx), |this| this.opacity(0.3))
+            .on_drag(moved, move |moved, offset, _, cx| {
+                take(&view, moved, cx);
+
+                let ghost = Ghost(ghost.clone(), look.raise, look.ink, offset);
 
                 cx.new(|_| ghost)
             })
@@ -683,7 +788,8 @@ impl Notebook {
         };
         let now = now_secs();
         let query = self.search.read(cx).text().trim().to_lowercase();
-        let room = f32::from(window.viewport_size().width) - self.list_left(window) - EDGE * 2.;
+        // The window's border takes a pixel at each side.
+        let room = f32::from(self.room(window).width) - self.list_left(window) - EDGE * 2. - 2.;
         let (_, wide) = fitted(room);
         let all = self.notes.folders();
         let mut folders: Vec<&str> = if query.is_empty() {

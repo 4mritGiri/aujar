@@ -229,6 +229,7 @@ opt-level = 2
 [profile.dev.build-override]
 opt-level = 1
 
-# GPUI's Linux crate with one patch: fullscreen on a chosen monitor (third_party/README.md).
+# GPUI's Linux crate with two patches: fullscreen on a chosen monitor, and copying
+# pictures (third_party/README.md).
 [patch.crates-io]
 gpui_platform_linux = { path = "third_party/gpui_platform_linux" }

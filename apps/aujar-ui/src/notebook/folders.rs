@@ -3,7 +3,7 @@
 
 use super::{
     Confirm, Notebook, Page,
-    cards::{Popup, Thing, joined, last},
+    cards::{Thing, joined, last},
     document::is_picture,
     viewer::Shot,
 };
@@ -417,7 +417,7 @@ impl Notebook {
             .unwrap_or_default()
     }
 
-    fn move_many(&mut self, to: &str, cx: &mut Context<Self>) {
+    pub(super) fn move_many(&mut self, to: &str, cx: &mut Context<Self>) {
         let things = outermost(&self.picked(), |id| self.folder_of(id));
 
         self.each(&things, "moved", |this, thing| match thing {
@@ -465,46 +465,10 @@ impl Notebook {
         cx.notify();
     }
 
-    /// Where what is picked can go: into none of the folders picked.
-    fn many_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let picked = self.picked();
-
-        std::iter::once(String::new())
-            .chain(self.notes.folders())
-            .filter(|place| {
-                !picked.iter().any(|thing| {
-                    matches!(thing, Thing::Folder(path)
-                        if place == path || place.starts_with(&format!("{path}/")))
-                })
-            })
-            .map(|place| {
-                let page = Page::Folder(place.clone());
-                let label = if place.is_empty() {
-                    page.title()
-                } else {
-                    place.clone()
-                };
-
-                self.menu_row(format!("many-to-{place}"), Some(page.icon()), label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.pop = None;
-                        this.move_many(&place, cx);
-                    }))
-                    .into_any_element()
-            })
-            .collect()
-    }
-
     pub(super) fn manage_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let look = self.look;
         let picked = self.manage.as_ref()?;
         let any = !picked.is_empty();
-        let places = (self.pop == Some(Popup::MoveMany)).then(|| {
-            let rows = self.many_rows(cx);
-
-            self.popup("many-places", 220., rows, cx)
-        });
 
         Some(
             div()
@@ -530,17 +494,13 @@ impl Notebook {
                         })),
                 )
                 .when(any, |this| {
-                    this.child(
-                        div()
-                            .relative()
-                            .child(self.button("many-move", "Move to\u{2026}", false).on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.pop = Some(Popup::MoveMany);
-                                    cx.notify();
-                                }),
-                            ))
-                            .children(places),
-                    )
+                    this.child(self.button("many-move", "Move to\u{2026}", false).on_click(
+                        cx.listener(|this, _, window, cx| {
+                            let picked = this.picked();
+
+                            this.ask_where(picked, true, window, cx);
+                        }),
+                    ))
                     .child(
                         self.button("many-pin", "Pin or Unpin", false)
                             .on_click(cx.listener(|this, _, _, cx| this.pin_many(cx))),
@@ -749,7 +709,7 @@ impl Notebook {
     // ---- The copy in a cloud folder --------------------------------------------------------
 
     /// Choose the folder of Dropbox, Google Drive, Nextcloud, ...; asks before it is used.
-    fn choose_sync(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn choose_sync(&mut self, window: &Window, cx: &mut Context<Self>) {
         let prompt = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -782,7 +742,7 @@ impl Notebook {
         }
     }
 
-    fn stop_sync(&mut self) {
+    pub(super) fn stop_sync(&mut self) {
         let set = self.notes.set_mirror(None);
 
         if self.report(set.map_err(|error| error.to_string())) {
@@ -815,7 +775,7 @@ impl Notebook {
     }
 
     /// Bring the copy up to date, off the UI thread. `asked` says so when it is done.
-    fn sync_now(&mut self, asked: bool, cx: &mut Context<Self>) {
+    pub(super) fn sync_now(&mut self, asked: bool, cx: &mut Context<Self>) {
         if self.sync.busy {
             return;
         }

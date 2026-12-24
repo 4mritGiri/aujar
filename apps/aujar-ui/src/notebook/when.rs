@@ -121,6 +121,13 @@ pub fn short(at: u64, now: u64) -> String {
     }
 }
 
+/// `24 Dec`.
+pub fn day_month(at: u64) -> String {
+    local_tm(at).map_or_else(String::new, |tm| {
+        format!("{} {}", tm.tm_mday, name(&MONTHS, tm.tm_mon))
+    })
+}
+
 /// `2026-12-24`.
 pub fn day(at: u64) -> String {
     local_tm(at).map_or_else(String::new, |tm| {

@@ -8,8 +8,9 @@ pub use history::{History, HistoryEntry};
 pub use settings::{
     Accent, Appearance, Awake, Clipboard, ColorFormat, ColorPicker, ColorPickerActivation,
     EasyMouse, Engine, Files, IconStyle, LauncherPosition, Machine, MatrixMode, MouseBorders,
-    MouseBordersHotkeys, Patro, PatroLabel, Plugins, PreviewSide, Settings, Snip, Snippet,
-    SwitchKeys, TextExtractor, Theme, Weather, Web, WebShortcut,
+    MouseBordersHotkeys, Notes, NotesBoard, NotesOrder, NotesStart, NotesView, NotesWidth, Patro,
+    PatroLabel, Plugins, PreviewSide, Settings, Snip, Snippet, SwitchKeys, TextExtractor, Theme,
+    Vault, Weather, Web, WebShortcut,
 };
 pub use state::{AwakeMode, AwakeState, State};
 

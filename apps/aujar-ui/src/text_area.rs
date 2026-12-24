@@ -187,6 +187,8 @@ pub struct TextArea {
     quiet: bool,
     /// How far in its first line starts.
     indent: Pixels,
+    /// Only as wide as its text, for what is in the middle or at the right.
+    hugs: bool,
     /// The link the mouse went down on.
     pressed: Option<TextAreaEvent>,
     /// What was left out, or drawn as a formula, when last drawn.
@@ -242,6 +244,7 @@ impl TextArea {
             code: None,
             quiet: false,
             indent: px(0.),
+            hugs: false,
             pressed: None,
             hidden: Vec::new(),
             ink: RichInk::default(),
@@ -286,6 +289,12 @@ impl TextArea {
     /// One block of a page.
     pub fn part(mut self) -> Self {
         self.part = true;
+        self
+    }
+
+    /// Only as wide as its text.
+    pub fn hugging(mut self, hugs: bool) -> Self {
+        self.hugs = hugs;
         self
     }
 
@@ -599,6 +608,42 @@ impl TextArea {
         self.move_to(caret, cx);
     }
 
+    /// Put a mark that opens and closes differently around the selection, or take it away.
+    pub fn toggle_mark_around(&mut self, open: &str, close: &str, cx: &mut Context<Self>) {
+        let range = self.selection.clone();
+        let words = &self.text[range.clone()];
+        let around =
+            self.text[..range.start].ends_with(open) && self.text[range.end..].starts_with(close);
+        let inner = words
+            .strip_prefix(open)
+            .and_then(|words| words.strip_suffix(close));
+        let (whole, new, start) = if around {
+            (
+                range.start - open.len()..range.end + close.len(),
+                words.to_owned(),
+                range.start - open.len(),
+            )
+        } else if let Some(inner) = inner {
+            (range.clone(), inner.to_owned(), range.start)
+        } else {
+            (
+                range.clone(),
+                format!("{open}{words}{close}"),
+                range.start + open.len(),
+            )
+        };
+        let end = start
+            + if inner.is_some() && !around {
+                new.len()
+            } else {
+                words.len()
+            };
+
+        self.replace(whole, &new, cx);
+        self.selection = start..end;
+        cx.notify();
+    }
+
     /// Put `prefix` before every selected line, or take it away again.
     pub fn toggle_prefix(&mut self, prefix: &str, cx: &mut Context<Self>) {
         let range =
@@ -677,21 +722,6 @@ impl TextArea {
         cx.notify();
     }
 
-    /// Make the first match at or after `offset` the current one, else the first of all.
-    pub fn current_from(&mut self, offset: usize, cx: &mut Context<Self>) {
-        self.current = self
-            .highlights
-            .iter()
-            .position(|range| range.start >= offset)
-            .or((!self.highlights.is_empty()).then_some(0));
-        self.select_current();
-        cx.notify();
-    }
-
-    pub fn current_highlight(&self) -> Option<Range<usize>> {
-        self.highlights.get(self.current?).cloned()
-    }
-
     /// Replace a part of the text, as one step to undo.
     pub fn replace_range(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
         self.replace(range, text, cx);
@@ -726,6 +756,12 @@ impl TextArea {
         let range = self.highlights.get(self.current?)?;
 
         self.position_for(range.start).map(|position| position.y)
+    }
+
+    /// Which match is the current one, if any is here.
+    pub fn set_current(&mut self, current: Option<usize>, cx: &mut Context<Self>) {
+        self.current = current.filter(|at| *at < self.highlights.len());
+        cx.notify();
     }
 
     /// Clear the search matches.
@@ -969,6 +1005,12 @@ impl TextArea {
                     self.replace(self.selection.clone(), &text, cx);
                 }
 
+                true
+            }
+            "u" if ctrl && !alt && self.rich => {
+                if self.editable {
+                    self.toggle_mark_around("<u>", "</u>", cx);
+                }
                 true
             }
             "e" if ctrl && !alt && self.rich && self.part => {
@@ -1429,6 +1471,13 @@ impl TextArea {
                         color: None,
                     });
                 }
+                Look::Under => {
+                    run.underline = Some(gpui::UnderlineStyle {
+                        color: None,
+                        thickness: px(1.),
+                        wavy: false,
+                    });
+                }
                 Look::Math => run.color = self.ink.code[1],
                 Look::Code => {
                     run.font.family = crate::theme::MONO.into();
@@ -1468,7 +1517,7 @@ impl Render for TextArea {
         div()
             .id(ElementId::from(("text-area", cx.entity_id())))
             .track_focus(&self.focus_handle)
-            .w_full()
+            .when(!self.hugs, gpui::Styled::w_full)
             .cursor(CursorStyle::IBeam)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
@@ -1752,24 +1801,35 @@ impl Element for TextAreaElement {
         let line_height = area.style.line_height;
         let mut style = Style::default();
 
-        style.size.width = gpui::relative(1.).into();
+        let hugs = area.hugs;
+
+        if !hugs {
+            style.size.width = gpui::relative(1.).into();
+        }
 
         let layout = window.request_measured_layout(style, move |known, available, window, _cx| {
             let width = known.width.or(match available.width {
                 gpui::AvailableSpace::Definite(width) => Some(width),
                 _ => None,
             });
-            let height = window
+            let lines = window
                 .text_system()
                 .shape_text(text.clone(), font_size, &runs, width, None)
-                .map(|lines| {
-                    lines
-                        .iter()
-                        .map(|line| line.size(line_height).height)
-                        .fold(px(0.), |sum, height| sum + height)
-                })
-                .unwrap_or(line_height)
-                .max(line_height);
+                .unwrap_or_default();
+            let (wide, height) = lines
+                .iter()
+                .map(|line| line.size(line_height))
+                .fold((px(0.), px(0.)), |(wide, height), line| {
+                    (wide.max(line.width), height + line.height)
+                });
+            let height = height.max(line_height);
+
+            if hugs {
+                // With room for the caret behind the last letter.
+                let wide = wide.ceil() + px(2.);
+
+                return size(width.map_or(wide, |most| wide.min(most)), height);
+            }
 
             size(width.unwrap_or(px(0.)), height)
         });
@@ -1933,6 +1993,8 @@ enum Look {
     Bold,
     Italic,
     Strike,
+    /// `<u>words</u>`: Markdown has no mark of its own for it.
+    Under,
     Code,
     Link,
     /// The name in `[name](address)`.
@@ -1951,7 +2013,8 @@ struct Span {
     look: Look,
 }
 
-const MARKS: [(&str, &str, Look); 6] = [
+const MARKS: [(&str, &str, Look); 7] = [
+    ("<u>", "</u>", Look::Under),
     ("[[", "]]", Look::Link),
     ("**", "**", Look::Bold),
     ("~~", "~~", Look::Strike),
@@ -2124,6 +2187,11 @@ fn prefixed(lines: &str, prefix: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// `text` without its marks for bold, italic and the like.
+pub fn without_marks(text: &str) -> String {
+    plain(text)
 }
 
 /// `text` without Markdown marks. Links stay links.

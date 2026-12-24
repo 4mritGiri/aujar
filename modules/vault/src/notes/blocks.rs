@@ -1,6 +1,7 @@
 //! A document as blocks: headings, lists, tables, pictures. It is stored as Markdown; this
 //! reads that and writes it back. What it does not know stays as text.
 
+use super::shape::{self, Align, Shape};
 use std::fmt::Write as _;
 
 /// What a callout is for.
@@ -78,11 +79,13 @@ impl Kind {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Block {
     pub kind: Kind,
-    /// How deep a list item is; 0 for everything else.
+    /// How deep a list item is, or how far in anything else.
     pub indent: u8,
+    /// The caption of a table or a picture, for them.
     pub text: String,
     /// A table's cells, the header first. Every row is as long as the header.
     pub rows: Vec<Vec<String>>,
+    pub shape: Shape,
 }
 
 impl Block {
@@ -304,9 +307,17 @@ pub fn parse(text: &str) -> Vec<Block> {
     let mut levels: Vec<usize> = Vec::new();
     let mut at = 0;
     let mut paragraph = false;
+    // Comments of ours, each with the block that comes after it.
+    let mut notes: Vec<(usize, &str)> = Vec::new();
 
     while let Some(line) = lines.get(at).copied() {
         at += 1;
+
+        if shape::is_note(line) {
+            paragraph = false;
+            notes.push((blocks.len(), line));
+            continue;
+        }
 
         if line.trim().is_empty() {
             paragraph = false;
@@ -363,6 +374,10 @@ pub fn parse(text: &str) -> Vec<Block> {
             let width = header.len();
             let mut table = Block::new(Kind::Table, "");
 
+            table.shape.aligns = cells(rest[0])
+                .iter()
+                .map(|rule| Align::of_rule(rule))
+                .collect();
             table.rows.push(header);
             table.rows.extend(rest[1..=count].iter().map(|line| {
                 let mut row = cells(line);
@@ -381,6 +396,8 @@ pub fn parse(text: &str) -> Vec<Block> {
                 row.resize(width, String::new());
                 row
             }));
+            // Leaves nothing in the shape that does not fit.
+            table.align_columns(0..0, Align::Auto);
             blocks.push(table);
             at += count + 1;
         } else if line.trim_start().starts_with('>') {
@@ -404,7 +421,7 @@ pub fn parse(text: &str) -> Vec<Block> {
                 kind,
                 indent: (levels.len() - 1).min(8) as u8,
                 text: words.to_owned(),
-                rows: Vec::new(),
+                ..Block::default()
             });
             paragraph = true;
             continue;
@@ -436,6 +453,12 @@ pub fn parse(text: &str) -> Vec<Block> {
         }
 
         levels.clear();
+    }
+
+    for (at, note) in notes {
+        if let Some(block) = blocks.get_mut(at) {
+            shape::apply(note, block);
+        }
     }
 
     blocks
@@ -548,7 +571,12 @@ fn write_block(out: &mut String, block: &Block, number: Option<u32>) {
 
                 if index == 0 {
                     out.push_str("\n|");
-                    out.push_str(&" --- |".repeat(row.len()));
+
+                    for column in 0..row.len() {
+                        let align = block.shape.aligns.get(column).copied().unwrap_or_default();
+
+                        let _ = write!(out, " {} |", align.rule());
+                    }
                 }
             }
         }
@@ -569,6 +597,11 @@ pub fn write(blocks: &[Block]) -> String {
             let together = before.kind.is_list() && block.kind.is_list();
 
             out.push_str(if together { "\n" } else { "\n\n" });
+        }
+
+        if let Some(note) = shape::note(block) {
+            out.push_str(&note);
+            out.push('\n');
         }
 
         write_block(&mut out, block, number);

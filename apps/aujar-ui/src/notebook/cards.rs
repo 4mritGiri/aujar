@@ -5,10 +5,11 @@ use super::{
     feed::{Sort, TEMPLATES},
     home::parent,
     library::FolderEdit,
+    tabs::Tab,
 };
 use crate::support::time::now_secs;
 use aujar_vault::notes::{Note, Place, clean_folder};
-use gpui::{AnyElement, Context, Focusable, Window, prelude::*, rgb};
+use gpui::{AnyElement, App, Context, Focusable, MouseDownEvent, Window, prelude::*, rgb, rgba};
 
 /// What a card stands for: a folder by its path, a note by its id.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,15 +22,23 @@ pub(super) enum Thing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Popup {
     Card(Thing),
-    /// Where to move it.
-    Move(Thing),
+    /// The same with the orders beside it, at the left or not.
+    Sort(Thing, bool),
     View,
     More,
     /// Of the open note, and what is open beside it.
     Note(Option<super::menus::Side>),
-    /// Where to move what is picked.
-    MoveMany,
+    /// The same menus, in the sidebar.
+    Aside(Thing),
+    AsideSort(Thing, bool),
+    /// What can be made in this folder.
+    AsideNew(String),
+    /// What to do with a tab.
+    Tab(usize),
 }
+
+/// How wide the menu with the orders is.
+const SORTS: f32 = 226.;
 
 type Act = fn(&mut Notebook, &Thing, &mut Window, &mut Context<Notebook>);
 
@@ -55,18 +64,6 @@ fn free(path: &str, taken: &[String]) -> String {
         .unwrap_or_default()
 }
 
-/// Where a folder can go: not into itself, and not where it is.
-fn places(folders: &[String], thing: &Thing, now: &str) -> Vec<String> {
-    std::iter::once(String::new())
-        .chain(folders.iter().cloned())
-        .filter(|place| place != now)
-        .filter(|place| match thing {
-            Thing::Folder(path) => place != path && !place.starts_with(&format!("{path}/")),
-            Thing::Note(_) => true,
-        })
-        .collect()
-}
-
 impl Notebook {
     pub(super) fn is_pinned_thing(&self, thing: &Thing) -> bool {
         match thing {
@@ -78,15 +75,45 @@ impl Notebook {
     /// The menu of a card while it is open, to be put into its button.
     pub(super) fn card_menu(&self, thing: &Thing, cx: &mut Context<Self>) -> Option<AnyElement> {
         let rows = match &self.pop {
-            Some(Popup::Card(open)) if open == thing => self.card_rows(thing, cx),
-            Some(Popup::Move(open)) if open == thing => self.move_rows(thing, cx),
+            Some(Popup::Card(open) | Popup::Sort(open, _)) if open == thing => {
+                self.card_rows(thing, false, cx)
+            }
             _ => return None,
         };
 
         Some(self.popup("card-menu", 200., rows, cx))
     }
 
-    fn card_rows(&self, thing: &Thing, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The right button opens the menu of a card or of a row in the sidebar.
+    pub(super) fn opens_menu(
+        &self,
+        popup: Popup,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, _, _, cx| {
+            // Things are picked then, not opened.
+            if this.manage.is_none() {
+                cx.stop_propagation();
+                this.close_popups();
+                this.pop = Some(popup.clone());
+                cx.notify();
+            }
+        })
+    }
+
+    /// The same menu, for a row in the sidebar.
+    pub(super) fn aside_menu(&self, thing: &Thing, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let rows = match &self.pop {
+            Some(Popup::Aside(open) | Popup::AsideSort(open, _)) if open == thing => {
+                self.card_rows(thing, true, cx)
+            }
+            _ => return None,
+        };
+
+        Some(self.popup("side-menu", 200., rows, cx))
+    }
+
+    fn card_rows(&self, thing: &Thing, aside: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let pin = if self.is_pinned_thing(thing) {
             "Unpin"
         } else {
@@ -99,12 +126,26 @@ impl Notebook {
         } else {
             ("Lock", "icons/lock.svg")
         };
-        let acts: [(&'static str, &'static str, Act); 8] = [
+        let acts: [(&'static str, &'static str, Act); 10] = [
             (
                 "Open in New Tab",
                 "icons/plus.svg",
                 |this, thing, window, cx| {
                     this.open_in_tab(thing, window, cx);
+                },
+            ),
+            (
+                "Open to the Side",
+                "icons/beside.svg",
+                |this, thing, window, cx| {
+                    this.open_beside(thing, window, cx);
+                },
+            ),
+            (
+                "Comments",
+                "icons/comment.svg",
+                |this, thing, window, cx| {
+                    this.show_remarks(thing, window, cx);
                 },
             ),
             ("Rename", "icons/pen.svg", |this, thing, window, cx| {
@@ -123,8 +164,8 @@ impl Notebook {
             (
                 "Move to\u{2026}",
                 "icons/folder.svg",
-                |this, thing, _, _| {
-                    this.pop = Some(Popup::Move(thing.clone()));
+                |this, thing, window, cx| {
+                    this.ask_where(vec![thing.clone()], false, window, cx);
                 },
             ),
             (pin, "icons/pin.svg", |this, thing, _, _| {
@@ -154,7 +195,8 @@ impl Notebook {
             Thing::Note(id) => self.notes.get(id).is_some_and(|note| note.is_in(TEMPLATES)),
         };
 
-        acts.into_iter()
+        let mut rows: Vec<AnyElement> = acts
+            .into_iter()
             .filter(|(label, _, _)| !(template && *label == "Save as Template"))
             // What is locked cannot be renamed, moved or deleted.
             .filter(|(label, _, _)| {
@@ -171,7 +213,50 @@ impl Notebook {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.pop = None;
-                        act(this, &thing, window, cx);
+
+                        match &thing {
+                            // Its card may not be in view: it is renamed where it is open.
+                            Thing::Folder(path) if aside && label == "Rename" => {
+                                this.go(Page::Folder(path.clone()), window, cx);
+                                this.folder_edit = None;
+                                this.edit_folder(window, cx);
+                            }
+                            _ => act(this, &thing, window, cx),
+                        }
+
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        // Before Pin, Lock and Delete, as many as are there.
+        let after = 1 + usize::from(!around || !locked) + usize::from(!locked);
+
+        rows.insert(rows.len() - after, self.sort_row(thing, aside, cx));
+        rows
+    }
+
+    /// The orders a folder can have, beside its menu.
+    fn sort_rows(&self, path: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let now = self.notes.folder_order(path);
+        let own = Sort::ALL.map(|sort| (sort.label(), Some(sort.order())));
+
+        std::iter::once(("As in other folders", None))
+            .chain(own)
+            .map(|(label, order)| {
+                let path = path.to_owned();
+
+                self.menu_row(label, Some("icons/sort.svg"), label)
+                    .when(now == order, |this| {
+                        this.child(self.icon("icons/check.svg", 13., self.look.accent_ink))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.pop = None;
+
+                        let sorted = this.notes.order_folder(&path, order);
+
+                        this.report(sorted.map_err(|error| error.to_string()));
                         cx.notify();
                     }))
                     .into_any_element()
@@ -179,53 +264,67 @@ impl Notebook {
             .collect()
     }
 
-    pub(super) fn move_rows(&self, thing: &Thing, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let now = match thing {
-            Thing::Folder(path) => parent(path).to_owned(),
-            Thing::Note(id) => self
-                .notes
-                .get(id)
-                .map(|note| note.folder.clone())
-                .unwrap_or_default(),
+    /// Sort, with the orders beside it. A note has nothing to sort.
+    fn sort_row(&self, thing: &Thing, aside: bool, cx: &mut Context<Self>) -> AnyElement {
+        let look = self.look;
+        let Thing::Folder(path) = thing else {
+            return self
+                .menu_row_if("Sort", Some("icons/sort.svg"), "Sort", false)
+                .child(self.icon("icons/chevron-right.svg", 13., look.ink3))
+                .into_any_element();
         };
-        let places = places(&self.notes.folders(), thing, &now);
+        let open = match &self.pop {
+            Some(Popup::Sort(_, left) | Popup::AsideSort(_, left)) => Some(*left),
+            _ => None,
+        };
+        let shown = thing.clone();
+        let show = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
+            // Where there is room for it.
+            let x = f32::from(window.mouse_position().x);
+            let left = x + 200. + SORTS > f32::from(window.viewport_size().width);
+            let sorts = if aside { Popup::AsideSort } else { Popup::Sort };
 
-        if places.is_empty() {
-            return vec![
-                self.dim("There is no other folder")
-                    .p_2()
-                    .into_any_element(),
-            ];
+            if open.is_none() && this.pop.is_some() {
+                this.pop = Some(sorts(shown.clone(), left));
+                cx.notify();
+            }
+        };
+        let again = show.clone();
+
+        self.menu_row("Sort", Some("icons/sort.svg"), "Sort")
+            .relative()
+            .when(open.is_some(), |this| this.bg(rgba(look.selected)))
+            .child(self.icon("icons/chevron-right.svg", 13., look.ink3))
+            .on_hover(cx.listener(move |this, over: &bool, window, cx| {
+                if *over {
+                    show(this, window, cx);
+                }
+            }))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                again(this, window, cx);
+            }))
+            .children(open.map(|left| self.beside_at(left, SORTS, self.sort_rows(path, cx))))
+            .into_any_element()
+    }
+
+    fn show_remarks(&mut self, thing: &Thing, window: &mut Window, cx: &mut Context<Self>) {
+        match thing {
+            Thing::Folder(path) => {
+                self.gallery = true;
+                self.go(Page::Folder(path.clone()), window, cx);
+            }
+            Thing::Note(id) => self.open_note(id, window, cx),
         }
 
-        places
-            .into_iter()
-            .map(|place| {
-                let thing = thing.clone();
-                let page = Page::Folder(place.clone());
-                let label = if place.is_empty() {
-                    page.title()
-                } else {
-                    place.clone()
-                };
+        self.open_remarks(false, window, cx);
+    }
 
-                self.menu_row(format!("to-{place}"), Some(page.icon()), label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.pop = None;
-
-                        match &thing {
-                            Thing::Folder(path) => {
-                                this.shift_folder(path, &joined(&place, last(path)));
-                            }
-                            Thing::Note(id) => this.put_in(id, &place, cx),
-                        }
-
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            })
-            .collect()
+    pub(super) fn tab_of(&self, thing: &Thing) -> Tab {
+        match thing {
+            Thing::Folder(path) => Tab::new(Page::Folder(path.clone())),
+            Thing::Note(id) => Tab::with_note(self.page.clone(), id.clone()),
+        }
     }
 
     pub(super) fn open_in_tab(
@@ -234,12 +333,9 @@ impl Notebook {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (page, note) = match thing {
-            Thing::Folder(path) => (Page::Folder(path.clone()), None),
-            Thing::Note(id) => (self.page.clone(), Some(id.clone())),
-        };
+        let tab = self.tab_of(thing);
 
-        self.new_tab(page, note, window, cx);
+        self.new_tab(tab, window, cx);
     }
 
     /// A folder is renamed on its card, a note where its title is.
@@ -277,21 +373,24 @@ impl Notebook {
     }
 
     /// Give a folder another path, unless there is one already.
-    pub(super) fn shift_folder(&mut self, from: &str, to: &str) {
+    pub(super) fn shift_folder(&mut self, from: &str, to: &str) -> bool {
         if from == to {
-            return;
+            return false;
         }
 
         if self.notes.folders().iter().any(|folder| folder == to) {
             self.fail(format!("There is a folder \u{201c}{to}\u{201d} already"));
-            return;
+            return false;
         }
 
         let moved = self.notes.move_folder(from, to);
+        let done = self.report(moved.map_err(|error| error.to_string()));
 
-        if self.report(moved.map_err(|error| error.to_string())) {
+        if done {
             self.follow_folder(from, to);
         }
+
+        done
     }
 
     pub(super) fn trash_folder(&mut self, path: &str) {
@@ -395,10 +494,10 @@ impl Notebook {
         rows.push(self.menu_line());
         rows.extend(Sort::ALL.into_iter().map(|sort| {
             self.menu_row(sort.label(), Some("icons/sort.svg"), sort.label())
-                .children(check(self.sort == sort))
+                .children(check(self.sorted() == sort))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.pop = None;
-                    this.sort = sort;
+                    this.sort_by(sort);
                     cx.notify();
                 }))
                 .into_any_element()
@@ -461,18 +560,6 @@ impl Notebook {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_folder_cannot_go_into_itself() {
-        let folders = ["Work", "Work/Trips", "Workshop"].map(str::to_owned);
-        let work = Thing::Folder("Work".to_owned());
-
-        assert_eq!(places(&folders, &work, ""), ["Workshop"]);
-        assert_eq!(
-            places(&folders, &Thing::Note("a".to_owned()), "Work"),
-            ["", "Work/Trips", "Workshop"]
-        );
-    }
 
     #[test]
     fn a_copy_gets_a_name_that_is_free() {

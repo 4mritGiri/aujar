@@ -104,6 +104,13 @@ pub fn run() {
 
         start_keeper(cx);
 
+        if let Err(error) = cx
+            .text_system()
+            .add_fonts(vec![std::borrow::Cow::Borrowed(crate::theme::HAND_BYTES)])
+        {
+            tracing::warn!("the hand-written typeface was not loaded: {error:#}");
+        }
+
         cx.spawn(async move |cx| {
             let state: SharedState = Rc::default();
 

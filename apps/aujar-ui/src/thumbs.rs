@@ -466,6 +466,7 @@ fn svg_fonts() -> std::sync::Arc<resvg::usvg::fontdb::Database> {
 
             fonts.load_system_fonts();
             fonts.load_font_data(crate::markup::FONT_BYTES.to_vec());
+            fonts.load_font_data(crate::theme::HAND_BYTES.to_vec());
 
             let first = |names: &[&str]| {
                 let have = |name: &&&str| {
@@ -586,6 +587,16 @@ fn plain_colors(pixmap: &tiny_skia::Pixmap) -> Option<image::RgbaImage> {
 
 /// An SVG picture as a PNG file's bytes, `scale` times its size. Slow the first time (fonts).
 pub fn svg_to_png(svg: &str, scale: f32) -> Option<Vec<u8>> {
+    let mut png = std::io::Cursor::new(Vec::new());
+
+    svg_to_picture(svg, scale)?
+        .write_to(&mut png, image::ImageFormat::Png)
+        .ok()?;
+    Some(png.into_inner())
+}
+
+/// The same as a picture in memory.
+pub fn svg_to_picture(svg: &str, scale: f32) -> Option<image::RgbaImage> {
     let options = resvg::usvg::Options {
         fontdb: svg_fonts(),
         ..resvg::usvg::Options::default()
@@ -599,13 +610,12 @@ pub fn svg_to_png(svg: &str, scale: f32) -> Option<Vec<u8>> {
         tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
+    plain_colors(&pixmap)
+}
 
-    let mut png = std::io::Cursor::new(Vec::new());
-
-    plain_colors(&pixmap)?
-        .write_to(&mut png, image::ImageFormat::Png)
-        .ok()?;
-    Some(png.into_inner())
+/// Load the fonts now, so that the first drawing need not wait.
+pub fn warm_fonts() {
+    let _ = svg_fonts();
 }
 
 /// A reduced copy of a picture at `final_png`, at most `PICTURE_SIZE` pixels on its long side.

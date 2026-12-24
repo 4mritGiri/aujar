@@ -384,6 +384,26 @@ impl Notebook {
             .into_any_element()
     }
 
+    /// The look of a switch.
+    pub(super) fn knob(&self, on: bool) -> gpui::Div {
+        let look = self.look;
+
+        div()
+            .flex_shrink_0()
+            .w(px(28.))
+            .h(px(16.))
+            .p(px(2.))
+            .rounded_full()
+            .flex()
+            .when(on, |this| this.justify_end().bg(rgb(look.accent)))
+            .when(!on, |this| this.bg(rgba(look.line2)))
+            .child(div().size(px(12.)).rounded_full().bg(rgb(if on {
+                look.on_accent
+            } else {
+                look.ink3
+            })))
+    }
+
     /// A row that turns something on and off, and stays.
     fn switch_row(
         &self,
@@ -392,26 +412,9 @@ impl Notebook {
         act: Do,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let look = self.look;
-
         self.menu_row(label, Some(icon), label)
             .when(!keys.is_empty(), |this| this.child(self.keys_of(keys)))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .w(px(28.))
-                    .h(px(16.))
-                    .p(px(2.))
-                    .rounded_full()
-                    .flex()
-                    .when(on, |this| this.justify_end().bg(rgb(look.accent)))
-                    .when(!on, |this| this.bg(rgba(look.line2)))
-                    .child(div().size(px(12.)).rounded_full().bg(rgb(if on {
-                        look.on_accent
-                    } else {
-                        look.ink3
-                    }))),
-            )
+            .child(self.knob(on))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 act(this, window, cx);
@@ -463,23 +466,38 @@ impl Notebook {
 
     /// A menu left of the row it is in.
     fn beside(&self, rows: Vec<AnyElement>, _cx: &mut Context<Self>) -> AnyElement {
+        self.beside_at(true, 268., rows)
+    }
+
+    /// A menu left or right of the row it is in.
+    pub(super) fn beside_at(&self, left: bool, wide: f32, rows: Vec<AnyElement>) -> AnyElement {
         let place = self.beside.clone();
 
         div()
             .absolute()
-            .left(px(-9.))
+            .map(|this| {
+                if left {
+                    this.left(px(-9.))
+                } else {
+                    this.right(px(-9.))
+                }
+            })
             .top(px(-5.))
             .child(
                 deferred(
                     anchored()
-                        .anchor(Anchor::TopRight)
+                        .anchor(if left {
+                            Anchor::TopRight
+                        } else {
+                            Anchor::TopLeft
+                        })
                         .snap_to_window_with_margin(px(8.))
                         .child(
                             self.raised(10.)
                                 .id("beside")
                                 .occlude()
                                 .relative()
-                                .w(px(268.))
+                                .w(px(wide))
                                 .flex()
                                 .flex_col()
                                 .p(px(5.))
@@ -656,7 +674,7 @@ impl Notebook {
         rows
     }
 
-    fn copy_text(&mut self, text: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn copy_text(&mut self, text: Option<String>, cx: &mut Context<Self>) {
         if let Some(text) = text {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             self.say("Copied");
@@ -750,21 +768,11 @@ impl Notebook {
     /// The `…` over the open note, with its menu.
     pub(super) fn note_menu(&self, form: &NoteForm, cx: &mut Context<Self>) -> AnyElement {
         let open = matches!(self.pop, Some(Popup::Note(_)));
-        let moving = form
-            .id()
-            .map(|id| Thing::Note(id.to_owned()))
-            .filter(|thing| self.pop == Some(Popup::Move(thing.clone())));
-        let menu = if open {
+        let menu = open.then(|| {
             let rows = self.note_rows(form, cx);
 
-            Some(self.popup("note-menu", 252., rows, cx))
-        } else {
-            moving.map(|thing| {
-                let rows = self.move_rows(&thing, cx);
-
-                self.popup("note-move", 220., rows, cx)
-            })
-        };
+            self.popup("note-menu", 252., rows, cx)
+        });
 
         div()
             .relative()
@@ -807,10 +815,12 @@ impl Notebook {
         if saved && !locked {
             rows.push(self.note_row(
                 ("Move to\u{2026}", "icons/folder.svg", ""),
-                |this, _, _| {
+                |this, window, cx| {
                     let id = this.form.as_ref().and_then(|form| form.id());
 
-                    this.pop = id.map(|id| Popup::Move(Thing::Note(id.to_owned())));
+                    if let Some(thing) = id.map(|id| Thing::Note(id.to_owned())) {
+                        this.ask_where(vec![thing], false, window, cx);
+                    }
                 },
                 cx,
             ));

@@ -2,8 +2,11 @@
 //! with notes, passwords and private notes together, and the one that is open. This file has
 //! the window, its keys, its top bar and sidebar; `look` the colors and buttons, `feed` the
 //! list, `library` folders, versions and Markdown files, `find` find and replace, `notes` and
-//! `pad` the open note and its drawing, `document` and `page` a note shown as a page,
-//! `passwords` the vault, `overlays` what opens above everything, `when` the times.
+//! `pad` the open note and its drawing, `document`, `page`, `handle`, `grid` and `picture` a note
+//! shown as a page, `tabs`, `panes` and `layout` the tabs, the parts of the window and those of their own,
+//! `moving` the dialog that asks where to,
+//! `board` the boards, `passwords` the vault, `tree` the folders in the sidebar, `prefs` the
+//! settings, `overlays` what opens above everything, `when` the times.
 
 mod board;
 mod cards;
@@ -13,17 +16,25 @@ mod document;
 mod feed;
 mod find;
 mod folders;
+mod grid;
+mod handle;
 mod home;
+mod layout;
 mod library;
 mod look;
 mod menus;
+mod moving;
 mod notes;
 mod overlays;
 mod pad;
 mod page;
+mod panes;
 mod passwords;
+mod picture;
+mod prefs;
 mod remarks;
 mod tabs;
+mod tree;
 mod viewer;
 mod when;
 
@@ -35,13 +46,14 @@ use crate::{
 use aujar_config::{Settings, Theme};
 use aujar_vault::notes::{NoteKind, Notes, Place};
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ResizeEdge, ScrollHandle,
-    SharedString, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle,
-    WindowOptions, div, fill, point, prelude::*, px, rgb, rgba, size,
+    AnimationExt, AnyElement, App, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable,
+    FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ResizeEdge,
+    ScrollHandle, SharedString, TitlebarOptions, Window, WindowBounds, WindowDecorations,
+    WindowHandle, WindowOptions, div, fill, point, prelude::*, px, rgb, rgba, size,
 };
 use look::{Look, corners};
 use std::{
+    collections::BTreeSet,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -52,6 +64,10 @@ const LIST: f32 = 310.;
 const LIST_WIDTHS: std::ops::RangeInclusive<f32> = 240. ..=500.;
 /// Narrower than this, the sidebar makes room for the rest.
 const ROOM_FOR_SIDEBAR: f32 = 860.;
+/// The same in a part of the window, with cards beside it and no list.
+const ROOM_IN_PART: f32 = 440.;
+/// Narrower than this, the tabs have all of the top bar.
+const ROOM_FOR_BUTTONS: f32 = 640.;
 
 /// What the window is opened on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,19 +177,20 @@ enum Confirm {
     TrashMany(Vec<cards::Thing>),
     /// Copy every note into this folder, from now on.
     Mirror(PathBuf),
+    /// Take everything off the open board.
+    ClearBoard,
+    /// Of the boards' library: one thing, or all.
+    DropStock(usize),
+    ClearStock,
 }
 
 impl Confirm {
     /// The question and the button's label.
     fn text(&self) -> (String, &'static str) {
         let (question, verb) = match self {
-            Self::TrashNote(_) => (
-                "Move this note to the Trash? It can be restored for 7 days.",
-                "Move to Trash",
-            ),
-            Self::TrashItem(_) => (
-                "Move this entry to the Trash? It can be restored for 7 days.",
-                "Move to Trash",
+            Self::TrashNote(_) | Self::TrashItem(_) => (
+                "It will be moved to the Trash and permanently deleted after 7 days.",
+                "Delete",
             ),
             Self::DeleteNote(_) => ("Delete this note for good?", "Delete"),
             Self::EmptyTrash => (
@@ -218,15 +235,11 @@ impl Confirm {
                     "Remove",
                 );
             }
-            Self::TrashFolder(folder) => {
-                return (
-                    format!(
-                        "Delete the folder \u{201c}{folder}\u{201d} with everything in it? Its notes go to \
-                         the Trash and can be restored for 7 days."
-                    ),
-                    "Move to Trash",
-                );
-            }
+            Self::TrashFolder(_) => (
+                "It will be moved to the Trash with everything inside, and permanently deleted \
+                 after 7 days.",
+                "Delete",
+            ),
             Self::DropRow(_) => ("Delete this row? Ctrl+Z brings it back.", "Delete"),
             Self::DropField(_) => (
                 "Delete this field and what every row has in it? Ctrl+Z brings it back.",
@@ -245,19 +258,23 @@ impl Confirm {
                 );
             }
             Self::DropRemark(..) => ("Delete this comment for good?", "Delete"),
-            Self::TrashMany(things) => {
-                return (
-                    format!(
-                        "Move {} to the Trash, folders with everything in them? Notes can be \
-                         restored for 7 days.",
-                        match things.len() {
-                            1 => "1 item".to_owned(),
-                            count => format!("{count} items"),
-                        }
-                    ),
-                    "Move to Trash",
-                );
-            }
+            Self::ClearBoard => (
+                "Take everything off this board? Ctrl+Z brings it back.",
+                "Clear",
+            ),
+            Self::DropStock(_) => (
+                "Delete this from the library? Where it is on boards it stays.",
+                "Delete",
+            ),
+            Self::ClearStock => (
+                "Delete everything in the library for good? What is on boards stays.",
+                "Delete",
+            ),
+            Self::TrashMany(_) => (
+                "Folders go with everything inside. Deleted items will be moved to the Trash and \
+                 permanently deleted after 7 days.",
+                "Delete",
+            ),
             Self::Mirror(folder) => {
                 return (
                     format!(
@@ -295,6 +312,21 @@ enum Grab {
         from: Pixels,
         height: f32,
     },
+    /// The border right of a table's column.
+    Line {
+        at: usize,
+        column: usize,
+        from: Pixels,
+        width: f32,
+    },
+    /// A corner of a picture. `speed` is how much wider it gets for each pixel to the right.
+    Picture {
+        at: usize,
+        from: Pixels,
+        width: f32,
+        page: f32,
+        speed: f32,
+    },
 }
 
 struct Toast {
@@ -329,6 +361,14 @@ pub struct Notebook {
     /// Cards instead of rows.
     grid: bool,
     sidebar: bool,
+    /// The settings, in place of everything else.
+    prefs: Option<prefs::Section>,
+    /// The folders whose notes and folders are seen in the sidebar.
+    unfolded: BTreeSet<String>,
+    /// The folder or note in the sidebar under the mouse.
+    pointed: Option<String>,
+    /// The folder card under the mouse.
+    lifted: Option<String>,
     /// Only the open note.
     focus: bool,
     labels_open: bool,
@@ -352,8 +392,14 @@ pub struct Notebook {
     view: menus::View,
     /// Where the menu beside the note's menu is.
     beside: menus::Beside,
-    /// How high a menu can be.
+    /// Where the menu beside that one is.
+    further: menus::Beside,
+    /// The headings of a document are shown left of it.
+    outlined: bool,
+    /// How high a dialog can be.
     tall: f32,
+    /// How high a menu can be: it may lie over the other parts of the window.
+    menu_tall: f32,
     /// Something was changed in a locked note, and is to be put back.
     untouched: bool,
     viewer: Option<viewer::Viewer>,
@@ -365,6 +411,27 @@ pub struct Notebook {
     /// The files of the folder shown, instead of its cards.
     shelf: Option<Vec<folders::Kept>>,
     sync: folders::Sync,
+    /// What is being moved to another folder.
+    moving: Option<moving::Moving>,
+    /// The first part of the window, when this is another one.
+    host: Option<gpui::WeakEntity<Notebook>>,
+    /// How the parts of the window lie. Only the host knows.
+    parts: panes::Parts,
+    /// The sides of the window it lies on: left, top, right, bottom.
+    edges: [bool; 4],
+    /// The border between two parts that is dragged.
+    sizing: Option<Vec<bool>>,
+    /// Whether the sidebar was shown before the window was divided.
+    sidebar_before: Option<bool>,
+    /// A tab is carried, here or in another part.
+    drag: std::rc::Rc<std::cell::Cell<bool>>,
+    /// Over which side of this part it is; none in the middle.
+    aimed: Option<Option<layout::Side>>,
+    place: panes::Place,
+    /// The tab carried with the mouse.
+    carried: Option<usize>,
+    /// The card being dragged.
+    taken: Option<cards::Thing>,
 }
 
 impl Focusable for Notebook {
@@ -376,8 +443,9 @@ impl Focusable for Notebook {
 impl Notebook {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = Settings::load_or_default();
-        let theme = settings.appearance.theme;
+        let theme = settings.notes.theme.unwrap_or(settings.appearance.theme);
         let look = Look::new(&settings, theme);
+        let (gallery, grid) = prefs::shown_as(settings.notes.view);
         let line = |placeholder: &'static str, size: f32, cx: &mut Context<Self>| {
             let style = look.text_style(size, FontWeight::NORMAL, cx);
             let area = cx.new(|cx| {
@@ -398,7 +466,6 @@ impl Notebook {
         let vault = passwords::VaultUi::new(look, window, cx);
         let mut this = Self {
             focus_handle: cx.focus_handle(),
-            settings,
             theme,
             look,
             corner: 0.,
@@ -413,26 +480,37 @@ impl Notebook {
             vault,
             confirm: None,
             toast: None,
-            gallery: true,
-            grid: false,
-            sidebar: true,
+            gallery,
+            grid,
+            sidebar: settings.notes.sidebar,
+            prefs: None,
+            unfolded: BTreeSet::new(),
+            pointed: None,
+            lifted: None,
             focus: false,
             labels_open: true,
             folders_open: true,
             folder_edit: None,
             history: library::History::default(),
             vaults: Vec::new(),
-            sort: feed::Sort::default(),
-            typewriter: false,
+            sort: settings.notes.order.into(),
+            typewriter: settings.notes.typewriter,
             note_scroll: ScrollHandle::new(),
             list_width: LIST,
             grab: None,
             menu: false,
             over,
             covered: false,
-            view: menus::View::default(),
+            view: menus::View {
+                paragraph: settings.notes.paragraph,
+                references: settings.notes.references,
+                ..menus::View::default()
+            },
             beside: menus::Beside::default(),
+            further: menus::Beside::default(),
+            outlined: false,
             tall: 420.,
+            menu_tall: 420.,
             untouched: false,
             viewer: None,
             shapes: viewer::Shapes::default(),
@@ -440,6 +518,18 @@ impl Notebook {
             manage: None,
             shelf: None,
             sync: folders::Sync::default(),
+            host: None,
+            moving: None,
+            parts: layout::Tree::One(None),
+            edges: [true; 4],
+            sizing: None,
+            sidebar_before: None,
+            drag: std::rc::Rc::default(),
+            aimed: None,
+            place: panes::Place::default(),
+            carried: None,
+            taken: None,
+            settings,
         };
 
         match Notes::open(&aujar_vault::notes_path()) {
@@ -517,7 +607,14 @@ impl Notebook {
 
     pub fn show(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         match target {
-            Target::Notes => self.go(Page::Folder(String::new()), window, cx),
+            Target::Notes => {
+                let page = match self.settings.notes.start {
+                    aujar_config::NotesStart::Home => Page::Folder(String::new()),
+                    aujar_config::NotesStart::AllItems => Page::All,
+                };
+
+                self.go(page, window, cx);
+            }
             Target::Note(id) => {
                 self.go(Page::All, window, cx);
                 self.open_note(&id, window, cx);
@@ -550,8 +647,10 @@ impl Notebook {
 
     /// Close what is open: a note is saved, an entry not. Ask [`Notebook::may_leave`] first.
     fn put_away(&mut self) {
+        self.prefs = None;
         self.viewer = None;
         self.remarks = None;
+        self.lifted = None;
         self.form = None;
         self.vault.form = None;
         self.vault.select(None);
@@ -562,6 +661,7 @@ impl Notebook {
     fn go(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = false;
         self.pop = None;
+        self.prefs = None;
 
         if self.gallery
             && matches!(page, Page::Folder(_))
@@ -580,6 +680,8 @@ impl Notebook {
 
         if self.page != page {
             self.folder_edit = None;
+            // Its card goes without the mouse leaving it.
+            self.lifted = None;
             self.search.update(cx, |search, cx| search.set_text("", cx));
         }
 
@@ -587,6 +689,15 @@ impl Notebook {
         if page.is_vault() && !vault_session::is_unlocked() && self.may_leave(window, cx) {
             self.put_away();
             self.vault.ask_to_unlock();
+        }
+
+        // Where it is, is seen in the sidebar.
+        if let Page::Folder(folder) = &page {
+            self.unfolded.extend(
+                folder
+                    .match_indices('/')
+                    .map(|(at, _)| folder[..at].to_owned()),
+            );
         }
 
         self.page = page;
@@ -669,10 +780,17 @@ impl Notebook {
 
     /// Light or dark, for this window only: Settings has the one for all of Aujar.
     fn switch_theme(&mut self, cx: &mut Context<Self>) {
-        self.theme = match self.theme {
-            Theme::Dark => Theme::Light,
-            Theme::Light => Theme::Dark,
-        };
+        self.set_theme(
+            match self.theme {
+                Theme::Dark => Theme::Light,
+                Theme::Light => Theme::Dark,
+            },
+            cx,
+        );
+    }
+
+    fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        self.theme = theme;
         self.look = Look::new(&self.settings, self.theme);
 
         let mut fields = vec![self.search.clone()];
@@ -680,9 +798,14 @@ impl Notebook {
         fields.extend(self.over.fields());
         fields.extend(self.vault.all_fields());
         fields.extend(self.remarks.iter().map(|remarks| remarks.field.clone()));
+        fields.extend(self.moving.iter().map(|moving| moving.search.clone()));
         fields.extend(self.form.iter().flat_map(notes::NoteForm::fields));
 
         let style = self.look.text_style(13., FontWeight::NORMAL, cx);
+
+        for part in self.guests() {
+            part.update(cx, |part, cx| part.set_theme(theme, cx));
+        }
 
         for field in fields {
             field.update(cx, |field, cx| {
@@ -761,6 +884,17 @@ impl Notebook {
                 TextAreaEvent::Submit => self.add_remark(cx),
                 TextAreaEvent::Escape => self.escape(window, cx),
                 _ => cx.notify(),
+            }
+
+            return;
+        }
+
+        if self.is_place_search(area) {
+            match event {
+                TextAreaEvent::Submit => self.submit_moving(window, cx),
+                TextAreaEvent::Escape => self.escape(window, cx),
+                TextAreaEvent::Changed => self.search_places(cx),
+                _ => {}
             }
 
             return;
@@ -880,6 +1014,8 @@ impl Notebook {
             return;
         }
 
+        // A dialog has the keys then, not what is under it.
+        let free = self.confirm.is_none() && self.moving.is_none();
         let done = match key {
             "escape" if modifiers.shift => {
                 self.cover(window, cx);
@@ -889,20 +1025,28 @@ impl Notebook {
                 self.slash_key(key, window, cx);
                 true
             }
-            _ if self.confirm.is_none()
+            _ if free
                 && (self.doc_key(event, window, cx)
                     || self.db_key(event, window, cx)
                     || self.board_key(event, window, cx)) =>
             {
                 true
             }
-            _ if self.confirm.is_none() && self.view_key(event, window, cx) => true,
+            _ if free && self.view_key(event, window, cx) => true,
             "k" if command => {
                 self.open_palette(window, cx);
                 true
             }
             "\\" if command => {
                 self.sidebar = !self.sidebar;
+                true
+            }
+            "b" if command && modifiers.alt => {
+                self.sidebar = !self.sidebar;
+                true
+            }
+            "," if command => {
+                self.open_prefs(prefs::Section::General, window, cx);
                 true
             }
             "/" if command => {
@@ -922,7 +1066,7 @@ impl Notebook {
                 true
             }
             "h" if command && self.form.is_some() => {
-                self.toggle_find(window, cx);
+                self.open_find(true, window, cx);
                 true
             }
             // In a note it finds there; without one, in the list.
@@ -936,14 +1080,14 @@ impl Notebook {
                 true
             }
             "w" if command => {
-                if !self.close_tab(self.tab, window, cx) {
+                if !self.close_tab(self.tab, window, cx) && !self.take_heir(window, cx) {
                     self.close_window(window, cx);
                 }
 
                 true
             }
             "t" if command => {
-                self.new_tab(Page::Folder(String::new()), None, window, cx);
+                self.new_tab(tabs::Tab::new(Page::Folder(String::new())), window, cx);
                 true
             }
             "tab" if modifiers.control => {
@@ -1006,10 +1150,12 @@ impl Notebook {
     /// the window.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let closed = self.confirm.take().is_some()
+            || self.moving.take().is_some()
             || std::mem::take(&mut self.menu)
             || self.over.close()
             || self.close_popups()
             || self.db_mut().is_some_and(database::Db::close)
+            || self.board_mut().is_some_and(board::BoardUi::close)
             || self.keep_board_text(window, cx)
             || self.drop_words()
             || self.folder_edit.take().is_some()
@@ -1020,10 +1166,14 @@ impl Notebook {
 
         if closed {
             window.focus(&self.focus_handle, cx);
+        } else if self.prefs.is_some() {
+            self.close_prefs(window, cx);
         } else if self.close_find(window, cx) {
             // Back in the text.
         } else if self.vault_escape(window, cx) {
             // Closed there, or asked.
+        } else if self.board_mut().is_some() {
+            // Escape is pressed so often while drawing that it does not leave the board.
         } else if self.form.is_some() {
             if self.may_leave(window, cx) {
                 self.put_away();
@@ -1043,13 +1193,17 @@ impl Notebook {
     fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.vault.shows_recovery_key() {
             self.ask(Confirm::CloseWithKey, window, cx);
-        } else if self.may_leave(window, cx) {
+        } else if !self.close_part(window, cx)
+            && self.others_may_leave(window, cx)
+            && self.may_leave(window, cx)
+        {
             window.remove_window();
         }
     }
 
     /// Ctrl+F: the filter is in the sidebar.
     fn start_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_prefs(window, cx);
         self.sidebar = true;
         self.focus = false;
         window.focus(&self.search.focus_handle(cx), cx);
@@ -1073,7 +1227,13 @@ impl Notebook {
         if login {
             self.new_item(aujar_vault::Kind::Login, window, cx);
         } else {
-            self.new_note(NoteKind::Markdown, window, cx);
+            let kind = if self.settings.notes.new_document {
+                NoteKind::Document
+            } else {
+                NoteKind::Markdown
+            };
+
+            self.new_note(kind, window, cx);
         }
 
         cx.notify();
@@ -1094,6 +1254,11 @@ impl Notebook {
     /// Hide everything at once, and lock the vault. An entry with unsaved changes stays (under
     /// the cover) rather than being lost.
     fn cover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.in_others(window, cx, Self::cover_own);
+        self.cover_own(window, cx);
+    }
+
+    fn cover_own(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.covered = true;
         self.over.close();
         self.save_note(cx);
@@ -1108,6 +1273,10 @@ impl Notebook {
     }
 
     fn uncover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.in_others(window, cx, |other, _, cx| {
+            other.covered = false;
+            cx.notify();
+        });
         self.covered = false;
         window.focus(&self.focus_handle, cx);
         cx.notify();
@@ -1144,6 +1313,7 @@ impl Notebook {
                 self.report(removed.map_err(text));
             }
             Confirm::EmptyTrash => {
+                let prefs = self.prefs;
                 self.put_away();
 
                 let emptied = self.notes.empty_trash();
@@ -1153,6 +1323,8 @@ impl Notebook {
 
                     self.report(emptied);
                 }
+
+                self.prefs = prefs;
             }
             Confirm::NoteToVault(id) => self.note_to_vault(&id, cx),
             Confirm::TrashItem(id) => {
@@ -1196,6 +1368,10 @@ impl Notebook {
             Confirm::DropRemark(id, at) => self.drop_remark(&id, at, cx),
             Confirm::TrashMany(things) => self.trash_many(&things, cx),
             Confirm::Mirror(folder) => self.start_sync(folder, cx),
+            Confirm::ClearBoard => self.clear_board(cx),
+            Confirm::DropStock(at) => self.drop_stock(Some(at), cx),
+            Confirm::ClearStock => self.drop_stock(None, cx),
+            Confirm::CloseWithKey if self.host.is_some() => self.drop_part(window, cx),
             Confirm::CloseWithKey => window.remove_window(),
         }
 
@@ -1217,9 +1393,12 @@ impl Notebook {
                 .bg(if active { rgb(color) } else { rgba(look.line2) })
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         };
-        let lights = self.settings.appearance.traffic_lights;
+        // The other parts have none of what is of the window.
+        let guest = self.host.is_some();
+        let lights = self.settings.appearance.traffic_lights && !guest;
+        let narrow = f32::from(self.room(window).width) < ROOM_FOR_BUTTONS;
 
-        corners(div(), [self.corner, self.corner, 0., 0.])
+        corners(div(), self.round([self.corner, self.corner, 0., 0.]))
             .flex()
             .items_center()
             .gap(px(4.))
@@ -1256,18 +1435,20 @@ impl Notebook {
                         ),
                 )
             })
-            .child(
-                self.icon_button(
-                    "sidebar-toggle",
-                    "icons/sidebar.svg",
-                    "Sidebar   Ctrl+\\",
-                    false,
+            .when(!guest, |this| {
+                this.child(
+                    self.icon_button(
+                        "sidebar-toggle",
+                        "icons/sidebar.svg",
+                        "Sidebar   Ctrl+Alt+B",
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.sidebar = !this.sidebar;
+                        cx.notify();
+                    })),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.sidebar = !this.sidebar;
-                    cx.notify();
-                })),
-            )
+            })
             .child(self.tab_bar(cx))
             .child(
                 self.icon_button(
@@ -1278,10 +1459,14 @@ impl Notebook {
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx))),
             )
-            .children(self.topbar_actions(cx))
+            .when(!guest && !narrow, |this| {
+                this.children(self.topbar_actions(cx))
+            })
             .when(!lights, |this| {
+                let tip = if guest { "Close this part" } else { "Close" };
+
                 this.child(
-                    self.icon_button("close", "icons/x.svg", "Close", false)
+                    self.icon_button("close", "icons/x.svg", tip, false)
                         .on_click(cx.listener(|this, _, window, cx| this.close_window(window, cx))),
                 )
             })
@@ -1448,27 +1633,13 @@ impl Notebook {
             Vec::new()
         };
 
-        let folders: Vec<AnyElement> = if self.folders_open {
-            counts
-                .folders
-                .iter()
-                .filter(|(folder, _)| self.notes.is_listed(folder))
-                .map(|(folder, count)| {
-                    // Inside others: further in, up to a point.
-                    let depth = folder.matches('/').count().min(5) as f32;
-
-                    div()
-                        .flex_shrink_0()
-                        .pl(px(depth * 14.))
-                        .child(row(Page::Folder(folder.clone()), *count, cx))
-                        .into_any_element()
-                })
-                .collect()
+        let folders = if self.folders_open {
+            self.tree(&counts.folders, cx)
         } else {
             Vec::new()
         };
 
-        corners(div(), [0., 0., 0., self.corner])
+        corners(div(), self.round([0., 0., 0., self.corner]))
             .w(px(SIDEBAR))
             .h_full()
             .flex_shrink_0()
@@ -1529,8 +1700,41 @@ impl Notebook {
                         .children(labels)
                     }),
             )
+            .child(self.prefs_row(cx))
             .child(self.lock_bar(cx))
             .into_any_element()
+    }
+
+    /// The sidebar, sliding in and out.
+    fn side(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let shown = self.shows_sidebar(window);
+        let moves = self.settings.appearance.animations;
+
+        if !shown && !moves {
+            return None;
+        }
+
+        let side = if self.prefs.is_some() {
+            self.prefs_nav(cx)
+        } else {
+            self.sidebar(cx)
+        };
+
+        if !moves {
+            return Some(side);
+        }
+
+        Some(
+            div()
+                .h_full()
+                .flex_shrink_0()
+                .overflow_hidden()
+                .child(side)
+                .with_spring("side", look::spring(shown), |side, open| {
+                    side.w(px(SIDEBAR * open.0.clamp(0., 1.)))
+                })
+                .into_any_element(),
+        )
     }
 
     /// The vault's state, and how long until it locks itself.
@@ -1596,7 +1800,14 @@ impl Notebook {
     }
 
     fn shows_sidebar(&self, window: &Window) -> bool {
-        self.sidebar && !self.focus && f32::from(window.viewport_size().width) >= ROOM_FOR_SIDEBAR
+        // In a part of the window it is only there when it was asked for.
+        let least = if self.is_part() && self.in_gallery() {
+            ROOM_IN_PART
+        } else {
+            ROOM_FOR_SIDEBAR
+        };
+
+        self.sidebar && !self.focus && f32::from(self.room(window).width) >= least
     }
 
     fn detail_corners(&self) -> [f32; 4] {
@@ -1606,7 +1817,7 @@ impl Notebook {
             0.
         };
 
-        [0., 0., self.corner, left]
+        self.round([0., 0., self.corner, left])
     }
 
     /// Where the list starts.
@@ -1659,10 +1870,10 @@ impl Notebook {
     fn on_mouse_move(
         &mut self,
         event: &MouseMoveEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pen_moved(event, cx) || self.board_moved(event, cx) {
+        if self.pen_moved(event, cx) || self.board_moved(event, window, cx) {
             return;
         }
 
@@ -1686,6 +1897,19 @@ impl Notebook {
             Grab::Pad { from, height } => {
                 self.set_pad_height(height + f32::from(event.position.y - from));
             }
+            Grab::Line {
+                at,
+                column,
+                from,
+                width,
+            } => self.size_column(at, column, width + f32::from(event.position.x - from)),
+            Grab::Picture {
+                at,
+                from,
+                width,
+                page,
+                speed,
+            } => self.size_picture(at, width + f32::from(event.position.x - from) * speed, page),
         }
 
         cx.notify();
@@ -1695,8 +1919,11 @@ impl Notebook {
         self.pen_up(cx);
         self.board_up(cx);
 
-        if let Some(Grab::Pad { .. } | Grab::Column { .. }) = self.grab.take() {
-            self.note_changed(cx);
+        match self.grab.take() {
+            Some(Grab::Pad { .. } | Grab::Column { .. }) => self.note_changed(cx),
+            // One step to undo.
+            Some(Grab::Line { .. } | Grab::Picture { .. }) => self.doc_changed(None, cx),
+            _ => {}
         }
     }
 
@@ -1766,14 +1993,30 @@ impl Render for Notebook {
             (look.radius - 1.).max(0.)
         };
 
-        self.tall = (f32::from(window.viewport_size().height) - 76.).max(200.);
+        self.tall = (f32::from(self.room(window).height) - 76.).max(200.);
+        self.menu_tall = (f32::from(window.viewport_size().height) - 76.).max(200.);
 
         // Without its menu there is nothing beside it either.
-        if !matches!(self.pop, Some(cards::Popup::Note(Some(_)))) {
+        let side = self.doc().and_then(|doc| doc.side);
+
+        if !matches!(
+            self.pop,
+            Some(
+                cards::Popup::Note(Some(_)) | cards::Popup::Sort(..) | cards::Popup::AsideSort(..)
+            )
+        ) && side.is_none()
+        {
             self.beside.set(Bounds::default());
         }
 
-        let detail = self.detail(window, cx);
+        if side != Some(handle::Side::Size) {
+            self.further.set(Bounds::default());
+        }
+
+        let detail = match self.prefs {
+            Some(section) => self.prefs_page(section, window, cx),
+            None => self.detail(window, cx),
+        };
         let remarks = (self.form.is_some() || self.in_gallery())
             .then(|| self.remarks_panel(cx))
             .flatten();
@@ -1786,6 +2029,12 @@ impl Render for Notebook {
                 this.board_key_up(&event.keystroke.key, cx);
             }))
             .on_any_mouse_down(|_, _, _| vault_session::touch())
+            // A click anywhere in a part of the window gives it the keys.
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                if this.is_part() && !this.focus_handle.contains_focused(window, cx) {
+                    window.focus(&this.focus_handle, cx);
+                }
+            }))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(
                 MouseButton::Left,
@@ -1796,17 +2045,31 @@ impl Render for Notebook {
             .text_color(rgb(look.ink))
             .when_some(ui_font(cx), |this, font| this.font_family(font));
 
+        let rim = if filled { 0. } else { look.radius };
+
         if self.covered {
-            return root.child(self.cover_page(if filled { 0. } else { look.radius }, cx));
+            let covered = root
+                .child(self.keep_place())
+                .child(self.cover_page(rim, cx))
+                .into_any_element();
+
+            return self.with_parts(covered, cx);
         }
 
-        let frame = rounded_px(div(), if filled { 0.0 } else { look.radius })
+        let frame = corners(div(), self.round([rim; 4]))
             .flex()
             .flex_col()
             .size_full()
             .overflow_hidden()
             .when(!filled, |this| {
-                this.border_1().border_color(rgba(look.line2))
+                // None beside another part: the seam is there.
+                let [left, top, right, bottom] = self.edges;
+
+                this.border_color(rgba(look.line2))
+                    .when(left, gpui::Styled::border_l_1)
+                    .when(top, gpui::Styled::border_t_1)
+                    .when(right, gpui::Styled::border_r_1)
+                    .when(bottom, gpui::Styled::border_b_1)
             })
             .child(self.topbar(window, cx))
             .child(
@@ -1814,12 +2077,11 @@ impl Render for Notebook {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .when(self.shows_sidebar(window), |this| {
-                        this.child(self.sidebar(cx))
-                    })
-                    .when(!self.focus && !self.in_gallery(), |this| {
-                        this.child(self.feed(window, cx))
-                    })
+                    .children(self.side(window, cx))
+                    .when(
+                        !self.focus && !self.in_gallery() && self.prefs.is_none(),
+                        |this| this.child(self.feed(window, cx)),
+                    )
                     .child(
                         corners(div(), self.detail_corners())
                             .flex_1()
@@ -1833,9 +2095,20 @@ impl Render for Notebook {
                     .children(remarks),
             );
 
-        root.child(frame)
+        let own = root
+            .child(self.keep_place())
+            .child(frame)
+            .children(self.drop_zone(cx))
             .children(self.overlays(window, cx))
-            .when(!filled, |this| this.children(self.resize_edges()))
+            .into_any_element();
+        let edges = (!filled && self.host.is_none()).then(|| self.resize_edges());
+
+        div()
+            .relative()
+            .size_full()
+            .child(self.with_parts(own, cx))
+            .children(edges.into_iter().flatten())
+            .into_any_element()
     }
 }
 
@@ -1843,6 +2116,19 @@ impl Render for Notebook {
 pub fn open_window(
     cx: &mut App,
     target: Target,
+    done: impl FnOnce(Option<WindowHandle<Notebook>>, &mut App) + 'static,
+) {
+    open_with(
+        cx,
+        move |view, window, cx| view.show(target, window, cx),
+        done,
+    );
+}
+
+/// Open a window that starts with `start`.
+fn open_with(
+    cx: &mut App,
+    start: impl FnOnce(&mut Notebook, &mut Window, &mut Context<Notebook>) + 'static,
     done: impl FnOnce(Option<WindowHandle<Notebook>>, &mut App) + 'static,
 ) {
     let settings = Settings::load_or_default();
@@ -1873,7 +2159,7 @@ pub fn open_window(
         move |window, cx| {
             let view = cx.new(|cx| Notebook::new(window, cx));
 
-            view.update(cx, |view, cx| view.show(target, window, cx));
+            view.update(cx, |view, cx| start(view, window, cx));
             view
         },
         done,
