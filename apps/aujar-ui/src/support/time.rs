@@ -44,6 +44,16 @@ pub fn local_tm(secs: u64) -> Option<libc::tm> {
     }
 }
 
+// The `libc` crate has no `mktime` for Windows; there it is a macro for this function.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+unsafe extern "C" {
+    #[link_name = "_mktime64"]
+    fn mktime(tm: *mut libc::tm) -> i64;
+}
+#[cfg(unix)]
+use libc::mktime;
+
 /// The Unix time of a local date and time. Days and hours past the end of their month or day
 /// carry over (`day + 1` is tomorrow, also on the 31st).
 #[allow(unsafe_code)]
@@ -60,7 +70,7 @@ pub fn local_secs(year: i32, month: i32, day: i32, hour: i32, minute: i32) -> Op
         tm.tm_min = minute;
         // Summer time or not: the C library knows.
         tm.tm_isdst = -1;
-        libc::mktime(&mut tm)
+        mktime(&mut tm)
     };
 
     u64::try_from(secs).ok()

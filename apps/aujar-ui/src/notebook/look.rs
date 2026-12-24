@@ -118,6 +118,12 @@ impl Look {
             link: rgb(self.accent_ink).into(),
             link_bg: rgba(self.selected).into(),
             code_bg: rgba(self.fill2).into(),
+            code: if self.dark {
+                [0xc792ea, 0xa5d6a7, 0x747c8f, 0xf5b56b]
+            } else {
+                [0x8b32b8, 0x1a7f37, 0x767b87, 0xb45309]
+            }
+            .map(|color| rgb(color).into()),
         }
     }
 
@@ -304,6 +310,21 @@ impl Notebook {
             .border_1()
             .border_color(rgba(self.look.line2))
             .shadow(self.look.shadow())
+    }
+
+    /// A round button with a rim, on something with colors of its own.
+    pub(super) fn ringed(
+        &self,
+        id: impl Into<SharedString>,
+        icon: &'static str,
+        tip: &'static str,
+        on: bool,
+    ) -> Stateful<Div> {
+        self.icon_button(id, icon, tip, on)
+            .rounded_full()
+            .bg(rgb(self.look.raise))
+            .border_1()
+            .border_color(rgba(self.look.line2))
     }
 
     /// What an empty pane says, with an optional button.

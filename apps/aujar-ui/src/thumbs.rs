@@ -465,6 +465,34 @@ fn svg_fonts() -> std::sync::Arc<resvg::usvg::fontdb::Database> {
             let mut fonts = resvg::usvg::fontdb::Database::new();
 
             fonts.load_system_fonts();
+            fonts.load_font_data(crate::markup::FONT_BYTES.to_vec());
+
+            let first = |names: &[&str]| {
+                let have = |name: &&&str| {
+                    fonts
+                        .faces()
+                        .any(|face| face.families.iter().any(|(family, _)| family == **name))
+                };
+
+                // Text in a font that is not there would not be drawn at all.
+                names
+                    .iter()
+                    .find(have)
+                    .map_or("Inter", |name| *name)
+                    .to_owned()
+            };
+            let sans = first(&["Arial", "Noto Sans", "DejaVu Sans", "Liberation Sans"]);
+            let serif = first(&[
+                "Times New Roman",
+                "Noto Serif",
+                "DejaVu Serif",
+                "Liberation Serif",
+            ]);
+            let mono = first(&["Courier New", "Noto Sans Mono", "DejaVu Sans Mono", "Menlo"]);
+
+            fonts.set_sans_serif_family(sans);
+            fonts.set_serif_family(serif);
+            fonts.set_monospace_family(mono);
             std::sync::Arc::new(fonts)
         })
         .clone()
@@ -947,5 +975,25 @@ MimeType=video/mp4;video/webm;;
         assert!(!generate(&file, &dir.join("x.png")));
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_words_in_a_drawing_are_drawn() {
+        let drawn = |family: &str| {
+            let svg = format!(
+                "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='30'>\
+                 <text x='5' y='20' font-family='{family}'>Words</text></svg>"
+            );
+
+            image::load_from_memory(&svg_to_png(&svg, 1.).unwrap())
+                .unwrap()
+                .to_rgba8()
+                .pixels()
+                .any(|pixel| pixel.0[3] > 0)
+        };
+
+        assert!(drawn("sans-serif"));
+        assert!(drawn("serif"));
+        assert!(drawn("monospace"));
     }
 }

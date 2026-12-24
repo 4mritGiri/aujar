@@ -250,7 +250,7 @@ impl LauncherView {
             TextAreaEvent::Escape => self.close_find(window, cx),
             // Up/Down: the previous or next match.
             TextAreaEvent::Step { back } => self.find_next(*back, cx),
-            TextAreaEvent::Unhandled | TextAreaEvent::Link(_) => {}
+            _ => {}
         }
     }
 
@@ -332,7 +332,7 @@ impl LauncherView {
             TextAreaEvent::Escape | TextAreaEvent::Unhandled | TextAreaEvent::Submit => {
                 window.focus(&self.focus_handle, cx);
             }
-            TextAreaEvent::Step { .. } | TextAreaEvent::Link(_) => {}
+            _ => {}
         }
     }
 
@@ -386,7 +386,7 @@ impl LauncherView {
             TextAreaEvent::Submit | TextAreaEvent::Escape | TextAreaEvent::Unhandled => {
                 window.focus(&self.focus_handle, cx);
             }
-            TextAreaEvent::Step { .. } | TextAreaEvent::Link(_) => {}
+            _ => {}
         }
     }
 }

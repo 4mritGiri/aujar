@@ -1,11 +1,15 @@
 //! What opens above the window: the command palette, the map of links, the password generator,
 //! the shortcuts, the stash, the menu of `/`, questions, messages, and the cover.
 
-use super::{Notebook, feed::EntryKind, look::corners};
+use super::{Notebook, feed::EntryKind, look::corners, page::TURNS};
 use crate::{support::vault_session, text_area::TextArea, theme::rounded_px};
 use aujar_vault::{
     Kind, Secret, generate,
-    notes::{Note, stash::Stash},
+    notes::{
+        Note, NoteKind,
+        blocks::{self, Block},
+        stash::Stash,
+    },
 };
 use gpui::{
     AnyElement, Bounds, ClipboardItem, Context, Entity, Focusable, FontWeight, MouseButton,
@@ -19,6 +23,8 @@ const FOUND: usize = 30;
 /// Things on the map; those with links come first.
 const NODES: usize = 36;
 const MAP: (f32, f32) = (720., 440.);
+/// The menu of `/` is at most this high.
+const SLASH_HEIGHT: f32 = 330.;
 const LENGTHS: std::ops::RangeInclusive<usize> = 10..=40;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +33,9 @@ pub(super) enum Dialog {
     Graph,
     Generator,
     Keys,
+    History,
+    Import,
+    Info,
 }
 
 /// The menu of `/` in a note.
@@ -52,6 +61,7 @@ pub(super) struct Overlays {
     /// Where the length's slider is.
     slider: Rc<Cell<Bounds<Pixels>>>,
     pub(super) slash: Option<Slash>,
+    offers: ScrollHandle,
 }
 
 impl Overlays {
@@ -69,6 +79,7 @@ impl Overlays {
             made: Secret::default(),
             slider: Rc::default(),
             slash: None,
+            offers: ScrollHandle::new(),
         }
     }
 
@@ -95,15 +106,37 @@ impl Overlays {
 type Act = fn(&mut Notebook, &mut Window, &mut Context<Notebook>);
 
 /// What the palette can do: the name, its shortcut, and the thing itself.
-const COMMANDS: [(&str, &str, Act); 22] = [
+const COMMANDS: [(&str, &str, Act); 39] = [
     ("New Quick Note", "Ctrl+N", |this, window, cx| {
         this.create(false, window, cx);
     }),
+    ("New Document", "", |this, window, cx| {
+        this.new_note(NoteKind::Document, window, cx);
+    }),
+    ("New Database", "", |this, window, cx| {
+        this.new_note(NoteKind::Database, window, cx);
+    }),
+    ("New Board", "", |this, window, cx| {
+        this.new_note(NoteKind::Board, window, cx);
+    }),
+    ("New Folder", "", |this, window, cx| {
+        this.new_folder(window, cx);
+    }),
+    (
+        "Switch Between Page and Markdown",
+        "",
+        |this, window, cx| {
+            this.switch_kind(window, cx);
+        },
+    ),
     ("New Login", "Ctrl+Shift+N", |this, window, cx| {
         this.create(true, window, cx);
     }),
     ("New Secure Note", "", |this, window, cx| {
         this.new_item(Kind::Note, window, cx);
+    }),
+    ("Go to Home", "", |this, window, cx| {
+        this.go(super::Page::Folder(String::new()), window, cx);
     }),
     ("Go to All Items", "", |this, window, cx| {
         this.go(super::Page::All, window, cx);
@@ -123,7 +156,7 @@ const COMMANDS: [(&str, &str, Act); 22] = [
     ("Toggle Sidebar", "Ctrl+\\", |this, _, _| {
         this.sidebar = !this.sidebar;
     }),
-    ("Toggle Focus Mode", "", |this, _, _| {
+    ("Toggle Focus Mode", "Ctrl+Shift+Enter", |this, _, _| {
         this.focus = !this.focus;
     }),
     ("Show Links Between Items", "", |this, _, _| {
@@ -151,6 +184,51 @@ const COMMANDS: [(&str, &str, Act); 22] = [
     ("Import from Google Keep", "", |this, _, cx| {
         this.import_keep(cx);
     }),
+    (
+        "Import Markdown Notes (Obsidian, Logseq\u{2026})",
+        "",
+        |this, _, cx| {
+            this.open_import(cx);
+        },
+    ),
+    ("Export All Notes as Markdown", "", |this, _, cx| {
+        this.export_library(cx);
+    }),
+    ("Version History", "", |this, _, cx| {
+        this.open_history(cx);
+    }),
+    ("Find and Replace in Note", "Ctrl+F", |this, window, cx| {
+        this.toggle_find(window, cx);
+    }),
+    ("Toggle Reading Mode", "Ctrl+Alt+V", |this, window, cx| {
+        this.toggle_reading(window, cx);
+    }),
+    (
+        "Toggle Typewriter Mode",
+        "Alt+Shift+T",
+        |this, window, cx| {
+            this.toggle_typewriter(window, cx);
+        },
+    ),
+    (
+        "Toggle Paragraph Focus",
+        "Ctrl+Shift+F",
+        |this, window, cx| {
+            this.toggle_paragraph(window, cx);
+        },
+    ),
+    ("Document Information", "", |this, _, _| {
+        this.over.toggle(Dialog::Info);
+    }),
+    ("Comments", "", |this, window, cx| {
+        this.open_remarks(false, window, cx);
+    }),
+    ("Pictures and Files", "", |this, window, cx| {
+        this.open_shelf(window, cx);
+    }),
+    ("Add the Demo Folders", "", |this, window, cx| {
+        this.add_demo(window, cx);
+    }),
     ("Import Passwords (CSV)", "", |this, window, cx| {
         this.import_csv(window, cx);
     }),
@@ -167,39 +245,77 @@ const COMMANDS: [(&str, &str, Act); 22] = [
     }),
 ];
 
-/// What `/` offers in a note.
-const SLASH: [(&str, &str, Act); 9] = [
-    ("Heading", "icons/type.svg", |this, window, cx| {
+/// What `/` offers in a note written as Markdown, and in a document.
+const SLASH: [(&str, &str, Act); 10] = [
+    ("Heading", "icons/heading.svg", |this, window, cx| {
         this.format(window, cx, |text, cx| text.toggle_prefix("## ", cx));
     }),
     ("List", "icons/list.svg", |this, window, cx| {
         this.format(window, cx, |text, cx| text.toggle_prefix("- ", cx));
     }),
-    ("Quote", "icons/chevron-right.svg", |this, window, cx| {
+    ("Quote", "icons/quote.svg", |this, window, cx| {
         this.format(window, cx, |text, cx| text.toggle_prefix("> ", cx));
     }),
     ("Bold", "icons/type.svg", |this, window, cx| {
         this.format(window, cx, |text, cx| text.toggle_mark("**", cx));
     }),
-    ("Code", "icons/type.svg", |this, window, cx| {
+    ("Code", "icons/code.svg", |this, window, cx| {
         this.format(window, cx, |text, cx| text.toggle_mark("`", cx));
     }),
     ("Checklist", "icons/checklist.svg", |this, window, cx| {
         this.add_check(usize::MAX, window, cx);
     }),
-    ("Sketch pad", "icons/pen.svg", |this, _, cx| {
-        this.keep_words(cx);
-        this.toggle_pad(cx);
-    }),
-    ("Paper style", "icons/file-text.svg", |this, _, cx| {
-        this.next_paper(cx);
-    }),
-    ("Today's date", "icons/clock.svg", |this, window, cx| {
-        let today = super::when::today();
-
-        this.format(window, cx, |text, cx| text.insert(&today, cx));
-    }),
+    FILE,
+    SKETCH,
+    PAPER,
+    TODAY,
 ];
+
+const FILE: (&str, &str, Act) = ("Picture or file", "icons/image.svg", |this, window, cx| {
+    this.choose_files(window, cx);
+});
+const SKETCH: (&str, &str, Act) = ("Sketch pad", "icons/pen.svg", |this, _, cx| {
+    this.keep_words(cx);
+    this.toggle_pad(cx);
+});
+const PAPER: (&str, &str, Act) = ("Paper style", "icons/file-text.svg", |this, _, cx| {
+    this.next_paper(cx);
+});
+const TODAY: (&str, &str, Act) = ("Today's date", "icons/clock.svg", |this, window, cx| {
+    let today = super::when::today();
+
+    this.format(window, cx, |text, cx| text.insert(&today, cx));
+});
+
+/// What `/` offers in a document, after what a block turns into ([`TURNS`]).
+const SLASH_PAGE: [(&str, &str, Act); 6] = [
+    ("Table", "icons/table.svg", |this, window, cx| {
+        this.put_block(Block::table(3, 2), window, cx);
+    }),
+    ("Divider", "icons/minus.svg", |this, window, cx| {
+        this.put_block(Block::new(blocks::Kind::Rule, ""), window, cx);
+    }),
+    FILE,
+    ("Link to a note", "icons/link.svg", |this, window, cx| {
+        this.format(window, cx, |text, cx| text.toggle_mark_pair("[[", "]]", cx));
+    }),
+    SKETCH,
+    TODAY,
+];
+
+/// A row of the menu of `/`.
+enum Offer {
+    Do(&'static str, &'static str, Act),
+    Turn(&'static str, &'static str, blocks::Kind),
+}
+
+impl Offer {
+    fn name(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::Do(name, icon, _) | Self::Turn(name, icon, _) => (name, icon),
+        }
+    }
+}
 
 /// What is after `/` when the caret is in such a word: `/`, `/head`, but not `a/b` or `1/2`.
 fn slash_word(line: &str) -> Option<&str> {
@@ -211,13 +327,28 @@ fn slash_word(line: &str) -> Option<&str> {
         .then_some(word)
 }
 
-/// The rows of `/` that match what was typed.
-fn slash_rows(query: &str) -> impl Iterator<Item = &'static (&'static str, &'static str, Act)> {
+/// The rows of `/` that match what was typed: a word of theirs starts with it.
+fn slash_rows(query: &str, page: bool) -> Vec<Offer> {
     let query = query.to_lowercase();
+    let act = |(name, icon, act): (&'static str, &'static str, Act)| Offer::Do(name, icon, act);
+    let mut rows: Vec<Offer> = if page {
+        TURNS
+            .into_iter()
+            .map(|(name, icon, kind)| Offer::Turn(name, icon, kind))
+            .chain(SLASH_PAGE.into_iter().map(act))
+            .collect()
+    } else {
+        SLASH.into_iter().map(act).collect()
+    };
 
-    SLASH
-        .iter()
-        .filter(move |(name, _, _)| name.to_lowercase().starts_with(&query))
+    rows.retain(|row| {
+        row.name()
+            .0
+            .to_lowercase()
+            .split(' ')
+            .any(|word| word.starts_with(&query))
+    });
+    rows
 }
 
 /// One row of the palette.
@@ -694,11 +825,17 @@ impl Notebook {
     // ---- The shortcuts ---------------------------------------------------------------------
 
     fn keys(&self, cx: &mut Context<Self>) -> AnyElement {
-        const KEYS: [(&str, &str); 15] = [
+        const KEYS: [(&str, &str); 26] = [
             ("Command palette", "Ctrl+K"),
             ("New quick note", "Ctrl+N"),
             ("New login", "Ctrl+Shift+N"),
-            ("Filter the list", "Ctrl+F"),
+            ("Filter the list (no note open)", "Ctrl+F"),
+            ("Find and replace (in a note)", "Ctrl+F, Ctrl+H"),
+            ("Reading mode", "Ctrl+Alt+V"),
+            ("Typewriter mode", "Alt+Shift+T"),
+            ("Paragraph focus", "Ctrl+Shift+F"),
+            ("Focus mode", "Ctrl+Shift+Enter"),
+            ("Zoom, turn, edit (a picture)", "+ - 0 1, R, E"),
             ("Save now", "Ctrl+S"),
             ("Show or hide the sidebar", "Ctrl+\\"),
             ("Stash", "Alt+S"),
@@ -707,9 +844,14 @@ impl Notebook {
             ("Bold, italic (in a note)", "Ctrl+B, Ctrl+I"),
             ("Undo, redo (in a note)", "Ctrl+Z, Ctrl+Y"),
             ("More (in a note)", "/"),
-            ("Next field", "Tab"),
-            ("Close what is open", "Esc"),
-            ("Close the window", "Ctrl+W"),
+            ("Next field, or further in (in a list)", "Tab"),
+            ("Move a block (in a document)", "Ctrl+Shift+Up, Down"),
+            ("Pick every block (in a document)", "Ctrl+A twice"),
+            ("Tools (on a board)", "V H R D O A L P T N E"),
+            ("Move, zoom (on a board)", "Space+drag, Ctrl+scroll"),
+            ("Close what is open, or go up", "Esc"),
+            ("New tab, next tab", "Ctrl+T, Ctrl+Tab"),
+            ("Close the tab, or the window", "Ctrl+W"),
         ];
 
         self.dialog_box("Keyboard Shortcuts", "", 440., cx)
@@ -734,7 +876,7 @@ impl Notebook {
     }
 
     /// A dialog with a title, a hint beside it and a close button.
-    fn dialog_box(
+    pub(super) fn dialog_box(
         &self,
         title: &'static str,
         about: impl Into<SharedString>,
@@ -763,7 +905,10 @@ impl Notebook {
                 .child(
                     self.icon_button("dialog-close", "icons/x.svg", "Close   Esc", false)
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.over.close();
+                            if !this.close_row() {
+                                this.over.close();
+                            }
+
                             window.focus(&this.focus_handle, cx);
                             cx.notify();
                         })),
@@ -997,10 +1142,16 @@ impl Notebook {
 
     /// The text of a note changed: open, narrow or close the menu.
     pub(super) fn look_for_slash(&mut self, area: &Entity<TextArea>, cx: &mut Context<Self>) {
-        let in_text = self.form.as_ref().is_some_and(|form| form.text == *area);
+        let in_text = self.form.as_ref().is_some_and(|form| form.area() == area);
+        let page = self.doc().is_some();
+        // In code a slash is a slash, and a table has no blocks in it.
+        let in_code = self.doc().is_some_and(|doc| {
+            doc.spot(area.entity_id())
+                .is_none_or(|(at, cell)| cell.is_some() || doc.pieces[at].kind.keeps_lines())
+        });
 
         self.over.slash = slash_word(area.read(cx).before_caret())
-            .filter(|word| in_text && slash_rows(word).next().is_some())
+            .filter(|word| in_text && !in_code && !slash_rows(word, page).is_empty())
             .map(|word| Slash {
                 typed: word.len() + 1,
                 query: word.to_owned(),
@@ -1009,10 +1160,11 @@ impl Notebook {
     }
 
     pub(super) fn slash_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let page = self.doc().is_some();
         let Some(slash) = self.over.slash.as_mut() else {
             return;
         };
-        let count = slash_rows(&slash.query).count().max(1);
+        let count = slash_rows(&slash.query, page).len().max(1);
 
         match key {
             "up" => slash.picked = (slash.picked + count - 1) % count,
@@ -1024,6 +1176,10 @@ impl Notebook {
             }
             _ => self.over.slash = None,
         }
+
+        if let Some(slash) = &self.over.slash {
+            self.over.offers.scroll_to_item(slash.picked);
+        }
     }
 
     fn run_slash(&mut self, picked: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -1031,9 +1187,15 @@ impl Notebook {
             return;
         };
 
-        if let Some((_, _, act)) = slash_rows(&slash.query).nth(picked) {
+        let page = self.doc().is_some();
+
+        if let Some(row) = slash_rows(&slash.query, page).into_iter().nth(picked) {
             self.format(window, cx, |text, cx| text.remove_before(slash.typed, cx));
-            act(self, window, cx);
+
+            match row {
+                Offer::Do(_, _, act) => act(self, window, cx),
+                Offer::Turn(_, _, kind) => self.turn(&kind, window, cx),
+            }
         }
 
         cx.notify();
@@ -1046,13 +1208,17 @@ impl Notebook {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let look = self.look;
-        let at = self.form.as_ref()?.text.read(cx).caret_point()?;
-        let rows: Vec<AnyElement> = slash_rows(&slash.query)
+        let at = self.form.as_ref()?.area().read(cx).caret_point()?;
+        let rows: Vec<AnyElement> = slash_rows(&slash.query, self.doc().is_some())
+            .into_iter()
             .enumerate()
-            .map(|(index, (name, icon, _))| {
+            .map(|(index, row)| {
+                let (name, icon) = row.name();
+
                 rounded_px(div(), 6.)
                     .id(("slash", index))
                     .flex()
+                    .flex_shrink_0()
                     .items_center()
                     .gap_2()
                     .h(px(28.))
@@ -1064,7 +1230,7 @@ impl Notebook {
                         this.hover(move |style| style.bg(rgba(look.fill)))
                     })
                     .child(self.icon(icon, 14., look.ink2))
-                    .child(*name)
+                    .child(name)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.run_slash(index, window, cx);
                     }))
@@ -1072,7 +1238,7 @@ impl Notebook {
             })
             .collect();
         let size = window.viewport_size();
-        let height = px(rows.len() as f32 * 28. + 12.);
+        let height = px((rows.len() as f32 * 28. + 12.).min(SLASH_HEIGHT));
         // Above the line when there is no room under it.
         let top = if at.y + height + px(12.) > size.height {
             at.y - height - px(30.)
@@ -1082,11 +1248,17 @@ impl Notebook {
 
         Some(
             self.raised(10.)
+                .id("slash-menu")
                 .occlude()
                 .absolute()
                 .left(at.x.min(size.width - px(210.)))
                 .top(top.max(px(0.)))
                 .w(px(200.))
+                .max_h(px(SLASH_HEIGHT))
+                .track_scroll(&self.over.offers)
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
                 .p(px(5.))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .children(rows)
@@ -1152,7 +1324,7 @@ impl Notebook {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    if this.confirm.take().is_none() {
+                    if this.confirm.take().is_none() && !this.close_row() {
                         this.over.close();
                     }
 
@@ -1214,8 +1386,16 @@ impl Notebook {
             layers.extend(self.slash_menu(slash, window, cx));
         }
 
-        if self.menu && !self.focus {
-            layers.push(self.new_menu(self.list_left(window), cx));
+        layers.extend(self.words_bar(window, cx));
+
+        if self.menu && (!self.focus || self.in_gallery()) {
+            let right = if self.in_gallery() {
+                f32::from(window.viewport_size().width) - 10.
+            } else {
+                self.list_left(window) + self.list_px()
+            };
+
+            layers.push(self.new_menu(right, cx));
         }
 
         let dialog = self.over.dialog.map(|dialog| match dialog {
@@ -1223,6 +1403,9 @@ impl Notebook {
             Dialog::Graph => self.graph(cx),
             Dialog::Generator => self.generator(window.is_window_active(), cx),
             Dialog::Keys => self.keys(cx),
+            Dialog::History => self.history_dialog(cx),
+            Dialog::Import => self.import_dialog(cx),
+            Dialog::Info => self.info_dialog(cx),
         });
 
         if let Some(dialog) = dialog {
@@ -1230,6 +1413,12 @@ impl Notebook {
 
             layers.push(self.modal(dialog, high, cx));
         }
+
+        if let Some(row) = self.row_window(cx) {
+            layers.push(self.modal(row, false, cx));
+        }
+
+        layers.extend(self.picture_viewer(window, cx));
 
         if let Some(question) = self.question(cx) {
             layers.push(self.modal(question, false, cx));
@@ -1290,11 +1479,18 @@ mod tests {
 
     #[test]
     fn what_is_typed_after_a_slash_narrows_the_menu() {
-        let names = |query| -> Vec<&str> { slash_rows(query).map(|(name, _, _)| *name).collect() };
+        let names = |query, page| -> Vec<&str> {
+            slash_rows(query, page)
+                .iter()
+                .map(|row| row.name().0)
+                .collect()
+        };
 
-        assert_eq!(names(""), SLASH.map(|(name, _, _)| name));
-        assert_eq!(names("C"), ["Code", "Checklist"]);
-        assert!(names("zzz").is_empty());
+        assert_eq!(names("", false), SLASH.map(|(name, _, _)| name));
+        assert_eq!(names("C", false), ["Code", "Checklist"]);
+        assert_eq!(names("cal", true), ["Callout"]);
+        assert_eq!(names("list", true).len(), 3);
+        assert!(names("zzz", true).is_empty());
     }
 }
 

@@ -121,6 +121,18 @@ pub fn short(at: u64, now: u64) -> String {
     }
 }
 
+/// `2026-12-24`.
+pub fn day(at: u64) -> String {
+    local_tm(at).map_or_else(String::new, |tm| {
+        format!(
+            "{:04}-{:02}-{:02}",
+            tm.tm_year + 1900,
+            tm.tm_mon + 1,
+            tm.tm_mday
+        )
+    })
+}
+
 /// `24 Dec 2026`.
 pub fn today() -> String {
     local_tm(crate::support::time::now_secs()).map_or_else(String::new, |tm| {
@@ -212,6 +224,7 @@ mod tests {
         let at = local_secs(2026, 12, 24, 18, 0).unwrap();
 
         assert_eq!(text(at, now), "Thu 24 Dec, 6:00 PM");
+        assert_eq!(day(at), "2026-12-24");
         assert_eq!(
             text(local_secs(2027, 1, 1, 0, 5).unwrap(), now),
             "Fri 1 Jan 2027, 12:05 AM"

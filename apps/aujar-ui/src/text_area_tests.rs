@@ -117,3 +117,37 @@ fn marks_go_on_and_off() {
     assert_eq!(prefixed("# a", "# "), "a");
     assert_eq!(plain("# **a** [[b]] ~~c~~"), "a [[b]] c");
 }
+
+#[test]
+fn places_go_through_what_is_folded() {
+    // `ab **cd** $x^2$ e`: the marks are gone, and six letters stand for the formula.
+    let folds = [
+        Fold::gone(3..5),
+        Fold::gone(7..9),
+        Fold {
+            range: 10..15,
+            shown: 6,
+        },
+    ];
+
+    assert_eq!(folded_at(&folds, 0), 0);
+    assert_eq!(folded_at(&folds, 5), 3);
+    assert_eq!(folded_at(&folds, 10), 6);
+    assert_eq!(folded_at(&folds, 15), 12);
+    assert_eq!(folded_at(&folds, 17), 14);
+    // Behind the formula and before it.
+    assert_eq!(unfolded(&folds, 12), 15);
+    assert_eq!(unfolded(&folds, 7), 10);
+    assert_eq!(unfolded(&folds, 11), 15);
+    assert_eq!(unfolded(&folds, 14), 17);
+
+    // An indent stands for nothing in the text.
+    let indent = [Fold {
+        range: 0..0,
+        shown: 4,
+    }];
+
+    assert_eq!(folded_at(&indent, 2), 6);
+    assert_eq!(unfolded(&indent, 6), 2);
+    assert_eq!(unfolded(&indent, 1), 0);
+}

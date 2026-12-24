@@ -131,7 +131,7 @@ impl LauncherView {
             TextAreaEvent::Escape | TextAreaEvent::Unhandled | TextAreaEvent::Step { .. } => {
                 window.focus(&self.focus_handle, cx);
             }
-            TextAreaEvent::Link(_) => {}
+            _ => {}
         }
     }
 

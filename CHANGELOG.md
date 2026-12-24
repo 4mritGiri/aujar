@@ -16,6 +16,30 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   scraps of text, and Shift+Esc to hide everything and lock. In the launcher: `note buy milk`,
   `notes milk`, `pw mail` (the login with its password, strength and one-time code; showing or
   copying them asks for the master password first). In a terminal: `aujar notes`, `aujar vault`.
+- **Notes: folders, version history, find and replace, Markdown libraries.** Notes can be put in
+  folders, also inside each other, and sorted by last edit, date created or title. Aujar keeps the
+  last 20 versions of each note, shows what changed and restores one. Ctrl+H finds and replaces in
+  a note, also with regular expressions. Links follow when a note is renamed. A folder of Markdown
+  files (Obsidian, Logseq, Typora, iA Writer) can be imported, and all notes exported as one.
+  Typewriter mode keeps the written line in the middle. `aujar notes` can now read, search, edit,
+  move and restore notes, for scripts and AI agents: it does not overwrite a note that changed
+  since it was read, given its revision.
+- **Notes: documents, databases, boards and a Home.** Beside Markdown notes there are now
+  documents (pages of blocks with a `/` menu, tables, callouts, colored code, pictures, an outline
+  and drag to reorder), databases (table, columns and gallery views with filters, sorting,
+  grouping and CSV export) and boards (shapes, arrows that follow, drawing and sticky notes, in
+  Excalidraw's format, with PNG export). The window opens on Home, where
+  folders show the newest note in them, with a menu to rename, duplicate, move, pin, delete or
+  save one as a template, and notes are cards to drag between folders. Several views and notes can
+  be open in tabs.
+- **Notes: formulas, comments, locks, a picture viewer and demo folders.** Equations are drawn as
+  formulas, on their own and inside a sentence. A note's … menu has page width and indents, reading
+  mode, typewriter mode, paragraph focus, a marked place, copy and export, document information and
+  comments. Notes and folders can be locked against mistakes. A click on a picture shows it over
+  the whole window, to zoom, turn, copy, save, and edit with the snipping tool's editor. A folder's …
+  menu picks many things at once, shows all its pictures and files, takes it out of the sidebar,
+  and keeps a one-way Markdown copy in a cloud folder. Sixteen demo folders can be added to look
+  around in.
 - **Change the global shortcuts in Settings.** Settings › General › Global shortcuts lists the
   launcher, Snip, Text Extractor, Screen Ruler, clipboard history and Color Picker keys: click
   Change and press the new keys. Keys another Aujar shortcut already uses, or that would fire
@@ -168,6 +192,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   in the settings.
 
 ### Fixed
+- **Words in SVG previews.** On a system without Arial (most Linux ones) the text in an SVG picture
+  was left out of its preview. It is drawn with a font that is there.
 - **Windows: clicking in the Applications grid crashed the launcher** ("attempt to subtract
   with overflow" in `launcher_view.rs`) when the first tile was selected.
 - **Windows: no console window,** test builds included, and none flashing up when Aujar runs

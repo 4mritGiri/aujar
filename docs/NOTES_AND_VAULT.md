@@ -30,25 +30,92 @@ only when the vault is locked, turn off Settings › Search plugins › Ask befo
 aujar notes add "Buy milk #home"
 aujar notes list milk          # or '#home' for a tag
 aujar notes import ~/Takeout   # an unpacked Google Takeout with Keep in it
+aujar notes import ~/Obsidian  # or a folder of Markdown files
+aujar notes export ~/Documents # every note as a Markdown file, in a new folder there
 ```
+
+Scripts and AI agents can work with notes too. A note is named by its id (or the start of it) or
+its title. An open window shows the change within a second.
+
+| Command | What it does |
+| --- | --- |
+| `list [words] [--folder Work] [--json]`, `folders` | Find notes |
+| `show NOTE [--json]`, `backlinks NOTE` | Read one; see what links to it |
+| `add --title T --folder F --tag t` | New note; the text can come from standard input |
+| `edit NOTE --find OLD --replace NEW` | Change one place; refused when the text is there twice, unless `--all` |
+| `append NOTE`, `write NOTE --rev REV` | Add at the end; replace everything |
+| `rename NOTE TITLE`, `move NOTE FOLDER` | Links follow a new title |
+| `history NOTE [n]`, `restore NOTE n` | Earlier versions, what changed, and back |
+| `trash NOTE` | Restorable for 7 days |
+
+`--json` prints a revision, `rev`. Pass it to `write` or `edit`: when the note has changed since,
+nothing is overwritten. The commands cannot reach the vault.
 
 ## The window
 
-Left: the views and your tags. Middle: the list, as rows or cards; drag its edge to resize it.
-Right: what is open. Pinned items come first.
+It opens on **Home**: your folders, each with its newest note looking out, and the notes that are
+in none. Click one to open it in the same place; the path over it leads back. Drag a note onto a
+folder to put it in.
+
+The **…** on a card opens it in a new tab, renames, duplicates, moves, pins, locks or deletes it, or
+saves it as a template; **+** on a folder starts a document in it. Deleting a folder puts its notes in the Trash for 7 days. Over the cards are **+**
+for something new, the view (folders, list or cards) and its order, the filter, and **…**:
+
+- **Manage** picks many things at once, to move, pin or delete them
+- **Comments** lists those of all the notes in the folder
+- **Pictures & Files** shows every one in it; click a picture to look at it
+- **Lock** keeps the folder and what is in it from being changed or deleted by mistake
+- **Remove from Sidebar** hides the folder there only; the same menu shows it again
+- **Sync to a Cloud Folder** keeps a copy elsewhere: [see below](#a-copy-in-a-cloud-folder)
+- **Add the Demo Folders** (on Home) puts in a folder **Demo** with sixteen small collections, to
+  look around in. Delete that one folder to be rid of them
+
+**Tabs** are along the top: Ctrl+T or Ctrl+click on a card opens one, Ctrl+Tab goes to the next,
+Ctrl+W or a middle click closes one. They are not kept when the window closes.
+
+Left: the views, your folders and tags. The other views, such as All Items, have the list in the
+middle (drag its edge to resize it) and what is open on the right.
 
 | Key | What it does |
 | --- | --- |
 | Ctrl+K | Command palette: jump to an item or run a command |
 | Ctrl+N, Ctrl+Shift+N | New note, new login |
-| Ctrl+F | Filter the list |
+| Ctrl+F | Find and replace in the open note, also with regular expressions (`.*`); without one, filter the list |
+| Ctrl+Alt+V | Reading mode: nothing is changed by typing |
+| Alt+Shift+T | Typewriter mode: the line you write stays in the middle |
+| Ctrl+Shift+F | Paragraph focus: only the block you write in is bright |
+| Ctrl+Shift+Enter | Focus mode: only the open note |
 | Ctrl+S | Save now (notes also save themselves as you type) |
 | Ctrl+\ | Show or hide the sidebar |
 | Ctrl+L | Lock or unlock the vault |
 | Alt+S | The stash: scraps of text, each can become a note |
 | Shift+Esc | Hide everything and lock the vault. Any key brings the window back |
 | Ctrl+/ | All shortcuts |
-| Esc | Close what is open |
+| Ctrl+T, Ctrl+Tab, Ctrl+W | New tab, next tab, close the tab (the last one: the window) |
+| Esc | Close what is open, or go up a folder |
+
+### Five things to make
+
+New ▾ makes one in the folder shown:
+
+- A **document** is a page of blocks. Type `/` for headings, lists, to-dos, quotes, callouts, code
+  in colors, equations, tables, dividers, pictures and files; or write Markdown (`# `, `- `, `[] `,
+  `> `, three backticks) and it turns into one. Left of a block, `+` adds one under it and the dots move it
+  (drag) or open its menu. Select words for bold, links and highlights. Ctrl+Shift+Up and Down
+  move a block; Ctrl+A twice picks all of them. The outline button lists the headings.
+  Equations are TeX and drawn as formulas, also inside a sentence between `$` signs:
+  `$E = mc^2$`. Letters the formula fonts do not have, such as Nepali, are shown as plain text.
+- A **Markdown** note shows the marks. The page button over it switches to a document and back.
+- A **database** is a table with fields: text, number, choice, date, checkbox, link and more. Show
+  the same rows as a table, as columns to drag cards between, or as a gallery; each view has its
+  own filters, sorting, grouping and hidden fields. It can be exported as CSV.
+- A **board** is a surface without edges for shapes, arrows, drawings, text and sticky notes.
+  Arrows that end at a shape follow it. Press a letter for a tool (V H R D O A L P T N E),
+  double-click to write, hold Space to move the board, Ctrl+scroll to zoom. It is kept in
+  Excalidraw's format: copy and paste between the two, or export `.excalidraw` or PNG.
+- A **folder** holds all of these, and other folders.
+
+Notes and folders in a folder named **Templates** are offered under New ▾; `{{date}}` in one becomes today.
 
 ### Notes
 
@@ -56,7 +123,26 @@ Right: what is open. Pinned items come first.
   `## heading`. The toolbar and Ctrl+B, Ctrl+I write it for you. Headings are bold, not larger.
 - **`/`** opens a menu: heading, list, checklist, sketch pad, today's date and more.
 - **`[[Title]]`** links to another item. Click it to go there; the other item lists what links to
-  it. The map (top bar) shows all links.
+  it. The map (top bar) shows all links. `[[Title|other words]]` and `[[Title#Heading]]` work too.
+  Links follow when a note gets another title.
+- **Folders**: under a note, choose or type one; `Work/Trips` is a folder in a folder. Open a
+  folder and click the pen to rename, move or remove it. Removing one keeps its notes.
+- **Version history** (the clock with an arrow over a note): the last 20 versions, kept when you
+  edit after a break, every 10 minutes of writing and before big cuts. It shows what changed.
+  Restoring keeps the current text as a version. If a command changed a note while you were
+  typing in it, that text is there too.
+- **The … menu** over a note has everything else. *Page setup* makes a document's page wider and
+  indents its paragraphs. *View* has the modes from the table above, and marks a place to go back
+  to. *Copy* and *Export* give it as text, Markdown or a link. *Document information* counts words,
+  reading time and links.
+- **Comments**: select words in a document and click the bubble, or choose *Comment on page*. They
+  stand beside the text, are resolved or deleted there, and are not part of what is exported.
+- **Lock** a note or its folder and it cannot be typed in, moved or deleted until it is unlocked.
+  That is against mistakes. It is not encryption: put private text in the vault.
+- **Pictures**: click one to see it large. Go through those of the note with the arrow keys, zoom
+  with the wheel or `+` and `-`, turn it with `R`, copy or save it. `E` opens the editor of the
+  snipping tool to crop, draw, write or hide parts; Save puts the result into the note, and an
+  earlier version of the note has the picture as it was.
 - **Sketch pad**: pen, highlighter, eraser, shapes, arrows and text. Drag its lower edge to resize
   it; export it as a PNG.
 - **Reminders** (the clock under a note): `2h`, `18:30`, `tomorrow 9am`, `2026-12-24 18:00`. They
@@ -69,6 +155,27 @@ Export Keep at [takeout.google.com](https://takeout.google.com), unpack the file
 Import from Google Keep and choose the folder. Text, checklists, colors, labels, pins and archive
 state come over. Pictures, drawings and recordings do not: the import says how many notes had some.
 Importing the same folder again adds nothing twice.
+
+### Obsidian, Logseq and other Markdown folders
+
+New ▾ › Import Markdown Notes. Obsidian's libraries on this computer are listed; any other folder
+can be chosen. Folders, tags and links come over, and a list of to-dos at the end of a file becomes
+the note's checklist. Pictures in the folder are copied too; your files are not changed.
+**Export All Notes** writes a new folder of Markdown files, and never replaces one. Drawings,
+colors and reminders are not in them.
+
+### A copy in a cloud folder
+
+**… › Sync to a Cloud Folder** asks for a folder that Dropbox, Google Drive, Nextcloud, Syncthing or
+the like carries elsewhere, and keeps a copy of the notes there, in `Aujar Notes`: Markdown files,
+boards as `.excalidraw`, and the pictures.
+
+- It goes **one way**. What you change there does not come back
+- It is **not encrypted**, and so Aujar asks first. The vault is never copied
+- It is brought up to date about ten seconds after a change while Notes & Vault is open, or with
+  **Copy to the Cloud Folder Now**
+- A file that was changed or put there by someone else is not written over or deleted
+- **Stop Copying** leaves the files where they are
 
 ### The vault
 
@@ -89,12 +196,18 @@ Lock time and clipboard time are settings: see `[vault]` in [SETTINGS](SETTINGS.
 | What | File | Encrypted |
 | --- | --- | --- |
 | Notes | `~/.local/share/aujar/notes/notes.json` | No |
+| Earlier versions of notes | `~/.local/share/aujar/notes/history/` | No |
+| Pictures and files in notes | `~/.local/share/aujar/notes/files/` | No |
 | Stash | `~/.local/share/aujar/notes/stash.json` | No |
 | Vault | `~/.local/share/aujar/vault/vault` | Yes |
 
 `%APPDATA%\aujar` on Windows. All are readable only by you. Put private text in the vault: a note
-can be moved there with the shield button. Nothing is synced; to move to another computer, copy the
-files while Aujar is closed.
+can be moved there with the shield button. Nothing is synced unless you
+choose a cloud folder; to move to another computer, copy the files while Aujar is closed.
+
+Pictures and files put into a document are copied, up to 100 MB each. A copy that no note and no
+earlier version names any more goes when you next delete a note for good, once it is a day old.
+Pictures on the web are not loaded: that would tell the other side when you read the note.
 
 The entries are encrypted with XChaCha20-Poly1305 under a random key. That key is stored wrapped
 twice: by the master password (through Argon2id) and by the recovery key. See the

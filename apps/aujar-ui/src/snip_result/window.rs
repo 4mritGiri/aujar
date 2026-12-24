@@ -38,7 +38,12 @@ pub struct Redacted {
     pub count: usize,
 }
 
+/// Takes the edited picture; an error stays in the window.
+pub(crate) type Keep = Box<dyn Fn(RgbaImage, &mut App) -> Result<(), String>>;
+
 pub(crate) struct SnipResult {
+    /// The picture belongs somewhere: Save puts it back there, and nothing is copied unasked.
+    keep: Option<Keep>,
     /// The name it is saved under.
     pub name: String,
     /// As taken.
@@ -98,6 +103,15 @@ impl Focusable for SnipResult {
 
 /// Show `picture` with the snip actions.
 pub(crate) fn open(cx: &mut App, picture: RgbaImage) {
+    open_with(cx, picture, None);
+}
+
+/// Edit a `picture` that is not a snip: Save hands it to `keep`.
+pub(crate) fn edit(cx: &mut App, picture: RgbaImage, keep: Keep) {
+    open_with(cx, picture, Some(keep));
+}
+
+fn open_with(cx: &mut App, picture: RgbaImage, keep: Option<Keep>) {
     let screen = cx.primary_display().map_or((1280.0, 800.0), |display| {
         let bounds = display.bounds();
 
@@ -161,7 +175,16 @@ pub(crate) fn open(cx: &mut App, picture: RgbaImage) {
             hover_color: None,
             hide_style,
             copies: 0,
-            status: (Tone::Ok, "Copied to the clipboard".to_owned()),
+            status: (
+                Tone::Ok,
+                if keep.is_some() {
+                    "Save puts it into the note"
+                } else {
+                    "Copied to the clipboard"
+                }
+                .to_owned(),
+            ),
+            keep,
             focus_handle: cx.focus_handle(),
             sized: false,
         });
@@ -335,6 +358,11 @@ impl SnipResult {
 
     /// Put the picture on the clipboard, off the UI thread (encoding takes a moment).
     fn copy_in_background(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.keep.is_some() {
+            cx.notify();
+            return;
+        }
+
         self.copies += 1;
 
         let generation = self.copies;
@@ -515,6 +543,15 @@ impl SnipResult {
 
     pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_text(window, cx);
+
+        if let Some(keep) = &self.keep {
+            match keep(self.output(), cx) {
+                Ok(()) => window.remove_window(),
+                Err(error) => self.set_status((Tone::Error, error), cx),
+            }
+
+            return;
+        }
 
         match snip::save_png_as(&self.output(), &self.name) {
             Ok(path) => {

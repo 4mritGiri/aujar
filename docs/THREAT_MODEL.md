@@ -27,7 +27,10 @@
 | An unlocked vault is left open | The launcher asks for the master password again before it shows or copies a secret (setting); the Notes & Vault window does not. Locks after 5 minutes without use (setting), on Ctrl+L and on Shift+Esc; secrets are hidden while another window has the focus; keys and entries are wiped from memory | ✅ |
 | A copied password stays on the clipboard or in the history | Marked as a password for clipboard managers, kept out of Aujar's history and Mouse Borders, cleared after 30 seconds unless something else was copied | ✅ other clipboard managers may ignore the mark |
 | Malware running as the user reads an unlocked vault, or keystrokes | Out of scope: it can do what the user can | ⚠️ inherent |
-| Quick notes and the stash are read from the disk | They are not encrypted (`0600`); private text belongs in the vault | ⚠️ by design |
+| Quick notes, their earlier versions, their pictures and files, and the stash are read from the disk | They are not encrypted (`0600`); a note's versions are deleted with it, also when it moves to the vault; private text belongs in the vault | ⚠️ by design |
+| The notes are copied to a cloud folder | Off until a folder is chosen; then Aujar says that the copy is not encrypted and asks. One way: nothing is read back but its own list, whose paths cannot leave the folder. The vault is never copied | ⚠️ by choice |
+| A locked note is read or changed by another program | A lock is against mistakes in the window and in `aujar notes`, not a protection: the file is as readable as before | ⚠️ by design |
+| An imported or pasted note names a file outside its folder, or a picture on the web | Notes reach only plain names in `notes/files`; an import copies only pictures inside the chosen folder; pictures on the web are never loaded | ✅ |
 | Supply chain | `cargo-deny`, Dependabot, locked builds, signed releases, SBOM | 🚧 |
 
 Report vulnerabilities per [SECURITY.md](../SECURITY.md).

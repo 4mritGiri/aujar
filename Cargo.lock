@@ -998,6 +998,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "libc",
+ "regex",
  "resvg",
  "serde",
  "serde_json",

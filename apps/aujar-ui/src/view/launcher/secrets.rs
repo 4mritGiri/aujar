@@ -208,7 +208,7 @@ impl LauncherView {
                     cx.notify();
                 }
             }
-            TextAreaEvent::Unhandled | TextAreaEvent::Step { .. } | TextAreaEvent::Link(_) => {}
+            _ => {}
         }
     }
 

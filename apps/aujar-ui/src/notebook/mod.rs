@@ -1,15 +1,30 @@
 //! The Notes & Vault window (docs/design/notes-vault.html): a sidebar with the views, a list
 //! with notes, passwords and private notes together, and the one that is open. This file has
 //! the window, its keys, its top bar and sidebar; `look` the colors and buttons, `feed` the
-//! list, `notes` and `pad` the open note and its drawing, `passwords` the vault, `overlays`
-//! what opens above everything, `when` the times.
+//! list, `library` folders, versions and Markdown files, `find` find and replace, `notes` and
+//! `pad` the open note and its drawing, `document` and `page` a note shown as a page,
+//! `passwords` the vault, `overlays` what opens above everything, `when` the times.
 
+mod board;
+mod cards;
+mod database;
+mod demo;
+mod document;
 mod feed;
+mod find;
+mod folders;
+mod home;
+mod library;
 mod look;
+mod menus;
 mod notes;
 mod overlays;
 mod pad;
+mod page;
 mod passwords;
+mod remarks;
+mod tabs;
+mod viewer;
 mod when;
 
 use crate::{
@@ -18,12 +33,12 @@ use crate::{
     theme::{rounded_px, ui_font},
 };
 use aujar_config::{Settings, Theme};
-use aujar_vault::notes::{Notes, Place};
+use aujar_vault::notes::{NoteKind, Notes, Place};
 use gpui::{
     AnyElement, App, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ResizeEdge, SharedString,
-    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, div,
-    fill, point, prelude::*, px, rgb, rgba, size,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ResizeEdge, ScrollHandle,
+    SharedString, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle,
+    WindowOptions, div, fill, point, prelude::*, px, rgb, rgba, size,
 };
 use look::{Look, corners};
 use std::{
@@ -58,6 +73,7 @@ enum Page {
     Audit,
     Reminders,
     Archive,
+    Folder(String),
     Label(String),
     Trash,
 }
@@ -80,6 +96,10 @@ impl Page {
             Self::Archive => "Archive",
             Self::Trash => "Trash",
             Self::Label(label) => return label.clone(),
+            Self::Folder(folder) if folder.is_empty() => "Home",
+            Self::Folder(folder) => {
+                return folder.rsplit('/').next().unwrap_or(folder).to_owned();
+            }
         }
         .to_owned()
     }
@@ -95,12 +115,15 @@ impl Page {
             Self::Reminders => "icons/clock.svg",
             Self::Archive => "icons/archive.svg",
             Self::Trash => "icons/trash.svg",
-            Self::Label(_) => "icons/folder.svg",
+            Self::Folder(folder) if folder.is_empty() => "icons/home.svg",
+            Self::Folder(_) => "icons/folder.svg",
+            Self::Label(_) => "icons/tag.svg",
         }
     }
 }
 
-const VIEWS: [Page; 9] = [
+const VIEWS: [Page; 10] = [
+    Page::Folder(String::new()),
     Page::All,
     Page::Pinned,
     Page::Notes,
@@ -126,6 +149,18 @@ enum Confirm {
     DeleteCsv(PathBuf),
     CloseWithKey,
     DropScrap(usize, String),
+    DropFolder(String),
+    TrashFolder(String),
+    /// Of the open database.
+    DropRow(u32),
+    DropField(u32),
+    DropView(usize),
+    DropChoice(u32, String),
+    /// A comment of a note: its id, and where it is among them.
+    DropRemark(String, usize),
+    TrashMany(Vec<cards::Thing>),
+    /// Copy every note into this folder, from now on.
+    Mirror(PathBuf),
 }
 
 impl Confirm {
@@ -175,6 +210,65 @@ impl Confirm {
                     "Delete the file",
                 );
             }
+            Self::DropFolder(folder) => {
+                return (
+                    format!(
+                        "Remove the folder \u{201c}{folder}\u{201d}? Its notes are kept, outside of it."
+                    ),
+                    "Remove",
+                );
+            }
+            Self::TrashFolder(folder) => {
+                return (
+                    format!(
+                        "Delete the folder \u{201c}{folder}\u{201d} with everything in it? Its notes go to \
+                         the Trash and can be restored for 7 days."
+                    ),
+                    "Move to Trash",
+                );
+            }
+            Self::DropRow(_) => ("Delete this row? Ctrl+Z brings it back.", "Delete"),
+            Self::DropField(_) => (
+                "Delete this field and what every row has in it? Ctrl+Z brings it back.",
+                "Delete",
+            ),
+            Self::DropView(_) => (
+                "Delete this view? Its rows stay. Ctrl+Z brings it back.",
+                "Delete",
+            ),
+            Self::DropChoice(_, name) => {
+                return (
+                    format!(
+                        "Remove the choice \u{201c}{name}\u{201d}, also from the rows that have it?"
+                    ),
+                    "Remove",
+                );
+            }
+            Self::DropRemark(..) => ("Delete this comment for good?", "Delete"),
+            Self::TrashMany(things) => {
+                return (
+                    format!(
+                        "Move {} to the Trash, folders with everything in them? Notes can be \
+                         restored for 7 days.",
+                        match things.len() {
+                            1 => "1 item".to_owned(),
+                            count => format!("{count} items"),
+                        }
+                    ),
+                    "Move to Trash",
+                );
+            }
+            Self::Mirror(folder) => {
+                return (
+                    format!(
+                        "Keep a copy of every note and its pictures in {}? The copy is NOT \
+                         encrypted: whoever can open that folder, or the cloud it goes to, can \
+                         read it. What is in the vault is not copied.",
+                        folder.join(aujar_vault::notes::mirror::NAME).display()
+                    ),
+                    "Keep a Copy",
+                );
+            }
             Self::CloseWithKey => (
                 "Close without writing down the recovery key? It is never shown again.",
                 "Close",
@@ -188,8 +282,19 @@ impl Confirm {
 /// What the mouse is dragging.
 #[derive(Debug, Clone, Copy)]
 enum Grab {
-    List { from: Pixels, width: f32 },
-    Pad { from: Pixels, height: f32 },
+    List {
+        from: Pixels,
+        width: f32,
+    },
+    Column {
+        field: u32,
+        from: Pixels,
+        width: f32,
+    },
+    Pad {
+        from: Pixels,
+        height: f32,
+    },
 }
 
 struct Toast {
@@ -206,6 +311,11 @@ pub struct Notebook {
     /// The window's corners: none while it is maximized.
     corner: f32,
     page: Page,
+    tabs: Vec<tabs::Tab>,
+    /// The one shown.
+    tab: usize,
+    /// The menu open on Home.
+    pop: Option<cards::Popup>,
     search: Entity<TextArea>,
     notes: Notes,
     form: Option<notes::NoteForm>,
@@ -214,12 +324,24 @@ pub struct Notebook {
     vault: passwords::VaultUi,
     confirm: Option<Confirm>,
     toast: Option<Toast>,
+    /// Folders with all the room, as in `home`, not as a list.
+    gallery: bool,
     /// Cards instead of rows.
     grid: bool,
     sidebar: bool,
     /// Only the open note.
     focus: bool,
     labels_open: bool,
+    folders_open: bool,
+    /// The folder shown is being renamed.
+    folder_edit: Option<library::FolderEdit>,
+    history: library::History,
+    /// Obsidian's libraries on this computer, once Import was opened.
+    vaults: Vec<PathBuf>,
+    sort: feed::Sort,
+    /// Keep the line being written in the middle.
+    typewriter: bool,
+    note_scroll: ScrollHandle,
     list_width: f32,
     grab: Option<Grab>,
     /// The menu under New.
@@ -227,6 +349,22 @@ pub struct Notebook {
     over: overlays::Overlays,
     /// Everything is covered.
     covered: bool,
+    view: menus::View,
+    /// Where the menu beside the note's menu is.
+    beside: menus::Beside,
+    /// How high a menu can be.
+    tall: f32,
+    /// Something was changed in a locked note, and is to be put back.
+    untouched: bool,
+    viewer: Option<viewer::Viewer>,
+    /// How large the pictures in pages are, read once: a file here never changes.
+    shapes: viewer::Shapes,
+    remarks: Option<remarks::Remarks>,
+    /// Things on Home are picked, not opened.
+    manage: Option<Vec<cards::Thing>>,
+    /// The files of the folder shown, instead of its cards.
+    shelf: Option<Vec<folders::Kept>>,
+    sync: folders::Sync,
 }
 
 impl Focusable for Notebook {
@@ -265,6 +403,9 @@ impl Notebook {
             look,
             corner: 0.,
             page: Page::All,
+            tabs: vec![tabs::Tab::new(Page::All)],
+            tab: 0,
+            pop: None,
             search,
             notes: Notes::default(),
             form: None,
@@ -272,15 +413,33 @@ impl Notebook {
             vault,
             confirm: None,
             toast: None,
+            gallery: true,
             grid: false,
             sidebar: true,
             focus: false,
             labels_open: true,
+            folders_open: true,
+            folder_edit: None,
+            history: library::History::default(),
+            vaults: Vec::new(),
+            sort: feed::Sort::default(),
+            typewriter: false,
+            note_scroll: ScrollHandle::new(),
             list_width: LIST,
             grab: None,
             menu: false,
             over,
             covered: false,
+            view: menus::View::default(),
+            beside: menus::Beside::default(),
+            tall: 420.,
+            untouched: false,
+            viewer: None,
+            shapes: viewer::Shapes::default(),
+            remarks: None,
+            manage: None,
+            shelf: None,
+            sync: folders::Sync::default(),
         };
 
         match Notes::open(&aujar_vault::notes_path()) {
@@ -294,7 +453,10 @@ impl Notebook {
         }
 
         // Closing the window saves what the last pause in typing has not.
-        cx.on_release(|this, cx| this.save_note(cx)).detach();
+        cx.on_release(|this, cx| {
+            this.close_note(cx);
+        })
+        .detach();
         // Secrets are hidden while another window is used.
         cx.observe_window_activation(window, |this, window, cx| {
             this.veil(window.is_window_active(), cx);
@@ -302,11 +464,14 @@ impl Notebook {
         })
         .detach();
 
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
 
-                if this.update(cx, |this, cx| this.tick(cx)).is_err() {
+                if this
+                    .update_in(cx, |this, window, cx| this.tick(window, cx))
+                    .is_err()
+                {
                     return;
                 }
             }
@@ -317,7 +482,7 @@ impl Notebook {
     }
 
     /// Once a second: notes changed elsewhere, the one-time code, the vault locking itself.
-    fn tick(&mut self, cx: &mut Context<Self>) {
+    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let changed = match self.notes.refresh() {
             Ok(changed) => changed,
             Err(error) => {
@@ -325,6 +490,17 @@ impl Notebook {
                 true
             }
         };
+
+        if changed {
+            self.take_in(window, cx);
+
+            if self.shelf.is_some() {
+                self.fill_shelf();
+            }
+        }
+
+        self.sync_tick(cx);
+
         let faded = self
             .toast
             .as_ref()
@@ -341,7 +517,7 @@ impl Notebook {
 
     pub fn show(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         match target {
-            Target::Notes => self.go(Page::All, window, cx),
+            Target::Notes => self.go(Page::Folder(String::new()), window, cx),
             Target::Note(id) => {
                 self.go(Page::All, window, cx);
                 self.open_note(&id, window, cx);
@@ -374,18 +550,36 @@ impl Notebook {
 
     /// Close what is open: a note is saved, an entry not. Ask [`Notebook::may_leave`] first.
     fn put_away(&mut self) {
+        self.viewer = None;
+        self.remarks = None;
         self.form = None;
         self.vault.form = None;
         self.vault.select(None);
         self.vault.stop_asking();
     }
 
-    /// Switch view. What is open stays open.
+    /// Switch view. What is open stays open, unless a folder takes its place.
     fn go(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
-        self.shown = feed::ROWS;
         self.menu = false;
+        self.pop = None;
+
+        if self.gallery
+            && matches!(page, Page::Folder(_))
+            && (self.form.is_some() || self.vault.is_shown())
+        {
+            if !self.may_leave(window, cx) {
+                return;
+            }
+
+            self.put_away();
+        }
+
+        self.shown = feed::ROWS;
+        self.manage = None;
+        self.shelf = None;
 
         if self.page != page {
+            self.folder_edit = None;
             self.search.update(cx, |search, cx| search.set_text("", cx));
         }
 
@@ -485,6 +679,7 @@ impl Notebook {
 
         fields.extend(self.over.fields());
         fields.extend(self.vault.all_fields());
+        fields.extend(self.remarks.iter().map(|remarks| remarks.field.clone()));
         fields.extend(self.form.iter().flat_map(notes::NoteForm::fields));
 
         let style = self.look.text_style(13., FontWeight::NORMAL, cx);
@@ -561,6 +756,23 @@ impl Notebook {
             .and_then(|form| form.pad.as_ref())
             .is_some_and(|pad| pad.is_typing_in(area));
 
+        if self.is_remark(area) {
+            match event {
+                TextAreaEvent::Submit => self.add_remark(cx),
+                TextAreaEvent::Escape => self.escape(window, cx),
+                _ => cx.notify(),
+            }
+
+            return;
+        }
+
+        if self.doc_event(area, event, window, cx)
+            || self.db_event(area, event, window, cx)
+            || self.board_event(area, event, window, cx)
+        {
+            return;
+        }
+
         match event {
             TextAreaEvent::Changed if *area == self.search => {
                 self.shown = feed::ROWS;
@@ -571,10 +783,16 @@ impl Notebook {
                 cx.notify();
             }
             TextAreaEvent::Changed if *area == self.over.scrap || on_drawing => cx.notify(),
+            TextAreaEvent::Changed if self.is_folder_name(area) => cx.notify(),
+            TextAreaEvent::Changed if self.is_finding(area) => {
+                self.look_again(true, cx);
+            }
             TextAreaEvent::Changed => {
                 if self.form.is_some() {
                     self.look_for_slash(area, cx);
                     self.note_changed(cx);
+                    self.look_again(false, cx);
+                    self.center_caret(window, cx);
                 }
 
                 cx.notify();
@@ -587,14 +805,46 @@ impl Notebook {
             TextAreaEvent::Submit if *area == self.search => self.open_first(window, cx),
             TextAreaEvent::Submit if *area == self.over.command => self.run_picked(window, cx),
             TextAreaEvent::Submit if *area == self.over.scrap => self.keep_scrap(cx),
+            TextAreaEvent::Submit if self.is_folder_name(area) => self.rename_folder(window, cx),
+            TextAreaEvent::Submit if self.is_finding(area) => self.find_submit(area, cx),
             TextAreaEvent::Submit if self.form.is_some() => self.note_submit(area, window, cx),
             TextAreaEvent::Submit => self.vault_submit(window, cx),
             TextAreaEvent::Escape => self.escape(window, cx),
             TextAreaEvent::Step { back } if *area == self.over.command => {
                 self.step_picked(*back, cx);
             }
+            TextAreaEvent::Step { back } if self.is_finding(area) => self.step_match(*back, cx),
             TextAreaEvent::Link(title) => self.follow(&title.clone(), window, cx),
-            TextAreaEvent::Step { .. } | TextAreaEvent::Unhandled => {}
+            TextAreaEvent::Url(address) => self.open_address(&address.clone(), cx),
+            _ => {}
+        }
+    }
+
+    fn is_folder_name(&self, area: &Entity<TextArea>) -> bool {
+        self.folder_edit
+            .as_ref()
+            .is_some_and(|edit| edit.name == *area)
+    }
+
+    fn is_finding(&self, area: &Entity<TextArea>) -> bool {
+        self.form
+            .as_ref()
+            .and_then(|form| form.find.as_ref())
+            .is_some_and(|find| find.has(area))
+    }
+
+    /// Enter in the field to find goes on; in the other one it replaces.
+    fn find_submit(&mut self, area: &Entity<TextArea>, cx: &mut Context<Self>) {
+        let replaces = self
+            .form
+            .as_ref()
+            .and_then(|form| form.find.as_ref())
+            .is_some_and(|find| find.with == *area);
+
+        if replaces {
+            self.replace_match(cx);
+        } else {
+            self.step_match(false, cx);
         }
     }
 
@@ -625,6 +875,11 @@ impl Notebook {
             return;
         }
 
+        if self.confirm.is_none() && self.viewer_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+
         let done = match key {
             "escape" if modifiers.shift => {
                 self.cover(window, cx);
@@ -634,6 +889,14 @@ impl Notebook {
                 self.slash_key(key, window, cx);
                 true
             }
+            _ if self.confirm.is_none()
+                && (self.doc_key(event, window, cx)
+                    || self.db_key(event, window, cx)
+                    || self.board_key(event, window, cx)) =>
+            {
+                true
+            }
+            _ if self.confirm.is_none() && self.view_key(event, window, cx) => true,
             "k" if command => {
                 self.open_palette(window, cx);
                 true
@@ -658,12 +921,33 @@ impl Notebook {
                 self.save_now(cx);
                 true
             }
+            "h" if command && self.form.is_some() => {
+                self.toggle_find(window, cx);
+                true
+            }
+            // In a note it finds there; without one, in the list.
             "f" if command => {
-                window.focus(&self.search.focus_handle(cx), cx);
+                if self.form.as_ref().is_some_and(notes::NoteForm::writes) {
+                    self.toggle_find(window, cx);
+                } else {
+                    self.start_filter(window, cx);
+                }
+
                 true
             }
             "w" if command => {
-                self.close_window(window, cx);
+                if !self.close_tab(self.tab, window, cx) {
+                    self.close_window(window, cx);
+                }
+
+                true
+            }
+            "t" if command => {
+                self.new_tab(Page::Folder(String::new()), None, window, cx);
+                true
+            }
+            "tab" if modifiers.control => {
+                self.step_tab(modifiers.shift, window, cx);
                 true
             }
             "s" if modifiers.alt => {
@@ -718,16 +1002,26 @@ impl Notebook {
             && self.form.as_ref().is_some_and(|form| form.pad.is_some())
     }
 
-    /// Esc closes one thing: the question, what is above, what is open, the search, the window.
+    /// Esc closes one thing: the question, what is above, what is open, the search, the folder,
+    /// the window.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let closed = self.confirm.take().is_some()
             || std::mem::take(&mut self.menu)
             || self.over.close()
+            || self.close_popups()
+            || self.db_mut().is_some_and(database::Db::close)
+            || self.keep_board_text(window, cx)
             || self.drop_words()
-            || std::mem::take(&mut self.focus);
+            || self.folder_edit.take().is_some()
+            || self.remarks.take().is_some()
+            || self.manage.take().is_some()
+            || std::mem::take(&mut self.focus)
+            || (self.form.is_none() && self.shelf.take().is_some());
 
         if closed {
             window.focus(&self.focus_handle, cx);
+        } else if self.close_find(window, cx) {
+            // Back in the text.
         } else if self.vault_escape(window, cx) {
             // Closed there, or asked.
         } else if self.form.is_some() {
@@ -737,6 +1031,8 @@ impl Notebook {
             }
         } else if !self.search.read(cx).text().is_empty() {
             self.search.update(cx, |search, cx| search.set_text("", cx));
+        } else if let Some(around) = self.folder_around() {
+            self.go(around, window, cx);
         } else {
             self.close_window(window, cx);
         }
@@ -750,6 +1046,14 @@ impl Notebook {
         } else if self.may_leave(window, cx) {
             window.remove_window();
         }
+    }
+
+    /// Ctrl+F: the filter is in the sidebar.
+    fn start_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar = true;
+        self.focus = false;
+        window.focus(&self.search.focus_handle(cx), cx);
+        cx.notify();
     }
 
     /// Ctrl+S: save now what is open.
@@ -769,7 +1073,7 @@ impl Notebook {
         if login {
             self.new_item(aujar_vault::Kind::Login, window, cx);
         } else {
-            self.new_note(window, cx);
+            self.new_note(NoteKind::Markdown, window, cx);
         }
 
         cx.notify();
@@ -879,6 +1183,19 @@ impl Notebook {
                 }
             }
             Confirm::DropScrap(index, text) => self.drop_scrap(index, &text),
+            Confirm::DropFolder(folder) => {
+                let around = folder.rsplit_once('/').map_or("", |(around, _)| around);
+
+                self.move_folder(&folder, around, window, cx);
+            }
+            Confirm::TrashFolder(folder) => self.trash_folder(&folder),
+            Confirm::DropRow(row) => self.drop_row(row, window, cx),
+            Confirm::DropField(field) => self.drop_field(field, window, cx),
+            Confirm::DropView(view) => self.drop_view(view, window, cx),
+            Confirm::DropChoice(field, name) => self.drop_choice(field, &name, window, cx),
+            Confirm::DropRemark(id, at) => self.drop_remark(&id, at, cx),
+            Confirm::TrashMany(things) => self.trash_many(&things, cx),
+            Confirm::Mirror(folder) => self.start_sync(folder, cx),
             Confirm::CloseWithKey => window.remove_window(),
         }
 
@@ -951,45 +1268,16 @@ impl Notebook {
                     cx.notify();
                 })),
             )
+            .child(self.tab_bar(cx))
             .child(
-                div()
-                    .mx_1()
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Aujar"),
+                self.icon_button(
+                    "palette-open",
+                    "icons/search.svg",
+                    "Search everything, or run a command   Ctrl+K",
+                    false,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx))),
             )
-            .child(div().flex_1())
-            .child(
-                rounded_px(div(), 8.)
-                    .id("palette-open")
-                    .w(px(400.))
-                    .min_w(px(90.))
-                    .flex_shrink_1()
-                    .h(px(30.))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .cursor_pointer()
-                    .bg(rgba(look.fill))
-                    .border_1()
-                    .border_color(rgba(look.line2))
-                    .text_size(px(13.))
-                    .text_color(rgb(look.ink3))
-                    .hover(move |style| style.bg(rgba(look.fill2)))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(self.icon("icons/search.svg", 14., look.ink3))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child("Search everything, jump, or run a command\u{2026}"),
-                    )
-                    .child(self.key("Ctrl+K"))
-                    .on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx))),
-            )
-            .child(div().flex_1())
             .children(self.topbar_actions(cx))
             .when(!lights, |this| {
                 this.child(
@@ -1072,6 +1360,37 @@ impl Notebook {
             .child(name)
     }
 
+    /// The title over a part of the sidebar that folds away.
+    fn group(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        open: bool,
+    ) -> gpui::Stateful<gpui::Div> {
+        let look = self.look;
+        let icon = if open {
+            "icons/chevron-down.svg"
+        } else {
+            "icons/chevron-right.svg"
+        };
+
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap_1()
+            .flex_shrink_0()
+            .pt_4()
+            .pb_1()
+            .px_2()
+            .cursor_pointer()
+            .text_size(px(11.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(look.ink3))
+            .child(title)
+            .child(self.icon(icon, 12., look.ink3))
+    }
+
     fn sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
         let row = |page: Page, count: usize, cx: &mut Context<Self>| {
@@ -1129,6 +1448,26 @@ impl Notebook {
             Vec::new()
         };
 
+        let folders: Vec<AnyElement> = if self.folders_open {
+            counts
+                .folders
+                .iter()
+                .filter(|(folder, _)| self.notes.is_listed(folder))
+                .map(|(folder, count)| {
+                    // Inside others: further in, up to a point.
+                    let depth = folder.matches('/').count().min(5) as f32;
+
+                    div()
+                        .flex_shrink_0()
+                        .pl(px(depth * 14.))
+                        .child(row(Page::Folder(folder.clone()), *count, cx))
+                        .into_any_element()
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
         corners(div(), [0., 0., 0., self.corner])
             .w(px(SIDEBAR))
             .h_full()
@@ -1170,36 +1509,23 @@ impl Notebook {
                     .flex()
                     .flex_col()
                     .children(views)
-                    .when(!counts.labels.is_empty(), |this| {
+                    .when(!counts.folders.is_empty(), |this| {
                         this.child(
-                            div()
-                                .id("labels")
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .flex_shrink_0()
-                                .pt_4()
-                                .pb_1()
-                                .px_2()
-                                .cursor_pointer()
-                                .text_size(px(11.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(look.ink3))
-                                .child("TAGS")
-                                .child(self.icon(
-                                    if self.labels_open {
-                                        "icons/chevron-down.svg"
-                                    } else {
-                                        "icons/chevron-right.svg"
-                                    },
-                                    12.,
-                                    look.ink3,
-                                ))
+                            self.group("folders", "FOLDERS", self.folders_open)
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.labels_open = !this.labels_open;
+                                    this.folders_open = !this.folders_open;
                                     cx.notify();
                                 })),
                         )
+                        .children(folders)
+                    })
+                    .when(!counts.labels.is_empty(), |this| {
+                        this.child(self.group("labels", "TAGS", self.labels_open).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.labels_open = !this.labels_open;
+                                cx.notify();
+                            }),
+                        ))
                         .children(labels)
                     }),
             )
@@ -1274,7 +1600,11 @@ impl Notebook {
     }
 
     fn detail_corners(&self) -> [f32; 4] {
-        let left = if self.focus { self.corner } else { 0. };
+        let left = if self.focus || (self.in_gallery() && !self.sidebar) {
+            self.corner
+        } else {
+            0.
+        };
 
         [0., 0., self.corner, left]
     }
@@ -1294,8 +1624,28 @@ impl Notebook {
             return vault;
         }
 
+        // Clicked, or reached with Tab: menus and marks go there.
+        let focused = self.doc().and_then(|doc| {
+            doc.fields()
+                .find(|area| area.focus_handle(cx).is_focused(window))
+                .map(Entity::entity_id)
+        });
+
+        if let Some(id) = focused
+            && let Some(doc) = self.doc_mut()
+        {
+            doc.active = id;
+        }
+
+        self.undo_locked(window, cx);
+        self.fix_fields(cx);
+
         if let Some(form) = &self.form {
-            return self.note_editor(form, cx);
+            return self.note_editor(form, window, cx);
+        }
+
+        if self.in_gallery() {
+            return self.home(window, cx);
         }
 
         self.empty(
@@ -1312,7 +1662,7 @@ impl Notebook {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pen_moved(event, cx) {
+        if self.pen_moved(event, cx) || self.board_moved(event, cx) {
             return;
         }
 
@@ -1330,6 +1680,9 @@ impl Notebook {
                 self.list_width = (width + f32::from(event.position.x - from))
                     .clamp(*LIST_WIDTHS.start(), *LIST_WIDTHS.end());
             }
+            Grab::Column { field, from, width } => {
+                self.set_column(field, width + f32::from(event.position.x - from));
+            }
             Grab::Pad { from, height } => {
                 self.set_pad_height(height + f32::from(event.position.y - from));
             }
@@ -1340,8 +1693,9 @@ impl Notebook {
 
     fn let_go(&mut self, cx: &mut Context<Self>) {
         self.pen_up(cx);
+        self.board_up(cx);
 
-        if let Some(Grab::Pad { .. }) = self.grab.take() {
+        if let Some(Grab::Pad { .. } | Grab::Column { .. }) = self.grab.take() {
             self.note_changed(cx);
         }
     }
@@ -1412,12 +1766,25 @@ impl Render for Notebook {
             (look.radius - 1.).max(0.)
         };
 
+        self.tall = (f32::from(window.viewport_size().height) - 76.).max(200.);
+
+        // Without its menu there is nothing beside it either.
+        if !matches!(self.pop, Some(cards::Popup::Note(Some(_)))) {
+            self.beside.set(Bounds::default());
+        }
+
         let detail = self.detail(window, cx);
+        let remarks = (self.form.is_some() || self.in_gallery())
+            .then(|| self.remarks_panel(cx))
+            .flatten();
         let root = div()
             .id("notebook")
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(Self::on_shortcut))
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| {
+                this.board_key_up(&event.keystroke.key, cx);
+            }))
             .on_any_mouse_down(|_, _, _| vault_session::touch())
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(
@@ -1450,7 +1817,9 @@ impl Render for Notebook {
                     .when(self.shows_sidebar(window), |this| {
                         this.child(self.sidebar(cx))
                     })
-                    .when(!self.focus, |this| this.child(self.feed(window, cx)))
+                    .when(!self.focus && !self.in_gallery(), |this| {
+                        this.child(self.feed(window, cx))
+                    })
                     .child(
                         corners(div(), self.detail_corners())
                             .flex_1()
@@ -1460,7 +1829,8 @@ impl Render for Notebook {
                             .flex_col()
                             .bg(rgb(look.canvas))
                             .child(detail),
-                    ),
+                    )
+                    .children(remarks),
             );
 
         root.child(frame)

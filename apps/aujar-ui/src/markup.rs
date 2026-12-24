@@ -104,7 +104,7 @@ pub(crate) const SIZES: [(&str, f32); 3] = [("Thin", 0.6), ("Medium", 1.0), ("Th
 /// Areas smaller than this (picture pixels) are taken as a stray click, not a drag.
 const MIN_AREA: u32 = 3;
 
-static FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.otf");
+pub(crate) static FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.otf");
 
 fn font() -> Option<&'static FontRef<'static>> {
     static FONT: OnceLock<Option<FontRef<'static>>> = OnceLock::new();

@@ -17,6 +17,21 @@ pub fn backup_path(file: &Path) -> PathBuf {
 /// Write `bytes` to `file` (0600, in a 0700 folder on Unix): a new file, flushed to disk, then
 /// renamed over the old one, which stays as [`backup_path`].
 pub fn replace(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    make_folder(file)?;
+
+    let part = write_part(file, bytes)?;
+
+    if file.is_file() {
+        // Copied, not renamed: `file` must exist at every moment.
+        let old = fs::read(file)?;
+
+        write_private(&backup_path(file), &old)?;
+    }
+
+    fs::rename(&part, file)
+}
+
+fn make_folder(file: &Path) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
 
@@ -28,6 +43,16 @@ pub fn replace(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
         }
     }
 
+    Ok(())
+}
+
+/// Like [`replace`], without keeping the version before.
+pub fn replace_only(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    make_folder(file)?;
+    fs::rename(write_part(file, bytes)?, file)
+}
+
+fn write_part(file: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
     let mut part = file.as_os_str().to_owned();
 
     part.push(".part");
@@ -35,15 +60,7 @@ pub fn replace(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let part = PathBuf::from(part);
 
     write_private(&part, bytes)?;
-
-    if file.is_file() {
-        // Copied, not renamed: `file` must exist at every moment.
-        let old = fs::read(file)?;
-
-        write_private(&backup_path(file), &old)?;
-    }
-
-    fs::rename(&part, file)
+    Ok(part)
 }
 
 /// Write a file only its owner can read.

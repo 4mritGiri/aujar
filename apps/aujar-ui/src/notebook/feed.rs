@@ -8,7 +8,7 @@ use crate::{
 use aujar_vault::{
     Item, Kind, Secret,
     generate::{self, Strength},
-    notes::{self, Color, Note, Place},
+    notes::{self, Color, Note, NoteKind, Place},
 };
 use gpui::{
     AnyElement, App, Context, CursorStyle, FontWeight, MouseButton, MouseDownEvent, SharedString,
@@ -19,18 +19,58 @@ use std::collections::{BTreeMap, HashMap};
 /// Rows drawn at first, and with each "Show more".
 pub(super) const ROWS: usize = 120;
 
+/// Notes in this folder are offered under New.
+pub(super) const TEMPLATES: &str = "Templates";
+
+/// The list's order; pinned things come first in each.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Sort {
+    #[default]
+    Edited,
+    Created,
+    Title,
+}
+
+impl Sort {
+    pub(super) const ALL: [Self; 3] = [Self::Edited, Self::Created, Self::Title];
+
+    fn next(self) -> Self {
+        match self {
+            Self::Edited => Self::Created,
+            Self::Created => Self::Title,
+            Self::Title => Self::Edited,
+        }
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Edited => "Sorted by last edit",
+            Self::Created => "Sorted by date created",
+            Self::Title => "Sorted by title",
+        }
+    }
+}
+
 /// One thing in the list.
-struct Entry {
-    id: String,
-    kind: EntryKind,
-    title: String,
-    about: String,
-    changed: u64,
-    pinned: bool,
+pub(super) struct Entry {
+    pub id: String,
+    pub kind: EntryKind,
+    pub title: String,
+    pub about: String,
+    pub changed: u64,
+    created: u64,
+    pub pinned: bool,
     /// Done and all of its checklist.
     checks: (usize, usize),
-    color: Color,
+    pub color: Color,
     badge: Option<&'static str>,
+    pub icon: &'static str,
+}
+
+impl Entry {
+    pub(super) fn of(note: &Note) -> Self {
+        note_entry(note)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +93,8 @@ pub(super) struct Counts {
     trash: usize,
     /// By name, in order.
     pub labels: Vec<(String, usize)>,
+    /// By path; those inside a folder count for it too.
+    pub folders: Vec<(String, usize)>,
 }
 
 impl Counts {
@@ -67,6 +109,7 @@ impl Counts {
             Page::Reminders => self.reminders,
             Page::Archive => self.archive,
             Page::Trash => self.trash,
+            Page::Folder(_) => 0,
             Page::Label(label) => self
                 .labels
                 .iter()
@@ -116,16 +159,17 @@ fn weakness(password: &Secret, uses: &HashMap<&str, usize>) -> Option<&'static s
 }
 
 fn note_entry(note: &Note) -> Entry {
-    let titled = !note.title.trim().is_empty();
-    let text = if titled || note.text.lines().count() > 1 {
+    // A database and a board are never called by their first line.
+    let titled = !note.title.trim().is_empty() || !note.kind.is_text();
+    let words = note.words();
+    let text = if titled || words.lines().count() > 1 {
         let skip = usize::from(!titled);
 
-        note.text
-            .lines()
+        read_lines(&words)
             .skip(skip)
-            .map(unmarked)
+            .filter(|line| !line.is_empty())
             .collect::<Vec<_>>()
-            .join(" ")
+            .join("\n")
     } else {
         String::new()
     };
@@ -143,8 +187,9 @@ fn note_entry(note: &Note) -> Entry {
         id: note.id.clone(),
         kind: EntryKind::Note,
         title: note_name(note),
-        about: first_chars(about.trim(), 200),
+        about: first_chars(about.trim(), 480),
         changed: note.updated,
+        created: note.created,
         pinned: note.pinned,
         checks: (
             note.checks.iter().filter(|check| check.done).count(),
@@ -152,6 +197,7 @@ fn note_entry(note: &Note) -> Entry {
         ),
         color: note.color,
         badge: None,
+        icon: super::notes::kind_icon(note.kind),
     }
 }
 
@@ -162,15 +208,132 @@ fn note_name(note: &Note) -> String {
     first_chars(&unmarked(note.heading()), 80)
 }
 
-/// A line without its Markdown marks, for the list.
-fn unmarked(line: &str) -> String {
-    let mut line = line.trim().trim_start_matches(['#', '>']).trim().to_owned();
+/// The lines of a text without their marks, and its formulas in letters.
+fn read_lines(text: &str) -> impl Iterator<Item = String> {
+    let mut math = false;
 
-    for mark in ["**", "~~", "`", "[[", "]]"] {
+    text.lines().map(move |line| {
+        if line.trim() == "$$" {
+            math = !math;
+            String::new()
+        } else if math {
+            notes::blocks::math(line.trim())
+        } else {
+            unmarked(line)
+        }
+    })
+}
+
+/// A line without its Markdown marks, for the list. Nothing is left of one that is only marks.
+fn unmarked(line: &str) -> String {
+    let line = line.trim();
+    let ruled = line.contains("--") && line.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '));
+
+    let callout = line.starts_with("> [!") && line.ends_with(']');
+
+    if ruled || callout || line.starts_with("```") || line == "$$" {
+        return String::new();
+    }
+
+    let mut line = if let Some(cells) = line.strip_prefix('|') {
+        // A row of a table reads as its cells.
+        cells
+            .split('|')
+            .map(str::trim)
+            .filter(|cell| !cell.is_empty())
+            .collect::<Vec<_>>()
+            .join(" \u{b7} ")
+    } else {
+        let line = line.trim_start_matches(['#', '>']).trim();
+        let line = ["- ", "* ", "+ "]
+            .iter()
+            .find_map(|mark| line.strip_prefix(mark))
+            .unwrap_or(line);
+
+        ["[ ] ", "[x] ", "[X] "]
+            .iter()
+            .find_map(|mark| line.strip_prefix(mark))
+            .unwrap_or(line)
+            .to_owned()
+    };
+
+    line = formulas(&line);
+
+    for mark in ["**", "~~", "==", "`"] {
         line = line.replace(mark, "");
     }
 
-    line
+    unlinked(&line)
+}
+
+/// A text as one reads it, without Markdown's marks.
+pub(super) fn plain(text: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+
+    for read in read_lines(text) {
+        // Neither what was only marks nor empty lines in a row leave more than one.
+        if !read.is_empty() || out.last().is_some_and(|last| !last.is_empty()) {
+            out.push(read);
+        }
+    }
+
+    out.join("\n")
+}
+
+/// `$x^2$` in the letters there are for it.
+fn formulas(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+
+        let length = crate::formula::inline(rest).unwrap_or(1);
+
+        if length > 2 {
+            out.push_str(&notes::blocks::math(&rest[1..length - 1]));
+        } else {
+            out.push('$');
+        }
+
+        rest = &rest[length.max(1)..];
+    }
+
+    out + rest
+}
+
+/// `[[Title|words]]`, `[words](address)` and `![words](file)` read as the words.
+fn unlinked(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+
+    while let Some(at) = rest.find('[') {
+        let (before, link) = rest.split_at(at);
+
+        if let Some((words, after)) = link
+            .strip_prefix("[[")
+            .and_then(|link| link.split_once("]]"))
+        {
+            out.push_str(before);
+            out.push_str(words.split_once('|').map_or(words, |(_, words)| words));
+            rest = after;
+        } else if let Some((words, after)) = link[1..]
+            .split_once("](")
+            .filter(|(words, _)| !words.contains(['[', ']']))
+            .and_then(|(words, after)| Some((words, after.split_once(')')?.1)))
+        {
+            out.push_str(before.strip_suffix('!').unwrap_or(before));
+            out.push_str(words);
+            rest = after;
+        } else {
+            out.push_str(before);
+            out.push('[');
+            rest = &link[1..];
+        }
+    }
+
+    out + rest
 }
 
 impl Notebook {
@@ -198,7 +361,7 @@ impl Notebook {
     }
 
     pub(super) fn find_title(&self, title: &str) -> Option<(EntryKind, String)> {
-        let title = title.trim().to_lowercase();
+        let title = notes::link_target(title).to_lowercase();
 
         self.named()
             .into_iter()
@@ -208,8 +371,8 @@ impl Notebook {
 
     /// The titles each thing links to, by its id, in lower case.
     pub(super) fn links_of(&self) -> HashMap<String, Vec<String>> {
-        let lower = |links: Vec<&str>| -> Vec<String> {
-            links.into_iter().map(str::to_lowercase).collect()
+        let lower = |links: Vec<String>| -> Vec<String> {
+            links.into_iter().map(|link| link.to_lowercase()).collect()
         };
         let mut links: HashMap<String, Vec<String>> = self
             .notes
@@ -220,7 +383,9 @@ impl Notebook {
 
         vault_session::read(|vault| {
             links.extend(vault.items().map(|item| {
-                let found = notes::links(item.notes.reveal()).collect();
+                let found = notes::links(item.notes.reveal())
+                    .map(str::to_owned)
+                    .collect();
 
                 (item.id.clone(), lower(found))
             }));
@@ -288,6 +453,19 @@ impl Notebook {
             }
         });
 
+        counts.folders = self
+            .notes
+            .folders()
+            .into_iter()
+            .map(|folder| {
+                let notes = self.notes.all().iter();
+                let count = notes
+                    .filter(|note| note.place != Place::Trash && note.is_in(&folder))
+                    .count();
+
+                (folder, count)
+            })
+            .collect();
         counts.labels = labels
             .into_iter()
             .map(|((_, name), count)| (name, count))
@@ -295,19 +473,27 @@ impl Notebook {
         counts
     }
 
-    fn page_notes(&self, query: &str) -> Vec<&Note> {
-        let kept = |keep: &dyn Fn(&Note) -> bool| {
-            let mut found = self.notes.search(Place::Notes, query);
+    /// Notes outside the Trash that match and are to be kept.
+    pub(super) fn kept_notes(&self, query: &str, keep: &dyn Fn(&Note) -> bool) -> Vec<&Note> {
+        let mut found = self.notes.search(Place::Notes, query);
 
-            found.extend(self.notes.search(Place::Archive, query));
-            found.retain(|note| keep(note));
-            found
-        };
+        found.extend(self.notes.search(Place::Archive, query));
+        found.retain(|note| keep(note));
+        found
+    }
+
+    fn page_notes(&self, query: &str) -> Vec<&Note> {
+        let kept = |keep: &dyn Fn(&Note) -> bool| self.kept_notes(query, keep);
 
         match &self.page {
             Page::All | Page::Notes => self.notes.search(Place::Notes, query),
             Page::Pinned => kept(&|note| note.pinned),
             Page::Reminders => kept(&|note| note.remind_at.is_some()),
+            // Beside its folders are only the notes directly in it.
+            Page::Folder(folder) if self.gallery && query.trim().is_empty() => {
+                kept(&|note| note.folder == *folder)
+            }
+            Page::Folder(folder) => kept(&|note| folder.is_empty() || note.is_in(folder)),
             Page::Label(label) => kept(&|note| note.labels.contains(label)),
             Page::Archive => self.notes.search(Place::Archive, query),
             Page::Trash => self.notes.search(Place::Trash, query),
@@ -316,7 +502,7 @@ impl Notebook {
     }
 
     /// What this view lists: pinned first, then the newest. Reminders by when they come.
-    fn entries(&self, cx: &App) -> Vec<Entry> {
+    pub(super) fn entries(&self, cx: &App) -> Vec<Entry> {
         let query = self.search.read(cx).text();
         let mut notes = self.page_notes(query);
 
@@ -344,7 +530,7 @@ impl Notebook {
                     Page::Secure => item.kind == Kind::Note,
                     Page::Audit => badge.is_some(),
                     Page::Label(label) => item.labels.contains(label),
-                    Page::Notes | Page::Reminders | Page::Archive => false,
+                    Page::Notes | Page::Folder(_) | Page::Reminders | Page::Archive => false,
                 };
 
                 listed.then(|| Entry {
@@ -359,16 +545,26 @@ impl Notebook {
                         Kind::Note => "Encrypted note".to_owned(),
                     },
                     changed: item.updated,
+                    created: item.created,
                     pinned: item.favorite,
                     checks: (0, 0),
                     color: Color::Default,
                     badge,
+                    icon: "icons/shield.svg",
                 })
             }));
         });
 
         if self.page != Page::Reminders {
-            entries.sort_by_key(|entry| (!entry.pinned, std::cmp::Reverse(entry.changed)));
+            entries.sort_by(|a, b| {
+                let order = match self.sort {
+                    Sort::Edited => b.changed.cmp(&a.changed),
+                    Sort::Created => b.created.cmp(&a.created),
+                    Sort::Title => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
+                };
+
+                b.pinned.cmp(&a.pinned).then(order)
+            });
         }
 
         entries
@@ -435,7 +631,7 @@ impl Notebook {
                 .items_center()
                 .justify_center()
                 .bg(self.look.tint(entry.color).unwrap_or(rgba(self.look.fill2)))
-                .child(self.icon("icons/note.svg", 15., self.look.ink2))
+                .child(self.icon(entry.icon, 15., self.look.ink2))
                 .into_any_element(),
         }
     }
@@ -538,7 +734,7 @@ impl Notebook {
                                 .items_center()
                                 .gap(px(6.))
                                 .child(
-                                    self.dim(entry.about.clone())
+                                    self.dim(entry.about.replace('\n', " "))
                                         .min_w_0()
                                         .line_height(px(18.))
                                         .line_clamp(2),
@@ -598,7 +794,8 @@ impl Notebook {
                     self.dim(entry.about.clone())
                         .pt(px(3.))
                         .line_height(px(18.))
-                        .line_clamp(4),
+                        .max_h(px(75.))
+                        .overflow_hidden(),
                 )
             })
             .children(
@@ -642,7 +839,7 @@ impl Notebook {
     }
 
     /// The list's width. Cards need room for two columns.
-    fn list_px(&self) -> f32 {
+    pub(super) fn list_px(&self) -> f32 {
         let least = if self.grid {
             360.
         } else {
@@ -719,6 +916,7 @@ impl Notebook {
             .border_r_1()
             .border_color(rgba(look.line))
             .child(self.feed_head(count, cx))
+            .children(self.folder_bar(cx))
             .child(
                 div()
                     .id("feed")
@@ -771,38 +969,6 @@ impl Notebook {
 
     fn feed_head(&self, count: usize, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
-        let layout = |id: &'static str, icon: &'static str, grid: bool, cx: &mut Context<Self>| {
-            let on = self.grid == grid;
-
-            rounded_px(div(), 5.)
-                .id(id)
-                .w(px(26.))
-                .h(px(22.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .when(on, |this| this.bg(rgb(look.raise)))
-                .child(self.icon(icon, 14., if on { look.ink } else { look.ink2 }))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.grid = grid;
-                    cx.notify();
-                }))
-        };
-        let part = |id: &'static str, radii: [f32; 4]| {
-            corners(div(), radii)
-                .id(id)
-                .h(px(28.))
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .cursor_pointer()
-                .bg(rgb(look.accent))
-                .text_color(rgb(look.on_accent))
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .hover(|style| style.opacity(0.9))
-        };
 
         div()
             .flex()
@@ -823,76 +989,243 @@ impl Notebook {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(self.page.title()),
             )
-            .child(
-                rounded_px(div(), 7.)
-                    .flex()
-                    .p(px(2.))
-                    .bg(rgba(look.fill2))
-                    .child(layout("as-list", "icons/list.svg", false, cx))
-                    .child(layout("as-cards", "icons/grid.svg", true, cx)),
-            )
+            .children(self.head_buttons(cx))
             .map(|this| {
-                if self.page == Page::Trash {
-                    return this.when(count > 0, |this| {
-                        this.child(self.danger_button("empty-trash", "Empty").on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.ask(Confirm::EmptyTrash, window, cx);
-                            }),
-                        ))
-                    });
+                if self.page != Page::Trash {
+                    return this.child(self.new_button(cx));
                 }
 
-                let login = self.page.is_vault() && self.page != Page::Secure;
-                let secure = self.page == Page::Secure;
-
-                this.child(
-                    rounded_px(div(), 7.)
-                        .flex()
-                        .overflow_hidden()
-                        .child(
-                            part("new", [7., 0., 0., 7.])
-                                .pl(px(7.))
-                                .pr(px(9.))
-                                .child(self.icon("icons/plus.svg", 14., look.on_accent))
-                                .child("New")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    if secure {
-                                        this.new_item(Kind::Note, window, cx);
-                                    } else {
-                                        this.create(login, window, cx);
-                                    }
-                                })),
-                        )
-                        .child(div().w(px(1.)).bg(rgba(0xffffff4d)))
-                        .child(
-                            part("new-more", [0., 7., 7., 0.])
-                                .px(px(5.))
-                                .child(self.icon("icons/chevron-down.svg", 14., look.on_accent))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.menu = !this.menu;
-                                    cx.notify();
-                                })),
-                        ),
-                )
+                this.when(count > 0, |this| {
+                    this.child(
+                        self.danger_button("empty-trash", "Empty")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.ask(Confirm::EmptyTrash, window, cx);
+                            })),
+                    )
+                })
             })
             .into_any_element()
     }
 
-    /// The menu under New, above all panes. `left` is where the list starts.
-    pub(super) fn new_menu(&self, left: f32, cx: &mut Context<Self>) -> AnyElement {
+    /// Over a list or a folder: rename it, its order, and how it is shown.
+    pub(super) fn head_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let look = self.look;
-        let left = (left + self.list_px() - 260.).max(8.);
+        let folders = matches!(self.page, Page::Folder(_));
+        let gallery = self.in_gallery();
+        // Its own look, and whether it is one of folders with all the room.
+        let layout = |id: &'static str, icon: &'static str, way: (bool, bool)| {
+            let on = way == (gallery, self.grid && !gallery);
+
+            rounded_px(div(), 5.)
+                .id(id)
+                .w(px(26.))
+                .h(px(22.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .when(on, |this| this.bg(rgb(look.raise)))
+                .child(self.icon(icon, 14., if on { look.ink } else { look.ink2 }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if folders {
+                        this.gallery = way.0;
+                    }
+
+                    if !way.0 {
+                        this.grid = way.1;
+                    }
+
+                    cx.notify();
+                }))
+        };
+        let layouts = rounded_px(div(), 7.)
+            .flex()
+            .flex_shrink_0()
+            .p(px(2.))
+            .bg(rgba(look.fill2))
+            .when(folders, |this| {
+                this.child(layout("as-folders", "icons/folder.svg", (true, false)))
+            })
+            .child(layout("as-list", "icons/list.svg", (false, false)))
+            .child(layout("as-cards", "icons/grid.svg", (false, true)));
+        let mut buttons = Vec::new();
+
+        if folders && self.page != Page::Folder(String::new()) {
+            buttons.push(
+                self.icon_button(
+                    "folder-edit",
+                    "icons/pen.svg",
+                    "Rename, move or remove this folder",
+                    self.folder_edit.is_some(),
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.edit_folder(window, cx)))
+                .into_any_element(),
+            );
+        }
+
+        if self.page != Page::Reminders {
+            buttons.push(
+                self.icon_button("sort", "icons/sort.svg", self.sort.label(), false)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.sort = this.sort.next();
+                        this.say(this.sort.label());
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+
+        buttons.push(layouts.into_any_element());
+        buttons
+    }
+
+    /// "New", and beside it the menu with everything else.
+    pub(super) fn new_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = self.look;
+        let login = self.page.is_vault() && self.page != Page::Secure;
+        let secure = self.page == Page::Secure;
+        let gallery = self.in_gallery();
+        let part = |id: &'static str, radii: [f32; 4]| {
+            corners(div(), radii)
+                .id(id)
+                .h(px(28.))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .cursor_pointer()
+                .bg(rgb(look.accent))
+                .text_color(rgb(look.on_accent))
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .hover(|style| style.opacity(0.9))
+        };
+
+        rounded_px(div(), 7.)
+            .flex()
+            .flex_shrink_0()
+            .overflow_hidden()
+            .child(
+                part("new", [7., 0., 0., 7.])
+                    .pl(px(7.))
+                    .pr(px(9.))
+                    .child(self.icon("icons/plus.svg", 14., look.on_accent))
+                    .child("New")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if secure {
+                            this.new_item(Kind::Note, window, cx);
+                        } else if gallery {
+                            this.new_note(NoteKind::Document, window, cx);
+                        } else {
+                            this.create(login, window, cx);
+                        }
+                    })),
+            )
+            .child(div().w(px(1.)).bg(rgba(0xffffff4d)))
+            .child(
+                part("new-more", [0., 7., 7., 0.])
+                    .px(px(5.))
+                    .child(self.icon("icons/chevron-down.svg", 14., look.on_accent))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.menu = !this.menu;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// The menu under New, above all panes. `right` is where the button ends.
+    pub(super) fn new_menu(&self, right: f32, cx: &mut Context<Self>) -> AnyElement {
         type Act = fn(&mut Notebook, &mut gpui::Window, &mut Context<Notebook>);
 
-        let acts: [(&'static str, &'static str, &'static str, Act); 7] = [
-            (
-                "New Note",
-                "icons/note.svg",
-                "Ctrl+N",
-                |this, window, cx| {
-                    this.create(false, window, cx);
-                },
-            ),
+        let look = self.look;
+        let left = (right - 260.).max(8.);
+        let row = |label: SharedString, icon: &'static str, color: u32, key: &'static str| {
+            rounded_px(div(), 6.)
+                .id(label.clone())
+                .flex()
+                .items_center()
+                .flex_shrink_0()
+                .gap_2()
+                .h(px(29.))
+                .px_2()
+                .cursor_pointer()
+                .text_size(px(13.))
+                .hover(move |style| style.bg(rgba(look.selected)))
+                .child(self.icon(icon, 15., color))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .when(!key.is_empty(), |this| this.child(self.key(key)))
+        };
+        let kinds = NoteKind::ALL.map(|kind| {
+            let key = if kind == NoteKind::Markdown {
+                "Ctrl+N"
+            } else {
+                ""
+            };
+
+            row(
+                kind.label().into(),
+                super::notes::kind_icon(kind),
+                super::notes::kind_color(kind),
+                key,
+            )
+            .on_click(cx.listener(move |this, _, window, cx| this.new_note(kind, window, cx)))
+            .into_any_element()
+        });
+        let folder = row("Folder".into(), "icons/folder.svg", 0xd99a2b, "")
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.menu = false;
+                this.new_folder(window, cx);
+            }))
+            .into_any_element();
+        let templates: Vec<AnyElement> = self
+            .notes
+            .all()
+            .iter()
+            .filter(|note| note.place == Place::Notes && note.folder == TEMPLATES)
+            .take(8)
+            .enumerate()
+            .map(|(index, note)| {
+                let id = note.id.clone();
+
+                row(
+                    format!("From \u{201c}{}\u{201d}", note_name(note)).into(),
+                    "icons/duplicate.svg",
+                    look.ink2,
+                    "",
+                )
+                .id(("template", index))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.menu = false;
+                    this.use_template(&id, window, cx);
+                }))
+                .into_any_element()
+            })
+            .collect();
+        let folders = self.notes.folders();
+        let templates: Vec<AnyElement> = super::home::inside(&folders, TEMPLATES)
+            .into_iter()
+            .take(8)
+            .enumerate()
+            .map(|(index, path)| {
+                let name = Page::Folder(path.to_owned()).title();
+                let path = path.to_owned();
+
+                row(
+                    format!("Folder from \u{201c}{name}\u{201d}").into(),
+                    "icons/folder.svg",
+                    look.ink2,
+                    "",
+                )
+                .id(("folder-template", index))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.menu = false;
+                    this.use_folder(&path, window, cx);
+                }))
+                .into_any_element()
+            })
+            .chain(templates)
+            .collect();
+        let acts: [(&'static str, &'static str, &'static str, Act); 9] = [
             (
                 "New Login",
                 "icons/key.svg",
@@ -910,6 +1243,24 @@ impl Notebook {
                 "icons/download.svg",
                 "",
                 |this, _, cx| this.import_keep(cx),
+            ),
+            (
+                "Import Markdown Notes\u{2026}",
+                "icons/download.svg",
+                "",
+                |this, _, cx| this.open_import(cx),
+            ),
+            (
+                "Import Files as Notes\u{2026}",
+                "icons/download.svg",
+                "",
+                |this, window, cx| this.import_files(window, cx),
+            ),
+            (
+                "Export All Notes\u{2026}",
+                "icons/arrow-up-right.svg",
+                "",
+                |this, _, cx| this.export_library(cx),
             ),
             (
                 "Import Passwords (CSV)\u{2026}",
@@ -934,22 +1285,10 @@ impl Notebook {
                 |this, window, cx| this.change_master(window, cx),
             ),
         ];
-        let rows: Vec<AnyElement> = acts
+        let mut acts: Vec<AnyElement> = acts
             .into_iter()
             .map(|(label, icon, key, act)| {
-                rounded_px(div(), 6.)
-                    .id(label)
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .h(px(29.))
-                    .px_2()
-                    .cursor_pointer()
-                    .text_size(px(13.))
-                    .hover(move |style| style.bg(rgba(look.selected)))
-                    .child(self.icon(icon, 14., look.ink2))
-                    .child(div().flex_1().child(label))
-                    .when(!key.is_empty(), |this| this.child(self.key(key)))
+                row(label.into(), icon, look.ink2, key)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.menu = false;
                         act(this, window, cx);
@@ -958,6 +1297,31 @@ impl Notebook {
                     .into_any_element()
             })
             .collect();
+
+        for at in [6, 2] {
+            acts.insert(at, self.menu_line());
+        }
+
+        let menu = self
+            .raised(11.)
+            .id("new-menu")
+            .absolute()
+            .top(px(88.))
+            .left(px(left))
+            .w(px(260.))
+            .max_h(gpui::relative(0.85))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .p(px(5.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(kinds)
+            .child(folder)
+            .child(self.menu_line())
+            .when(!templates.is_empty(), |this| {
+                this.children(templates).child(self.menu_line())
+            })
+            .children(acts);
 
         // Under the menu, everything: a click beside it closes it and does nothing else.
         div()
@@ -971,17 +1335,30 @@ impl Notebook {
                     cx.notify();
                 }),
             )
-            .child(
-                self.raised(11.)
-                    .absolute()
-                    .top(px(88.))
-                    .left(px(left))
-                    .w(px(250.))
-                    .p(px(5.))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .children(rows),
-            )
+            .child(menu)
             .into_any_element()
+    }
+
+    /// A new note like the one with this id.
+    fn use_template(&mut self, id: &str, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let Some(template) = self.notes.get(id) else {
+            return;
+        };
+        let note = Note {
+            kind: template.kind,
+            title: template.title.replace("{{date}}", &super::when::today()),
+            text: template.text.replace("{{date}}", &super::when::today()),
+            checks: template.checks.clone(),
+            color: template.color,
+            labels: template.labels.clone(),
+            paper: template.paper,
+            sketch: template.sketch.clone(),
+            ..Note::default()
+        };
+
+        self.start_note(note, window, cx);
+        // It has something in it already, so it is one from the start.
+        self.note_changed(cx);
     }
 }
 
@@ -1030,15 +1407,46 @@ mod tests {
     }
 
     #[test]
+    fn the_list_shows_words_and_no_marks() {
+        for (line, words) in [
+            ("| --- | :-: |", ""),
+            ("| Name | Status |", "Name \u{b7} Status"),
+            ("- [ ] Book the **bus**", "Book the bus"),
+            ("* one", "one"),
+            (
+                "![Lake](files/a.png) and [a map](https://maps.example)",
+                "Lake and a map",
+            ),
+            ("[[Trip|the trip]] ==soon==", "the trip soon"),
+            ("a [b and [[c", "a [b and [[c"),
+            ("```rust", ""),
+            ("> [!WARNING]", ""),
+            ("a - b", "a - b"),
+        ] {
+            assert_eq!(unmarked(line), words, "{line}");
+        }
+    }
+
+    #[test]
     fn a_note_without_a_title_is_not_shown_twice() {
         let entry = note_entry(&Note {
-            text: "# Buy **milk**\nand [[Bread]]".to_owned(),
+            text: "# Buy **milk**\nand [[Bread|bread]]".to_owned(),
             ..Note::default()
         });
 
         assert_eq!(
             (entry.title.as_str(), entry.about.as_str()),
-            ("Buy milk", "and Bread")
+            ("Buy milk", "and bread")
+        );
+    }
+
+    #[test]
+    fn formulas_are_read_in_letters_and_prices_stay() {
+        assert_eq!(unmarked("$RT/F \\approx 26.7$ mV"), "RT/F \u{2248} 26.7 mV");
+        assert_eq!(unmarked("from $5 to $9"), "from $5 to $9");
+        assert_eq!(
+            plain("# One\n\n\n**two**\n\n$$\nx^2\n$$"),
+            "One\n\ntwo\n\nx\u{b2}\n"
         );
     }
 }

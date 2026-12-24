@@ -145,6 +145,11 @@ impl VaultUi {
         self.selected.as_deref()
     }
 
+    /// Whether anything of the vault takes the place of what else would be open.
+    pub(super) fn is_shown(&self) -> bool {
+        self.selected.is_some() || self.form.is_some() || self.is_asking()
+    }
+
     pub(super) fn shows_recovery_key(&self) -> bool {
         self.recovery_key.is_some()
     }

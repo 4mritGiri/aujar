@@ -94,20 +94,109 @@ pub enum ClipboardAction {
     },
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum KindName {
+    #[default]
+    Markdown,
+    Document,
+    Database,
+    Board,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum NotesAction {
-    /// Add a note.
+    /// Add a note. Without text, it is read from standard input.
     Add {
-        /// The note's text.
-        #[arg(required = true)]
+        /// The note's text. `#home` in it adds a tag.
         text: Vec<String>,
+        #[arg(long)]
+        title: Option<String>,
+        /// `Work/Trips`; made when there is none.
+        #[arg(long)]
+        folder: Option<String>,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        /// A database takes CSV (or its own JSON), a board an Excalidraw file.
+        #[arg(long, value_enum, default_value_t)]
+        kind: KindName,
     },
 
     /// Print your notes, or those with these words (`#label` for a label).
-    List { words: Vec<String> },
+    List {
+        words: Vec<String>,
+        /// Only this folder and those in it.
+        #[arg(long)]
+        folder: Option<String>,
+        /// Id, title, folder, tags, time and revision of each, without the text.
+        #[arg(long)]
+        json: bool,
+    },
 
-    /// Bring in notes from Google Keep: an unpacked Google Takeout folder.
+    /// Print one note as Markdown. `<NOTE>` is an id, the start of one, or the title.
+    Show {
+        note: String,
+        /// Everything about it, with the revision `edit` and `write` take.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Replace one piece of a note's text, which must be there exactly once.
+    Edit {
+        note: String,
+        #[arg(long, allow_hyphen_values = true)]
+        find: String,
+        #[arg(long, allow_hyphen_values = true)]
+        replace: String,
+        /// Every place, not only one.
+        #[arg(long)]
+        all: bool,
+        /// Refuse when the note is not at this revision any more.
+        #[arg(long)]
+        rev: Option<String>,
+    },
+
+    /// Replace a note's whole text with standard input. The old text stays in its history.
+    Write {
+        note: String,
+        /// The revision you read (`show --json`): refused when the note has changed since.
+        #[arg(long)]
+        rev: String,
+    },
+
+    /// Add text at the end of a note; from standard input when none is given.
+    Append { note: String, text: Vec<String> },
+
+    /// Give a note another title. Links to it follow.
+    Rename { note: String, title: String },
+
+    /// Put a note in a folder (`Work/Trips`), or in none with `""`.
+    Move { note: String, folder: String },
+
+    /// Print the folders.
+    Folders,
+
+    /// Print the notes that link to this one with `[[title]]`.
+    Backlinks { note: String },
+
+    /// Move a note to the Trash. It can be restored in the window for 7 days.
+    Trash { note: String },
+
+    /// List a note's earlier versions, or print what changed since one of them.
+    History {
+        note: String,
+        /// The number in the list.
+        version: Option<usize>,
+    },
+
+    /// Go back to an earlier version. What the note says now is kept as a version too.
+    Restore { note: String, version: usize },
+
+    /// Bring in notes: an unpacked Google Takeout with Keep in it, or a library of Markdown
+    /// files (Obsidian, Logseq, Typora, iA Writer). The folder is not changed.
     Import { folder: PathBuf },
+
+    /// Write every note as a Markdown file into a new folder in this one.
+    Export { folder: PathBuf },
 }
 
 #[derive(Debug, Subcommand)]
@@ -191,7 +280,7 @@ pub enum Command {
         id: String,
     },
 
-    /// Your notes: opens their window, or adds, lists and imports them here.
+    /// Your notes: opens their window, or reads and changes them here (also for AI agents).
     Notes {
         #[command(subcommand)]
         action: Option<NotesAction>,

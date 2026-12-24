@@ -24,6 +24,7 @@ use gpui::{
     WrappedLine, div, fill, point, prelude::*, px, size,
 };
 
+use crate::formula;
 use crate::ime::{byte_to_utf16, range_to_byte, range_to_utf16, utf16_to_byte};
 
 /// How the text looks.
@@ -47,6 +48,8 @@ pub struct RichInk {
     pub link: Hsla,
     pub link_bg: Hsla,
     pub code_bg: Hsla,
+    /// Of code: its keywords, texts, comments and numbers.
+    pub code: [Hsla; 4],
 }
 
 /// Undo steps kept.
@@ -65,9 +68,86 @@ pub enum TextAreaEvent {
     Step { back: bool },
     /// A click on a `[[link]]`, with the title in it.
     Link(String),
+    /// A click on a `[name](address)`, with the address.
+    Url(String),
+    /// Enter in a part of a page: [`TextArea::split_off`] gives what goes into the next.
+    Split,
+    /// Backspace at the start of a part, or Delete at its end (`next`).
+    Join { next: bool },
+    /// The caret goes out of a part: Up or Left (`back`), Down or Right. `row` for Up and Down,
+    /// which keep how far right it is; `extend` with Shift.
+    Leave { back: bool, row: bool, extend: bool },
+    /// Ctrl+A in a part that is selected already.
+    All,
+    /// Ctrl+V in a part of more than some words: the owner reads the clipboard.
+    Paste,
+    /// Ctrl+Z in a part, or (`again`) Ctrl+Y: the page has the steps.
+    Undo { again: bool },
     /// A key the area left to the window (a read-only area and a letter, Up, Enter, ...).
     Unhandled,
 }
+
+/// A part of the text that is not drawn as it is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Fold {
+    range: Range<usize>,
+    /// How many letters stand for it: none, or as many as make room for its formula.
+    shown: usize,
+}
+
+impl Fold {
+    fn gone(range: Range<usize>) -> Self {
+        Self { range, shown: 0 }
+    }
+}
+
+/// The place in the text for one in what is drawn.
+fn unfolded(folds: &[Fold], shown: usize) -> usize {
+    // How far what comes next is behind in what is drawn.
+    let mut at = shown;
+
+    for fold in folds {
+        if fold.range.start > at {
+            break;
+        }
+
+        if at < fold.range.start + fold.shown {
+            // On a formula: before it, or behind it.
+            return if (at - fold.range.start) * 2 < fold.shown {
+                fold.range.start
+            } else {
+                fold.range.end
+            };
+        }
+
+        at = at + fold.range.len() - fold.shown;
+    }
+
+    at
+}
+
+/// The place in what is drawn for one in the text.
+fn folded_at(folds: &[Fold], offset: usize) -> usize {
+    let (mut gone, mut more) = (0, 0);
+
+    for fold in folds {
+        if fold.range.end <= offset {
+            gone += fold.range.len();
+            more += fold.shown;
+        } else {
+            if fold.range.start < offset {
+                gone += offset - fold.range.start;
+            }
+
+            break;
+        }
+    }
+
+    offset + more - gone
+}
+
+/// Keeps the room for a formula: a line is never broken between two of them.
+const FILLER: &str = ".";
 
 /// What a line looked like when last drawn: where it starts in the text, its layout, and how
 /// far down the area it begins.
@@ -96,6 +176,21 @@ pub struct TextArea {
     selecting: bool,
     /// Markdown is shown as such, and `[[links]]` can be clicked.
     rich: bool,
+    /// One block of a page: it tells its owner when the caret leaves it, and its Markdown marks
+    /// are hidden while it has no focus.
+    part: bool,
+    /// Enter breaks the line, also in a part.
+    breaks: bool,
+    /// Shown as code in this language.
+    code: Option<String>,
+    /// Its placeholder shows only while it has the focus.
+    quiet: bool,
+    /// How far in its first line starts.
+    indent: Pixels,
+    /// The link the mouse went down on.
+    pressed: Option<TextAreaEvent>,
+    /// What was left out, or drawn as a formula, when last drawn.
+    hidden: Vec<Fold>,
     /// The color of links, and the backgrounds of links and code.
     ink: RichInk,
     undo: Vec<(String, usize)>,
@@ -142,6 +237,13 @@ impl TextArea {
             secret: false,
             selecting: false,
             rich: false,
+            part: false,
+            breaks: false,
+            code: None,
+            quiet: false,
+            indent: px(0.),
+            pressed: None,
+            hidden: Vec::new(),
             ink: RichInk::default(),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -179,6 +281,192 @@ impl TextArea {
         self.rich = true;
         self.ink = ink;
         self
+    }
+
+    /// One block of a page.
+    pub fn part(mut self) -> Self {
+        self.part = true;
+        self
+    }
+
+    /// What a part looks like now: `code` is a language, and `breaks` whether Enter stays in it.
+    pub fn set_look(
+        &mut self,
+        style: TextAreaStyle,
+        placeholder: impl Into<SharedString>,
+        code: Option<String>,
+        breaks: bool,
+        quiet: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.style = style;
+        self.placeholder = placeholder.into();
+        self.rich = code.is_none();
+        self.code = code;
+        self.breaks = breaks;
+        self.quiet = quiet;
+        cx.notify();
+    }
+
+    /// Whether it can be typed in. Without, its marks stay hidden and formulas drawn also while
+    /// it is selected in.
+    pub fn set_editable(&mut self, editable: bool, cx: &mut Context<Self>) {
+        if self.editable != editable {
+            self.editable = editable;
+            self.marked = None;
+            cx.notify();
+        }
+    }
+
+    pub fn set_indent(&mut self, indent: Pixels, cx: &mut Context<Self>) {
+        if self.indent != indent {
+            self.indent = indent;
+            cx.notify();
+        }
+    }
+
+    /// Take the text after the caret away; returns it. Not reported as an edit.
+    pub fn split_off(&mut self, cx: &mut Context<Self>) -> String {
+        let end = self.selection.end;
+        let rest = self.text.split_off(end);
+
+        self.text.truncate(self.selection.start);
+        self.put_caret(self.selection.start, cx);
+        rest
+    }
+
+    pub fn put_caret(&mut self, offset: usize, cx: &mut Context<Self>) {
+        let offset = clamp_boundary(&self.text, offset);
+
+        self.move_to(offset, cx);
+    }
+
+    pub fn caret_offset(&self) -> usize {
+        self.caret()
+    }
+
+    /// Put the caret on the last row (`back`) or the first one: as far right as `x`, else at
+    /// the text's end or start.
+    pub fn enter(&mut self, back: bool, x: Option<Pixels>, cx: &mut Context<Self>) {
+        let offset = match (self.bounds, x) {
+            (Some(bounds), Some(x)) => {
+                let half = self.style.line_height * 0.5;
+                let y = if back {
+                    bounds.bottom() - half
+                } else {
+                    bounds.top() + half
+                };
+
+                self.index_for_point(point(x, y))
+            }
+            _ if back => self.text.len(),
+            _ => 0,
+        };
+
+        self.move_to(offset, cx);
+    }
+
+    /// Where it was last drawn.
+    pub fn bounds(&self) -> Option<Bounds<Pixels>> {
+        self.bounds
+    }
+
+    pub fn has_selection(&self) -> bool {
+        !self.selection.is_empty()
+    }
+
+    /// Whether the mouse is selecting now.
+    pub fn is_selecting(&self) -> bool {
+        self.selecting
+    }
+
+    /// The top left of the selection when last drawn.
+    pub fn selection_point(&self) -> Option<Point<Pixels>> {
+        self.position_for(self.selection.start)
+    }
+
+    /// What is not shown as written while the text is not being edited: marks, and formulas.
+    fn folded(&self, window: &Window) -> Vec<Fold> {
+        let fold = self.part
+            && self.rich
+            && self.marked.is_none()
+            && self.highlights.is_empty()
+            && !(self.editable && self.focus_handle.is_focused(window));
+        let mut hidden: Vec<Fold> = Vec::new();
+        let mut filler = None;
+
+        if self.indent > px(0.) && !self.text.is_empty() && self.marked.is_none() {
+            let wide = *filler.get_or_insert_with(|| self.filler(window));
+
+            hidden.push(Fold {
+                range: 0..0,
+                shown: (f32::from(self.indent) / wide).round() as usize,
+            });
+        }
+
+        if !fold {
+            return hidden;
+        }
+
+        for span in inline_spans(&self.text) {
+            match span.look {
+                Look::Mark => hidden.push(Fold::gone(span.range)),
+                Look::Link => {
+                    // `[[Title|words]]` shows the words.
+                    if let Some(bar) = self.text[span.range.clone()].find('|') {
+                        hidden.push(Fold::gone(span.range.start..span.range.start + bar + 1));
+                    }
+                }
+                Look::Math => {
+                    let wide = *filler.get_or_insert_with(|| self.filler(window));
+                    let size = f32::from(self.style.font_size) * MATH;
+
+                    // One that cannot be drawn stays as it is written.
+                    if let Some(room) =
+                        formula::room(inside(&self.text[span.range.clone()]), false, size)
+                    {
+                        hidden.push(Fold {
+                            range: span.range,
+                            shown: (room.wide / wide).ceil().max(1.) as usize,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        hidden
+    }
+
+    /// How wide one [`FILLER`] is.
+    fn filler(&self, window: &Window) -> f32 {
+        const MANY: usize = 20;
+        let run = TextRun {
+            len: MANY,
+            font: gpui::font(self.style.font_family.clone()),
+            color: self.style.text,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window.text_system().shape_line(
+            FILLER.repeat(MANY).into(),
+            self.style.font_size,
+            &[run],
+            None,
+        );
+
+        (f32::from(line.width) / MANY as f32).max(1.)
+    }
+
+    /// The place in the text of one in what is drawn.
+    fn unfolded(&self, shown: usize) -> usize {
+        unfolded(&self.hidden, shown).min(self.text.len())
+    }
+
+    /// Where a place in the text is in what is drawn.
+    fn shown_at(&self, offset: usize) -> usize {
+        folded_at(&self.hidden, offset)
     }
 
     /// Use the colors of another theme.
@@ -240,7 +528,7 @@ impl TextArea {
     /// Remember the text as it is before an edit. Letters typed in a row are one step. Text
     /// that must not stay in memory is never remembered.
     fn remember(&mut self, range: &Range<usize>, new_text: &str) {
-        if self.secret {
+        if self.secret || self.part {
             return;
         }
 
@@ -300,6 +588,15 @@ impl TextArea {
             start..start + text.len()
         };
         cx.notify();
+    }
+
+    /// Put a mark that opens and closes differently around the selection, the caret in it.
+    pub fn toggle_mark_pair(&mut self, open: &str, close: &str, cx: &mut Context<Self>) {
+        let words = self.selected_text().to_owned();
+        let caret = self.selection.start + open.len() + words.len();
+
+        self.replace(self.selection.clone(), &format!("{open}{words}{close}"), cx);
+        self.move_to(caret, cx);
     }
 
     /// Put `prefix` before every selected line, or take it away again.
@@ -365,6 +662,39 @@ impl TextArea {
         self.select_current();
         cx.notify();
         self.highlights.len()
+    }
+
+    /// Like [`TextArea::set_highlights`] with matches found elsewhere (in this text, in order).
+    /// Without `select` the caret stays where it is.
+    pub fn mark_ranges(&mut self, ranges: Vec<Range<usize>>, select: bool, cx: &mut Context<Self>) {
+        self.highlights = ranges;
+        self.current = (!self.highlights.is_empty()).then_some(0);
+
+        if select {
+            self.select_current();
+        }
+
+        cx.notify();
+    }
+
+    /// Make the first match at or after `offset` the current one, else the first of all.
+    pub fn current_from(&mut self, offset: usize, cx: &mut Context<Self>) {
+        self.current = self
+            .highlights
+            .iter()
+            .position(|range| range.start >= offset)
+            .or((!self.highlights.is_empty()).then_some(0));
+        self.select_current();
+        cx.notify();
+    }
+
+    pub fn current_highlight(&self) -> Option<Range<usize>> {
+        self.highlights.get(self.current?).cloned()
+    }
+
+    /// Replace a part of the text, as one step to undo.
+    pub fn replace_range(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
+        self.replace(range, text, cx);
     }
 
     /// Move to the next (or previous) match. Returns its number from 1, when there is one.
@@ -521,12 +851,30 @@ impl TextArea {
                 cx.emit(TextAreaEvent::Escape);
                 true
             }
+            "a" if ctrl && !alt && self.part && self.selection == (0..self.text.len()) => {
+                cx.emit(TextAreaEvent::All);
+                true
+            }
             "a" if ctrl && !alt => {
                 self.select_all(cx);
                 true
             }
             "c" if ctrl && !alt => {
                 self.copy(cx);
+                true
+            }
+            "left" | "right"
+                if self.part
+                    && !alt
+                    && !shift
+                    && self.selection.is_empty()
+                    && caret == if key == "left" { 0 } else { self.text.len() } =>
+            {
+                cx.emit(TextAreaEvent::Leave {
+                    back: key == "left",
+                    row: false,
+                    extend: false,
+                });
                 true
             }
             "left" | "right" if !alt && (self.editable || shift) => {
@@ -553,6 +901,14 @@ impl TextArea {
                 cx.emit(TextAreaEvent::Step { back: key == "up" });
                 true
             }
+            "up" | "down" if self.part && !alt && !ctrl && self.is_at_edge(caret, key == "up") => {
+                cx.emit(TextAreaEvent::Leave {
+                    back: key == "up",
+                    row: true,
+                    extend: shift,
+                });
+                true
+            }
             "up" | "down" if !alt && !ctrl && (shift || (self.editable && self.multiline)) => {
                 let target = self.vertical(caret, if key == "up" { -1.0 } else { 1.0 });
 
@@ -571,6 +927,12 @@ impl TextArea {
                 true
             }
             _ if !self.editable => false,
+            "z" | "y" if self.part && ctrl && !alt => {
+                cx.emit(TextAreaEvent::Undo {
+                    again: shift || key == "y",
+                });
+                true
+            }
             "z" if ctrl && !alt => {
                 self.step_back(shift, cx);
                 true
@@ -598,11 +960,27 @@ impl TextArea {
 
                 true
             }
+            "v" if ctrl && !alt && self.part && !self.breaks && has_more_than_words(cx) => {
+                cx.emit(TextAreaEvent::Paste);
+                true
+            }
             "v" if ctrl && !alt => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                     self.replace(self.selection.clone(), &text, cx);
                 }
 
+                true
+            }
+            "e" if ctrl && !alt && self.rich && self.part => {
+                self.toggle_mark("`", cx);
+                true
+            }
+            "backspace" if self.part && caret == 0 && self.selection.is_empty() => {
+                cx.emit(TextAreaEvent::Join { next: false });
+                true
+            }
+            "delete" if self.part && caret == self.text.len() && self.selection.is_empty() => {
+                cx.emit(TextAreaEvent::Join { next: true });
                 true
             }
             "backspace" if !alt => {
@@ -636,7 +1014,9 @@ impl TextArea {
                 true
             }
             "enter" if !ctrl && !alt => {
-                if self.multiline {
+                if self.part && !self.breaks && !shift {
+                    cx.emit(TextAreaEvent::Split);
+                } else if self.multiline {
                     self.replace(self.selection.clone(), "\n", cx);
                 } else {
                     cx.emit(TextAreaEvent::Submit);
@@ -680,6 +1060,16 @@ impl TextArea {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // In a part the marks come back once it has the focus, and the link moves away.
+        if self.part && event.click_count == 1 && !event.modifiers.shift {
+            self.pressed = self.link_at(event.position);
+
+            if self.pressed.is_some() {
+                cx.stop_propagation();
+                return;
+            }
+        }
+
         window.focus(&self.focus_handle, cx);
 
         let offset = self.index_for_point(event.position);
@@ -719,24 +1109,54 @@ impl TextArea {
     }
 
     fn on_mouse_up(&mut self, event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(link) = self.pressed.take() {
+            cx.emit(link);
+            return;
+        }
+
         let clicked = std::mem::take(&mut self.selecting) && self.selection.is_empty();
 
         if clicked && self.rich && event.click_count == 1 {
-            let caret = self.caret();
-            let link = spans(&self.text)
-                .into_iter()
-                .find(|span| span.look == Look::Link && span.range.contains(&caret));
-
-            // Only on the letters: past the end of the line is for the caret.
-            if let Some(link) = link
-                && self
-                    .rects_for(&link.range, self.bounds.unwrap_or_default())
-                    .iter()
-                    .any(|rect| rect.contains(&event.position))
-            {
-                cx.emit(TextAreaEvent::Link(self.text[link.range].trim().to_owned()));
+            if let Some(link) = self.link_at(event.position) {
+                cx.emit(link);
             }
         }
+    }
+
+    /// The link drawn at a window position: only on its letters, past them is for the caret.
+    fn link_at(&self, position: Point<Pixels>) -> Option<TextAreaEvent> {
+        let bounds = self.bounds.filter(|_| self.rich)?;
+        let line = self.lines.iter().find(|line| {
+            line.top <= position.y - bounds.top() && {
+                let height = line.layout.size(self.style.line_height).height;
+
+                position.y < bounds.top() + line.top + height
+            }
+        })?;
+        let local = point(
+            position.x - bounds.left(),
+            position.y - bounds.top() - line.top,
+        );
+        let index = line
+            .layout
+            .index_for_position(local, self.style.line_height)
+            .ok()?;
+        let at = self.unfolded(line.start + index);
+        let link = self
+            .spans()
+            .into_iter()
+            .find(|span| matches!(span.look, Look::Link | Look::Url) && span.range.contains(&at))?;
+
+        if link.look == Look::Link {
+            return Some(TextAreaEvent::Link(self.text[link.range].trim().to_owned()));
+        }
+
+        let address = self.text[link.range.end..]
+            .strip_prefix("](")?
+            .split(')')
+            .next()?;
+
+        Some(TextAreaEvent::Url(address.to_owned()))
     }
 
     // ---- Geometry (from the last paint) --------------------------------------------------
@@ -748,6 +1168,7 @@ impl TextArea {
     /// Where `offset` was drawn, in window coordinates (the top of its row).
     fn position_for(&self, offset: usize) -> Option<Point<Pixels>> {
         let bounds = self.bounds?;
+        let offset = self.shown_at(offset);
         let line = self.line_for(offset)?;
         let local = line
             .layout
@@ -759,8 +1180,63 @@ impl TextArea {
         ))
     }
 
+    /// The formulas in the text, and where the line each stands on starts.
+    fn formulas(&self, lines: &[LaidLine], bounds: Bounds<Pixels>) -> Vec<(String, Point<Pixels>)> {
+        let row = self.style.line_height;
+
+        self.hidden
+            .iter()
+            .filter(|fold| fold.shown > 0 && !fold.range.is_empty())
+            .filter_map(|fold| {
+                let at = self.shown_at(fold.range.start);
+                let line = lines.iter().rev().find(|line| line.start <= at)?;
+                let start = line.layout.position_for_index(at - line.start, row)?;
+                let end = line
+                    .layout
+                    .position_for_index(at + fold.shown - line.start, row)?;
+                let text = inside(self.text.get(fold.range.clone())?).to_owned();
+                let room = formula::room(&text, false, f32::from(self.style.font_size) * MATH)?;
+                let (left, wide) = if start.y == end.y {
+                    (start.x, end.x - start.x)
+                } else {
+                    (px(0.), end.x)
+                };
+                let layout = &line.layout;
+                let down = (row - layout.ascent() - layout.descent()) / 2. + layout.ascent();
+
+                Some((
+                    text,
+                    point(
+                        bounds.left() + left + (wide - px(room.wide)) / 2.,
+                        bounds.top() + line.top + end.y + down,
+                    ),
+                ))
+            })
+            .collect()
+    }
+
+    /// Whether the row above (`up`) or below the caret is outside of the area.
+    fn is_at_edge(&self, caret: usize, up: bool) -> bool {
+        let (Some(position), Some(bounds)) = (self.position_for(caret), self.bounds) else {
+            return true;
+        };
+        let row = self.style.line_height;
+
+        if up {
+            position.y - row * 0.5 < bounds.top()
+        } else {
+            position.y + row * 1.5 > bounds.bottom()
+        }
+    }
+
     /// The offset nearest to a window position.
     fn index_for_point(&self, position: Point<Pixels>) -> usize {
+        let index = self.shown_index(position);
+
+        clamp_boundary(&self.text, self.unfolded(index))
+    }
+
+    fn shown_index(&self, position: Point<Pixels>) -> usize {
         let Some(bounds) = self.bounds else {
             return self.text.len();
         };
@@ -778,11 +1254,7 @@ impl TextArea {
 
         if local.y >= height {
             // Past the last row of the last line.
-            return if std::ptr::eq(line, self.lines.last().unwrap_or(line)) {
-                self.text.len()
-            } else {
-                line.start + line.layout.len()
-            };
+            return line.start + line.layout.len();
         }
 
         let index = match line
@@ -792,7 +1264,7 @@ impl TextArea {
             Ok(index) | Err(index) => index,
         };
 
-        clamp_boundary(&self.text, line.start + index)
+        line.start + index
     }
 
     /// The offset a row above (`-1`) or below (`1`) the caret, at the same x.
@@ -820,6 +1292,8 @@ impl TextArea {
         if range.is_empty() {
             return out;
         }
+
+        let range = self.shown_at(range.start)..self.shown_at(range.end);
 
         for (index, line) in self.lines.iter().enumerate() {
             let end = line.start + line.layout.len();
@@ -882,7 +1356,7 @@ impl TextArea {
             strikethrough: None,
         };
 
-        if self.rich && self.marked.is_none() && !self.text.is_empty() {
+        if (self.rich || self.code.is_some()) && self.marked.is_none() && !self.text.is_empty() {
             return self.rich_runs(&base);
         }
 
@@ -915,6 +1389,20 @@ impl TextArea {
 }
 
 impl TextArea {
+    fn spans(&self) -> Vec<Span> {
+        match &self.code {
+            Some(language) => crate::code_ink::parts(&self.text, language)
+                .into_iter()
+                .map(|(range, ink)| Span {
+                    range,
+                    look: Look::Ink(ink as u8),
+                })
+                .collect(),
+            None if self.part => inline_spans(&self.text),
+            None => spans(&self.text),
+        }
+    }
+
     /// The text's runs with its Markdown shown.
     fn rich_runs(&self, base: &TextRun) -> Vec<TextRun> {
         let mut runs = Vec::new();
@@ -924,7 +1412,7 @@ impl TextArea {
             ..base.clone()
         };
 
-        for Span { range, look } in spans(&self.text) {
+        for Span { range, look } in self.spans() {
             if range.start > at {
                 runs.push(plain(range.start - at));
             }
@@ -941,10 +1429,21 @@ impl TextArea {
                         color: None,
                     });
                 }
+                Look::Math => run.color = self.ink.code[1],
                 Look::Code => {
                     run.font.family = crate::theme::MONO.into();
                     run.background_color = Some(self.ink.code_bg);
                 }
+                Look::Url => {
+                    run.color = self.ink.link;
+                    run.underline = Some(gpui::UnderlineStyle {
+                        color: Some(self.ink.link.opacity(0.5)),
+                        thickness: px(1.),
+                        wavy: false,
+                    });
+                }
+                Look::Marker => run.background_color = Some(self.style.highlight),
+                Look::Ink(ink) => run.color = self.ink.code[usize::from(ink).min(3)],
                 Look::Link => {
                     run.color = self.ink.link;
                     run.background_color = Some(self.ink.link_bg);
@@ -1131,6 +1630,16 @@ struct TextAreaElement {
     area: Entity<TextArea>,
 }
 
+/// Whether the clipboard has several lines, or a picture and no text.
+fn has_more_than_words(cx: &App) -> bool {
+    cx.read_from_clipboard().is_some_and(|item| {
+        item.text().map_or_else(
+            || !item.entries().is_empty(),
+            |text| text.trim_end().contains('\n'),
+        )
+    })
+}
+
 /// The text to lay out: the placeholder when there is none (laid out the same way).
 fn display_text(area: &TextArea) -> SharedString {
     if area.text.is_empty() {
@@ -1142,6 +1651,77 @@ fn display_text(area: &TextArea) -> SharedString {
     }
 }
 
+/// What is drawn and how, and the parts of the text that are left out.
+fn drawn(area: &TextArea, window: &Window) -> (SharedString, Vec<TextRun>, Vec<Fold>) {
+    if area.quiet && area.text.is_empty() && !area.focus_handle.is_focused(window) {
+        return (SharedString::default(), Vec::new(), Vec::new());
+    }
+
+    let text = display_text(area);
+    let runs = area.runs(text.len());
+    let hidden = area.folded(window);
+
+    if hidden.is_empty() {
+        return (text, runs, hidden);
+    }
+
+    let mut shown = String::with_capacity(text.len());
+    let mut at = 0;
+
+    for fold in &hidden {
+        shown.push_str(&text[at..fold.range.start]);
+        shown.push_str(&FILLER.repeat(fold.shown));
+        at = fold.range.end;
+    }
+
+    shown.push_str(&text[at..]);
+
+    // What stands before the first line.
+    let first = hidden
+        .first()
+        .filter(|fold| fold.range == (0..0))
+        .zip(runs.first())
+        .map(|(fold, run)| TextRun {
+            len: fold.shown,
+            color: gpui::transparent_black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+            ..run.clone()
+        });
+    let mut start = 0;
+    let runs = first
+        .into_iter()
+        .chain(runs.into_iter().filter_map(|mut run| {
+            let range = start..start + run.len;
+
+            start = range.end;
+
+            // A formula is a run of its own.
+            if let Some(fold) = hidden
+                .iter()
+                .find(|fold| fold.shown > 0 && fold.range == range)
+            {
+                run.len = fold.shown;
+                run.color = gpui::transparent_black();
+                return Some(run);
+            }
+
+            run.len -= hidden
+                .iter()
+                .map(|gone| {
+                    let from = gone.range.start.max(range.start);
+
+                    gone.range.end.min(range.end).saturating_sub(from)
+                })
+                .sum::<usize>();
+            (run.len > 0).then_some(run)
+        }))
+        .collect();
+
+    (shown.into(), runs, hidden)
+}
+
 /// Stars for `text`, as many bytes long as it is, so every offset into it stays valid.
 fn mask(text: &str) -> String {
     "*".repeat(text.len())
@@ -1149,7 +1729,7 @@ fn mask(text: &str) -> String {
 
 impl Element for TextAreaElement {
     type RequestLayoutState = ();
-    type PrepaintState = Vec<LaidLine>;
+    type PrepaintState = (Vec<LaidLine>, Vec<Fold>);
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -1167,8 +1747,7 @@ impl Element for TextAreaElement {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let area = self.area.read(cx);
-        let text = display_text(area);
-        let runs = area.runs(text.len());
+        let (text, runs, _) = drawn(area, window);
         let font_size = area.style.font_size;
         let line_height = area.style.line_height;
         let mut style = Style::default();
@@ -1208,8 +1787,7 @@ impl Element for TextAreaElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let area = self.area.read(cx);
-        let text = display_text(area);
-        let runs = area.runs(text.len());
+        let (text, runs, hidden) = drawn(area, window);
         let line_height = area.style.line_height;
         let shaped = window
             .text_system()
@@ -1234,7 +1812,7 @@ impl Element for TextAreaElement {
             top += height;
         }
 
-        laid
+        (laid, hidden)
     }
 
     fn paint(
@@ -1243,15 +1821,16 @@ impl Element for TextAreaElement {
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
-        lines: &mut Self::PrepaintState,
+        drawn: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let lines = std::mem::take(lines);
+        let (lines, hidden) = std::mem::take(drawn);
 
         // Hand the laid-out lines to the area first: its geometry helpers use them.
         self.area.update(cx, |area, _| {
             area.lines = lines;
+            area.hidden = hidden;
             area.bounds = Some(bounds);
         });
 
@@ -1275,8 +1854,10 @@ impl Element for TextAreaElement {
                 }
             }
 
-            for rect in area.rects_for(&area.selection, bounds) {
-                quads.push(fill(rect, style.selection));
+            if focused || !area.part {
+                for rect in area.rects_for(&area.selection, bounds) {
+                    quads.push(fill(rect, style.selection));
+                }
             }
         }
 
@@ -1303,6 +1884,14 @@ impl Element for TextAreaElement {
 
         for line in &lines {
             let origin = point(bounds.left(), bounds.top() + line.top);
+            let _ = line.layout.paint_background(
+                origin,
+                style.line_height,
+                TextAlign::Left,
+                Some(bounds),
+                window,
+                cx,
+            );
             let _ = line.layout.paint(
                 origin,
                 style.line_height,
@@ -1311,6 +1900,12 @@ impl Element for TextAreaElement {
                 window,
                 cx,
             );
+        }
+
+        for (text, start) in self.area.read(cx).formulas(&lines, bounds) {
+            let letters = f32::from(style.font_size) * MATH;
+
+            formula::paint(&text, false, (letters, style.text), start, window, cx);
         }
 
         self.area.update(cx, |area, _| area.lines = lines);
@@ -1340,6 +1935,14 @@ enum Look {
     Strike,
     Code,
     Link,
+    /// The name in `[name](address)`.
+    Url,
+    /// `==marked==`.
+    Marker,
+    /// `$x^2$`, with its marks.
+    Math,
+    /// Part of code: see [`crate::code_ink::Ink`].
+    Ink(u8),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1348,17 +1951,47 @@ struct Span {
     look: Look,
 }
 
-const MARKS: [(&str, &str, Look); 5] = [
+const MARKS: [(&str, &str, Look); 6] = [
     ("[[", "]]", Look::Link),
     ("**", "**", Look::Bold),
     ("~~", "~~", Look::Strike),
+    ("==", "==", Look::Marker),
     ("`", "`", Look::Code),
     ("*", "*", Look::Italic),
 ];
 const PREFIXES: [&str; 5] = ["### ", "## ", "# ", "> ", "- "];
 
+/// A formula's letters are smaller than those around it: so much larger they look the same.
+const MATH: f32 = 1.12;
+
+/// `$x$` without its marks.
+fn inside(math: &str) -> &str {
+    math.trim_matches('$')
+}
+
 /// The parts of `text` that Markdown shows differently, in order, never overlapping.
 fn spans(text: &str) -> Vec<Span> {
+    spans_with(text, true)
+}
+
+/// The same for a part of a page, whose heading or list mark is not in its text.
+fn inline_spans(text: &str) -> Vec<Span> {
+    spans_with(text, false)
+}
+
+/// The lengths in `[name](address)` at the start of `text`.
+fn named_link(text: &str) -> Option<(usize, usize)> {
+    let (name, rest) = text.strip_prefix('[')?.split_once("](")?;
+    let (address, _) = rest.split_once(')')?;
+    let web = ["http://", "https://", "mailto:"]
+        .iter()
+        .any(|start| address.starts_with(start));
+
+    (web && !name.is_empty() && !name.contains(['[', ']']) && !address.contains(' '))
+        .then_some((name.len(), address.len()))
+}
+
+fn spans_with(text: &str, prefixes: bool) -> Vec<Span> {
     let mut out = Vec::new();
     let mut start = 0;
     let mut push = |range: Range<usize>, look| out.push(Span { range, look });
@@ -1367,7 +2000,10 @@ fn spans(text: &str) -> Vec<Span> {
         let end = start + line.len();
         let mut at = start;
 
-        if let Some(prefix) = PREFIXES.into_iter().find(|prefix| line.starts_with(prefix)) {
+        if let Some(prefix) = PREFIXES
+            .into_iter()
+            .find(|prefix| prefixes && line.starts_with(prefix))
+        {
             at += prefix.len();
             push(start..at, Look::Mark);
 
@@ -1405,7 +2041,19 @@ fn spans(text: &str) -> Vec<Span> {
                     push(inner + length..inner + length + close, Look::Mark);
                     at = inner + length + close;
                 }
-                None => at = next_char(text, at),
+                None => {
+                    if let Some(length) = formula::inline(rest) {
+                        push(at..at + length, Look::Math);
+                        at += length;
+                    } else if let Some((name, address)) = named_link(rest) {
+                        push(at..at + 1, Look::Mark);
+                        push(at + 1..at + 1 + name, Look::Url);
+                        push(at + 1 + name..at + name + address + 4, Look::Mark);
+                        at += name + address + 4;
+                    } else {
+                        at = next_char(text, at);
+                    }
+                }
             }
         }
 

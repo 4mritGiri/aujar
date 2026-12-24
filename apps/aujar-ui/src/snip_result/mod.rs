@@ -39,6 +39,6 @@ mod text_panel;
 mod view;
 mod window;
 
-pub(crate) use window::open;
+pub(crate) use window::{edit, open};
 
 // endregion: --- Modules

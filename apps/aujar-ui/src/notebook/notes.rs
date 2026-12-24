@@ -1,6 +1,9 @@
 //! The open note. It saves itself as you type.
 
-use super::{Confirm, Notebook, Page, look::corners, pad::Pad, when};
+use super::{
+    Confirm, Notebook, Page, board::BoardUi, database::Db, document::Doc, find::Find,
+    look::corners, pad::Pad, when,
+};
 use crate::{
     support::{text::first_chars, time::now_secs, vault_session},
     text_area::TextArea,
@@ -8,12 +11,11 @@ use crate::{
 };
 use aujar_vault::{
     Item, Kind, Secret,
-    notes::{Check, Color, Note, Paper, Place, takeout},
+    notes::{Check, Color, Note, NoteKind, Paper, Place, clean_folder, library, takeout},
 };
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, Entity, Focusable, FontWeight,
-    PathPromptOptions, SharedString, Window, canvas, div, fill, point, prelude::*, px, rgb, rgba,
-    size,
+    AnyElement, App, Bounds, Context, Entity, Focusable, FontWeight, PathPromptOptions,
+    SharedString, Window, canvas, div, fill, point, prelude::*, px, rgb, rgba, size,
 };
 use std::time::Duration;
 
@@ -32,12 +34,23 @@ const TEXT: f32 = 15.;
 const DOTS: f32 = 20.;
 /// Ruled paper has at least this many lines.
 const RULED: f32 = 12.;
+/// Folders offered under a note; others are typed.
+const FOLDERS: usize = 16;
 
 /// What is open under the note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tray {
     Reminder,
     Labels,
+    Folder,
+}
+
+/// A note that is no text.
+pub(super) enum Data {
+    Db(Box<Db>),
+    Board(Box<BoardUi>),
+    /// Its text is not what it should be, and stays as it is.
+    Broken(String),
 }
 
 /// The open note.
@@ -46,17 +59,28 @@ pub(super) struct NoteForm {
     id: Option<String>,
     pub(super) title: Entity<TextArea>,
     pub(super) text: Entity<TextArea>,
+    /// A document as blocks; `text` is not used then.
+    pub(super) doc: Option<Doc>,
+    pub(super) data: Option<Data>,
     checks: Vec<(Entity<TextArea>, bool)>,
     labels: Entity<TextArea>,
+    folder: Entity<TextArea>,
     remind: Entity<TextArea>,
     /// Color, pin, place, reminder, paper, drawing: what has no text field.
     pub(super) note: Note,
     /// The sketch pad, while it is open.
     pub(super) pad: Option<Pad>,
+    pub(super) find: Option<Find>,
     tray: Option<Tray>,
     dirty: bool,
+    /// The words last read or saved here: anything else in the file is someone else's edit.
+    seen: String,
+    /// The title when it was opened: links to it follow the new one.
+    opened_as: String,
     /// Counts edits, so only the last one's timer saves.
     edits: u64,
+    /// The block to go back to, wherever it moves.
+    pub(super) mark: Option<gpui::EntityId>,
 }
 
 /// `Home, #work` as labels, each once.
@@ -76,52 +100,12 @@ pub(super) fn parse_labels(text: &str) -> Vec<String> {
 
 /// `title` as a file name that every system takes.
 pub(super) fn file_name(title: &str, fallback: &str, extension: &str) -> String {
-    let name: String = title
-        .chars()
-        .map(|letter| {
-            if letter.is_control() || "/\\:*?\"<>|".contains(letter) {
-                '-'
-            } else {
-                letter
-            }
-        })
-        .take(60)
-        .collect();
-    let name = name.trim_matches(['.', ' ', '-']);
+    let name = library::file_name(title);
 
     format!(
         "{}.{extension}",
-        if name.is_empty() { fallback } else { name }
+        if name.is_empty() { fallback } else { &name }
     )
-}
-
-/// The note as a Markdown file.
-fn markdown(note: &Note) -> String {
-    let mut parts = Vec::new();
-
-    if !note.title.trim().is_empty() {
-        parts.push(format!("# {}", note.title.trim()));
-    }
-
-    if !note.text.trim().is_empty() {
-        parts.push(note.text.trim_end().to_owned());
-    }
-
-    if !note.checks.is_empty() {
-        let checks: Vec<String> = note
-            .checks
-            .iter()
-            .map(|check| format!("- [{}] {}", if check.done { 'x' } else { ' ' }, check.text))
-            .collect();
-
-        parts.push(checks.join("\n"));
-    }
-
-    if !note.labels.is_empty() {
-        parts.push(format!("Tags: {}", note.labels.join(", ")));
-    }
-
-    parts.join("\n\n") + "\n"
 }
 
 impl NoteForm {
@@ -130,19 +114,86 @@ impl NoteForm {
     }
 
     pub(super) fn fields(&self) -> Vec<Entity<TextArea>> {
-        let mut fields = vec![self.title.clone(), self.text.clone()];
+        let mut fields = vec![self.title.clone()];
+
+        match &self.doc {
+            Some(doc) => fields.extend(doc.fields().cloned()),
+            None if self.data.is_none() => fields.push(self.text.clone()),
+            None => {}
+        }
+
+        match &self.data {
+            Some(Data::Db(db)) => fields.extend(db.fields()),
+            Some(Data::Board(board)) => fields.extend(board.field()),
+            _ => {}
+        }
 
         fields.extend(self.checks.iter().map(|(area, _)| area.clone()));
-        fields.extend([self.labels.clone(), self.remind.clone()]);
+        fields.extend([
+            self.labels.clone(),
+            self.folder.clone(),
+            self.remind.clone(),
+        ]);
+        fields.extend(
+            self.find
+                .iter()
+                .flat_map(|find| [find.needle.clone(), find.with.clone()]),
+        );
         fields.extend(self.pad.as_ref().and_then(Pad::field));
         fields
+    }
+
+    /// Where the text is typed: the field of a document's block, else the only one.
+    pub(super) fn area(&self) -> &Entity<TextArea> {
+        self.doc.as_ref().and_then(Doc::field).unwrap_or(&self.text)
+    }
+
+    /// Whether it is written in, and no database or board.
+    pub(super) fn writes(&self) -> bool {
+        self.note.kind.is_text()
+    }
+
+    /// The fields that are the note itself.
+    pub(super) fn content(&self) -> Vec<Entity<TextArea>> {
+        let mut fields = vec![
+            self.title.clone(),
+            self.text.clone(),
+            self.labels.clone(),
+            self.folder.clone(),
+        ];
+
+        fields.extend(self.doc.iter().flat_map(Doc::fields).cloned());
+        fields.extend(self.checks.iter().map(|(area, _)| area.clone()));
+        fields
+    }
+
+    pub(super) fn set_folder(&self, folder: &str, cx: &mut App) {
+        self.folder
+            .update(cx, |area, cx| area.set_text(folder.to_owned(), cx));
+    }
+
+    /// Which block is marked.
+    pub(super) fn marked_at(&self) -> Option<usize> {
+        Some(self.doc.as_ref()?.spot(self.mark?)?.0)
+    }
+
+    pub(super) fn drop_checks(&mut self) {
+        self.checks.clear();
+        self.note.checks.clear();
     }
 
     pub(super) fn note(&self, cx: &App) -> Note {
         let read = |area: &Entity<TextArea>| area.read(cx).text().to_owned();
         Note {
             title: read(&self.title),
-            text: read(&self.text),
+            // `text` keeps what a database or a board was read from.
+            text: match (&self.doc, &self.data) {
+                (Some(doc), _) => Some(doc.text(cx)),
+                (_, Some(Data::Db(db))) => db.text(),
+                (_, Some(Data::Board(board))) => board.text(),
+                _ => None,
+            }
+            .unwrap_or_else(|| read(&self.text)),
             checks: self
                 .checks
                 .iter()
@@ -153,17 +204,50 @@ impl NoteForm {
                 .filter(|check| !check.text.trim().is_empty())
                 .collect(),
             labels: parse_labels(&read(&self.labels)),
+            folder: clean_folder(&read(&self.folder)),
+            marked: if self.doc.is_some() {
+                self.marked_at()
+            } else {
+                self.note.marked
+            },
             ..self.note.clone()
         }
     }
 }
 
 impl Notebook {
-    pub(super) fn new_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut note = Note::default();
+    pub(super) fn new_note(&mut self, kind: NoteKind, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = false;
 
+        self.start_note(
+            Note {
+                kind,
+                ..Note::default()
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Open `note` as a new one in the view shown.
+    pub(super) fn start_note(
+        &mut self,
+        mut note: Note,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Page::Label(label) = &self.page {
             note.labels.push(label.clone());
+        }
+
+        if let Page::Folder(folder) = &self.page {
+            note.folder.clone_from(folder);
+        }
+
+        if self.notes.is_locked_folder(&note.folder) {
+            self.fail("This folder is locked. Unlock it to put something in it");
+            cx.notify();
+            return;
         }
 
         if self.may_leave(window, cx) {
@@ -189,7 +273,7 @@ impl Notebook {
         cx.notify();
     }
 
-    fn open_form(
+    pub(super) fn open_form(
         &mut self,
         id: Option<String>,
         note: Note,
@@ -212,6 +296,15 @@ impl Notebook {
             window,
             cx,
         );
+        let doc = self.make_doc(&note, window, cx);
+        let data = self.make_data(&note, window, cx);
+        let mut note = note;
+
+        // They are to-dos of the page now.
+        if doc.is_some() {
+            note.checks.clear();
+        }
+
         let checks = note
             .checks
             .iter()
@@ -229,6 +322,13 @@ impl Notebook {
             window,
             cx,
         );
+        let folder = self.field(
+            &note.folder,
+            "Folder, for example Work/Trips",
+            false,
+            window,
+            cx,
+        );
         let remind = self.field(
             "",
             "2h, 18:30, tomorrow 9am, 2026-12-24 18:00",
@@ -237,25 +337,70 @@ impl Notebook {
             cx,
         );
 
-        window.focus(&text.focus_handle(cx), cx);
+        let mark = note.marked.and_then(|at| {
+            let piece = doc.as_ref()?.pieces.get(at)?;
+
+            Some(piece.area.entity_id())
+        });
+
         self.form = Some(NoteForm {
             id,
             title,
             text,
+            doc,
+            data,
             checks,
             labels,
+            folder,
             remind,
+            seen: note.revision(),
+            opened_as: note.title.clone(),
             note,
             pad: None,
+            find: None,
             tray: None,
             dirty: false,
             edits: 0,
+            mark,
         });
+        self.focus_text(window, cx);
         cx.notify();
+    }
+
+    fn make_data(&self, note: &Note, window: &mut Window, cx: &mut Context<Self>) -> Option<Data> {
+        let made = match note.kind {
+            NoteKind::Markdown | NoteKind::Document => return None,
+            NoteKind::Database => self
+                .make_db(&note.text, window, cx)
+                .map(|db| Data::Db(Box::new(db))),
+            NoteKind::Board => BoardUi::parse(&note.text).map(|board| Data::Board(Box::new(board))),
+        };
+
+        Some(made.unwrap_or_else(Data::Broken))
+    }
+
+    /// Give the keyboard to the open note's text.
+    pub(super) fn focus_text(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(form) = &self.form {
+            let handle = if form.writes() {
+                form.area().focus_handle(cx)
+            } else {
+                self.focus_handle.clone()
+            };
+
+            window.focus(&handle, cx);
+        }
     }
 
     /// The open note changed: save it once the typing pauses.
     pub(super) fn note_changed(&mut self, cx: &mut Context<Self>) {
+        // Drawn next, it is shown as it was: see `undo_locked`.
+        if self.is_open_locked() {
+            self.untouched = true;
+            cx.notify();
+            return;
+        }
+
         let Some(form) = self.form.as_mut() else {
             return;
         };
@@ -286,12 +431,20 @@ impl Notebook {
         };
         let note = form.note(cx);
         let now = now_secs();
+        // Edited by a command or another window since: that text is kept as a version.
+        let _ = self.notes.refresh();
+        let foreign = form
+            .id
+            .as_deref()
+            .and_then(|id| self.notes.get(id))
+            .is_some_and(|stored| stored.revision() != form.seen);
+        let revision = note.revision();
         let saved = match &form.id {
             None if note.is_empty() => return,
             None => self.notes.add(note, now).map(Some),
             Some(id) => {
                 let new = note.clone();
-                let edited = self.notes.edit(id, Some(now), |old| {
+                let edited = self.notes.rewrite(id, now, foreign, |old| {
                     *old = Note {
                         id: old.id.clone(),
                         created: old.created,
@@ -319,12 +472,26 @@ impl Notebook {
         match saved {
             Ok(id) => {
                 form.dirty = false;
+                form.seen = revision;
 
                 if id.is_some() {
                     form.id = id;
                 }
+
+                if foreign {
+                    self.fail("This note was also changed elsewhere. That text is in its history");
+                }
             }
             Err(error) => self.fail(format!("The note is not saved: {error}")),
+        }
+    }
+
+    /// What is in the file now was written here.
+    pub(super) fn saw_note(&mut self) {
+        if let Some(form) = self.form.as_mut()
+            && let Some(note) = form.id.as_deref().and_then(|id| self.notes.get(id))
+        {
+            form.seen = note.revision();
         }
     }
 
@@ -338,11 +505,100 @@ impl Notebook {
             .as_ref()
             .is_some_and(|form| form.dirty && !form.note(cx).is_empty());
 
-        if !lost {
-            self.form = None;
+        if !lost && let Some(form) = self.form.take() {
+            let title = form.title.read(cx).text().trim().to_owned();
+
+            // Only now: while it was typed, it could have been any title.
+            if form.id.is_some() && title != form.opened_as.trim() {
+                let linked = self.notes.relink(&form.opened_as, &title);
+
+                self.report(linked.map_err(|error| error.to_string()));
+            }
         }
 
         !lost
+    }
+
+    /// Show in the open note what a command, another window or an older version changed. What is
+    /// typed here and not saved yet stays.
+    pub(super) fn take_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = self.form.as_ref().filter(|form| !form.dirty) else {
+            return;
+        };
+        let Some(note) = form.id().and_then(|id| self.notes.get(id)).cloned() else {
+            return;
+        };
+        let shown = form.note(cx);
+
+        // A document whose text is written the same way stays as it is, with its caret.
+        let blocks =
+            (form.doc.is_some() && note.kind == NoteKind::Document && shown.text != note.text)
+                .then(|| aujar_vault::notes::blocks::parse(&note.text));
+
+        for (area, old, new) in [
+            (&form.title, &shown.title, note.title.clone()),
+            (&form.text, &shown.text, note.text.clone()),
+            (
+                &form.labels,
+                &shown.labels.join(", "),
+                note.labels.join(", "),
+            ),
+            (&form.folder, &shown.folder, note.folder.clone()),
+        ] {
+            if *old != new {
+                area.update(cx, |area, cx| area.set_text(new, cx));
+            }
+        }
+
+        // Changed elsewhere, or an older version: read it again.
+        if !note.kind.is_text() && (shown.text != note.text || shown.kind != note.kind) {
+            let data = self.make_data(&note, window, cx);
+
+            if let Some(form) = self.form.as_mut() {
+                form.data = data;
+            }
+        }
+
+        // Its kind was changed: another editor.
+        if shown.kind != note.kind {
+            let doc = self.make_doc(&note, window, cx);
+
+            if let Some(form) = self.form.as_mut() {
+                form.doc = doc;
+            }
+        } else if let Some(blocks) = blocks {
+            self.show_blocks(blocks, window, cx);
+        }
+
+        let checks = (shown.checks != note.checks && note.kind != NoteKind::Document).then(|| {
+            note.checks
+                .iter()
+                .map(|check| {
+                    let area = self.field(&check.text, "List item", false, window, cx);
+
+                    (area, check.done)
+                })
+                .collect()
+        });
+
+        if let Some(form) = self.form.as_mut() {
+            if let Some(checks) = checks {
+                form.checks = checks;
+            }
+
+            // The drawing being made is newer.
+            let sketch = if form.pad.is_some() {
+                form.note.sketch.take()
+            } else {
+                note.sketch.clone()
+            };
+
+            form.seen = note.revision();
+            form.note = Note { sketch, ..note };
+        }
+
+        self.look_again(false, cx);
+        cx.notify();
     }
 
     /// Enter in one of the note's single-line fields.
@@ -356,8 +612,20 @@ impl Notebook {
             return;
         };
 
-        if *area == form.title {
-            window.focus(&form.text.focus_handle(cx), cx);
+        if *area == form.folder || *area == form.labels {
+            if let Some(form) = self.form.as_mut() {
+                form.tray = None;
+            }
+
+            self.focus_text(window, cx);
+
+            cx.notify();
+        } else if *area == form.title {
+            if form.doc.is_some() {
+                self.enter(0, false, None, window, cx);
+            } else {
+                self.focus_text(window, cx);
+            }
         } else if *area == form.remind {
             let typed = area.read(cx).text().to_owned();
 
@@ -397,7 +665,7 @@ impl Notebook {
     }
 
     /// Archive or restore the open note.
-    fn move_note(&mut self, id: &str, place: Place, cx: &mut Context<Self>) {
+    pub(super) fn move_note(&mut self, id: &str, place: Place, cx: &mut Context<Self>) {
         if self.close_note(cx) {
             let moved = self.notes.move_to(id, place, now_secs());
 
@@ -413,15 +681,7 @@ impl Notebook {
         cx.notify();
     }
 
-    fn toggle_pin(&mut self, cx: &mut Context<Self>) {
-        if let Some(form) = self.form.as_mut() {
-            form.note.pinned = !form.note.pinned;
-        }
-
-        self.note_changed(cx);
-    }
-
-    fn duplicate_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn duplicate_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mut note) = self.form.as_ref().map(|form| form.note(cx)) else {
             return;
         };
@@ -431,6 +691,8 @@ impl Notebook {
         }
 
         note.id.clear();
+        note.locked = false;
+        note.comments.clear();
         note.title = format!("{} (Copy)", first_chars(note.heading(), 100));
         note.pinned = false;
         note.remind_at = None;
@@ -446,22 +708,14 @@ impl Notebook {
         cx.notify();
     }
 
-    fn export_note(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn export_note(&mut self, cx: &mut Context<Self>) {
         let Some(note) = self.form.as_ref().map(|form| form.note(cx)) else {
             return;
         };
         let name = file_name(note.heading(), "note", "md");
-        let text = markdown(&note);
+        let text = library::markdown(&note);
 
         self.save_as(name, move || Ok(text.into_bytes()), cx);
-    }
-
-    fn copy_note(&mut self, cx: &mut Context<Self>) {
-        if let Some(text) = self.form.as_ref().map(|form| form.note(cx).plain_text()) {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-            self.say("Copied");
-            cx.notify();
-        }
     }
 
     /// Plain, ruled, dotted.
@@ -485,7 +739,7 @@ impl Notebook {
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut TextArea, &mut Context<TextArea>),
     ) {
-        if let Some(text) = self.form.as_ref().map(|form| form.text.clone()) {
+        if let Some(text) = self.form.as_ref().map(|form| form.area().clone()) {
             text.update(cx, change);
             window.focus(&text.focus_handle(cx), cx);
         }
@@ -571,47 +825,27 @@ impl Notebook {
     fn note_head(&self, form: &NoteForm, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
         let place = form.note.place;
-        let mut head = self.detail_head("icons/note.svg", "Quick Note");
+        let mut head = if self.in_gallery() {
+            let title = form.title.read(cx).text().trim().to_owned();
+            let title = if title.is_empty() {
+                form.note.kind.label().to_owned()
+            } else {
+                title
+            };
 
-        head = head
-            .child(
-                self.icon_button("note-stash", "icons/layers.svg", "Send to Stash", false)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let text = this.form.as_ref().map(|form| form.note(cx).plain_text());
-
-                        this.stash(&text.unwrap_or_default(), cx);
-                    })),
-            )
-            .child(
-                self.icon_button("note-copy", "icons/copy.svg", "Copy as text", false)
-                    .on_click(cx.listener(|this, _, _, cx| this.copy_note(cx))),
-            )
-            .child(
-                self.icon_button("note-duplicate", "icons/duplicate.svg", "Duplicate", false)
-                    .on_click(cx.listener(|this, _, window, cx| this.duplicate_note(window, cx))),
-            )
-            .child(
-                self.icon_button(
-                    "note-export",
-                    "icons/download.svg",
-                    "Export .md\u{2026}",
-                    false,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.export_note(cx))),
-            );
-
-        if place != Place::Trash {
-            head = head.child(
-                self.icon_button("note-pin", "icons/pin.svg", "Pin", form.note.pinned)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_pin(cx))),
-            );
-        }
-
-        let Some(id) = form.id.clone() else {
-            return head.into_any_element();
+            self.head_bar().child(self.crumbs(Some(title), cx))
+        } else {
+            self.detail_head(kind_icon(form.note.kind), form.note.kind.label())
+                .when(self.is_open_locked(), |this| {
+                    this.child(self.icon("icons/lock.svg", 13., look.ink3))
+                })
         };
 
-        if place == Place::Trash {
+        if let Some(doc) = &form.doc {
+            head = head.child(self.outline_button(doc, cx));
+        }
+
+        if let (Place::Trash, Some(id)) = (place, form.id.clone()) {
             let gone = id.clone();
 
             return head
@@ -630,43 +864,68 @@ impl Notebook {
                 .into_any_element();
         }
 
-        let (file, private) = (id.clone(), id.clone());
-        let archived = place == Place::Archive;
-        let (tip, to) = if archived {
-            ("Back to your notes", Place::Notes)
-        } else {
-            ("Archive", Place::Archive)
-        };
+        if self.view.reading && form.writes() {
+            head = head.child(
+                self.button("note-write", "Reading", false)
+                    .h(px(26.))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_reading(window, cx))),
+            );
+        }
 
-        head.child(
-            self.icon_button("note-archive", "icons/archive.svg", tip, archived)
-                .on_click(cx.listener(move |this, _, _, cx| this.move_note(&file, to, cx))),
-        )
-        .child(
-            self.icon_button("note-private", "icons/shield.svg", "Move to Vault", false)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if vault_session::is_unlocked() {
-                        this.ask(Confirm::NoteToVault(private.clone()), window, cx);
-                    } else {
-                        this.fail("Unlock the vault first: Ctrl+L");
-                        cx.notify();
+        head = head.child(
+            self.icon_button("note-new", "icons/plus.svg", "New\u{2026}", self.menu)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.menu = !this.menu;
+                    cx.notify();
+                })),
+        );
+
+        if form.writes() {
+            head = head.child(
+                self.icon_button(
+                    "note-find",
+                    "icons/search.svg",
+                    "Find and replace   Ctrl+F",
+                    form.find.is_some(),
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_find(window, cx))),
+            );
+        }
+
+        if form.id.is_some() {
+            let open = form
+                .note
+                .comments
+                .iter()
+                .filter(|comment| !comment.done)
+                .count();
+
+            head = head.child(
+                self.icon_button(
+                    "note-comments",
+                    "icons/comment.svg",
+                    match open {
+                        0 => "Comments".to_owned(),
+                        count => format!("Comments ({count})"),
+                    },
+                    self.remarks.is_some() || open > 0,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if this.remarks.take().is_none() {
+                        this.open_remarks(false, window, cx);
                     }
+
+                    cx.notify();
                 })),
-        )
-        .child(
-            self.icon_button("note-trash", "icons/trash.svg", "Move to Trash", false)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.ask(Confirm::TrashNote(id.clone()), window, cx);
-                })),
-        )
-        .text_color(rgb(look.ink))
-        .into_any_element()
+            );
+        }
+
+        head.child(self.note_menu(form, cx))
+            .text_color(rgb(look.ink))
+            .into_any_element()
     }
 
-    /// The bar over every open item: what it is, and room for its buttons.
-    pub(super) fn detail_head(&self, icon: &'static str, kind: &'static str) -> gpui::Div {
-        let look = self.look;
-
+    fn head_bar(&self) -> gpui::Div {
         div()
             .flex()
             .items_center()
@@ -676,19 +935,25 @@ impl Notebook {
             .pl_4()
             .pr(px(10.))
             .border_b_1()
-            .border_color(rgba(look.line))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_size(px(12.))
-                    .text_color(rgb(look.ink2))
-                    .child(self.icon(icon, 14., look.ink2))
-                    .child(div().truncate().child(kind)),
-            )
+            .border_color(rgba(self.look.line))
+    }
+
+    /// The bar over every open item: what it is, and room for its buttons.
+    pub(super) fn detail_head(&self, icon: &'static str, kind: &'static str) -> gpui::Div {
+        let look = self.look;
+
+        self.head_bar().child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(12.))
+                .text_color(rgb(look.ink2))
+                .child(self.icon(icon, 14., look.ink2))
+                .child(div().truncate().child(kind)),
+        )
     }
 
     /// The bar under every open item.
@@ -983,6 +1248,34 @@ impl Notebook {
 
         match (tray, form.note.remind_at) {
             (Tray::Labels, _) => row.child(self.boxed(form.labels.clone())),
+            (Tray::Folder, _) => {
+                let current = clean_folder(form.folder.read(cx).text());
+                let folders: Vec<AnyElement> = self
+                    .notes
+                    .folders()
+                    .into_iter()
+                    .take(FOLDERS)
+                    .enumerate()
+                    .map(|(index, folder)| {
+                        let on = folder == current;
+
+                        self.chip(format!("folder-{index}"), on, folder.clone())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(form) = this.form.as_mut() {
+                                    form.tray = None;
+                                    form.folder.update(cx, |area, cx| {
+                                        area.set_text(folder.clone(), cx);
+                                    });
+                                }
+
+                                this.note_changed(cx);
+                            }))
+                            .into_any_element()
+                    })
+                    .collect();
+
+                row.child(self.boxed(form.folder.clone())).children(folders)
+            }
             (Tray::Reminder, Some(at)) => row.child(self.dim(when::text(at, now)).flex_1()).child(
                 self.button("no-reminder", "Remove reminder", false)
                     .on_click(cx.listener(|this, _, _, cx| this.set_reminder(None, cx))),
@@ -1011,7 +1304,7 @@ impl Notebook {
     fn note_foot(&self, form: &NoteForm, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
         let now = now_secs();
-        let words = form.text.read(cx).text().split_whitespace().count();
+        let count = super::database::count_text(form, cx);
         let edited = match &form.id {
             Some(id) => {
                 let updated = self
@@ -1067,6 +1360,7 @@ impl Notebook {
                 let field = match tray {
                     Tray::Reminder => &form.remind,
                     Tray::Labels => &form.labels,
+                    Tray::Folder => &form.folder,
                 };
 
                 if form.tray.is_some() {
@@ -1082,11 +1376,17 @@ impl Notebook {
         } else {
             first_chars(&labels.join(", "), 30)
         };
+        let folder = clean_folder(form.folder.read(cx).text());
+        let folder = if folder.is_empty() {
+            "Folder".to_owned()
+        } else {
+            first_chars(&folder, 30)
+        };
         let clock = match form.note.remind_at {
             Some(at) => format!("Reminder: {}", when::text(at, now)),
             None => "Remind me".to_owned(),
         };
-        let foot = self.detail_foot(format!("{edited} \u{b7} {words} words"));
+        let foot = self.detail_foot(format!("{edited} \u{b7} {count}"));
 
         if form.note.place == Place::Trash {
             return foot.into_any_element();
@@ -1101,6 +1401,10 @@ impl Notebook {
                     form.note.remind_at.is_some(),
                 )
                 .on_click(toggle(Tray::Reminder)),
+            )
+            .child(
+                self.chip("note-folder", form.tray == Some(Tray::Folder), folder)
+                    .on_click(toggle(Tray::Folder)),
             )
             .child(
                 self.chip("note-tags", form.tray == Some(Tray::Labels), tag)
@@ -1151,15 +1455,58 @@ impl Notebook {
             .into_any_element()
     }
 
-    pub(super) fn note_editor(&self, form: &NoteForm, cx: &mut Context<Self>) -> AnyElement {
-        let look = self.look;
-        let trashed = form.note.place == Place::Trash;
-        let title = form.title.read(cx).text().to_owned();
-        let sketch = match (&form.pad, &form.note.sketch) {
+    pub(super) fn sketch_of(&self, form: &NoteForm, cx: &mut Context<Self>) -> Option<AnyElement> {
+        match (&form.pad, &form.note.sketch) {
             (Some(pad), _) => Some(self.sketch_pad(pad, cx)),
             (None, Some(sketch)) if !sketch.is_empty() => Some(self.sketch_preview(sketch, cx)),
             _ => None,
+        }
+    }
+
+    pub(super) fn note_editor(
+        &self,
+        form: &NoteForm,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = self.look;
+        let body = match (&form.doc, &form.data) {
+            (Some(doc), _) => self.page_body(form, doc, window, cx),
+            (_, Some(Data::Db(db))) => self.db_body(form, db, cx),
+            (_, Some(Data::Board(board))) => self.board_body(form, board, window, cx),
+            (_, Some(Data::Broken(error))) => self.empty(
+                "icons/alert.svg",
+                "This cannot be shown",
+                format!("It is {error}. Nothing was changed; its history may have a good version"),
+                None,
+            ),
+            _ => self.markdown_body(form, cx),
         };
+
+        corners(div(), self.detail_corners())
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .when_some(look.tint(form.note.color), |this, tint| this.bg(tint))
+            .child(self.note_head(form, cx))
+            .child(body)
+            .children(form.tray.map(|tray| self.tray(form, tray, cx)))
+            .child(self.note_foot(form, cx))
+            .into_any_element()
+    }
+
+    fn markdown_body(&self, form: &NoteForm, cx: &mut Context<Self>) -> AnyElement {
+        let look = self.look;
+        let trashed = form.note.place == Place::Trash;
+        let fixed = self.is_fixed();
+        let title = form.title.read(cx).text().to_owned();
+        let sketch = self.sketch_of(form, cx);
+        let references = self
+            .view
+            .references
+            .then(|| self.references(form.id(), &title, cx))
+            .flatten();
         let article = div()
             .relative()
             .w_full()
@@ -1187,7 +1534,7 @@ impl Notebook {
             .children(sketch)
             .child(self.text(form, cx))
             .children(self.checks(form, cx))
-            .children(self.references(form.id(), &title, cx))
+            .children(references)
             // The rest of the page belongs to the text.
             .child(
                 div()
@@ -1200,25 +1547,52 @@ impl Notebook {
                     })),
             );
 
-        corners(div(), self.detail_corners())
+        div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .when_some(look.tint(form.note.color), |this, tint| this.bg(tint))
-            .child(self.note_head(form, cx))
-            .when(!trashed, |this| this.child(self.format_bar(form, cx)))
+            .when(!trashed && !fixed, |this| {
+                this.child(self.format_bar(form, cx))
+            })
+            .children(form.find.as_ref().map(|find| self.find_bar(find, cx)))
             .child(
                 div()
                     .id("note-body")
+                    .track_scroll(&self.note_scroll)
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(div().min_h_full().flex().justify_center().child(article)),
+                    .on_drop(
+                        cx.listener(|this, dropped: &gpui::ExternalPaths, window, cx| {
+                            this.add_files(dropped.paths().to_vec(), window, cx);
+                        }),
+                    )
+                    .child(div().min_h_full().flex().justify_center().child(article))
+                    // Room for the last line to get to the middle.
+                    .when(self.typewriter, |this| {
+                        this.child(div().h(self.note_scroll.bounds().size.height * 0.5))
+                    }),
             )
-            .children(form.tray.map(|tray| self.tray(form, tray, cx)))
-            .child(self.note_foot(form, cx))
             .into_any_element()
+    }
+}
+
+pub(super) fn kind_icon(kind: NoteKind) -> &'static str {
+    match kind {
+        NoteKind::Markdown => "icons/note.svg",
+        NoteKind::Document => "icons/file-text.svg",
+        NoteKind::Database => "icons/table.svg",
+        NoteKind::Board => "icons/kanban.svg",
+    }
+}
+
+pub(super) fn kind_color(kind: NoteKind) -> u32 {
+    match kind {
+        NoteKind::Markdown => 0x7c8598,
+        NoteKind::Document => 0x3b82f6,
+        NoteKind::Database => 0x2fa36b,
+        NoteKind::Board => 0xa06bd8,
     }
 }
 
@@ -1256,25 +1630,6 @@ mod tests {
         assert_eq!(
             file_name("\u{92f}\u{93e}\u{924}\u{94d}\u{930}\u{93e}", "note", "png"),
             "\u{92f}\u{93e}\u{924}\u{94d}\u{930}\u{93e}.png"
-        );
-    }
-
-    #[test]
-    fn a_note_becomes_markdown() {
-        let note = Note {
-            title: "Trip".to_owned(),
-            text: "On **Friday**".to_owned(),
-            checks: vec![Check {
-                text: "Book".to_owned(),
-                done: true,
-            }],
-            labels: vec!["Travel".to_owned()],
-            ..Note::default()
-        };
-
-        assert_eq!(
-            markdown(&note),
-            "# Trip\n\nOn **Friday**\n\n- [x] Book\n\nTags: Travel\n"
         );
     }
 }

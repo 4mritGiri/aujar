@@ -5,6 +5,34 @@ use gpui::{AssetSource, Result, SharedString};
 use std::borrow::Cow;
 
 const ICONS: &[(&str, &[u8])] = &[
+    (
+        "icons/comment.svg",
+        include_bytes!("../assets/icons/comment.svg"),
+    ),
+    (
+        "icons/unlock.svg",
+        include_bytes!("../assets/icons/unlock.svg"),
+    ),
+    (
+        "icons/width.svg",
+        include_bytes!("../assets/icons/width.svg"),
+    ),
+    (
+        "icons/zoom-out.svg",
+        include_bytes!("../assets/icons/zoom-out.svg"),
+    ),
+    (
+        "icons/rotate.svg",
+        include_bytes!("../assets/icons/rotate.svg"),
+    ),
+    (
+        "icons/indent.svg",
+        include_bytes!("../assets/icons/indent.svg"),
+    ),
+    (
+        "icons/actual-size.svg",
+        include_bytes!("../assets/icons/actual-size.svg"),
+    ),
     ("icons/step.svg", include_bytes!("../assets/icons/step.svg")),
     (
         "icons/hard-drive.svg",
@@ -41,6 +69,59 @@ const ICONS: &[(&str, &[u8])] = &[
         "icons/duplicate.svg",
         include_bytes!("../assets/icons/duplicate.svg"),
     ),
+    ("icons/tag.svg", include_bytes!("../assets/icons/tag.svg")),
+    (
+        "icons/minus.svg",
+        include_bytes!("../assets/icons/minus.svg"),
+    ),
+    (
+        "icons/heading.svg",
+        include_bytes!("../assets/icons/heading.svg"),
+    ),
+    (
+        "icons/numbers.svg",
+        include_bytes!("../assets/icons/numbers.svg"),
+    ),
+    (
+        "icons/quote.svg",
+        include_bytes!("../assets/icons/quote.svg"),
+    ),
+    (
+        "icons/sigma.svg",
+        include_bytes!("../assets/icons/sigma.svg"),
+    ),
+    ("icons/link.svg", include_bytes!("../assets/icons/link.svg")),
+    (
+        "icons/pointer.svg",
+        include_bytes!("../assets/icons/pointer.svg"),
+    ),
+    ("icons/hand.svg", include_bytes!("../assets/icons/hand.svg")),
+    (
+        "icons/arrow.svg",
+        include_bytes!("../assets/icons/arrow.svg"),
+    ),
+    (
+        "icons/sticky.svg",
+        include_bytes!("../assets/icons/sticky.svg"),
+    ),
+    (
+        "icons/kanban.svg",
+        include_bytes!("../assets/icons/kanban.svg"),
+    ),
+    (
+        "icons/table.svg",
+        include_bytes!("../assets/icons/table.svg"),
+    ),
+    (
+        "icons/filter.svg",
+        include_bytes!("../assets/icons/filter.svg"),
+    ),
+    ("icons/home.svg", include_bytes!("../assets/icons/home.svg")),
+    (
+        "icons/markdown.svg",
+        include_bytes!("../assets/icons/markdown.svg"),
+    ),
+    ("icons/sort.svg", include_bytes!("../assets/icons/sort.svg")),
     (
         "icons/clear-format.svg",
         include_bytes!("../assets/icons/clear-format.svg"),
@@ -266,6 +347,7 @@ const ICONS: &[(&str, &[u8])] = &[
         "icons/sidebar.svg",
         include_bytes!("../assets/icons/sidebar.svg"),
     ),
+    ("icons/dots.svg", include_bytes!("../assets/icons/dots.svg")),
     (
         "icons/chevron-left.svg",
         include_bytes!("../assets/icons/chevron-left.svg"),

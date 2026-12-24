@@ -30,6 +30,7 @@ aujar-nepali-date = { workspace = true }
 aujar-settings-model = { workspace = true }
 aujar-weather = { workspace = true }
 aujar-vault = { workspace = true }
+regex.workspace = true
 aujar-platform = { workspace = true }
 aujar-market = { workspace = true }
 aujar-awake = { path = "../../modules/awake", version = "0.2.1" }
