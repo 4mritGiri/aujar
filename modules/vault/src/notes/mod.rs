@@ -6,6 +6,7 @@ pub mod blocks;
 pub mod board;
 pub mod database;
 pub mod diff;
+pub mod docx;
 pub mod files;
 pub mod history;
 pub mod library;
@@ -210,8 +211,24 @@ pub struct Comment {
     pub text: String,
     /// The words it is about; empty for the whole note.
     pub about: String,
+    /// Which of the places with these words, from 0.
+    #[serde(skip_serializing_if = "is_first")]
+    pub nth: usize,
     pub at: u64,
     pub done: bool,
+    /// Who wrote it, as their computer calls them.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub by: String,
+    /// Emoji given to it, each once.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub likes: Vec<String>,
+    /// The answers, oldest first. They have none of their own.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub replies: Vec<Comment>,
+}
+
+fn is_first(nth: &usize) -> bool {
+    *nth == 0
 }
 
 /// Where a note is shown.

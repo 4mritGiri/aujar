@@ -7,7 +7,7 @@ use super::{
     document::{Doc, Open, Piece},
     page::Carried,
 };
-use crate::theme::{rounded_px, tooltip};
+use crate::theme::rounded_px;
 use aujar_vault::notes::{
     blocks::{Block, Kind, Tone},
     shape,
@@ -21,6 +21,7 @@ use gpui::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Side {
     Indent,
+    Turn,
     Add,
     /// How large a table, beside [`Side::Add`].
     Size,
@@ -32,7 +33,7 @@ type Act = fn(&mut Notebook, &mut Window, &mut Context<Notebook>);
 const LARGEST: (usize, usize) = (9, 9);
 
 /// What stands on a block's handle.
-fn sign(kind: &Kind) -> Result<&'static str, String> {
+pub(super) fn sign(kind: &Kind) -> Result<&'static str, String> {
     Ok(match kind {
         Kind::Text => "icons/type.svg",
         Kind::Heading(level) => return Err(format!("H{level}")),
@@ -151,7 +152,7 @@ impl Notebook {
             .into_any_element()
     }
 
-    fn show_side(&mut self, side: Option<Side>, cx: &mut Context<Self>) {
+    pub(super) fn show_side(&mut self, side: Option<Side>, cx: &mut Context<Self>) {
         if let Some(doc) = self.doc_mut().filter(|doc| doc.side != side) {
             doc.side = side;
             doc.size = (0, 0);
@@ -160,7 +161,7 @@ impl Notebook {
     }
 
     /// A row with a menu right of it, which opens under the mouse.
-    fn beside_row(
+    pub(super) fn beside_row(
         &self,
         (label, icon, side): (&'static str, &'static str, Side),
         now: Option<Side>,
@@ -258,7 +259,7 @@ impl Notebook {
             .text_color(rgb(if on { look.accent_ink } else { look.ink }))
             .when(on, |this| this.bg(rgba(look.selected)))
             .hover(move |style| style.bg(rgba(look.selected)))
-            .tooltip(tooltip(tip, (look.raise << 8) | 0xff, look.ink, look.line2))
+            .tooltip(look.tip(tip))
             .map(|this| match sign {
                 Ok(icon) => {
                     this.child(self.icon(icon, 15., if on { look.accent_ink } else { look.ink2 }))
@@ -330,7 +331,12 @@ impl Notebook {
     }
 
     /// What can be added below: signs for what is common, and rows for the rest.
-    fn add_menu(&self, at: usize, now: Option<Side>, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn add_menu(
+        &self,
+        at: usize,
+        now: Option<Side>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let look = self.look;
         let title = |text: &'static str| {
             self.dim(text)
@@ -378,12 +384,7 @@ impl Notebook {
                 .justify_center()
                 .cursor_pointer()
                 .hover(move |style| style.bg(rgba(look.selected)))
-                .tooltip(tooltip(
-                    "Link",
-                    (look.raise << 8) | 0xff,
-                    look.ink,
-                    look.line2,
-                ))
+                .tooltip(look.tip("Link"))
                 .child(self.icon("icons/link.svg", 15., look.ink2))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
@@ -786,12 +787,7 @@ impl Notebook {
                     this.invisible()
                         .group_hover(group.clone(), |style| style.visible())
                 })
-                .tooltip(tooltip(
-                    if folded { "Unfold" } else { "Fold" },
-                    (look.raise << 8) | 0xff,
-                    look.ink,
-                    look.line2,
-                ))
+                .tooltip(look.tip(if folded { "Unfold" } else { "Fold" }))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(self.icon(
                     if folded {

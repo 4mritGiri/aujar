@@ -138,10 +138,13 @@ New ▾ makes one in the folder shown:
 - A **document** is a page of blocks. Type `/` for headings, lists, to-dos, quotes, callouts, code
   in colors, equations, tables, dividers, pictures and files; or write Markdown (`# `, `- `, `[] `,
   `> `, three backticks) and it turns into one. The sign left of a block moves it (drag)
-  or opens its menu: what it turns into, indent, copy, comment, delete, and what to add below. Select words for bold, links and highlights. Ctrl+Shift+Up and Down
-  move a block; Ctrl+A twice picks all of them. The outline button lists the headings.
+  or opens its menu: what it turns into, indent, copy, comment, delete, and what to add below.
+  Select words for a toolbar with bold, links, highlights and comments. Ctrl+Shift+Up and Down move a block; Ctrl+A twice picks all of them. The outline button lists the headings.
   Equations are TeX and drawn as formulas, also inside a sentence between `$` signs:
   `$E = mc^2$`. Letters the formula fonts do not have, such as Nepali, are shown as plain text.
+  A right click has *Cut*, *Copy*, *Paste*, *Paste as plain text*, *Comment*, *Insert*, *Turn into*
+  and *Move block*; in a table also rows and columns to insert or delete, *Wrap lines* and
+  *Clear contents*. Ctrl+Z takes all of it back.
 - A **Markdown** note shows the marks. The page button over it switches to a document and back.
 - A **database** is a table with fields: text, number, choice, date, checkbox, link and more. Show
   the same rows as a table, as columns to drag cards between, or as a gallery; each view has its
@@ -149,12 +152,16 @@ New ▾ makes one in the folder shown:
 - A **board** is a surface without edges to draw on: [see below](#boards).
 - A **folder** holds all of these, and other folders.
 
-Notes and folders in a folder named **Templates** are offered under New ▾; `{{date}}` in one becomes today.
+Notes and folders in a folder named **Templates** are offered under New ▾ › From Template; `{{date}}` in
+one becomes today.
+
+**Settings › About › Add Guide** puts a folder *Getting Started* into your notes: five short pages to
+read and try things in.
 
 ### Notes
 
 - **Formatting** is Markdown, shown as you type: `**bold**`, `*italic*`, `~~struck~~`, `` `code` ``,
-  `## heading`. The toolbar and Ctrl+B, Ctrl+I write it for you. Headings are bold, not larger.
+  `## heading`. The toolbar and Ctrl+B, Ctrl+I, Ctrl+Shift+X (strike through) write it for you. Headings are bold, not larger.
 - **`/`** opens a menu: heading, list, checklist, sketch pad, today's date and more.
 - **`[[Title]]`** links to another item. Click it to go there; the other item lists what links to
   it. The map (top bar) shows all links. `[[Title|other words]]` and `[[Title#Heading]]` work too.
@@ -169,8 +176,11 @@ Notes and folders in a folder named **Templates** are offered under New ▾; `{{
   indents its paragraphs. *View* has the modes from the table above, and marks a place to go back
   to. *Copy* and *Export* give it as text, Markdown or a link. *Document information* counts words,
   reading time and links.
-- **Comments**: select words in a document and click the bubble, or choose *Comment on page*. They
-  stand beside the text, are resolved or deleted there, and are not part of what is exported.
+- **Comments**: select words and click the bubble, or right-click › *Comment*; *Comment on page* is
+  about the whole note. They stand beside the words, which are underlined: click those to find the
+  comment. Reply, react with an emoji, edit, delete, or resolve it with the check mark; *Resolved*
+  over them shows those again. The name is that of your account on this computer. They sync with the
+  note, and are not part of what is exported.
 - **Lock** a note or its folder and it cannot be typed in, moved or deleted until it is unlocked.
   That is against mistakes. It is not encryption: put private text in the vault.
 - **Pictures**: in a document, click one to pick it: drag its corners, or use the tools over it
@@ -300,7 +310,7 @@ Boards are kept in Excalidraw's format, so copy and paste works between the two.
 ### Google Keep
 
 Export Keep at [takeout.google.com](https://takeout.google.com), unpack the file, then New ▾ ›
-Import from Google Keep and choose the folder. Text, checklists, colors, labels, pins and archive
+Import › Import from Another App and choose the folder under Google Keep. Text, checklists, colors, labels, pins and archive
 state come over, and so do pictures, drawings and recordings: a note with some becomes a document
 with them on top. A large export comes in several files: unpack them into one folder and choose
 that.
@@ -312,11 +322,21 @@ reminders and who a note is shared with.
 
 ### Obsidian, Logseq and other Markdown folders
 
-New ▾ › Import Markdown Notes. Obsidian's libraries on this computer are listed; any other folder
+New ▾ › Import › Import from Another App. Obsidian's libraries on this computer are listed; any other folder
 can be chosen. Folders, tags and links come over, and a list of to-dos at the end of a file becomes
 the note's checklist. Pictures in the folder are copied too; your files are not changed.
-**Export All Notes** writes a new folder of Markdown files, and never replaces one. Drawings,
+**Export All Notes** (Ctrl+K) writes a new folder of Markdown files, and never replaces one. Drawings,
 colors and reminders are not in them.
+
+### Word, CSV and single files
+
+New ▾ › Import also has:
+
+- **Import Markdown Files** and **Import Folder**: copies, your files are not changed
+- **Import Word Document**: a `.docx` becomes a document with its headings, bold and italic, links,
+  lists and tables. Pictures, comments and footnotes in it are left out
+- **New Database from CSV**: the first row gives the names of the fields
+- **Import Passwords**: a CSV from a browser or another password manager, into the vault
 
 ### On several computers
 
@@ -324,7 +344,7 @@ Aujar can keep the same notes on all your computers, with their pictures, folder
 There is no server and no account: you choose a folder that something else carries between them, such
 as Syncthing, Dropbox, Google Drive, Nextcloud or a USB stick.
 
-1. On the first computer: Settings › Sync › **Choose…**, pick that folder and make up a password.
+1. On the first computer: Settings › Sync › Your computers › **Choose a Sync Folder…**, pick that folder and make up a password.
 2. Wait until the folder has arrived on the next computer, choose it there and type the same
    password, or connect it with a [QR code](#connect-with-a-qr-code). Notes that are on it already are put together with the others.
 
@@ -343,7 +363,7 @@ once a minute. How long it takes to arrive depends on what carries the folder.
 - **Many notes gone at once** from one computer, as when its file was lost: nothing is deleted on
   the others until you say so in Settings › Sync
 - Not synced: earlier versions of notes, the stash, and which notes are on the desktop
-- **Stop** ends it on one computer; its notes stay. Delete the folder `Aujar Sync` yourself when no
+- **The switch** at the top of Settings › Sync ends it on one computer; its notes stay. Delete the folder `Aujar Sync` yourself when no
   computer uses it any more
 - All computers need the same version of Aujar, or one that is close: an older one says when it
   has to be updated

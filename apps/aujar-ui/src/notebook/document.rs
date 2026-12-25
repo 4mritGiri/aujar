@@ -75,6 +75,8 @@ pub(super) enum Open {
     CellAlign,
     /// What the cells picked come to.
     CellSum,
+    /// The menu of a right click: see [`Doc::clicked`].
+    Context,
 }
 
 /// Where a line of a table or a picture was last drawn: its block, whether it is a column
@@ -90,6 +92,8 @@ pub(super) struct Doc {
     /// The mouse went down in this one, and may drag over others.
     pub(super) from: Option<usize>,
     pub(super) open: Option<Open>,
+    /// The last right click.
+    pub(super) clicked: Option<super::context::Clicked>,
     /// The menu open beside the block's menu.
     pub(super) side: Option<super::handle::Side>,
     /// How large a table the mouse is on in that menu.
@@ -368,6 +372,10 @@ impl Notebook {
                     .hugging(matches!(align, Align::Center | Align::Right))
             });
 
+            if cell.is_some() && block.shape.cut {
+                area.update(cx, |area, cx| area.set_cut(true, cx));
+            }
+
             cx.subscribe_in(&area, window, Self::on_field).detach();
             area
         };
@@ -442,6 +450,7 @@ impl Notebook {
             again: false,
             from: None,
             open: None,
+            clicked: None,
             side: None,
             size: (0, 0),
             cells: None,
@@ -1068,6 +1077,30 @@ impl Notebook {
         }
 
         self.doc_changed(None, cx);
+    }
+
+    /// Paste where the caret is, as Ctrl+V does, or only the text as it is.
+    pub(super) fn paste_here(&mut self, plain: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((spot, area)) = self.doc().and_then(|doc| {
+            let area = doc.field()?.clone();
+
+            Some((doc.spot(area.entity_id())?, area))
+        }) else {
+            return;
+        };
+
+        window.focus(&area.focus_handle(cx), cx);
+
+        // In code every line stays in it.
+        let code = self
+            .doc()
+            .is_some_and(|doc| doc.pieces[spot.0].kind.keeps_lines());
+
+        if !plain && !code {
+            self.paste(spot, window, cx);
+        } else if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            area.update(cx, |area, cx| area.insert(text.trim_end(), cx));
+        }
     }
 
     /// Paste what is more than a few words: Markdown as blocks, pictures as files.

@@ -12,6 +12,7 @@
 mod board;
 mod browsers;
 mod cards;
+mod context;
 mod database;
 mod demo;
 mod document;
@@ -19,6 +20,7 @@ mod feed;
 mod find;
 mod folders;
 mod grid;
+mod guide;
 mod handle;
 mod home;
 mod layout;
@@ -184,6 +186,8 @@ enum Confirm {
     DropChoice(u32, String),
     /// A comment of a note: its id, and where it is among them.
     DropRemark(String, usize),
+    /// An answer to one.
+    DropReply(String, usize, usize),
     TrashMany(Vec<cards::Thing>),
     /// Copy every note into this folder, from now on.
     Mirror(PathBuf),
@@ -206,43 +210,48 @@ enum Confirm {
 }
 
 impl Confirm {
-    /// The question and the button's label.
+    /// The question, after a new line what comes of it, and the button's label.
     fn text(&self) -> (String, &'static str) {
         let (question, verb) = match self {
             Self::TrashNote(_) | Self::TrashItem(_) => (
-                "It will be moved to the Trash and permanently deleted after 7 days.",
+                "Delete it?\nIt will be moved to the Trash and permanently deleted after 7 days.",
                 "Delete",
             ),
-            Self::DeleteNote(_) => ("Delete this note for good?", "Delete"),
+            Self::DeleteNote(_) => (
+                "Delete this note for good?\nIt cannot be brought back.",
+                "Delete",
+            ),
             Self::EmptyTrash => (
-                "Delete everything in the Trash for good? While the vault is locked, its \
+                "Empty the Trash?\nEverything in it is deleted for good. While the vault is locked, its \
                  entries stay.",
                 "Empty Trash",
             ),
             Self::NoteToVault(_) => (
-                "Move this note to the vault? Its text is encrypted there; its color, drawing \
+                "Move this note to the vault?\nIts text is encrypted there; its color, drawing \
                  and reminder are not kept.",
                 "Move to Vault",
             ),
             Self::DeleteItem(_) => (
-                "Delete this entry from the vault for good? It cannot be brought back.",
+                "Delete this entry from the vault for good?\nIt cannot be brought back.",
                 "Delete",
             ),
             Self::DiscardItem => (
-                "Close without saving? What you changed here is lost.",
+                "Close without saving?\nWhat you changed here is lost.",
                 "Discard",
             ),
             Self::ExportCsv => (
-                "Export every password to a file that is NOT encrypted? Anyone who opens it \
-                 can read them.",
+                "Export every password?\nThe file is NOT encrypted: anyone who opens it can read them.",
                 "Export",
             ),
-            Self::DropScrap(..) => ("Delete this from the stash?", "Delete"),
+            Self::DropScrap(..) => (
+                "Delete this from the stash?\nIt cannot be brought back.",
+                "Delete",
+            ),
             Self::DeleteCsv(path) => {
                 return (
                     format!(
-                        "The passwords are imported. {} still has them, not encrypted. Delete \
-                         that file for good?",
+                        "Delete the file they came from?\nThe passwords are imported. {} still \
+                         has them, not encrypted. It is deleted for good.",
                         path.display()
                     ),
                     "Delete the file",
@@ -251,56 +260,60 @@ impl Confirm {
             Self::DropFolder(folder) => {
                 return (
                     format!(
-                        "Remove the folder \u{201c}{folder}\u{201d}? Its notes are kept, outside of it."
+                        "Remove the folder \u{201c}{folder}\u{201d}?\nIts notes are kept, outside of it."
                     ),
                     "Remove",
                 );
             }
             Self::TrashFolder(_) => (
-                "It will be moved to the Trash with everything inside, and permanently deleted \
+                "Delete this folder?\nIt will be moved to the Trash with everything inside, and permanently deleted \
                  after 7 days.",
                 "Delete",
             ),
-            Self::DropRow(_) => ("Delete this row? Ctrl+Z brings it back.", "Delete"),
+            Self::DropRow(_) => ("Delete this row?\nCtrl+Z brings it back.", "Delete"),
             Self::DropField(_) => (
-                "Delete this field and what every row has in it? Ctrl+Z brings it back.",
+                "Delete this field?\nWhat every row has in it goes too. Ctrl+Z brings it back.",
                 "Delete",
             ),
             Self::DropView(_) => (
-                "Delete this view? Its rows stay. Ctrl+Z brings it back.",
+                "Delete this view?\nIts rows stay. Ctrl+Z brings it back.",
                 "Delete",
             ),
             Self::DropChoice(_, name) => {
                 return (
                     format!(
-                        "Remove the choice \u{201c}{name}\u{201d}, also from the rows that have it?"
+                        "Remove the choice \u{201c}{name}\u{201d}?\nThe rows that have it lose it."
                     ),
                     "Remove",
                 );
             }
-            Self::DropRemark(..) => ("Delete this comment for good?", "Delete"),
+            Self::DropReply(..) => ("Delete this reply?\nIt cannot be brought back.", "Delete"),
+            Self::DropRemark(..) => (
+                "Delete this comment?\nIts replies go too. It cannot be brought back.",
+                "Delete",
+            ),
             Self::ClearBoard => (
-                "Take everything off this board? Ctrl+Z brings it back.",
+                "Take everything off this board?\nCtrl+Z brings it back.",
                 "Clear",
             ),
             Self::DropStock(_) => (
-                "Delete this from the library? Where it is on boards it stays.",
+                "Delete this from the library?\nWhere it is on boards it stays.",
                 "Delete",
             ),
             Self::ClearStock => (
-                "Delete everything in the library for good? What is on boards stays.",
+                "Empty the library?\nEverything in it is deleted for good. What is on boards stays.",
                 "Delete",
             ),
             Self::TrashMany(_) => (
-                "Folders go with everything inside. Deleted items will be moved to the Trash and \
+                "Delete these?\nFolders go with everything inside. Deleted items will be moved to the Trash and \
                  permanently deleted after 7 days.",
                 "Delete",
             ),
             Self::Mirror(folder) => {
                 return (
                     format!(
-                        "Keep a copy of every note and its pictures in {}? The copy is NOT \
-                         encrypted: whoever can open that folder, or the cloud it goes to, can \
+                        "Keep a copy of your notes?\nEvery note and its pictures go to {}. The copy is \
+                         NOT encrypted: whoever can open that folder, or the cloud it goes to, can \
                          read it. What is in the vault is not copied.",
                         folder.join(aujar_vault::notes::mirror::NAME).display()
                     ),
@@ -311,7 +324,7 @@ impl Confirm {
             Self::ForgetBrowser(browser) => {
                 return (
                     format!(
-                        "Stop {} from using the vault? It has to connect again to fill in \
+                        "Stop {} from using the vault?\nIt has to connect again to fill in \
                          passwords.",
                         browser.name
                     ),
@@ -319,14 +332,14 @@ impl Confirm {
                 );
             }
             Self::LeaveSync => (
-                "Stop syncing on this computer? The notes stay, here and on the others. If you \
+                "Stop syncing on this computer?\nThe notes stay, here and on the others. If you \
                  start again later, notes you deleted meanwhile can come back.",
                 "Stop",
             ),
             Self::ForgetComputer(_, name) => {
                 return (
                     format!(
-                        "Take \u{201c}{name}\u{201d} off the list? Do this for a computer you do \
+                        "Take \u{201c}{name}\u{201d} off the list?\nDo this for a computer you do \
                          not use any more. Notes it has not synced yet stay only there; if it \
                          syncs again, it is back."
                     ),
@@ -334,29 +347,41 @@ impl Confirm {
                 );
             }
             Self::DeleteEverywhere => (
-                "Delete the notes that are gone from this computer on all your other computers \
-                 too, for good?",
+                "Delete them everywhere?\nThe notes that are gone from this computer are deleted on all \
+                 your other computers too, for good.",
                 "Delete Everywhere",
             ),
             Self::SyncVault => (
-                "Put the vault into the sync folder too? It is encrypted with your master password \
+                "Put the vault into the sync folder too?\nIt is encrypted with your master password \
                  and again with the sync key, but whoever gets both the folder and the sync \
                  password can try to guess the master password. Turn it on on each computer that \
                  should have it.",
                 "Sync the Vault",
             ),
             Self::ShowCode => (
-                "Show the code that connects another computer? Whoever photographs it and gets at \
+                "Show the code that connects another computer?\nWhoever photographs it and gets at \
                  the sync folder can read your notes. Your master password is not in it.",
                 "Show Code",
             ),
             Self::CloseWithKey => (
-                "Close without writing down the recovery key? It is never shown again.",
+                "Close without writing down the recovery key?\nIt is never shown again.",
                 "Close",
             ),
         };
 
         (question.to_owned(), verb)
+    }
+
+    /// Whether something is lost, so that the button is red.
+    fn is_loss(&self) -> bool {
+        !matches!(
+            self,
+            Self::LetIn(..)
+                | Self::NoteToVault(_)
+                | Self::Mirror(_)
+                | Self::SyncVault
+                | Self::ShowCode
+        )
     }
 }
 
@@ -450,6 +475,9 @@ pub struct Notebook {
     grab: Option<Grab>,
     /// The menu under New.
     menu: bool,
+    menu_side: Option<feed::NewSide>,
+    /// Settings › Sync shows the Markdown copy.
+    sync_copy: bool,
     over: overlays::Overlays,
     /// Everything is covered.
     covered: bool,
@@ -576,6 +604,8 @@ impl Notebook {
             list_width: LIST,
             grab: None,
             menu: false,
+            menu_side: None,
+            sync_copy: false,
             over,
             covered: false,
             view: menus::View {
@@ -977,11 +1007,17 @@ impl Notebook {
 
         if self.is_remark(area) {
             match event {
-                TextAreaEvent::Submit => self.add_remark(cx),
+                TextAreaEvent::Submit => self.add_remark(window, cx),
+                TextAreaEvent::Escape if self.leave_remark(window, cx) => {}
                 TextAreaEvent::Escape => self.escape(window, cx),
                 _ => cx.notify(),
             }
 
+            return;
+        }
+
+        if let TextAreaEvent::Noted(offset) = event {
+            self.look_at_words(area, *offset, window, cx);
             return;
         }
 
@@ -1502,6 +1538,7 @@ impl Notebook {
             Confirm::DropView(view) => self.drop_view(view, window, cx),
             Confirm::DropChoice(field, name) => self.drop_choice(field, &name, window, cx),
             Confirm::DropRemark(id, at) => self.drop_remark(&id, at, cx),
+            Confirm::DropReply(id, at, reply) => self.drop_reply(&id, (at, reply), cx),
             Confirm::TrashMany(things) => self.trash_many(&things, cx),
             Confirm::Mirror(folder) => self.start_sync(folder, cx),
             Confirm::LeaveSync => self.leave_sync(),
@@ -2142,6 +2179,11 @@ impl Render for Notebook {
             (look.radius - 1.).max(0.)
         };
 
+        if !self.menu {
+            self.menu_side = None;
+        }
+
+        self.note_words(cx);
         self.tidy_plots();
         self.tall = (f32::from(self.room(window).height) - 76.).max(200.);
         self.menu_tall = if self.sticky.is_some() {

@@ -239,7 +239,7 @@ impl Notebook {
         rows.push(row(
             "Import Files as Notes\u{2026}",
             "icons/download.svg",
-            |this, window, cx| this.import_files(window, cx),
+            |this, window, cx| this.import_files(super::library::Import::Any, window, cx),
             cx,
         ));
         rows.push(row(

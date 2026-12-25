@@ -94,7 +94,8 @@ pub fn rounded_px<E: gpui::Styled>(mut element: E, radius: f32) -> E {
     element
 }
 
-/// A small text bubble shown when the mouse rests on an icon-only button.
+/// A small text bubble shown when the mouse rests on an icon-only button. After three spaces
+/// come the keys that do the same, each drawn as a key; other lines go under it.
 struct HoverTip {
     text: gpui::SharedString,
     bg: u32,
@@ -106,20 +107,69 @@ impl gpui::Render for HoverTip {
     fn render(
         &mut self,
         _window: &mut gpui::Window,
-        _cx: &mut gpui::Context<Self>,
+        cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
         use gpui::{ParentElement, Styled};
 
-        rounded_px(gpui::div(), 7.)
-            .px_2()
-            .py_1()
+        let (name, keys, under) = tip_parts(&self.text);
+        let key = |key: &str| {
+            rounded_px(gpui::div(), 5.)
+                .px(gpui::px(5.))
+                .bg(gpui::rgba((self.fg << 8) | 0x1c))
+                .child(key.to_owned())
+        };
+
+        let mut bubble = rounded_px(gpui::div(), 9.);
+
+        if let Some(font) = ui_font(cx) {
+            bubble = bubble.font_family(font);
+        }
+
+        bubble
+            .px(gpui::px(10.))
+            .py(gpui::px(5.))
+            .max_w(gpui::px(340.))
             .text_xs()
             .border_1()
             .border_color(gpui::rgba(self.border))
             .bg(gpui::rgba(self.bg))
             .text_color(gpui::rgb(self.fg))
-            .child(self.text.clone())
+            .shadow_md()
+            .child(
+                gpui::div()
+                    .flex()
+                    .items_center()
+                    .gap(gpui::px(4.))
+                    .child(gpui::div().min_w_0().child(name.to_owned()))
+                    .children(keys.into_iter().map(key)),
+            )
+            .children(under.map(|under| {
+                gpui::div()
+                    .text_color(gpui::rgba((self.fg << 8) | 0xc8))
+                    .child(under.to_owned())
+            }))
     }
+}
+
+/// What a tip says, the keys after it, and what is under that.
+fn tip_parts(tip: &str) -> (&str, Vec<&str>, Option<&str>) {
+    let (first, under) = match tip.split_once('\n') {
+        Some((first, under)) => (first, Some(under)),
+        None => (tip, None),
+    };
+    let (name, keys) = first.split_once("   ").unwrap_or((first, ""));
+    // "Ctrl++": the last key is the plus itself.
+    let (keys, plus) = match keys.strip_suffix("++") {
+        Some(keys) => (keys, true),
+        None => (keys, false),
+    };
+    let mut keys: Vec<&str> = keys.split('+').filter(|key| !key.is_empty()).collect();
+
+    if plus {
+        keys.push("+");
+    }
+
+    (name, keys, under)
 }
 
 /// A `.tooltip(..)` builder showing `text` with background `bg` and border `border`
@@ -302,3 +352,28 @@ fn picture_ratio(path: &std::path::Path) -> Option<f32> {
         ratio
     })
 }
+
+// region:    --- Tests
+
+#[cfg(test)]
+mod tests {
+    use super::tip_parts;
+
+    #[test]
+    fn a_tip_has_its_keys_apart() {
+        assert_eq!(tip_parts("Close"), ("Close", vec![], None));
+        assert_eq!(
+            tip_parts("Bold   Ctrl+B\nMarkdown: **text**"),
+            ("Bold", vec!["Ctrl", "B"], Some("Markdown: **text**"))
+        );
+        assert_eq!(tip_parts("In   Ctrl++"), ("In", vec!["Ctrl", "+"], None));
+        assert_eq!(tip_parts("Fit   0"), ("Fit", vec!["0"], None));
+        // An address in a tip is left alone.
+        assert_eq!(
+            tip_parts("https://a.b/c+d"),
+            ("https://a.b/c+d", vec![], None)
+        );
+    }
+}
+
+// endregion: --- Tests

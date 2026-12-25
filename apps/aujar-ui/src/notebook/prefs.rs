@@ -6,12 +6,18 @@ use super::{
     feed::{Sort, plain},
     overlays::KEYS,
 };
-use crate::{support::vault_session, theme::rounded_px};
+use crate::{
+    support::{
+        notes_sync::{self, Last},
+        vault_session,
+    },
+    theme::rounded_px,
+};
 use aujar_config::{
     MathResults, Notes as Choices, NotesOrder, NotesStart, NotesView, NotesWidth, Settings, Theme,
     Vault,
 };
-use aujar_vault::notes::{NoteKind, Width};
+use aujar_vault::notes::{NoteKind, Place, Width};
 use gpui::{
     AnyElement, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px, rgb, rgba,
 };
@@ -21,6 +27,7 @@ const CHANGELOG: &str = include_str!("../../../../CHANGELOG.md");
 /// The versions shown of it, the newest ones.
 const VERSIONS: usize = 3;
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
+const WEBSITE: &str = "https://4mritgiri.github.io/aujar/";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Section {
@@ -97,6 +104,9 @@ pub(super) fn page_width(width: NotesWidth) -> Width {
         NotesWidth::Full => Width::Full,
     }
 }
+
+/// Folders listed under Sync.
+const FOLDERS: usize = 8;
 
 type Change = fn(&mut Settings);
 type Act = fn(&mut Notebook, &mut Window, &mut Context<Notebook>);
@@ -962,10 +972,158 @@ impl Notebook {
     }
 
     fn sync_prefs(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let rows = match self.notes.mirror() {
-            Some(folder) => vec![
+        let look = self.look;
+        let status = notes_sync::status();
+        let synced = status.folder.is_some();
+        let arrived = matches!(status.last, Some(Last::Done { waiting: 0, .. }));
+        let copied = self.notes.mirror().is_some();
+        let on = if self.sync_copy { copied } else { synced };
+        let knob = div()
+            .id("sync-on")
+            .p(px(5.))
+            .cursor_pointer()
+            .child(self.knob(on))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                match (this.sync_copy, on) {
+                    (false, true) => this.ask(Confirm::LeaveSync, window, cx),
+                    (false, false) => this.choose_sync_folder(window, cx),
+                    (true, true) => this.stop_sync(),
+                    (true, false) => this.choose_sync(window, cx),
+                }
+
+                cx.notify();
+            }));
+        let (title, about, note) = if self.sync_copy {
+            (
+                "Markdown Copy",
+                "Every note as a file other programs can read",
+                "The copy is not encrypted and goes one way: what is changed there does not come \
+                 back. The vault is not copied.",
+            )
+        } else {
+            (
+                "Sync",
+                "Your notes stay the same on all your computers",
+                "Sync is not a backup: what you delete is deleted everywhere. Keep a copy of what \
+                 is important, for example with Aujar\u{2019}s backups.",
+            )
+        };
+        let choices = [("Your computers", false), ("Markdown copy", true)].map(|(name, copy)| {
+            let on = self.sync_copy == copy;
+
+            rounded_px(div(), 8.)
+                .id(name)
+                .h(px(30.))
+                .px(px(14.))
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .border_1()
+                .border_color(rgba(if on { look.line2 } else { 0 }))
+                .text_color(rgb(if on { look.ink } else { look.ink2 }))
+                .when(on, |this| this.bg(rgb(look.raise)))
+                .child(name)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.sync_copy = copy;
+                    cx.notify();
+                }))
+        });
+        let mut groups = vec![
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(self.pref_group("", vec![self.pref(title, about, knob)]))
+                .child(self.dim(note).px(px(4.)).line_height(px(18.)))
+                .into_any_element(),
+            div()
+                .flex()
+                .justify_center()
+                .child(
+                    rounded_px(div(), 10.)
+                        .flex()
+                        .p(px(3.))
+                        .bg(rgba(look.fill2))
+                        .children(choices),
+                )
+                .into_any_element(),
+        ];
+
+        if self.sync_copy {
+            groups.extend(self.copy_prefs(cx));
+        } else {
+            groups.extend(self.computers_prefs(cx));
+            groups.push(self.folder_prefs(synced && arrived, cx));
+        }
+
+        groups
+    }
+
+    /// A large card that says what something is for, with what to do about it.
+    pub(super) fn pref_hero(
+        &self,
+        icon: &'static str,
+        title: &'static str,
+        about: &'static str,
+        button: impl IntoElement,
+        rest: Option<AnyElement>,
+    ) -> AnyElement {
+        let look = self.look;
+
+        rounded_px(div(), 14.)
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(12.))
+            .px(px(28.))
+            .py(px(40.))
+            .bg(rgba(look.fill))
+            .border_1()
+            .border_color(rgba(look.line))
+            .child(self.icon(icon, 26., look.ink))
+            .child(
+                div()
+                    .pt(px(6.))
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_center()
+                    .child(title),
+            )
+            .child(
+                self.dim(about)
+                    .max_w(px(430.))
+                    .text_size(px(13.5))
+                    .line_height(px(21.))
+                    .text_center(),
+            )
+            .child(div().pt(px(4.)).child(button))
+            .children(rest)
+            .into_any_element()
+    }
+
+    fn copy_prefs(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(folder) = self.notes.mirror() else {
+            return vec![self.pref_hero(
+                "icons/markdown.svg",
+                "Read your notes anywhere",
+                "Choose a folder that Dropbox, Google Drive, Nextcloud or another service uploads. \
+                 Aujar keeps every note there as a Markdown file.",
+                self.button("copy-choose", "Choose a Folder\u{2026}", true)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.choose_sync(window, cx);
+                        cx.notify();
+                    })),
+                None,
+            )];
+        };
+
+        vec![self.pref_group(
+            "",
+            vec![
                 self.pref_button(
-                    ("Cloud folder", folder.display().to_string()),
+                    ("Copied to", folder.display().to_string()),
                     "Copy Now",
                     |this, _, cx| this.sync_now(true, cx),
                     cx,
@@ -977,28 +1135,81 @@ impl Notebook {
                     cx,
                 ),
             ],
-            None => vec![self.pref_button(
-                ("Cloud folder", "Not set"),
-                "Choose\u{2026}",
-                |this, window, cx| this.choose_sync(window, cx),
-                cx,
-            )],
-        };
+        )]
+    }
 
-        let mut groups = self.computers_prefs(cx);
+    /// The folders, all of which are synced: marked when nothing is on its way.
+    fn folder_prefs(&self, synced: bool, cx: &mut Context<Self>) -> AnyElement {
+        let look = self.look;
+        let folders = self.notes.folders();
+        let top = super::home::inside(&folders, "");
+        let more = top.len().saturating_sub(FOLDERS);
+        let mut rows: Vec<AnyElement> = top
+            .into_iter()
+            .take(FOLDERS)
+            .map(|folder| {
+                let count = self
+                    .notes
+                    .all()
+                    .iter()
+                    .filter(|note| note.place != Place::Trash && note.is_in(folder))
+                    .count();
 
-        groups.extend([
-            self.pref_group("A Markdown copy", rows),
-            self.dim(
-                "Keeps a readable copy of every note as a Markdown file in a folder that Dropbox, Google \
-                 Drive, Nextcloud or another service uploads. It is not encrypted and goes one \
-                 way: what is changed there does not come back. The vault is not copied.",
-            )
-            .text_size(px(13.))
-            .line_height(px(19.))
-            .into_any_element(),
-        ]);
-        groups
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px(px(14.))
+                    .py(px(9.))
+                    .text_size(px(13.))
+                    .child(self.icon("icons/folder.svg", 15., 0xd99a2b))
+                    .child(div().flex_1().min_w_0().truncate().child(folder.to_owned()))
+                    .child(self.dim(match count {
+                        1 => "1 note".to_owned(),
+                        count => format!("{count} notes"),
+                    }))
+                    .when(synced, |this| {
+                        this.child(self.icon("icons/check.svg", 14., look.good))
+                    })
+                    .into_any_element()
+            })
+            .collect();
+
+        if rows.is_empty() {
+            rows.push(
+                self.dim("There are no folders on this computer yet")
+                    .px(px(14.))
+                    .py(px(12.))
+                    .text_size(px(13.))
+                    .into_any_element(),
+            );
+        } else if more > 0 {
+            rows.push(
+                self.dim(format!("And {more} more"))
+                    .px(px(14.))
+                    .py(px(9.))
+                    .into_any_element(),
+            );
+        }
+
+        rows.push(
+            div()
+                .id("sync-add-folder")
+                .flex()
+                .items_center()
+                .gap_3()
+                .px(px(14.))
+                .py(px(11.))
+                .cursor_pointer()
+                .text_size(px(13.))
+                .hover(move |style| style.bg(rgba(look.fill)))
+                .child(self.icon("icons/plus.svg", 15., look.ink))
+                .child("Add a folder")
+                .on_click(cx.listener(|this, _, window, cx| this.new_folder(window, cx)))
+                .into_any_element(),
+        );
+
+        self.pref_group("Folders", rows)
     }
 
     fn privacy_prefs(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1195,23 +1406,99 @@ impl Notebook {
             )
         };
 
+        let look = self.look;
+        let head = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(6.))
+            .pt(px(8.))
+            .pb(px(6.))
+            .child(
+                rounded_px(div(), 20.)
+                    .size(px(84.))
+                    .mb(px(8.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(rgb(look.raise))
+                    .border_1()
+                    .border_color(rgba(look.line2))
+                    .child(gpui::img("aujar.png").size(px(68.))),
+            )
+            .child(
+                div()
+                    .text_size(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Aujar"),
+            )
+            .child(self.dim(format!("Version {}", env!("CARGO_PKG_VERSION"))))
+            .child(
+                self.dim(
+                    "Notes and passwords that stay on your computer: no account, no telemetry.",
+                )
+                .text_size(px(13.))
+                .text_center(),
+            )
+            .into_any_element();
+
         vec![
+            head,
             self.pref_group(
                 "",
                 vec![
-                    self.pref(
-                        "Aujar",
-                        format!(
-                            "Version {}, {} license",
-                            env!("CARGO_PKG_VERSION"),
-                            env!("CARGO_PKG_LICENSE")
+                    self.pref_button(
+                        (
+                            "Getting started",
+                            "Puts this version\u{2019}s guide in a new folder. Your documents and \
+                             earlier guides stay as they are",
                         ),
-                        div(),
+                        "Add Guide",
+                        |this, window, cx| this.add_guide(window, cx),
+                        cx,
                     ),
                     self.pref_button(
-                        ("Source code and issues", REPOSITORY),
+                        (
+                            "What\u{2019}s new",
+                            "The changes of this version and earlier ones",
+                        ),
+                        "Show",
+                        |this, window, cx| this.open_prefs(Section::Changes, window, cx),
+                        cx,
+                    ),
+                ],
+            ),
+            self.pref_group(
+                "",
+                vec![
+                    self.pref_button(
+                        ("Website", WEBSITE.trim_start_matches("https://")),
+                        "Open",
+                        |_, _, cx| cx.open_url(WEBSITE),
+                        cx,
+                    ),
+                    self.pref_button(
+                        ("Project page", REPOSITORY.trim_start_matches("https://")),
                         "Open",
                         |_, _, cx| cx.open_url(REPOSITORY),
+                        cx,
+                    ),
+                    self.pref_button(
+                        (
+                            "Report a problem",
+                            "Opens the form on GitHub. Nothing is sent by itself",
+                        ),
+                        "Open",
+                        |_, _, cx| cx.open_url(&format!("{REPOSITORY}/issues/new/choose")),
+                        cx,
+                    ),
+                    self.pref_button(
+                        ("Version and system", system()),
+                        "Copy",
+                        |this, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(system()));
+                            this.say("Copied");
+                        },
                         cx,
                     ),
                 ],
@@ -1224,8 +1511,32 @@ impl Notebook {
                     place("Settings", Settings::path()),
                 ],
             ),
+            self.dim(format!(
+                "Free software under the {} license",
+                env!("CARGO_PKG_LICENSE")
+            ))
+            .text_center()
+            .into_any_element(),
         ]
     }
+}
+
+/// What a bug report has to say first.
+fn system() -> String {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
+    let more = [desktop, session]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .map(|part| format!(", {part}"))
+        .collect::<String>();
+
+    format!(
+        "Aujar {}, {} {}{more}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    )
 }
 
 // region:    --- Tests

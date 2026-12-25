@@ -5,7 +5,6 @@ use super::{
     Grab, Notebook,
     document::{Doc, Piece},
 };
-use crate::theme::tooltip;
 use aujar_vault::notes::{
     blocks::Kind,
     shape::{self, Align, Shape},
@@ -83,12 +82,7 @@ impl Notebook {
                 .rounded_full()
                 .cursor_pointer()
                 .bg(rgba(0x000000a0))
-                .tooltip(tooltip(
-                    shape.link.clone(),
-                    (look.raise << 8) | 0xff,
-                    look.ink,
-                    look.line2,
-                ))
+                .tooltip(look.tip(shape.link.clone()))
                 .child(self.icon("icons/arrow-up-right.svg", 14., 0x00ff_ffff))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, _, cx| {

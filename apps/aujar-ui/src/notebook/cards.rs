@@ -39,6 +39,10 @@ pub(super) enum Popup {
     Math,
     /// Of a note on the desktop.
     Sticky,
+    /// Of a right click in a note that is one text, there.
+    Text(gpui::Point<gpui::Pixels>),
+    /// On a comment: its note, and where it is among those.
+    Remark(String, usize, super::remarks::Small),
 }
 
 /// How wide the menu with the orders is.

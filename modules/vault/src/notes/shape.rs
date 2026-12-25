@@ -98,6 +98,8 @@ pub struct Shape {
     pub no_header: bool,
     /// A table's first column is a header too.
     pub side: bool,
+    /// A table's cells are one line high: what does not fit is cut off.
+    pub cut: bool,
     pub merged: Vec<Merged>,
     /// How much of the page's width a picture takes, in percent; 0 for its own size.
     pub share: u8,
@@ -144,6 +146,10 @@ pub(super) fn note(block: &Block) -> Option<String> {
 
         if shape.side {
             out.push_str("side=yes ");
+        }
+
+        if shape.cut {
+            out.push_str("wrap=no ");
         }
 
         for area in &shape.merged {
@@ -219,6 +225,7 @@ pub(super) fn apply(note: &str, block: &mut Block) {
             }
             "header" if table => shape.no_header = value == "no",
             "side" if table => shape.side = value == "yes",
+            "wrap" if table => shape.cut = value == "no",
             "merged" if table => {
                 let parts: Vec<usize> = value
                     .split(',')
@@ -397,6 +404,15 @@ impl Block {
                 let words = std::mem::take(&mut self.rows[row][column]);
 
                 self.rows[to.0][to.1] = words;
+            }
+        }
+    }
+
+    /// Take the words out of these cells.
+    pub fn clear_cells(&mut self, rows: Range<usize>, columns: Range<usize>) {
+        for row in self.rows.iter_mut().take(rows.end).skip(rows.start) {
+            for cell in row.iter_mut().take(columns.end).skip(columns.start) {
+                cell.clear();
             }
         }
     }
@@ -676,6 +692,7 @@ mod tests {
         table.shape.aligns = vec![Align::Auto, Align::Center, Align::Right];
         table.shape.no_header = true;
         table.shape.side = true;
+        table.shape.cut = true;
         table.merge(1..3, 0..2);
 
         let read = again(&table);

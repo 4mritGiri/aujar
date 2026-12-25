@@ -92,11 +92,7 @@ fn without_base(a: &Note, b: &Note) -> Merged {
         }
     }
 
-    for comment in &b.comments {
-        if !note.comments.contains(comment) {
-            note.comments.push(comment.clone());
-        }
-    }
+    note.comments = comments(&[], &a.comments, &b.comments);
 
     // One that was not thrown away is still wanted.
     if a.place == Place::Trash {
@@ -145,22 +141,7 @@ fn with_base(base: &Note, a: &Note, b: &Note) -> Merged {
         clash = true;
         a.checks.clone()
     });
-    note.comments = three(&base.comments, &a.comments, &b.comments, |old, x, y| {
-        let only_done = |new: &Comment| new.text == old.text && new.about == old.about;
-
-        match (only_done(x), only_done(y)) {
-            (true, _) => vec![Comment {
-                done: x.done,
-                ..y.clone()
-            }],
-            (_, true) => vec![Comment {
-                done: y.done,
-                ..x.clone()
-            }],
-            _ => vec![x.clone(), y.clone()],
-        }
-    })
-    .unwrap_or_else(|| a.comments.clone());
+    note.comments = comments(&base.comments, &a.comments, &b.comments);
     note.labels = sets(&base.labels, &a.labels, &b.labels);
 
     // Thrown away on one computer and written in on the other: it is still wanted.
@@ -461,9 +442,74 @@ impl Piece for &str {
 }
 
 impl Piece for Check {}
-impl Piece for Comment {}
 impl Piece for Value {}
 impl Piece for &Value {}
+
+/// The comments of both, or the answers to one: they are told apart by when and what about they
+/// were written. One that was deleted stays if the other changed it.
+fn comments(base: &[Comment], a: &[Comment], b: &[Comment]) -> Vec<Comment> {
+    // Two can have the same second: then their order tells.
+    let key = |list: &[Comment], at: usize| {
+        let one = &list[at];
+        let same = |other: &&Comment| (other.at, &other.about) == (one.at, &one.about);
+
+        (
+            one.at,
+            one.about.clone(),
+            list[..at].iter().filter(same).count(),
+        )
+    };
+    let find = |list: &[Comment], wanted: &(u64, String, usize)| {
+        (0..list.len())
+            .find(|at| key(list, *at) == *wanted)
+            .map(|at| list[at].clone())
+    };
+    let mut keys: Vec<(u64, String, usize)> = (0..a.len()).map(|at| key(a, at)).collect();
+
+    for at in 0..b.len() {
+        let key = key(b, at);
+
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+
+    // As they were written, whichever side they are from.
+    keys.sort();
+    keys.iter()
+        .flat_map(|key| {
+            let old = find(base, key);
+
+            match (find(a, key), find(b, key)) {
+                (Some(x), Some(y)) => comment(old.as_ref(), &x, &y),
+                (Some(one), None) | (None, Some(one)) if old.as_ref() != Some(&one) => vec![one],
+                _ => Vec::new(),
+            }
+        })
+        .collect()
+}
+
+/// One comment as both have it; both, when each was written anew.
+fn comment(old: Option<&Comment>, x: &Comment, y: &Comment) -> Vec<Comment> {
+    let words = old.map(|old| &old.text);
+    let text = if x.text == y.text || words == Some(&y.text) {
+        &x.text
+    } else if words == Some(&x.text) {
+        &y.text
+    } else {
+        return vec![x.clone(), y.clone()];
+    };
+    let blank = Comment::default();
+    let old = old.unwrap_or(&blank);
+
+    vec![Comment {
+        text: text.clone(),
+        done: if x.done == old.done { y.done } else { x.done },
+        likes: sets(&old.likes, &x.likes, &y.likes),
+        replies: comments(&old.replies, &x.replies, &y.replies),
+        ..x.clone()
+    }]
+}
 
 /// Both changes of a list as one. `settle` is asked when both changed the same line. `None` when
 /// too much changed to compare it.
@@ -797,6 +843,41 @@ mod tests {
             (9., "#ff0000")
         );
         assert!(merged.other.is_none());
+    }
+
+    #[test]
+    fn answers_and_reactions_from_both_sides_are_kept() {
+        let say = |text: &str, at: u64| Comment {
+            text: text.to_owned(),
+            at,
+            ..Comment::default()
+        };
+        let mut base = note("one", 1);
+
+        base.comments = vec![say("Why?", 10), say("Gone", 11), say("Kept", 12)];
+
+        let (mut a, mut b) = (base.clone(), base.clone());
+
+        a.updated = 2;
+        a.comments[0].replies.push(say("Because", 20));
+        a.comments[0].likes.push("\u{1f44d}".to_owned());
+        a.comments.remove(1);
+        b.updated = 3;
+        b.comments[0].replies.push(say("Ask Sita", 21));
+        b.comments[0].done = true;
+        b.comments[2].text = "Kept, and changed".to_owned();
+        b.comments.push(say("New", 30));
+
+        let merged = both(Some(&base), &a, &b).note.comments;
+        let texts: Vec<&str> = merged.iter().map(|one| one.text.as_str()).collect();
+
+        assert_eq!(texts, ["Why?", "Kept, and changed", "New"]);
+        assert!(merged[0].done);
+        assert_eq!(merged[0].likes, ["\u{1f44d}"]);
+        assert_eq!(merged[0].replies.len(), 2);
+
+        // The same without knowing what they come from: nothing is lost.
+        assert_eq!(both(None, &a, &b).note.comments[0].replies.len(), 2);
     }
 }
 

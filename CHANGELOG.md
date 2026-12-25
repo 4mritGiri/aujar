@@ -96,6 +96,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   `every 2 weeks`, or Daily to Yearly for a time that is set. The notification has Done, In 10
   minutes and In 1 hour on Linux; on Windows and macOS the note comes up on the desktop with them.
   A reminder stays with its note until it is answered, so one you missed is not lost.
+- **Notes: comments beside the text.** A comment stands next to its words, which are underlined, in
+  documents and Markdown notes. It can be answered, edited, resolved and shown again, and take an
+  emoji. Replies made on two computers are put together.
+- **Notes: right-click menus.** On text: cut, copy, paste, paste as plain text, comment, insert, turn
+  into and move. In tables: insert and delete rows and columns, wrap lines, clear.
+- **Notes: Word documents and CSV.** New › Import opens Markdown files, folders, other apps' notes,
+  `.docx` files (text, lists, links and tables, without pictures) and CSV files as databases.
+- **Notes: clearer menus, tooltips and questions.** The New menu is in groups, with templates and
+  imports at its side. Tooltips show the shortcut or the Markdown for a button. Questions have
+  a title and say what happens, and only a loss is red. Settings has new Sync and About pages;
+  About can add a short guide to your notes. Ctrl+Shift+X strikes through.
 - **Notes: pictures and the block menu.** One click on a picture in a document picks it, the next
   one shows it large. The menu left of a block begins with signs for what it can turn into, and has
   Comment. Fixed: 25% to 100% did nothing for a picture whose file has another format than its name says.

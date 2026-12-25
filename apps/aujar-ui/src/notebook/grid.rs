@@ -6,7 +6,7 @@ use super::{
     database::Ghost,
     document::{Doc, Open, Piece},
 };
-use crate::theme::{rounded_px, tooltip};
+use crate::theme::rounded_px;
 use aujar_vault::notes::{
     blocks::{self, Block},
     shape::{self, Align},
@@ -42,7 +42,7 @@ pub(super) struct Cells {
 }
 
 impl Cells {
-    fn has(&self, at: usize, row: usize, column: usize) -> bool {
+    pub(super) fn has(&self, at: usize, row: usize, column: usize) -> bool {
         self.at == at && self.rows.contains(&row) && self.columns.contains(&column)
     }
 }
@@ -123,7 +123,7 @@ impl Notebook {
         self.go_to_cell((at, row, 0), window, cx);
     }
 
-    fn add_table_column(
+    pub(super) fn add_table_column(
         &mut self,
         at: usize,
         column: usize,
@@ -243,9 +243,7 @@ impl Notebook {
 
     fn empty_cells(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.change_cells(window, cx, |table, cells| {
-            for row in &mut table.rows[cells.rows.clone()] {
-                row[cells.columns.clone()].fill(String::new());
-            }
+            table.clear_cells(cells.rows.clone(), cells.columns.clone());
         });
     }
 
@@ -303,7 +301,7 @@ impl Notebook {
         }
     }
 
-    fn copy_cells(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn copy_cells(&mut self, cx: &mut Context<Self>) {
         let Some(cells) = self.picked_cells() else {
             return;
         };
@@ -355,6 +353,7 @@ impl Notebook {
             }
             "backspace" | "delete" => self.empty_cells(window, cx),
             "c" if command => self.copy_cells(cx),
+            "x" if command && modifiers.shift => self.mark_cells(("~~", "~~"), window, cx),
             "x" if command => {
                 self.copy_cells(cx);
                 self.empty_cells(window, cx);
@@ -460,7 +459,7 @@ impl Notebook {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .tooltip(tooltip(tip, (look.raise << 8) | 0xff, look.ink, look.line2))
+            .tooltip(look.tip(tip))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
@@ -778,6 +777,7 @@ impl Notebook {
                                     this.child(
                                         div()
                                             .min_w_0()
+                                            .when(table.shape.cut, |this| this.overflow_hidden())
                                             .when(
                                                 !matches!(align, Align::Center | Align::Right),
                                                 gpui::Styled::flex_1,
@@ -802,6 +802,14 @@ impl Notebook {
                                         }
                                     },
                                 ))
+                                .on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |this, event, window, cx| {
+                                        let cell = Some((row, column));
+
+                                        this.open_context(at, cell, event, window, cx);
+                                    }),
+                                )
                                 .on_mouse_move(cx.listener(
                                     move |this, event: &MouseMoveEvent, window, cx| {
                                         this.cells_to((at, row, column), event, window, cx);
@@ -950,8 +958,7 @@ impl Notebook {
             return None;
         }
 
-        let hint =
-            |text: &'static str| tooltip(text, (look.raise << 8) | 0xff, look.ink, look.line2);
+        let hint = |text: &'static str| look.tip(text);
         let mark = |id: &'static str,
                     label: gpui::Div,
                     tip: &'static str,
@@ -1091,21 +1098,21 @@ impl Notebook {
             .child(mark(
                 "cells-bold",
                 div().font_weight(FontWeight::BOLD).child("B"),
-                "Bold   Ctrl+B",
+                "Bold   Ctrl+B\nMarkdown: **text**",
                 ("**", "**"),
                 cx,
             ))
             .child(mark(
                 "cells-strike",
                 div().line_through().child("S"),
-                "Strikethrough",
+                "Strikethrough   Ctrl+Shift+X\nMarkdown: ~~text~~",
                 ("~~", "~~"),
                 cx,
             ))
             .child(mark(
                 "cells-italic",
                 div().italic().child("I"),
-                "Italic   Ctrl+I",
+                "Italic   Ctrl+I\nMarkdown: *text*",
                 ("*", "*"),
                 cx,
             ))
@@ -1119,14 +1126,14 @@ impl Notebook {
             .child(mark(
                 "cells-code",
                 div().font_family(crate::theme::MONO).child("<>"),
-                "Code   Ctrl+E",
+                "Code   Ctrl+E\nMarkdown: `text`",
                 ("`", "`"),
                 cx,
             ))
             .child(mark(
                 "cells-math",
                 div().italic().child("fx"),
-                "Formula",
+                "Formula\nMarkdown: $x^2$",
                 ("$", "$"),
                 cx,
             ))

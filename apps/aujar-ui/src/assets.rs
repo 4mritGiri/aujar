@@ -1,10 +1,82 @@
 //! Icons embedded in the binary and served to GPUI's `svg()` element.
-//! They are stroke-only 24x24 shapes; GPUI tints them with the element's text color.
+//! They are stroke-only 24x24 shapes; GPUI tints them with the element's text color. What is under
+//! `emoji/` has colors of its own, and is drawn with `img()`.
 
 use gpui::{AssetSource, Result, SharedString};
 use std::borrow::Cow;
 
 const ICONS: &[(&str, &[u8])] = &[
+    (
+        "emoji/1f44d.svg",
+        include_bytes!("../assets/emoji/1f44d.svg"),
+    ),
+    (
+        "emoji/1f44c.svg",
+        include_bytes!("../assets/emoji/1f44c.svg"),
+    ),
+    (
+        "emoji/1f60a.svg",
+        include_bytes!("../assets/emoji/1f60a.svg"),
+    ),
+    (
+        "emoji/1f389.svg",
+        include_bytes!("../assets/emoji/1f389.svg"),
+    ),
+    ("emoji/2764.svg", include_bytes!("../assets/emoji/2764.svg")),
+    (
+        "emoji/1f44f.svg",
+        include_bytes!("../assets/emoji/1f44f.svg"),
+    ),
+    (
+        "emoji/1f64f.svg",
+        include_bytes!("../assets/emoji/1f64f.svg"),
+    ),
+    (
+        "emoji/1f602.svg",
+        include_bytes!("../assets/emoji/1f602.svg"),
+    ),
+    (
+        "emoji/1f914.svg",
+        include_bytes!("../assets/emoji/1f914.svg"),
+    ),
+    ("emoji/2705.svg", include_bytes!("../assets/emoji/2705.svg")),
+    (
+        "icons/row-above.svg",
+        include_bytes!("../assets/icons/row-above.svg"),
+    ),
+    (
+        "icons/row-below.svg",
+        include_bytes!("../assets/icons/row-below.svg"),
+    ),
+    (
+        "icons/column-left.svg",
+        include_bytes!("../assets/icons/column-left.svg"),
+    ),
+    (
+        "icons/column-right.svg",
+        include_bytes!("../assets/icons/column-right.svg"),
+    ),
+    ("icons/wrap.svg", include_bytes!("../assets/icons/wrap.svg")),
+    (
+        "icons/thumbs-up.svg",
+        include_bytes!("../assets/icons/thumbs-up.svg"),
+    ),
+    (
+        "icons/reply.svg",
+        include_bytes!("../assets/icons/reply.svg"),
+    ),
+    (
+        "icons/check-circle.svg",
+        include_bytes!("../assets/icons/check-circle.svg"),
+    ),
+    (
+        "icons/chevrons-right.svg",
+        include_bytes!("../assets/icons/chevrons-right.svg"),
+    ),
+    (
+        "aujar.png",
+        include_bytes!("../../../packaging/icons/hicolor/256x256/apps/aujar.png"),
+    ),
     ("icons/menu.svg", include_bytes!("../assets/icons/menu.svg")),
     ("icons/help.svg", include_bytes!("../assets/icons/help.svg")),
     ("icons/save.svg", include_bytes!("../assets/icons/save.svg")),

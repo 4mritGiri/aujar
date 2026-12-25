@@ -529,12 +529,7 @@ impl Notebook {
                             .child(
                                 self.chip("find-regex", find.regex, ".*")
                                     .h(px(22.))
-                                    .tooltip(crate::theme::tooltip(
-                                        "Regular expression",
-                                        (look.raise << 8) | 0xff,
-                                        look.ink,
-                                        look.line2,
-                                    ))
+                                    .tooltip(look.tip("Regular expression"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(find) =
                                             this.form.as_mut().and_then(|form| form.find.as_mut())

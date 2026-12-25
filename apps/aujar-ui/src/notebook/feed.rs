@@ -1,6 +1,6 @@
 //! The list in the middle: notes and what is in the vault together, as rows or as cards.
 
-use super::{Confirm, Grab, LIST_WIDTHS, Notebook, Page, look::corners, when};
+use super::{Confirm, Grab, LIST_WIDTHS, Notebook, Page, library::Import, look::corners, when};
 use crate::{
     support::{text::first_chars, time::now_secs, vault_session},
     theme::rounded_px,
@@ -16,6 +16,13 @@ use gpui::{
     SharedString, div, img, prelude::*, px, rgb, rgba,
 };
 use std::collections::{BTreeMap, HashMap};
+
+/// What is open beside the menu under New.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NewSide {
+    Template,
+    Import,
+}
 
 /// Rows drawn at first, and with each "Show more".
 pub(super) const ROWS: usize = 120;
@@ -1322,133 +1329,68 @@ impl Notebook {
                 this.new_folder(window, cx);
             }))
             .into_any_element();
-        let templates: Vec<AnyElement> = self
-            .notes
-            .all()
-            .iter()
-            .filter(|note| note.place == Place::Notes && note.folder == TEMPLATES)
-            .take(8)
-            .enumerate()
-            .map(|(index, note)| {
-                let id = note.id.clone();
-
-                row(
-                    format!("From \u{201c}{}\u{201d}", note_name(note)).into(),
-                    "icons/duplicate.svg",
-                    look.ink2,
-                    "",
-                )
-                .id(("template", index))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.menu = false;
-                    this.use_template(&id, window, cx);
-                }))
-                .into_any_element()
-            })
-            .collect();
-        let folders = self.notes.folders();
-        let templates: Vec<AnyElement> = super::home::inside(&folders, TEMPLATES)
-            .into_iter()
-            .take(8)
-            .enumerate()
-            .map(|(index, path)| {
-                let name = Page::Folder(path.to_owned()).title();
-                let path = path.to_owned();
-
-                row(
-                    format!("Folder from \u{201c}{name}\u{201d}").into(),
-                    "icons/folder.svg",
-                    look.ink2,
-                    "",
-                )
-                .id(("folder-template", index))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.menu = false;
-                    this.use_folder(&path, window, cx);
-                }))
-                .into_any_element()
-            })
-            .chain(templates)
-            .collect();
-        let acts: [(&'static str, &'static str, &'static str, Act); 9] = [
+        let vault: [(&'static str, &'static str, &'static str, Act); 2] = [
             (
-                "New Login",
+                "Login",
                 "icons/key.svg",
                 "Ctrl+Shift+N",
                 |this, window, cx| this.create(true, window, cx),
             ),
-            (
-                "New Secure Note",
-                "icons/shield.svg",
-                "",
-                |this, window, cx| this.new_item(Kind::Note, window, cx),
-            ),
-            (
-                "Import from Google Keep\u{2026}",
-                "icons/download.svg",
-                "",
-                |this, _, cx| this.import_keep(cx),
-            ),
-            (
-                "Import Markdown Notes\u{2026}",
-                "icons/download.svg",
-                "",
-                |this, _, cx| this.open_import(cx),
-            ),
-            (
-                "Import Files as Notes\u{2026}",
-                "icons/download.svg",
-                "",
-                |this, window, cx| this.import_files(window, cx),
-            ),
-            (
-                "Export All Notes\u{2026}",
-                "icons/arrow-up-right.svg",
-                "",
-                |this, _, cx| this.export_library(cx),
-            ),
-            (
-                "Import Passwords (CSV)\u{2026}",
-                "icons/download.svg",
-                "",
-                |this, window, cx| this.import_csv(window, cx),
-            ),
-            (
-                "Export Passwords\u{2026}",
-                "icons/arrow-up-right.svg",
-                "",
-                |this, window, cx| {
-                    if this.has_vault(window, cx) {
-                        this.ask(Confirm::ExportCsv, window, cx);
-                    }
-                },
-            ),
-            (
-                "Change Master Password",
-                "icons/lock.svg",
-                "",
-                |this, window, cx| this.change_master(window, cx),
-            ),
+            ("Secure Note", "icons/shield.svg", "", |this, window, cx| {
+                this.new_item(Kind::Note, window, cx)
+            }),
         ];
-        let mut acts: Vec<AnyElement> = acts
-            .into_iter()
-            .map(|(label, icon, key, act)| {
-                row(label.into(), icon, look.ink2, key)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.menu = false;
-                        act(this, window, cx);
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            })
-            .collect();
+        let vault = vault.map(|(label, icon, key, act)| {
+            row(label.into(), icon, look.ink2, key)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.menu = false;
+                    act(this, window, cx);
+                    cx.notify();
+                }))
+                .into_any_element()
+        });
+        // Beside the menu where there is more room.
+        let at_left = left > 310.;
+        let sides = [
+            (
+                NewSide::Template,
+                "From Template",
+                "icons/duplicate.svg",
+                230.,
+            ),
+            (NewSide::Import, "Import", "icons/download.svg", 290.),
+        ]
+        .map(|(side, label, icon, wide)| {
+            let open = self.menu_side == Some(side);
+            let show = move |this: &mut Self, cx: &mut Context<Self>| {
+                if this.menu_side != Some(side) {
+                    this.menu_side = Some(side);
+                    cx.notify();
+                }
+            };
 
-        for at in [6, 2] {
-            acts.insert(at, self.menu_line());
-        }
+            row(label.into(), icon, look.ink2, "")
+                .relative()
+                .when(open, |this| this.bg(rgba(look.selected)))
+                .child(self.icon("icons/chevron-right.svg", 13., look.ink3))
+                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                    if *over {
+                        show(this, cx);
+                    }
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| show(this, cx)))
+                .when(open, |this| {
+                    let rows = match side {
+                        NewSide::Template => self.template_rows(cx),
+                        NewSide::Import => self.import_rows(cx),
+                    };
 
+                    this.child(self.beside_at(at_left, wide, rows))
+                })
+                .into_any_element()
+        });
         let menu = self
-            .raised(11.)
+            .raised(12.)
             .id("new-menu")
             .absolute()
             .top(px(88.))
@@ -1463,10 +1405,9 @@ impl Notebook {
             .children(kinds)
             .child(folder)
             .child(self.menu_line())
-            .when(!templates.is_empty(), |this| {
-                this.children(templates).child(self.menu_line())
-            })
-            .children(acts);
+            .children(vault)
+            .child(self.menu_line())
+            .children(sides);
 
         // Under the menu, everything: a click beside it closes it and does nothing else.
         div()
@@ -1482,6 +1423,159 @@ impl Notebook {
             )
             .child(menu)
             .into_any_element()
+    }
+
+    /// The notes and folders in the folder of templates.
+    fn template_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let look = self.look;
+        let folders = self.notes.folders();
+        let mut rows: Vec<AnyElement> = super::home::inside(&folders, TEMPLATES)
+            .into_iter()
+            .take(8)
+            .enumerate()
+            .map(|(index, path)| {
+                let path = path.to_owned();
+
+                self.menu_row_colored(
+                    format!("folder-template-{index}"),
+                    ("icons/folder.svg", 0xd99a2b),
+                    Page::Folder(path.clone()).title(),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.menu = false;
+                    this.use_folder(&path, window, cx);
+                }))
+                .into_any_element()
+            })
+            .collect();
+
+        rows.extend(
+            self.notes
+                .all()
+                .iter()
+                .filter(|note| note.place == Place::Notes && note.folder == TEMPLATES)
+                .take(12)
+                .enumerate()
+                .map(|(index, note)| {
+                    let id = note.id.clone();
+
+                    self.menu_row_colored(
+                        format!("template-{index}"),
+                        (
+                            super::notes::kind_icon(note.kind),
+                            super::notes::kind_color(note.kind),
+                        ),
+                        note_name(note),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.menu = false;
+                        this.use_template(&id, window, cx);
+                    }))
+                    .into_any_element()
+                }),
+        );
+
+        if rows.is_empty() {
+            rows.push(
+                div()
+                    .p_2()
+                    .text_size(px(12.5))
+                    .line_height(px(18.))
+                    .text_color(rgb(look.ink2))
+                    .child(format!(
+                        "None yet. Notes and folders you put into a folder named \u{201c}{TEMPLATES}\u{201d} \
+                         are offered here; {{{{date}}}} in them becomes the day."
+                    ))
+                    .into_any_element(),
+            );
+        }
+
+        rows
+    }
+
+    /// What can be brought in from elsewhere.
+    fn import_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        type Act = fn(&mut Notebook, &mut gpui::Window, &mut Context<Notebook>);
+
+        let look = self.look;
+        let acts: [(&'static str, &'static str, &'static str, Act); 6] = [
+            (
+                "Import Markdown Files\u{2026}",
+                "icons/markdown.svg",
+                "",
+                |this, window, cx| this.import_files(Import::Markdown, window, cx),
+            ),
+            (
+                "Import Folder\u{2026}",
+                "icons/folder.svg",
+                "Copies it in; the original stays put",
+                |this, _, cx| this.import_library(None, cx),
+            ),
+            (
+                "Import from Another App\u{2026}",
+                "icons/download.svg",
+                "Obsidian, Logseq, Google Keep",
+                |this, _, cx| this.open_import(cx),
+            ),
+            (
+                "Import Word Document\u{2026}",
+                "icons/file-text.svg",
+                "",
+                |this, window, cx| this.import_files(Import::Word, window, cx),
+            ),
+            (
+                "New Database from CSV\u{2026}",
+                "icons/table.svg",
+                "",
+                |this, window, cx| this.import_files(Import::Csv, window, cx),
+            ),
+            (
+                "Import Passwords\u{2026}",
+                "icons/key.svg",
+                "A CSV file from a browser or a manager",
+                |this, window, cx| this.import_csv(window, cx),
+            ),
+        ];
+        let mut rows: Vec<AnyElement> =
+            acts.into_iter()
+                .map(|(label, icon, about, act)| {
+                    rounded_px(div(), 6.)
+                        .id(label)
+                        .flex()
+                        .items_center()
+                        .flex_shrink_0()
+                        .gap_2()
+                        .px_2()
+                        .py(px(5.))
+                        .cursor_pointer()
+                        .text_size(px(13.))
+                        .line_height(px(18.))
+                        .hover(move |style| style.bg(rgba(look.selected)))
+                        .child(self.icon(icon, 15., look.ink2))
+                        .child(div().flex_1().min_w_0().child(label).when(
+                            !about.is_empty(),
+                            |this| {
+                                this.child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .line_height(px(15.))
+                                        .text_color(rgb(look.ink3))
+                                        .child(about),
+                                )
+                            },
+                        ))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.menu = false;
+                            act(this, window, cx);
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                })
+                .collect();
+
+        rows.insert(5, self.menu_line());
+        rows
     }
 
     /// A new note like the one with this id.

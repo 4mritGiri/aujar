@@ -47,11 +47,13 @@ const LANGUAGES: [&str; 20] = [
 ];
 
 /// What the menus turn a block into.
-const TURNS: [(&str, &str, Kind); 11] = [
+const TURNS: [(&str, &str, Kind); 13] = [
     ("Text", "icons/type.svg", Kind::Text),
     ("Heading 1", "icons/heading.svg", Kind::Heading(1)),
     ("Heading 2", "icons/heading.svg", Kind::Heading(2)),
     ("Heading 3", "icons/heading.svg", Kind::Heading(3)),
+    ("Heading 4", "icons/heading.svg", Kind::Heading(4)),
+    ("Heading 5", "icons/heading.svg", Kind::Heading(5)),
     ("Bulleted list", "icons/list.svg", Kind::Bullet),
     ("Numbered list", "icons/numbers.svg", Kind::Number(1)),
     ("To-do list", "icons/checklist.svg", Kind::Todo(false)),
@@ -503,36 +505,10 @@ impl Notebook {
         rows: impl IntoIterator<Item = AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // The long one gets the room there is.
-        let most = if id == "note-menu" {
-            self.menu_tall
-        } else {
-            self.menu_tall.min(420.)
-        };
         let menu = deferred(
-            anchored().snap_to_window_with_margin(px(8.)).child(
-                self.raised(10.)
-                    .id(id)
-                    .occlude()
-                    .mt(px(4.))
-                    .w(px(width))
-                    .max_h(px(most))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .p(px(5.))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down_out(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                        // In the menu beside it is not outside.
-                        if !this.beside.get().contains(&event.position)
-                            && !this.further.get().contains(&event.position)
-                        {
-                            this.close_popups();
-                            cx.notify();
-                        }
-                    }))
-                    .children(rows),
-            ),
+            anchored()
+                .snap_to_window_with_margin(px(8.))
+                .child(self.menu_box(id, width, rows, cx).mt(px(4.))),
         )
         .with_priority(1);
 
@@ -543,6 +519,61 @@ impl Notebook {
             .top_full()
             .child(menu)
             .into_any_element()
+    }
+
+    /// A menu at `place` in the window.
+    pub(super) fn popup_at(
+        &self,
+        id: &'static str,
+        width: f32,
+        rows: impl IntoIterator<Item = AnyElement>,
+        place: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        deferred(
+            anchored()
+                .position(place)
+                .snap_to_window_with_margin(px(8.))
+                .child(self.menu_box(id, width, rows, cx)),
+        )
+        .with_priority(1)
+        .into_any_element()
+    }
+
+    fn menu_box(
+        &self,
+        id: &'static str,
+        width: f32,
+        rows: impl IntoIterator<Item = AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        // The long ones get the room there is.
+        let most = if matches!(id, "note-menu" | "context-menu") {
+            self.menu_tall
+        } else {
+            self.menu_tall.min(420.)
+        };
+
+        self.raised(10.)
+            .id(id)
+            .occlude()
+            .w(px(width))
+            .max_h(px(most))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .p(px(5.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down_out(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                // In the menu beside it is not outside.
+                if !this.beside.get().contains(&event.position)
+                    && !this.further.get().contains(&event.position)
+                {
+                    this.close_popups();
+                    cx.notify();
+                }
+            }))
+            .children(rows)
     }
 
     /// Close the small menus of what is open: `false` when there were none.
@@ -564,11 +595,57 @@ impl Notebook {
             .into_any_element()
     }
 
-    fn turn_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// What a block can be turned into, with a tick at what it is.
+    pub(super) fn turn_rows(&self, now: &Kind, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let look = self.look;
+
         turns()
             .map(|(label, icon, kind)| {
-                self.menu_row(label, Some(icon), label)
-                    .on_click(cx.listener(move |this, _, window, cx| this.turn(&kind, window, cx)))
+                let on = match (&kind, now) {
+                    (Kind::Heading(level), Kind::Heading(other)) => level == other,
+                    (Kind::Code(language), Kind::Code(other)) => {
+                        (language == super::plot::CODE) == (other == super::plot::CODE)
+                    }
+                    (kind, now) => std::mem::discriminant(kind) == std::mem::discriminant(now),
+                };
+                let letters = super::handle::sign(&kind).err();
+                let row = match letters {
+                    // `H2` in the place of an icon.
+                    Some(letters) => self.menu_row(label, None, "").child(
+                        div()
+                            .absolute()
+                            .left(px(7.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .w(px(16.))
+                                    .text_size(px(11.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(look.ink2))
+                                    .child(letters),
+                            )
+                            .child(label),
+                    ),
+                    None => self.menu_row(label, Some(icon), label),
+                };
+
+                row.relative()
+                    .when(on, |this| {
+                        this.child(self.icon("icons/check.svg", 14., look.ink))
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+
+                        if let Some(doc) = this.doc_mut() {
+                            doc.side = None;
+                            doc.open = None;
+                        }
+
+                        this.turn(&kind, window, cx);
+                        cx.notify();
+                    }))
                     .into_any_element()
             })
             .collect()
@@ -639,7 +716,11 @@ impl Notebook {
                     .pl(px(gutter + further))
                     .capture_any_mouse_down(cx.listener(
                         move |this, event: &gpui::MouseDownEvent, _, cx| {
-                            if let Some(doc) = this.doc_mut() {
+                            // The menu of a right click is for what is picked.
+                            if let Some(doc) = this
+                                .doc_mut()
+                                .filter(|_| event.button != MouseButton::Right)
+                            {
                                 doc.from = Some(at);
                                 doc.again = doc.picked == Some((at, at));
 
@@ -657,6 +738,12 @@ impl Notebook {
                             }
                         },
                     ))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event, window, cx| {
+                            this.open_context(at, None, event, window, cx);
+                        }),
+                    )
                     .on_mouse_move(
                         cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
                             let dragging = event.pressed_button == Some(MouseButton::Left)
@@ -939,14 +1026,10 @@ impl Notebook {
             return None;
         }
 
+        let look = self.look;
         let under = self
             .chip("words-under", false, div().underline().child("U"))
-            .tooltip(crate::theme::tooltip(
-                "Underline   Ctrl+U",
-                (self.look.raise << 8) | 0xff,
-                self.look.ink,
-                self.look.line2,
-            ))
+            .tooltip(look.tip("Underline   Ctrl+U\nMarkdown: <u>text</u>"))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.format(window, cx, |area, cx| {
                     area.toggle_mark_around("<u>", "</u>", cx);
@@ -958,40 +1041,41 @@ impl Notebook {
                     mark: &'static str,
                     cx: &mut Context<Self>| {
             self.chip(id, false, label)
-                .tooltip(crate::theme::tooltip(
-                    tip,
-                    (self.look.raise << 8) | 0xff,
-                    self.look.ink,
-                    self.look.line2,
-                ))
+                .tooltip(look.tip(tip))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.format(window, cx, |area, cx| area.toggle_mark(mark, cx));
                 }))
         };
         let open = doc.open == Some(Open::Turn(at));
         let turn = (kind.has_text() && doc.spot(area.entity_id())?.1.is_none()).then(|| {
-            let label = TURNS
-                .iter()
-                .find(|(_, _, other)| std::mem::discriminant(other) == std::mem::discriminant(kind))
-                .map_or("Text", |(label, _, _)| *label);
-            let label = match kind {
-                Kind::Heading(level) => format!("Heading {level}"),
-                _ => label.to_owned(),
+            let sign = match super::handle::sign(kind) {
+                Ok(icon) => self.icon(icon, 15., look.ink2).into_any_element(),
+                Err(letters) => letters.into_any_element(),
             };
 
             div()
                 .child(
-                    self.chip("words-turn", open, format!("{label} \u{25be}"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(doc) = this.doc_mut() {
-                                doc.open = (!open).then_some(Open::Turn(at));
-                            }
+                    self.chip(
+                        "words-turn",
+                        open,
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(3.))
+                            .child(sign)
+                            .child(self.icon("icons/chevron-down.svg", 12., look.ink3)),
+                    )
+                    .when(!open, |this| this.tooltip(look.tip("Turn into")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(doc) = this.doc_mut() {
+                            doc.open = (!open).then_some(Open::Turn(at));
+                        }
 
-                            cx.notify();
-                        })),
+                        cx.notify();
+                    })),
                 )
                 .when(open, |this| {
-                    this.child(self.popup("turn", 190., self.turn_rows(cx), cx))
+                    this.child(self.popup("turn", 200., self.turn_rows(kind, cx), cx))
                 })
         });
         let shell = self
@@ -1024,37 +1108,60 @@ impl Notebook {
             return Some(place(shell.child(comment)));
         }
 
+        let turns = turn.is_some();
         let bar = shell
             .children(turn)
+            .when(turns, |this| this.child(self.separator()))
             .child(mark(
                 "words-bold",
                 div().font_weight(FontWeight::BOLD).child("B"),
-                "Bold   Ctrl+B",
+                "Bold   Ctrl+B\nMarkdown: **text**",
                 "**",
+                cx,
+            ))
+            .child(mark(
+                "words-strike",
+                div().line_through().child("S"),
+                "Strikethrough   Ctrl+Shift+X\nMarkdown: ~~text~~",
+                "~~",
                 cx,
             ))
             .child(mark(
                 "words-italic",
                 div().italic().child("I"),
-                "Italic   Ctrl+I",
+                "Italic   Ctrl+I\nMarkdown: *text*",
                 "*",
                 cx,
             ))
             .child(under)
+            .child(
+                self.icon_button(
+                    "words-link",
+                    "icons/link.svg",
+                    "Link\nTo the address on the clipboard, else to the note of that name",
+                    false,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.link_words(window, cx))),
+            )
+            .child(
+                self.icon_button(
+                    "words-code",
+                    "icons/code.svg",
+                    "Code   Ctrl+E\nMarkdown: `text`",
+                    false,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.format(window, cx, |area, cx| area.toggle_mark("`", cx));
+                })),
+            )
             .child(mark(
-                "words-strike",
-                div().line_through().child("S"),
-                "Strikethrough",
-                "~~",
+                "words-math",
+                div().italic().child("fx"),
+                "Formula\nMarkdown: $x^2$",
+                "$",
                 cx,
             ))
-            .child(mark(
-                "words-code",
-                div().font_family(crate::theme::MONO).child("<>"),
-                "Code   Ctrl+E",
-                "`",
-                cx,
-            ))
+            .child(self.separator())
             .child(mark(
                 "words-marker",
                 div()
@@ -1062,19 +1169,10 @@ impl Notebook {
                     .rounded(px(3.))
                     .bg(rgba(0xffd60a66))
                     .child("A"),
-                "Highlight",
+                "Highlight\nMarkdown: ==text==",
                 "==",
                 cx,
             ))
-            .child(
-                self.icon_button(
-                    "words-link",
-                    "icons/link.svg",
-                    "Link to the address on the clipboard, else to the note of that name",
-                    false,
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.link_words(window, cx))),
-            )
             .child(
                 self.icon_button(
                     "words-plain",
@@ -1086,6 +1184,21 @@ impl Notebook {
                     this.format(window, cx, crate::text_area::TextArea::clear_marks);
                 })),
             )
+            .child(self.separator())
+            .when(turns, |this| {
+                this.child(
+                    self.icon_button("words-block", "icons/grid.svg", "This block\u{2026}", false)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.pick(at, at, window, cx);
+
+                            if let Some(doc) = this.doc_mut() {
+                                doc.open = Some(Open::Block(at));
+                            }
+
+                            cx.notify();
+                        })),
+                )
+            })
             .child(comment);
 
         Some(place(bar))

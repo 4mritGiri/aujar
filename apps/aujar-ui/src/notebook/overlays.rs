@@ -252,7 +252,7 @@ const COMMANDS: [(&str, &str, Act); 46] = [
         this.over.toggle(Dialog::Info);
     }),
     ("Comments", "", |this, window, cx| {
-        this.open_remarks(false, window, cx);
+        this.remark_on_page(window, cx);
     }),
     ("Pictures and Files", "", |this, window, cx| {
         this.open_shelf(window, cx);
@@ -283,7 +283,7 @@ const COMMANDS: [(&str, &str, Act); 46] = [
 ];
 
 /// The window's shortcuts.
-pub(super) const KEYS: [(&str, &str); 28] = [
+pub(super) const KEYS: [(&str, &str); 29] = [
     ("Command palette", "Ctrl+K"),
     ("New quick note", "Ctrl+N"),
     ("New login", "Ctrl+Shift+N"),
@@ -301,6 +301,7 @@ pub(super) const KEYS: [(&str, &str); 28] = [
     ("Lock or unlock the vault", "Ctrl+L"),
     ("Hide everything", "Shift+Esc"),
     ("Bold, italic, underline (in a note)", "Ctrl+B, I, U"),
+    ("Strike through (in a note)", "Ctrl+Shift+X"),
     ("Undo, redo (in a note)", "Ctrl+Z, Ctrl+Y"),
     ("More (in a note)", "/"),
     ("Next field, or further in (in a list)", "Tab"),
@@ -1360,8 +1361,12 @@ impl Notebook {
     fn question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let confirm = self.confirm.as_ref()?;
         let (question, verb) = confirm.text();
+        let (title, question) = question
+            .split_once('\n')
+            .map(|(title, about)| (title.to_owned(), about.to_owned()))
+            .unwrap_or((String::new(), question));
         let about = self.what_goes(confirm);
-        let title = about.as_ref().map(|(title, _)| title.clone());
+        let title = about.as_ref().map_or(title, |(title, _)| title.clone());
         let question = match about.and_then(|(_, inside)| inside) {
             Some(inside) => format!(
                 "This includes the {inside} inside. Deleted items will be moved to the Trash \
@@ -1369,38 +1374,37 @@ impl Notebook {
             ),
             None => question,
         };
-        let titled = title.is_some();
-        let yes = if matches!(confirm, Confirm::LetIn(..)) {
-            self.button("yes", verb, true)
-        } else {
+        let yes = if confirm.is_loss() {
             self.delete_button("yes", verb)
+        } else {
+            self.button("yes", verb, true).h(px(32.)).px_4()
         };
 
         Some(
             self.raised(14.)
-                .w(px(400.))
+                .w(px(440.))
                 .max_w_full()
-                .p_5()
+                .p_6()
                 .flex()
                 .flex_col()
-                .gap_4()
+                .gap_5()
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(6.))
-                        .children(title.map(|title| {
-                            div()
-                                .text_size(px(16.))
-                                .line_height(px(22.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(title)
-                        }))
+                        .gap(px(10.))
                         .child(
                             div()
-                                .text_size(px(if titled { 13. } else { 14. }))
-                                .line_height(px(20.))
-                                .when(titled, |this| this.text_color(rgb(self.look.ink2)))
+                                .text_size(px(18.))
+                                .line_height(px(25.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.5))
+                                .line_height(px(21.))
+                                .text_color(rgb(self.look.ink2))
                                 .child(question),
                         ),
                 )
@@ -1409,13 +1413,16 @@ impl Notebook {
                         .flex()
                         .justify_end()
                         .gap_2()
-                        .child(self.button("no", "Cancel", false).on_click(cx.listener(
-                            |this, _, window, cx| {
-                                this.confirm = None;
-                                window.focus(&this.focus_handle, cx);
-                                cx.notify();
-                            },
-                        )))
+                        .child(
+                            self.button("no", "Cancel", false)
+                                .h(px(32.))
+                                .px_4()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.confirm = None;
+                                    window.focus(&this.focus_handle, cx);
+                                    cx.notify();
+                                })),
+                        )
                         .child(yes.on_click(
                             cx.listener(|this, _, window, cx| this.confirmed(window, cx)),
                         )),
@@ -1513,6 +1520,8 @@ impl Notebook {
 
         layers.extend(self.words_bar(window, cx));
         layers.extend(self.cells_bar(cx));
+        layers.extend(self.page_context(cx));
+        layers.extend(self.text_context_menu(cx));
         layers.extend(self.picture_bar(cx));
 
         if self.menu && (!self.focus || self.in_gallery()) {

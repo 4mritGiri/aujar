@@ -124,7 +124,25 @@ impl Look {
                 [0x8b32b8, 0x1a7f37, 0x767b87, 0xb45309]
             }
             .map(|color| rgb(color).into()),
-            tip: [(self.raise << 8) | 0xff, self.ink, self.line2],
+            tip: self.tip_colors(),
+        }
+    }
+
+    /// A bubble with `text`, light in a dark window and dark in a light one.
+    pub fn tip(
+        self,
+        text: impl Into<SharedString>,
+    ) -> impl Fn(&mut gpui::Window, &mut App) -> gpui::AnyView + 'static {
+        let [back, ink, rim] = self.tip_colors();
+
+        tooltip(text, back, ink, rim)
+    }
+
+    fn tip_colors(self) -> [u32; 3] {
+        if self.dark {
+            [0xdcdfe6ff, 0x1a1d24, 0xffffff30]
+        } else {
+            [0x23262eff, 0xf4f6fb, 0x00000024]
         }
     }
 
@@ -207,9 +225,7 @@ impl Notebook {
             .hover(move |style| style.bg(rgba(look.fill2)))
             .when(on, |this| this.bg(rgba(look.selected)))
             // A tip would lie on the first row of an open menu.
-            .when(self.pop.is_none(), |this| {
-                this.tooltip(tooltip(tip, (look.raise << 8) | 0xff, look.ink, look.line2))
-            })
+            .when(self.pop.is_none(), |this| this.tooltip(look.tip(tip)))
             .child(self.icon(icon, 15., if on { look.accent_ink } else { look.ink2 }))
     }
 
@@ -219,15 +235,17 @@ impl Notebook {
         id: impl Into<SharedString>,
         label: impl Into<SharedString>,
     ) -> Stateful<Div> {
+        let bad = self.look.bad;
+
         self.press(id)
             .justify_center()
-            .h(px(30.))
-            .px_3()
+            .h(px(32.))
+            .px_4()
             .text_size(px(13.))
             .font_weight(FontWeight::MEDIUM)
-            .bg(rgb(self.look.bad))
-            .text_color(rgb(0x00ff_ffff))
-            .hover(|style| style.opacity(0.88))
+            .bg(rgba((bad << 8) | 0x2b))
+            .text_color(rgb(bad))
+            .hover(move |style| style.bg(rgba((bad << 8) | 0x48)))
             .child(label.into())
     }
 

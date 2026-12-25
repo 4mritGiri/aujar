@@ -958,12 +958,7 @@ impl Notebook {
                 this.border_r_1().border_color(rgba(look.line2))
             })
             .hover(move |style| style.bg(rgba(look.fill2)))
-            .tooltip(crate::theme::tooltip(
-                tip,
-                (look.raise << 8) | 0xff,
-                look.ink,
-                look.line2,
-            ))
+            .tooltip(look.tip(tip))
             .when(!icon.is_empty(), |this| {
                 this.child(self.icon(icon, 15., ink))
             })

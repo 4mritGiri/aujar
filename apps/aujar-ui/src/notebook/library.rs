@@ -12,7 +12,7 @@ use gpui::{
     AnyElement, Context, Entity, Focusable, FontWeight, PathPromptOptions, SharedString, Window,
     div, prelude::*, px, rgb, rgba,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Changed lines drawn; a longer note is cut there.
 const LINES: usize = 600;
@@ -31,6 +31,35 @@ pub(super) struct FolderEdit {
     pub(super) name: Entity<TextArea>,
     /// Its name only, on its card.
     pub(super) on_card: bool,
+}
+
+/// Which files are asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Import {
+    Any,
+    Markdown,
+    Word,
+    Csv,
+}
+
+impl Import {
+    fn read(self, path: &Path) -> Result<Note, String> {
+        let endings: &[&str] = match self {
+            Self::Any => return library::read_file(path),
+            Self::Markdown => &["md", "markdown", "txt"],
+            Self::Word => &["docx"],
+            Self::Csv => &["csv"],
+        };
+        let ending = path.extension().map_or_else(String::new, |ending| {
+            ending.to_string_lossy().to_lowercase()
+        });
+
+        if endings.contains(&ending.as_str()) {
+            library::read_file(path)
+        } else {
+            Err(format!("a .{} file", endings[0]))
+        }
+    }
 }
 
 impl Notebook {
@@ -352,8 +381,8 @@ impl Notebook {
         cx.notify();
     }
 
-    /// Choose Markdown, CSV or Excalidraw files, each to become a note.
-    pub(super) fn import_files(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// Choose files, each to become a note. A single one is opened.
+    pub(super) fn import_files(&mut self, only: Import, window: &Window, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -367,7 +396,7 @@ impl Notebook {
                 Ok(Ok(None)) => return,
                 _ => Vec::new(),
             };
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 let folder = match &this.page {
                     Page::Folder(folder) => folder.clone(),
                     _ => String::new(),
@@ -375,7 +404,7 @@ impl Notebook {
                 let (mut notes, mut wrong) = (Vec::new(), Vec::new());
 
                 for path in &paths {
-                    match library::read_file(path) {
+                    match only.read(path) {
                         Ok(note) => notes.push(Note {
                             folder: folder.clone(),
                             ..note
@@ -386,9 +415,15 @@ impl Notebook {
 
                 let count = notes.len();
                 let mut kept = Ok(());
+                let mut last = None;
 
                 for note in notes {
-                    kept = kept.and_then(|()| this.notes.add(note, now_secs()).map(|_| ()));
+                    kept = kept
+                        .and_then(|()| this.notes.add(note, now_secs()).map(|id| last = Some(id)));
+                }
+
+                if let Some(id) = last.filter(|_| count == 1 && kept.is_ok()) {
+                    this.open_note(&id, window, cx);
                 }
 
                 match (kept, wrong.first()) {
@@ -425,7 +460,7 @@ impl Notebook {
         }
     }
 
-    fn import_library(&mut self, known: Option<PathBuf>, cx: &mut Context<Self>) {
+    pub(super) fn import_library(&mut self, known: Option<PathBuf>, cx: &mut Context<Self>) {
         self.over.close();
 
         let prompt = known.is_none().then(|| {
@@ -572,7 +607,7 @@ impl Notebook {
             .collect();
 
         self.dialog_box(
-            "Import Notes",
+            "Import from Another App",
             "Your files are copied, not changed",
             480.,
             cx,
@@ -587,6 +622,33 @@ impl Notebook {
                 .gap_1()
                 .p_3()
                 .children(vaults)
+                .child(
+                    rounded_px(div(), 8.)
+                        .id("library-keep")
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .p_2()
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(rgba(look.fill)))
+                        .child(self.icon("icons/sticky.svg", 16., look.warn))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child("Google Keep"),
+                                )
+                                .child(self.dim("The unpacked folder from takeout.google.com")),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.over.close();
+                            this.import_keep(cx);
+                        })),
+                )
                 .child(
                     self.dim(
                         "Any folder of Markdown files works: Obsidian, Logseq, Typora, \

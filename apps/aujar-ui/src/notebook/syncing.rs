@@ -471,40 +471,54 @@ impl Notebook {
         std::mem::replace(&mut self.sync_seen, changes) != changes || old
     }
 
-    /// Settings › Sync, the first part.
+    /// Settings › Sync, between computers.
     pub(super) fn computers_prefs(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let about = self
-            .dim(
-                "The same notes on all your computers, with their pictures. Choose a folder that \
-                 Syncthing, Dropbox, Google Drive, Nextcloud or a USB stick carries between them, \
-                 then choose it on each computer. What is in it is encrypted with a password of \
-                 its own.",
-            )
-            .text_size(px(13.))
-            .line_height(px(19.))
-            .into_any_element();
-        let mut groups = Vec::new();
-
         let status = notes_sync::status();
 
         if let Some(folder) = status.folder.clone() {
-            groups.extend(self.synced_prefs(folder, status, cx));
-        } else if let Some(joining) = &self.joining {
-            groups.push(self.joining_prefs(joining, cx));
-        } else {
-            groups.push(self.pref_group(
-                "Between your computers",
-                vec![self.pref_button(
-                    ("Sync folder", "Not set"),
-                    "Choose\u{2026}",
-                    |this, window, cx| this.choose_sync_folder(window, cx),
-                    cx,
-                )],
-            ));
+            return self.synced_prefs(folder, status, cx);
         }
 
-        groups.push(about);
-        groups
+        if let Some(joining) = &self.joining {
+            return vec![self.joining_prefs(joining, cx)];
+        }
+
+        let choose = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.choose_sync_folder(window, cx);
+            cx.notify();
+        };
+        let other = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(4.))
+            .pt(px(8.))
+            .child(self.dim("Already synced on another computer?"))
+            .child(
+                div()
+                    .id("sync-join")
+                    .cursor_pointer()
+                    .text_size(px(13.))
+                    .hover(|style| style.underline())
+                    .child("Choose the same folder here, then read its QR code")
+                    .on_click(cx.listener(move |this, _, window, cx| choose(this, window, cx))),
+            )
+            .into_any_element();
+
+        vec![
+            self.pref_hero(
+                "icons/cloud.svg",
+                "Use these notes on all your computers",
+                "Choose a folder that Syncthing, Dropbox, Google Drive, Nextcloud or a USB stick \
+                 carries between them. What is in it is encrypted with a password of its own. No \
+                 account is needed.",
+                self.button("sync-choose", "Choose a Sync Folder\u{2026}", true)
+                    .h(px(34.))
+                    .px_4()
+                    .on_click(cx.listener(move |this, _, window, cx| choose(this, window, cx))),
+                Some(other),
+            ),
+        ]
     }
 
     fn joining_prefs(&self, joining: &Joining, cx: &mut Context<Self>) -> AnyElement {
@@ -643,15 +657,6 @@ impl Notebook {
                     "Sync folder",
                     folder.join(sync::NAME).display().to_string(),
                     div(),
-                ),
-                self.pref_button(
-                    (
-                        "Stop on this computer",
-                        "The notes stay here and on the others",
-                    ),
-                    "Stop\u{2026}",
-                    |this, window, cx| this.ask(Confirm::LeaveSync, window, cx),
-                    cx,
                 ),
             ],
         ));

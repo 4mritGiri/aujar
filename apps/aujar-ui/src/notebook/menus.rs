@@ -913,7 +913,7 @@ impl Notebook {
             ));
             rows.push(self.note_row(
                 ("Comment on page", "icons/comment.svg", ""),
-                |this, window, cx| this.open_remarks(false, window, cx),
+                |this, window, cx| this.remark_on_page(window, cx),
                 cx,
             ));
             rows.push(self.note_row(

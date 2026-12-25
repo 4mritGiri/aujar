@@ -1454,7 +1454,13 @@ impl Notebook {
     /// The text, on lines when the paper is ruled: one under each of its rows.
     pub(super) fn text(&self, form: &NoteForm, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
-        let area = div().flex_shrink_0().child(form.text.clone());
+        let area = div()
+            .flex_shrink_0()
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(|this, event, window, cx| this.open_text_context(event, window, cx)),
+            )
+            .child(form.text.clone());
 
         if form.note.paper != Paper::Ruled {
             return area.into_any_element();

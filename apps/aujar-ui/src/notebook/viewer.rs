@@ -597,7 +597,7 @@ impl Notebook {
                 .justify_center()
                 .cursor_pointer()
                 .hover(|style| style.bg(rgba(0xffffff1f)))
-                .tooltip(crate::theme::tooltip(tip, 0x26282eff, ink, 0xffffff24))
+                .tooltip(self.look.tip(tip))
                 .child(self.icon(icon, 16., ink))
         };
         let line = || div().w(px(1.)).h(px(18.)).mx(px(5.)).bg(rgba(0xffffff24));
@@ -668,12 +668,7 @@ impl Notebook {
                     .text_center()
                     .cursor_pointer()
                     .hover(|style| style.bg(rgba(0xffffff1f)))
-                    .tooltip(crate::theme::tooltip(
-                        "Fit into the window   0",
-                        0x26282eff,
-                        ink,
-                        0xffffff24,
-                    ))
+                    .tooltip(self.look.tip("Fit into the window   0"))
                     .child(format!("{:.0}%", zoom * 100.))
                     .on_click(
                         cx.listener(|this, _, window, cx| this.zoom_shot(None, None, window, cx)),

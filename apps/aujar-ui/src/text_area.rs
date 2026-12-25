@@ -136,6 +136,8 @@ pub enum TextAreaEvent {
     Paste,
     /// Ctrl+Z in a part, or (`again`) Ctrl+Y: the page has the steps.
     Undo { again: bool },
+    /// A click on words marked with [`TextArea::set_noted`].
+    Noted(usize),
     /// The mouse is on this place in a text with sums, or left it.
     Over(Option<usize>),
     /// A key the area left to the window (a read-only area and a letter, Up, Enter, ...).
@@ -276,6 +278,10 @@ pub struct TextArea {
     hushed: bool,
     /// Softly marked: what belongs to what the mouse is on.
     glow: Vec<Range<usize>>,
+    /// Underlined: what a comment is about, and whether that one is looked at.
+    noted: Vec<(Range<usize>, bool)>,
+    /// One row while it is not typed in: what does not fit is not seen.
+    cut: bool,
     /// Where the mouse is, and what it is told there.
     over: Option<usize>,
     tip: Option<String>,
@@ -334,6 +340,8 @@ impl TextArea {
             sums: None,
             hushed: false,
             glow: Vec::new(),
+            noted: Vec::new(),
+            cut: false,
             over: None,
             tip: None,
             highlights: Vec::new(),
@@ -593,6 +601,26 @@ impl TextArea {
             self.glow = glow;
             cx.notify();
         }
+    }
+
+    /// Underline these words, which have comments; those of the one looked at are marked too.
+    pub fn set_noted(&mut self, noted: Vec<(Range<usize>, bool)>, cx: &mut Context<Self>) {
+        if self.noted != noted {
+            self.noted = noted;
+            cx.notify();
+        }
+    }
+
+    pub fn set_cut(&mut self, cut: bool, cx: &mut Context<Self>) {
+        if self.cut != cut {
+            self.cut = cut;
+            cx.notify();
+        }
+    }
+
+    /// How wide its rows get: not limited while they are cut off.
+    fn row_width(&self, room: Option<Pixels>, window: &Window) -> Option<Pixels> {
+        room.filter(|_| !self.cut || self.focus_handle.is_focused(window))
     }
 
     /// Their places are not right any more.
@@ -1198,7 +1226,36 @@ impl TextArea {
         }
     }
 
-    fn copy(&self, cx: &mut Context<Self>) {
+    /// The mouse went down at `position` with another button: the caret goes there, unless that
+    /// is in the selection.
+    pub fn point_at(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let offset = self.index_for_point(position);
+
+        if self.selection.is_empty()
+            || !(self.selection.start..=self.selection.end).contains(&offset)
+        {
+            self.move_to(offset, cx);
+        }
+    }
+
+    /// Where `offset` was last drawn: the top of its row.
+    pub fn point_of(&self, offset: usize) -> Option<Point<Pixels>> {
+        self.position_for(clamp_boundary(&self.text, offset))
+    }
+
+    pub fn selection(&self) -> Range<usize> {
+        self.selection.clone()
+    }
+
+    pub fn cut(&mut self, cx: &mut Context<Self>) {
+        self.copy(cx);
+
+        if !self.selection.is_empty() && self.editable && !self.masked {
+            self.replace(self.selection.clone(), "", cx);
+        }
+    }
+
+    pub fn copy(&self, cx: &mut Context<Self>) {
         if self.selection.is_empty() || self.masked {
             return;
         }
@@ -1324,6 +1381,10 @@ impl TextArea {
             }
             "i" if ctrl && !alt && self.rich => {
                 self.toggle_mark("*", cx);
+                true
+            }
+            "x" if ctrl && !alt && shift && self.rich => {
+                self.toggle_mark("~~", cx);
                 true
             }
             // Cutting a hidden password would only lose it.
@@ -1508,8 +1569,12 @@ impl TextArea {
         let clicked = std::mem::take(&mut self.selecting) && self.selection.is_empty();
 
         if clicked && self.rich && event.click_count == 1 {
+            let caret = self.caret();
+
             if let Some(link) = self.link_at(event.position) {
                 cx.emit(link);
+            } else if self.noted.iter().any(|(range, _)| range.contains(&caret)) {
+                cx.emit(TextAreaEvent::Noted(caret));
             }
         }
     }
@@ -2244,6 +2309,7 @@ impl Element for TextAreaElement {
         let mut style = Style::default();
 
         let hugs = area.hugs;
+        let cut = area.row_width(Some(px(0.)), window).is_none();
 
         if !hugs {
             style.size.width = gpui::relative(1.).into();
@@ -2256,7 +2322,7 @@ impl Element for TextAreaElement {
             });
             let lines = window
                 .text_system()
-                .shape_text(text.clone(), font_size, &runs, width, None)
+                .shape_text(text.clone(), font_size, &runs, width.filter(|_| !cut), None)
                 .unwrap_or_default();
             let (wide, height) = lines
                 .iter()
@@ -2297,7 +2363,7 @@ impl Element for TextAreaElement {
                 text,
                 area.style.font_size,
                 &runs,
-                Some(bounds.size.width),
+                area.row_width(Some(bounds.size.width), window),
                 None,
             )
             .unwrap_or_default();
@@ -2350,6 +2416,26 @@ impl Element for TextAreaElement {
 
                     quad.corner_radii = gpui::Corners::all(px(4.));
                     quads.push(quad);
+                }
+            }
+
+            for (range, looked_at) in &area.noted {
+                let mut ink = area.ink.link;
+
+                ink.a *= if *looked_at { 1. } else { 0.65 };
+
+                for rect in area.rects_for(range, bounds) {
+                    if *looked_at {
+                        quads.push(fill(rect, area.ink.link_bg));
+                    }
+
+                    quads.push(fill(
+                        Bounds::new(
+                            point(rect.left(), rect.bottom() - px(2.)),
+                            size(rect.size.width, px(1.5)),
+                        ),
+                        ink,
+                    ));
                 }
             }
 

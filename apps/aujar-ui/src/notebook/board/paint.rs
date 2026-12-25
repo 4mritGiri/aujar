@@ -754,12 +754,7 @@ impl Notebook {
                         .bg(rgb(look.raise))
                         .border_1()
                         .border_color(rgba(look.line2))
-                        .tooltip(crate::theme::tooltip(
-                            link.clone(),
-                            (look.raise << 8) | 0xff,
-                            look.ink,
-                            look.line2,
-                        ))
+                        .tooltip(look.tip(link.clone()))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.open_address(&link, cx);

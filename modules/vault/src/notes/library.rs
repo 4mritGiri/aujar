@@ -2,7 +2,8 @@
 //! Writer or any folder of `.md` files, and writing one that those can open.
 
 use super::{
-    Check, Note, NoteKind, Place, blocks, board::Board, clean_folder, database::Database, files,
+    Check, Note, NoteKind, Place, blocks, board::Board, clean_folder, database::Database, docx,
+    files,
 };
 use std::{
     collections::HashSet,
@@ -286,11 +287,36 @@ pub fn read_file(path: &Path) -> Result<Note, String> {
         )
     });
 
+    if path
+        .extension()
+        .is_some_and(|ending| ending.eq_ignore_ascii_case("docx"))
+    {
+        return read_word(path);
+    }
+
     if !known {
-        return Err("only .md, .txt, .csv and .excalidraw files can be notes".to_owned());
+        return Err("only .md, .txt, .docx, .csv and .excalidraw files can be notes".to_owned());
     }
 
     read_note(path, "", false).ok_or_else(|| "it could not be read".to_owned())
+}
+
+/// A Word document as a page.
+fn read_word(path: &Path) -> Result<Note, String> {
+    let told = |error: io::Error| error.to_string();
+
+    if fs::metadata(path).map_err(told)?.len() > 16 * MAX_FILE {
+        return Err("it is too large".to_owned());
+    }
+
+    Ok(Note {
+        kind: NoteKind::Document,
+        title: path
+            .file_stem()
+            .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned()),
+        text: docx::to_markdown(&fs::read(path).map_err(told)?)?,
+        ..Note::default()
+    })
 }
 
 /// A Markdown file as a note. Its name is the title, unless the file says it better.
