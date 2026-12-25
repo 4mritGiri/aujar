@@ -397,8 +397,17 @@ Begin in one of two ways:
 - **With your computers**: bring the folder `Aujar Sync` to the phone, for example with Syncthing, choose it, and
   type the **sync password** or scan the code from *Settings › Sync › Show Code*. The app of a cloud can only
   be used when it lets other apps open its folders
-- **On this phone only**: no computer is needed. *More › Connect your computers* later puts these notes together with
+- **On this phone only**: no computer is needed. *Settings › Connect your computers* later puts these notes together with
   those in a sync folder. Until then nothing else has them: use *Save all notes* now and then
+
+Choose how it looks in *Settings › Design*. Each one is there in light and dark, as the phone is, and has the same
+notes and features:
+
+- **Aujar**: like on your computer. Home has today's reminders, the notes you worked on last and your folders, and **+**
+  has a field for something quick
+- **Colorful**: cards in color, with your folders and labels in a line over them
+- **Paper**: only your words, with everything else behind the button at the top left
+- **Glass**: grouped by day, with the search field at the bottom, near your thumb
 
 What you can do there:
 

@@ -4,7 +4,7 @@
 // Written by `just phone`: another version, other files.
 const VERSION = 'aujar-notes-dev';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'board.js', 'data.js', 'doc.js', 'folder.js',
-    'kept.js', 'native.js', 'pad.js', 'remind.js', 'start.js', 'store.js', 'ui.js', 'icon.png',
+    'kept.js', 'looks.css', 'looks.js', 'native.js', 'pad.js', 'remind.js', 'start.js', 'store.js', 'ui.js', 'icon.png',
     'app.webmanifest', 'notes.js', 'notes_bg.wasm'];
 
 addEventListener('install', event => {

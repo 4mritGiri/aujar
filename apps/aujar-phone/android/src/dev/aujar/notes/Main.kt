@@ -3,11 +3,14 @@ package dev.aujar.notes
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -37,6 +40,7 @@ class Main : Activity() {
     /** Writes go one after the other, beside the page. */
     private val work = Executors.newSingleThreadExecutor()
     private lateinit var page: WebView
+    private lateinit var around: FrameLayout
 
     @Volatile
     private var folder: Folder? = null
@@ -64,7 +68,6 @@ class Main : Activity() {
         }
 
         page = WebView(this).apply {
-            setBackgroundColor(getColor(R.color.back))
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -78,7 +81,8 @@ class Main : Activity() {
             addJavascriptInterface(Phone(), "AujarPhone")
         }
 
-        val around = FrameLayout(this).apply { addView(page) }
+        around = FrameLayout(this).apply { addView(page) }
+        paint(looks.getInt(day, getColor(R.color.back)))
 
         // From Android 15 on the window goes under the bars and the keyboard.
         if (Build.VERSION.SDK_INT >= 35) {
@@ -98,6 +102,22 @@ class Main : Activity() {
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
         }
+    }
+
+    private val looks get() = getSharedPreferences("look", Context.MODE_PRIVATE)
+
+    /** Light and dark have a color each. */
+    private val day get() = when (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) {
+        Configuration.UI_MODE_NIGHT_YES -> "night"
+        else -> "day"
+    }
+
+    /** Give the window the color of the chosen design, also behind the clock. */
+    @Suppress("DEPRECATION")
+    private fun paint(color: Int) {
+        page.setBackgroundColor(color)
+        around.setBackgroundColor(color)
+        window.statusBarColor = color
     }
 
     override fun onDestroy() {
@@ -309,6 +329,17 @@ class Main : Activity() {
             } else {
                 notifyAsked = id
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFY)
+            }
+        }
+
+        /** `#rrggbb`, kept for the next start. */
+        @JavascriptInterface
+        fun paint(color: String) = runOnUiThread {
+            if (color.matches(Regex("#[0-9a-fA-F]{6}"))) {
+                val asked = Color.parseColor(color)
+
+                looks.edit().putInt(day, asked).apply()
+                this@Main.paint(asked)
             }
         }
 

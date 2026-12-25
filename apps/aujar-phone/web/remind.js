@@ -1,7 +1,7 @@
 // Reminders: when a repeated one comes next, telling that one came, and setting one.
 
 import * as native from './native.js';
-import {act, app, now} from './store.js';
+import {act, app, noteOf, now} from './store.js';
 import {button, chip, field, icon, make, say, sheet, when} from './ui.js';
 
 const DAY = 86_400;
@@ -133,6 +133,34 @@ export function plan() {
 export function answer(id) {
     act({do: 'answer', id});
     native.clear(id);
+}
+
+// Done with it, also before it comes: a repeated one waits for its next time.
+export function finish(id) {
+    const {rang, remind, remindAt: at, repeat} = noteOf(id);
+
+    if (rang) {
+        answer(id);
+        app.refresh();
+        say('Done');
+        return;
+    }
+
+    const snoozed = remind !== at;
+    const then = snoozed ? at : repeat && next(repeat, at, Math.max(at, now()));
+    const set = to => act({do: 'remind', id, at: to || null, repeat: to ? repeat : null});
+
+    set(then);
+    native.clear(id);
+    app.refresh();
+    say(then ? `Done. Again ${when(then)}` : 'Done', 'Undo', () => {
+        set(at);
+
+        if (snoozed)
+            act({do: 'snooze', id, until: remind});
+
+        app.refresh();
+    });
 }
 
 export function snooze(id, until) {

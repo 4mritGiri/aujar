@@ -5,6 +5,7 @@ import init from './notes.js';
 import * as board from './board.js';
 import * as data from './data.js';
 import * as doc from './doc.js';
+import * as looks from './looks.js';
 import * as native from './native.js';
 import * as pad from './pad.js';
 import * as remind from './remind.js';
@@ -47,10 +48,16 @@ function show(to) {
     document.body.dataset.view = to.view;
     document.body.style.removeProperty('--tint');
 
-    ({home: showFolder, list: showList, note: showNote, settings: showSettings}[to.view] ?? showFolder)(to);
+    ({home: showFolder, list: showList, folders: showFolder, note: showNote, settings: showSettings}[to.view] ?? showFolder)(to);
 }
 
 function go(to) {
+    // Already there: back to the top.
+    if (Object.keys({...to, ...shown}).every(key => key === 'top' || to[key] === shown[key]) && !query) {
+        scrollTo({top: 0, behavior: 'smooth'});
+        return;
+    }
+
     history.replaceState({...history.state, top: scrollY}, '');
     history.pushState(to, '');
     query = '';
@@ -65,7 +72,7 @@ app.replace = to => {
     shown = to;
 };
 
-const back = () => history.length > 1 && shown.view !== 'home' ? history.back() : go(HOME);
+const back = () => history.length > 1 ? history.back() : go(HOME);
 
 // Something arrived. What someone writes in stays as it is.
 app.refresh = () => {
@@ -123,40 +130,17 @@ window.aujarBack = () => {
     return true;
 };
 
-// ---- The bottom --------------------------------------------------------------------------------
-
-function nav(on) {
-    const due = JSON.parse(app.notes.list(JSON.stringify({place: 'notes', deep: true, only: 'reminders'})))
-        .filter(note => note.rang).length;
-    const tab = (name, text, to, count = 0) => {
-        const made = button(`tab${on === text ? ' on' : ''}`, [icon(name), make('span', '', text),
-            count ? make('em', '', String(count)) : null], () => {
-            if (on !== text)
-                go(to);
-        });
-
-        if (on === text)
-            made.setAttribute('aria-current', 'page');
-
-        return made;
-    };
-
-    return make('nav', '', tab('home', 'Home', HOME), tab('notes', 'All', {view: 'list', place: 'notes'}),
-        tab('bell', 'Reminders', {view: 'list', place: 'notes', only: 'reminders'}, due),
-        tab('settings', 'More', {view: 'settings'}));
-}
+// ---- Making things -----------------------------------------------------------------------------
 
 function plus(folder = '') {
     if (!writable())
         return null;
 
-    const made = button('add', icon('plus'), () => create(folder));
+    const made = button('add', icon(['paper', 'glass'].includes(looks.look()) ? 'pen' : 'plus'), () => create(folder));
 
     made.setAttribute('aria-label', 'New');
     return made;
 }
-
-// ---- Making things -----------------------------------------------------------------------------
 
 app.make = note => {
     const id = act({do: 'add', note});
@@ -173,7 +157,7 @@ function create(folder) {
     const kind = (name, text, kind, more = {}) => [name, text, () => app.make({kind, folder, ...more})];
     const templates = JSON.parse(app.notes.list(JSON.stringify({place: 'notes', folder: 'Templates', deep: true})));
 
-    titled(folder ? `New in ${folder.split('/').at(-1)}` : 'New',
+    const box = titled(folder ? `New in ${folder.split('/').at(-1)}` : 'New',
         kind('notes', 'Note', 'document'),
         ['task', 'Checklist', () => app.make({kind: 'document', folder, text: '- [ ] '})],
         kind('table', 'Database', 'database'), kind('draw', 'Board', 'board'),
@@ -207,6 +191,32 @@ function create(folder) {
                     text: old.text.replaceAll('{{date}}', today)});
             }]))],
         ['open', 'Import files', () => importFiles(folder)]);
+
+    box.classList.add('new');
+
+    if (looks.look() === 'aujar')
+        box.querySelector('h2').after(quick(folder, box));
+}
+
+// A thought that needs no page of its own.
+function quick(folder, box) {
+    const words = field({placeholder: 'Write something quick \u2026', enterKeyHint: 'done'});
+    const form = make('form', '', words);
+
+    words.setAttribute('aria-label', 'Write something quick');
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+
+        const id = words.value.trim() && act({do: 'add', note: {kind: 'document', folder, text: words.value.trim()}});
+
+        box.close();
+
+        if (id) {
+            app.refresh();
+            say('Kept', 'Open', () => go({view: 'note', id}));
+        }
+    });
+    return form;
 }
 
 async function importFiles(folder) {
@@ -261,6 +271,8 @@ function row(note, picked) {
         showPicture(image);
     }
 
+    made.dataset.kind = note.kind;
+
     if (note.color)
         made.style.setProperty('--tint', note.color);
 
@@ -282,29 +294,36 @@ function hold(box, act) {
 }
 
 const wanted = to => JSON.stringify({place: to.place ?? 'notes', folder: to.folder ?? '', query,
-    deep: to.view === 'list' || Boolean(query), label: to.label ?? '', only: to.only ?? '', order: app.prefs.order});
+    deep: to.view === 'list' || Boolean(query) || to.view === 'home' && !to.folder, label: to.label ?? '',
+    only: to.only ?? '', order: app.prefs.order});
 
 function rowsOf(to) {
+    if (to.view === 'home' && !to.folder && !query && !picking && looks.look() === 'aujar')
+        return looks.dashboard(folderCard, (box, id) => hold(box, () => noteMenu(id, true)));
+
     const found = JSON.parse(app.notes.list(wanted(to)));
     const some = found.slice(0, from + ROWS);
     const rows = [];
 
-    if (to.view === 'home' && !query) {
+    // At the root of a design that shows everything, folders have a page of their own.
+    if ((to.folder || to.view === 'folders') && !query) {
         const folders = JSON.parse(app.notes.foldersIn(to.folder));
 
-        rows.push(make('div', 'folders', folders.map(folderCard)));
-        rows.push(make('div', app.prefs.cards ? 'cards-of' : '', some.map(note => row(note, picking))));
+        if (folders.length)
+            rows.push(make('div', 'folders', folders.map(folderCard)));
+
+        if (to.view === 'folders' && folders.length && found.length)
+            rows.push(make('h2', 'part', 'In no folder'));
 
         if (!folders.length && !found.length)
-            rows.push(make('p', 'quiet', to.folder ? 'Nothing in this folder yet' : 'No notes yet. Tap + to write one'));
-    } else {
-        rows.push(make('div', app.prefs.cards ? 'cards-of' : '', some.map(note => row(note, picking))));
-
-        if (!found.length) {
-            rows.push(make('p', 'quiet', query ? 'Nothing matches' : to.place === 'trash' ? 'The Trash is empty'
-                : to.only ? 'No reminders. Set one with the clock in a note' : 'No notes here yet'));
-        }
+            rows.push(make('p', 'quiet', to.folder ? 'Nothing in this folder yet' : 'No folders yet'));
+    } else if (!found.length) {
+        rows.push(make('p', 'quiet', query ? 'Nothing matches' : to.place === 'trash' ? 'The Trash is empty'
+            : to.only ? 'No reminders. Set one with the clock in a note'
+                : to.view === 'home' ? 'No notes yet. Write your first one with the button below' : 'No notes here yet'));
     }
+
+    rows.push(...looks.rows(some, note => row(note, picking)));
 
     if (found.length > some.length) {
         rows.push(button('plain', `Show more (${found.length - some.length} left)`, () => {
@@ -337,20 +356,28 @@ function searchBar(placeholder, to) {
     return search;
 }
 
-function page(top, on, to, ...under) {
+function page({title, placeholder, more, on}, to, ...under) {
     const rows = make('div', '', rowsOf(to));
+    const root = to.view === 'home' && !to.folder;
+    const glass = looks.look() === 'glass';
+    const made = to.place === 'trash' ? null : plus(to.folder);
 
     rows.id = 'rows';
-    main.replaceChildren(...[make('div', 'top', top), banner(), Object.assign(make('div', 'dim'), {id: 'state'}), ...under,
-        rows, picking ? pickBar() : to.place === 'trash' ? null : plus(to.folder), picking ? null : nav(on)].filter(Boolean));
+    main.replaceChildren(...[
+        looks.above({root, title, more, back: round('back', 'Back', back), search: () => searchBar(placeholder, to),
+            view: viewButton(), count: glass && to.view !== 'folders' ? JSON.parse(app.notes.list(wanted(to))).length : null}),
+        banner(), Object.assign(make('div', 'dim'), {id: 'state'}), under, rows,
+        picking ? pickBar() : looks.below(on, made, glass ? searchBar(placeholder, to) : null),
+    ].flat().filter(Boolean));
 }
 
 const viewButton = () => round('sort', 'View', () => titled('View',
-    ['list', 'List', () => setPrefs({cards: false}).then(app.refresh), app.prefs.cards ? '' : 'on'],
-    ['cards', 'Cards', () => setPrefs({cards: true}).then(app.refresh), app.prefs.cards ? 'on' : ''],
+    ['list', 'List', () => setPrefs({layout: 'list'}).then(app.refresh), looks.inCards() ? '' : 'on'],
+    ['cards', 'Cards', () => setPrefs({layout: 'cards'}).then(app.refresh), looks.inCards() ? 'on' : ''],
     ...[['edited', 'Last edited first'], ['created', 'Newest first'], ['title', 'By title']].map(([order, text]) =>
         ['sort', text, () => setPrefs({order}).then(app.refresh), app.prefs.order === order ? 'on' : '']),
-    ['done', 'Choose several', () => choosing()]));
+    ['done', 'Choose several', () => choosing()],
+    ['color', 'Design', looks.chooseLook]));
 
 function showFolder(to) {
     const {folder} = to;
@@ -362,10 +389,10 @@ function showFolder(to) {
         return;
     }
 
-    page([folder ? round('back', 'Back', back) : null,
-        make('div', 'grow', searchBar(folder ? `Search in ${name}` : 'Search notes', to)), viewButton(),
-        folder ? round('more', 'Folder', () => folderMenu(folder)) : null], 'Home', to,
-    folder ? make('h1', 'title', name) : null);
+    page({title: folder ? name : to.view === 'folders' ? 'Folders' : '',
+        placeholder: folder ? `Search in ${name}` : looks.look() === 'aujar' ? 'Search notes, #labels, words' : 'Search notes',
+        more: folder ? round('more', 'Folder', () => folderMenu(folder)) : null,
+        on: folder || to.view === 'folders' ? 'Folders' : 'Home'}, to, to.view === 'home' ? looks.line(folder) : null);
 }
 
 function showList(to) {
@@ -373,10 +400,8 @@ function showList(to) {
     const title = to.label ? `#${to.label}` : to.only ? 'Reminders' : {archive: 'Archive', trash: 'Trash'}[to.place];
     const labels = to.place === 'notes' && !to.only ? app.notes.labels() : [];
 
-    page([title ? round('back', 'Back', back) : null,
-        make('div', 'grow', searchBar(`Search ${names[to.place] ?? 'all notes'}`, to)), viewButton()],
-    to.only ? 'Reminders' : to.place === 'notes' && !to.label ? 'All' : '', to,
-    title ? make('h1', 'title', title) : null,
+    page({title, placeholder: `Search ${to.only ? 'reminders' : names[to.place] ?? 'all notes'}`,
+        on: to.only ? 'Reminders' : to.place === 'notes' && !to.label ? 'Notes' : ''}, to,
     labels.length ? make('div', 'chips', labels.map(label => chip(`#${label}`, () => go(label === to.label
         ? {view: 'list', place: 'notes'} : {view: 'list', place: 'notes', label}), label === to.label))) : null,
     to.place === 'trash' && writable() ? make('div', 'note-bar', 'Deleted for good after 7 days. ',
@@ -458,7 +483,7 @@ function pickBar() {
         });
     };
 
-    return make('div', 'bar', make('span', 'grow dim', `${picking.size} chosen`),
+    return make('div', 'bar picks', make('span', 'grow dim', `${picking.size} chosen`),
         make('div', 'tools', round('folder', 'Move', () => some.length && pickFolder('Move to', '', folder =>
             all(id => ({do: 'folder', id, folder}), 'moved'))),
         round('color', 'Color', () => some.length && colors('', color => all(id => ({do: 'color', id, color}), 'colored'))),
@@ -879,7 +904,8 @@ function showSettings() {
     const others = app.alone ? [] : app.notes.computers();
     const again = () => show(shown);
 
-    main.replaceChildren(...[make('div', 'top', make('h1', 'title grow', 'More')),
+    main.replaceChildren(...[make('div', 'top', round('back', 'Back', back), make('h1', 'title grow', 'Settings')),
+        line('color', 'Design', looks.chooseLook, looks.lookName()),
         line('archive', 'Archive', () => go({view: 'list', place: 'archive'})),
         line('trash', 'Trash', () => go({view: 'list', place: 'trash'})),
         make('h2', '', 'Sync'),
@@ -908,7 +934,7 @@ function showSettings() {
         native.isApp && !native.mayNotify() ? line('bell', 'Allow reminders', () => native.askToNotify().then(again)) : null,
         line('out', app.alone ? 'Delete everything on this phone' : 'Sign out', signOut),
         make('p', 'dim', native.isApp ? 'Reminders come also while the app is closed.'
-            : 'In a browser, reminders come only while this page is open. The Android app shows them always.'), nav('More')].filter(Boolean));
+            : 'In a browser, reminders come only while this page is open. The Android app shows them always.')].filter(Boolean));
 }
 
 async function saveAll() {

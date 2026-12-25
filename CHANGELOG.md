@@ -87,7 +87,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   with tables, sums, equations, graphs and comments, databases, boards, drawings, pictures from the
   camera, folders, templates, earlier versions and reminders. They sync through the folder of your
   computers, or stay on the phone alone. No server, and the Android app cannot use the internet at all.
-  An iPhone can only read. The vault is not on it.
+  An iPhone can only read. The vault is not on it. Four designs to choose from (Aujar,
+  Colorful, Paper, Glass), each in light and dark.
 - **Vault: cards and addresses.** They are kept beside the logins, under Wallet, and filled in on
   checkout pages, also in the frames of payment services after naming whose they are. `pw card` finds
   them. Update every computer that syncs the vault before adding one: older versions cannot open it.

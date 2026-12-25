@@ -14,7 +14,7 @@ export const app = {
     // Changed here and not in the folder yet.
     waiting: false,
     // How the page is to look.
-    prefs: {cards: false, order: 'edited', places: 2, lakh: false},
+    prefs: {layout: '', cards: false, order: 'edited', places: 2, lakh: false},
     // Draw again what is shown, and write down what is being typed. Set by `app.js`.
     refresh() {},
     flush() {},

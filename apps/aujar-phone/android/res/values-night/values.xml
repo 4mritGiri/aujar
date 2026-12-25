@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="back">#101215</color>
+    <color name="back">#0b0d11</color>
     <style name="App" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/back</item>
         <item name="android:statusBarColor">@color/back</item>

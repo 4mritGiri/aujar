@@ -45,6 +45,8 @@ export const writeFile = (path, bytes) => call('write', path, base64(bytes));
 export const askToNotify = () => call('askToNotify');
 export const mayNotify = () => phone?.mayNotify() ?? false;
 export const remind = rows => phone?.remind(JSON.stringify(rows));
+// The color around the page: behind the clock, and at the next start.
+export const paint = color => phone?.paint?.(color);
 export const clear = id => phone?.clear(id);
 export const answers = () => JSON.parse(phone?.answers() ?? '[]');
 export const incoming = () => JSON.parse(phone?.incoming() ?? 'null');

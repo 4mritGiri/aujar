@@ -77,6 +77,32 @@ export function show(note, top) {
     return make('div', 'canvas', paper, open.bar);
 }
 
+// A small picture of a board; `null` when there is nothing on it.
+export function preview(text) {
+    let canvas = null;
+
+    try {
+        canvas = new Canvas(text, now());
+
+        const box = canvas.around('[]');
+        const made = box && drawn(canvas.svg(dark.matches) ?? '');
+
+        if (!made)
+            return null;
+
+        const [left, top, right, bottom] = box;
+
+        made.removeAttribute('width');
+        made.removeAttribute('height');
+        made.setAttribute('viewBox', `${left - 8} ${top - 8} ${right - left + 16} ${bottom - top + 16}`);
+        return made;
+    } catch {
+        return null;
+    } finally {
+        canvas?.free();
+    }
+}
+
 export function leave() {
     if (!open)
         return;

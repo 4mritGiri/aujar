@@ -3,7 +3,7 @@
     <string name="app">Aujar Notes</string>
     <string name="new_note">New note</string>
     <string name="reminders">Reminders</string>
-    <color name="back">#f6f7f9</color>
+    <color name="back">#f6f7fa</color>
     <color name="icon_back">#101215</color>
     <style name="App" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/back</item>

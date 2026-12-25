@@ -70,6 +70,7 @@ const ICONS = {
     sticky: 'M5 5h14v9l-5 5H5zM14 19v-5h5',
     frame: 'M7 3v18M17 3v18M3 7h18M3 17h18',
     erase: 'M9 19l-5-5L14 4l6 6-9 9zM9 19h11',
+    ring: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16',
     calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
     all: 'M5 4h14v4H5zM5 10h14v4H5zM5 16h14v4H5z',
 };
@@ -213,6 +214,7 @@ export function titled(title, ...rows) {
             act();
         })));
 
+    box.classList.add('menu');
     return box;
 }
 
