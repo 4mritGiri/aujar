@@ -1,0 +1,475 @@
+package dev.aujar.notes
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.MediaStore
+import android.util.Base64
+import android.view.WindowInsets
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import java.io.IOException
+import java.util.concurrent.Executors
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * The page of `web/` in a window, with what a page cannot do itself: the sync folder, saving and
+ * sharing, and reminders. The page comes from the app's own files; no address on the web is loaded.
+ */
+class Main : Activity() {
+    /** Writes go one after the other, beside the page. */
+    private val work = Executors.newSingleThreadExecutor()
+    private lateinit var page: WebView
+
+    @Volatile
+    private var folder: Folder? = null
+
+    /** What was sent here, until the page takes it. */
+    private var come = "null"
+
+    private var folderAsked = 0
+    private var saveAsked = 0
+    private var toSave: ByteArray? = null
+    private var notifyAsked = 0
+    private var camera: PermissionRequest? = null
+    private var chosen: ValueCallback<Array<Uri>>? = null
+    private var wantsPicture = false
+    private var wantsSeveral = false
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        folder = Folder.last(this)
+
+        // After a turn of the system the same intent comes again.
+        if (state == null) {
+            take(intent)
+        }
+
+        page = WebView(this).apply {
+            setBackgroundColor(getColor(R.color.back))
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                allowFileAccess = false
+                allowContentAccess = false
+                blockNetworkLoads = true
+                textZoom = 100
+            }
+            webViewClient = Files()
+            webChromeClient = Asks()
+            addJavascriptInterface(Phone(), "AujarPhone")
+        }
+
+        val around = FrameLayout(this).apply { addView(page) }
+
+        // From Android 15 on the window goes under the bars and the keyboard.
+        if (Build.VERSION.SDK_INT >= 35) {
+            around.setOnApplyWindowInsetsListener { view, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+                    or WindowInsets.Type.ime())
+
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                WindowInsets.CONSUMED
+            }
+        }
+
+        setContentView(around)
+        WebView.setWebContentsDebuggingEnabled(applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
+        page.loadUrl("https://$HOST/")
+
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
+        }
+    }
+
+    override fun onDestroy() {
+        work.shutdown()
+        page.destroy()
+        super.onDestroy()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        page.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        page.onResume()
+    }
+
+    @Deprecated("Asked by Android before 13")
+    override fun onBackPressed() = back()
+
+    private fun back() = page.evaluateJavascript("window.aujarBack ? aujarBack() : false") { went ->
+        if (went != "true") {
+            moveTaskToBack(true)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+
+        if (take(intent)) {
+            page.evaluateJavascript("window.aujarCome && aujarCome()", null)
+        }
+    }
+
+    @Synchronized
+    private fun take(intent: Intent): Boolean {
+        val sent = when (intent.action) {
+            Intent.ACTION_SEND -> mapOf("text" to (intent.getStringExtra(Intent.EXTRA_TEXT) ?: ""),
+                "title" to (intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: ""))
+            "dev.aujar.notes.NEW" -> mapOf("text" to "", "title" to "")
+            OPEN -> mapOf("id" to (intent.data?.schemeSpecificPart ?: return false))
+            else -> return false
+        }
+
+        come = JSONObject(sent).toString()
+        return true
+    }
+
+    // ---- The page's files ------------------------------------------------------------------------
+
+    private inner class Files : WebViewClient() {
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
+            // Everything else is on the web, and stays there.
+            if (request.url.host != HOST) {
+                return missing()
+            }
+
+            return try {
+                file(request.url.path.orEmpty().removePrefix("/"))
+            } catch (_: IOException) {
+                missing()
+            }
+        }
+
+        private fun file(path: String): WebResourceResponse {
+            if (path.startsWith("folder/")) {
+                val bytes = folder?.read(path.removePrefix("folder/")) ?: return missing()
+
+                return answer(200, "application/octet-stream", bytes)
+            }
+
+            if (path.startsWith("folder-list/")) {
+                val name = path.removePrefix("folder-list/")
+                val from = folder
+
+                if (from == null || name != "devices" && name != "objects") {
+                    return missing()
+                }
+
+                val rows = from.look(name).values.map { JSONArray(listOf(it.name, it.size, it.changed)) }
+
+                return answer(200, "application/json", JSONArray(rows).toString().toByteArray())
+            }
+
+            val name = path.ifEmpty { "index.html" }
+
+            return answer(200, mime(name), assets.open(name).use { it.readBytes() })
+        }
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val address = request.url
+
+            if (address.host == HOST) {
+                return false
+            }
+
+            val action = when (address.scheme) {
+                "https", "http" -> Intent.ACTION_VIEW
+                "mailto" -> Intent.ACTION_SENDTO
+                "tel" -> Intent.ACTION_DIAL
+                else -> null
+            }
+
+            // A link in a note opens in the browser, when it was tapped.
+            if (action != null && request.hasGesture()) {
+                start(Intent(action, address))
+            }
+
+            return true
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            // Android took its memory: begin again. What was written is kept.
+            recreate()
+            return true
+        }
+    }
+
+    /** With `code` the answer comes to `onActivityResult`. Whether there is an app for it. */
+    private fun start(intent: Intent, code: Int? = null) = try {
+        if (code == null) startActivity(intent) else startActivityForResult(intent, code)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    }
+
+    // ---- What the page asks for ------------------------------------------------------------------
+
+    /** Tell the page how `id` went. */
+    private fun tell(id: Int, value: String, fault: String? = null) {
+        val said = "aujarAnswer($id,${JSONObject.quote(value)},${fault?.let { JSONObject.quote(it) }})"
+
+        runOnUiThread { page.evaluateJavascript(said, null) }
+    }
+
+    /** Do it beside the page, which is told what came out or what went wrong. */
+    private fun later(id: Int, act: () -> String) = work.execute {
+        try {
+            tell(id, act())
+        } catch (fault: Exception) {
+            tell(id, "", (fault.cause ?: fault).message ?: "it did not work")
+        }
+    }
+
+    private fun may(what: String) = checkSelfPermission(what) == PackageManager.PERMISSION_GRANTED
+
+    /** Called from the page, on a thread of its own. */
+    @Suppress("unused")
+    private inner class Phone {
+        @JavascriptInterface
+        fun hasFolder() = folder != null
+
+        @JavascriptInterface
+        fun pickFolder(id: Int) = runOnUiThread {
+            folderAsked = id
+
+            if (!start(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), FOLDER)) {
+                tell(id, "", "This phone has no app to choose folders with")
+            }
+        }
+
+        @JavascriptInterface
+        fun forgetFolder() {
+            folder = null
+            Folder.forget(this@Main)
+        }
+
+        @JavascriptInterface
+        fun write(id: Int, path: String, content: String) = later(id) {
+            val to = folder ?: throw IOException("Choose the sync folder again")
+
+            to.write(path, Base64.decode(content, Base64.DEFAULT))
+            ""
+        }
+
+        @JavascriptInterface
+        fun save(id: Int, name: String, mime: String, content: String) {
+            val bytes = Base64.decode(content, Base64.DEFAULT)
+            val ask = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime)
+                .putExtra(Intent.EXTRA_TITLE, name)
+
+            runOnUiThread {
+                saveAsked = id
+                toSave = bytes
+
+                if (!start(ask, SAVE)) {
+                    toSave = null
+                    tell(id, "", "This phone has no app to save files with")
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun share(title: String, text: String) {
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, title)
+                .putExtra(Intent.EXTRA_TEXT, text)
+
+            runOnUiThread { start(Intent.createChooser(send, null)) }
+        }
+
+        @JavascriptInterface
+        fun mayNotify() = Build.VERSION.SDK_INT < 33 || may(Manifest.permission.POST_NOTIFICATIONS)
+
+        @JavascriptInterface
+        fun askToNotify(id: Int) = runOnUiThread {
+            if (Build.VERSION.SDK_INT < 33 || mayNotify()) {
+                tell(id, "yes")
+            } else {
+                notifyAsked = id
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFY)
+            }
+        }
+
+        @JavascriptInterface
+        fun remind(rows: String) = Bell.set(applicationContext, rows)
+
+        @JavascriptInterface
+        fun clear(id: String) = Bell.clear(applicationContext, id)
+
+        @JavascriptInterface
+        fun answers() = Bell.answers(applicationContext)
+
+        @JavascriptInterface
+        fun incoming() = synchronized(this@Main) { come.also { come = "null" } }
+    }
+
+    // ---- Files and the camera --------------------------------------------------------------------
+
+    private inner class Asks : WebChromeClient() {
+        /** The camera, to read the code of a computer. */
+        override fun onPermissionRequest(request: PermissionRequest) {
+            if (request.resources.any { it != PermissionRequest.RESOURCE_VIDEO_CAPTURE }) {
+                request.deny()
+            } else if (may(Manifest.permission.CAMERA)) {
+                request.grant(request.resources)
+            } else {
+                camera = request
+                requestPermissions(arrayOf(Manifest.permission.CAMERA), SCAN)
+            }
+        }
+
+        override fun onShowFileChooser(view: WebView, then: ValueCallback<Array<Uri>>, ask: FileChooserParams): Boolean {
+            chosen?.onReceiveValue(null)
+            chosen = then
+            wantsPicture = ask.acceptTypes.firstOrNull()?.startsWith("image/") == true
+            wantsSeveral = ask.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+
+            if (wantsPicture && !may(Manifest.permission.CAMERA)
+                && packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+                requestPermissions(arrayOf(Manifest.permission.CAMERA), PHOTO)
+            } else {
+                chooseFiles()
+            }
+
+            return true
+        }
+    }
+
+    private fun chooseFiles() {
+        val files = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(if (wantsPicture) "image/*" else "*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, wantsSeveral)
+        val choose = Intent.createChooser(files, null)
+        val photo = Shots.file(this)
+
+        // So that an old one is not taken for a new one.
+        photo.delete()
+
+        try {
+            if (wantsPicture && may(Manifest.permission.CAMERA) && photo.createNewFile()) {
+                val shoot = Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, Shots.PHOTO)
+                    .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+
+                shoot.clipData = ClipData.newRawUri(null, Shots.PHOTO)
+                choose.putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(shoot))
+            }
+        } catch (_: IOException) {
+            // The phone is full: then only pictures that are there already.
+        }
+
+        if (!start(choose, FILES)) {
+            chosen?.onReceiveValue(null)
+            chosen = null
+        }
+    }
+
+    override fun onRequestPermissionsResult(code: Int, names: Array<String>, results: IntArray) {
+        val yes = results.firstOrNull() == PackageManager.PERMISSION_GRANTED
+
+        when (code) {
+            NOTIFY -> tell(notifyAsked, if (yes) "yes" else "no")
+            PHOTO -> if (chosen != null) chooseFiles()
+            SCAN -> {
+                camera?.let { if (yes) it.grant(it.resources) else it.deny() }
+                camera = null
+            }
+        }
+    }
+
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        val found = data?.data.takeIf { result == RESULT_OK }
+
+        when (code) {
+            FOLDER -> if (found == null) {
+                tell(folderAsked, "left")
+            } else {
+                later(folderAsked) {
+                    val now = Folder.choose(this, found)
+
+                    folder = now ?: folder
+                    if (now == null) "no" else "yes"
+                }
+            }
+            SAVE -> {
+                val bytes = toSave
+
+                toSave = null
+
+                if (found == null || bytes == null) {
+                    tell(saveAsked, "left")
+                } else {
+                    later(saveAsked) {
+                        val out = contentResolver.openOutputStream(found, "wt")
+                            ?: throw IOException("the file cannot be written")
+
+                        out.use { it.write(bytes) }
+                        "yes"
+                    }
+                }
+            }
+            FILES -> {
+                val several = data?.clipData
+                val all = when {
+                    result != RESULT_OK -> emptyList()
+                    several != null -> (0 until several.itemCount).mapNotNull { several.getItemAt(it).uri }
+                    found != null -> listOf(found)
+                    Shots.file(this).length() > 0 -> listOf(Shots.PHOTO)
+                    else -> emptyList()
+                }
+
+                chosen?.onReceiveValue(if (all.isEmpty()) null else all.toTypedArray())
+                chosen = null
+            }
+        }
+    }
+
+    companion object {
+        const val OPEN = "dev.aujar.notes.OPEN"
+
+        /** Android keeps this name for the files of apps: it leads nowhere on the web. */
+        private const val HOST = "appassets.androidplatform.net"
+
+        private const val FOLDER = 1
+        private const val SAVE = 2
+        private const val FILES = 3
+        private const val NOTIFY = 4
+        private const val SCAN = 5
+        private const val PHOTO = 6
+
+        private fun answer(code: Int, mime: String, bytes: ByteArray) = WebResourceResponse(mime,
+            if (mime.startsWith("text/")) "utf-8" else null, code, if (code == 200) "OK" else "Not Found",
+            mapOf("Cache-Control" to "no-store"), bytes.inputStream())
+
+        private fun missing() = answer(404, "text/plain", ByteArray(0))
+
+        private fun mime(name: String) = when (name.substringAfterLast('.')) {
+            "html" -> "text/html"
+            "js" -> "text/javascript"
+            "css" -> "text/css"
+            "png" -> "image/png"
+            "wasm" -> "application/wasm"
+            else -> "application/json"
+        }
+    }
+}

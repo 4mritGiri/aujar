@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build the Android app: the page of `build-phone.sh` in a window (apps/aujar-phone/android). Only the
-# Android SDK and a JDK are needed, no Gradle.
+# Android SDK and a JDK are needed, no Gradle. The Kotlin compiler is loaded once into target/tools, or taken
+# from KOTLIN_HOME.
 #
 # It is signed with the key in AUJAR_KEYSTORE (with AUJAR_KEYSTORE_PASS and AUJAR_KEY_ALIAS), or else with
 # Android's debug key. Android takes an update only when it has the same key as the app it replaces.
@@ -13,13 +14,34 @@ sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
 platform="$sdk/platforms/android-35/android.jar"
 tools="$sdk/build-tools/35.0.0"
 
-for file in "$platform" "$tools/aapt2" "$tools/d8" "$tools/apksigner"; do
+for file in "$platform" "$tools/aapt2" "$tools/lib/d8.jar" "$tools/apksigner"; do
     if [ ! -e "$file" ]; then
         echo "$file is missing. With the SDK's own tool:" >&2
         echo "  sdkmanager 'platforms;android-35' 'build-tools;35.0.0'" >&2
         exit 1
     fi
 done
+
+# Written down here with its checksum, so that every build has the same one.
+kotlin=2.5.0
+kotlin_sum=eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27
+kotlin_home="${KOTLIN_HOME:-$root/target/tools/kotlin-$kotlin/kotlinc}"
+
+if [ ! -e "$kotlin_home/lib/kotlin-compiler.jar" ]; then
+    if [ -n "${KOTLIN_HOME:-}" ]; then
+        echo "There is no Kotlin compiler in $KOTLIN_HOME" >&2
+        exit 1
+    fi
+
+    echo "Loading the Kotlin compiler $kotlin (90 MB, only once)" >&2
+    into="$(dirname "$kotlin_home")"
+    mkdir -p "$into"
+    curl -fsSL -o "$into/compiler.zip" \
+        "https://github.com/JetBrains/kotlin/releases/download/v$kotlin/kotlin-compiler-$kotlin.zip"
+    echo "$kotlin_sum  $into/compiler.zip" | sha256sum --check --quiet
+    unzip -qo "$into/compiler.zip" -d "$into"
+    rm "${into:?}/compiler.zip"
+fi
 
 version="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml")"
 IFS=. read -r major minor patch <<<"$version"
@@ -38,12 +60,17 @@ cp "$work/assets/icon.png" "$work/res/drawable-nodpi/logo.png"
 "$tools/aapt2" link -I "$platform" --manifest "$app/AndroidManifest.xml" -A "$work/assets" \
     --min-sdk-version 26 --target-sdk-version 35 --version-name "$version" \
     --version-code "$((major * 10000 + minor * 100 + patch))" ${AUJAR_DEBUG:+--debug-mode} \
-    --java "$work/gen" -o "$work/app.apk" "$work/res.zip" "$work/logo.zip"
+    --java "$work/gen" --proguard "$work/keep.txt" -o "$work/app.apk" "$work/res.zip" "$work/logo.zip"
 
-find "$app/src" "$work/gen" -name '*.java' -print0 |
-    xargs -0 javac -Xlint:all,-options,-serial -Werror -source 17 -target 17 -classpath "$platform" -d "$work/classes"
-find "$work/classes" -name '*.class' -print0 |
-    xargs -0 "$tools/d8" --release --min-api 26 --lib "$platform" --output "$work/dex"
+find "$work/gen" -name '*.java' -print0 |
+    xargs -0 javac -Xlint:-options -source 17 -target 17 -classpath "$platform" -d "$work/classes"
+"$kotlin_home/bin/kotlinc" -Werror -no-reflect -jvm-target 17 -classpath "$platform:$work/classes" \
+    -d "$work/kotlin.jar" "$app/src"
+jar cMf "$work/numbers.jar" -C "$work/classes" .
+# Only what is used of Kotlin's library goes along.
+java -cp "$tools/lib/d8.jar" com.android.tools.r8.R8 --release --min-api 26 --lib "$platform" \
+    --pg-conf "$work/keep.txt" --pg-conf "$app/keep.txt" --output "$work/dex" \
+    "$work/kotlin.jar" "$work/numbers.jar" "$kotlin_home/lib/kotlin-stdlib.jar"
 jar uf "$work/app.apk" -C "$work/dex" classes.dex
 "$tools/zipalign" -f -p 4 "$work/app.apk" "$work/aligned.apk"
 

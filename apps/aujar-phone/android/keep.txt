@@ -1,0 +1,6 @@
+# For R8, which leaves out what is not used: the page calls these by name.
+-keepclassmembers class dev.aujar.notes.** { @android.webkit.JavascriptInterface <methods>; }
+-keepattributes RuntimeVisibleAnnotations
+-dontobfuscate
+# Only for the compiler, and not in the app.
+-dontwarn org.jetbrains.annotations.**
