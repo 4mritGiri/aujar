@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Aujar Passwords",
   "short_name": "Aujar",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Fills in passwords from the Aujar vault on this computer, suggests strong ones and saves new ones.",
   "homepage_url": "https://github.com/4mritGiri/aujar",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzN4Ro1YWtxs8E3cDyl9GoqmQ03wvVMbWVXyuO0y43H+ehWajIJDQ6VG3SF/G9GKhjPAx9TVNgyW8gEL0longStqFH3Xh3qWtWNrYjbSQzw9VFhX7vZHD6d5LQ0gghxdJxsGar53/OBZJw0SKnF1XigwmtgBrSx71sl45AKj5OG5ZqAFpyMAEmDkb7HwqNj2H5cgAz0ym1mamun4r0m51mEkS5b40i/LNYmtiA3SNVgRjqofWHG/53ybUCEBjhKh0Ybu/Ng0r/R9VYCycY4Y+BDjA/9kSEzPiDFm04i+xHEv96duPENaz07MxoiwwLujaqCfKgl7IzXw2kyxb+jQceQIDAQAB",

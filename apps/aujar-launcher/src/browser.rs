@@ -260,7 +260,7 @@ fn write_extension(folder: &Path) -> Result<PathBuf> {
 
     let packed = folder.with_file_name(PACKED);
 
-    write(&packed, &zip(FILES)?)?;
+    write(&packed, &zip_for_firefox()?)?;
     Ok(packed)
 }
 
@@ -422,6 +422,21 @@ pub fn run(action: BrowserAction) -> Result<()> {
 
 // ---- One file --------------------------------------------------------------------------------
 
+/// The file is for Firefox, which warns about Chromium's `key` in the manifest.
+fn zip_for_firefox() -> Result<Vec<u8>> {
+    let mut manifest: serde_json::Value = serde_json::from_slice(FILES[0].1)?;
+
+    if let Some(manifest) = manifest.as_object_mut() {
+        manifest.remove("key");
+    }
+
+    let manifest = serde_json::to_vec_pretty(&manifest)?;
+    let mut files = FILES.to_vec();
+
+    files[0].1 = &manifest;
+    zip(&files)
+}
+
 fn crc32(bytes: &[u8]) -> u32 {
     !bytes.iter().fold(u32::MAX, |crc, byte| {
         (0..8).fold(crc ^ u32::from(*byte), |crc, _| {
@@ -552,6 +567,16 @@ mod tests {
             FIREFOX_ID
         );
         assert!(background.contains(&format!("'{HOST}'")));
+    }
+
+    #[test]
+    fn firefox_gets_no_key() {
+        let zip = zip_for_firefox().unwrap();
+        let text = String::from_utf8_lossy(&zip);
+
+        assert_eq!(FILES[0].0, "manifest.json");
+        assert!(text.contains(FIREFOX_ID));
+        assert!(!text.contains("\"key\":"));
     }
 
     #[test]

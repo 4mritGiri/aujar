@@ -18,7 +18,10 @@
 
     // --- Fields ------------------------------------------------------------------------------
 
-    const words = field => [field.autocomplete, field.name, field.id, field.placeholder,
+    // As it is written: Firefox leaves out of `field.autocomplete` what it does not know itself.
+    const hint = field => (field.getAttribute('autocomplete') ?? '').toLowerCase();
+    const hasHint = (field, name) => hint(field).split(/\s+/).includes(name);
+    const words = field => [hint(field), field.name, field.id, field.placeholder,
         field.getAttribute('aria-label')].join(' ').toLowerCase();
     const isShown = field => {
         const box = field.getBoundingClientRect();
@@ -31,10 +34,10 @@
     const isPassword = field => field instanceof HTMLInputElement && field.type === 'password';
     const isCode = field => field instanceof HTMLInputElement &&
         ['text', 'tel', 'number', 'password', ''].includes(field.type) &&
-        (field.autocomplete === 'one-time-code' ||
-            /\b(otp|totp|2fa|mfa|one.?time|verification.?code|auth.?code)\b/.test(words(field)));
+        (hasHint(field, 'one-time-code') ||
+            /\b(otp|totp|2fa|mfa|one.?time|verification.?code|auth.?code)\b/.test(`${words(field)} ${field.className}`.toLowerCase()));
     const isName = field => isText(field) && !isCode(field) &&
-        (/\b(username|email|webauthn)\b/.test(field.autocomplete) || field.type === 'email' ||
+        (/\b(username|email|webauthn)\b/.test(hint(field)) || field.type === 'email' ||
             /user|login|e-?mail|account|signin|identifier/.test(words(field)));
 
     // The fields that belong together: a form, or the whole page when there is none.
@@ -53,12 +56,12 @@
 
     // The fields where a password is thought up: of a new account, or a changed one.
     function fresh({passwords, fields}) {
-        const said = passwords.filter(field => field.autocomplete === 'new-password');
+        const said = passwords.filter(field => hasHint(field, 'new-password'));
 
         if (said.length)
             return said;
 
-        const rest = passwords.filter(field => field.autocomplete !== 'current-password' &&
+        const rest = passwords.filter(field => !hasHint(field, 'current-password') &&
             !/current|old/.test(words(field)));
 
         if (passwords.length > 1)
@@ -443,6 +446,10 @@
         if (event.isTrusted && event.composedPath()[0] === near)
             closeList();
     }, true);
+    // A page for a code often goes to its field before this script is there.
+    if (isCode(document.activeElement) && isShown(document.activeElement))
+        offerFor(document.activeElement);
+
     addEventListener('scroll', follow, {capture: true, passive: true});
     addEventListener('resize', follow, {passive: true});
 
@@ -554,7 +561,8 @@
             return false;
 
         const fields = [...document.querySelectorAll('input')].filter(isShown);
-        const field = fields.find(isPassword) ?? fields.find(isName);
+        const field = fields.find(isCode) ?? fields.find(isPassword) ??
+            fields.find(isName);
 
         if (field)
             fill(field, {id: message.id});
