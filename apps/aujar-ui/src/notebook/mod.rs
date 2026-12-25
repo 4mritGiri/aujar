@@ -10,6 +10,7 @@
 //! settings, `overlays` what opens above everything, `when` the times.
 
 mod board;
+mod browsers;
 mod cards;
 mod database;
 mod demo;
@@ -32,9 +33,11 @@ mod page;
 mod panes;
 mod passwords;
 mod picture;
+mod plot;
 mod prefs;
 mod remarks;
 pub(crate) mod reminders;
+mod shell_place;
 pub(crate) mod sticky;
 mod sums;
 mod syncing;
@@ -81,6 +84,8 @@ pub enum Target {
     Note(String),
     Vault,
     VaultItem(String),
+    /// A browser with this name and token wants to use the vault.
+    Browser(String, aujar_vault::Secret),
 }
 
 /// A view in the sidebar.
@@ -195,6 +200,9 @@ enum Confirm {
     /// Of the boards' library: one thing, or all.
     DropStock(usize),
     ClearStock,
+    /// Let a browser use the vault: its name and token.
+    LetIn(String, aujar_vault::Secret),
+    ForgetBrowser(aujar_vault::browser::Browser),
 }
 
 impl Confirm {
@@ -297,6 +305,17 @@ impl Confirm {
                         folder.join(aujar_vault::notes::mirror::NAME).display()
                     ),
                     "Keep a Copy",
+                );
+            }
+            Self::LetIn(name, token) => return (browsers::let_in_question(name, token).1, "Allow"),
+            Self::ForgetBrowser(browser) => {
+                return (
+                    format!(
+                        "Stop {} from using the vault? It has to connect again to fill in \
+                         passwords.",
+                        browser.name
+                    ),
+                    "Remove",
                 );
             }
             Self::LeaveSync => (
@@ -487,6 +506,9 @@ pub struct Notebook {
     taken: Option<cards::Thing>,
     /// Only a note, on the desktop.
     sticky: Option<sticky::Sticky>,
+    plots: plot::Plots,
+    /// The place of the large window: none for one that was popped out.
+    home: Option<shell_place::Home>,
 }
 
 impl Focusable for Notebook {
@@ -589,6 +611,8 @@ impl Notebook {
             carried: None,
             taken: None,
             sticky: None,
+            plots: plot::Plots::default(),
+            home: None,
             settings,
         };
 
@@ -656,6 +680,7 @@ impl Notebook {
         } else {
             // The large window does it.
             self.sync_tick(cx);
+            self.home_tick(window, cx);
         }
 
         let synced = self.sticky.is_none() && self.syncing_tick();
@@ -693,6 +718,7 @@ impl Notebook {
                 self.go(Page::Logins, window, cx);
                 self.open_item(&id, window, cx);
             }
+            Target::Browser(name, token) => self.browser_asks(name, token, window, cx),
         }
 
         window.activate_window();
@@ -1008,7 +1034,7 @@ impl Notebook {
                 self.keep_words(cx);
                 window.focus(&self.focus_handle, cx);
             }
-            TextAreaEvent::Submit if self.confirm.is_some() => self.confirmed(window, cx),
+            TextAreaEvent::Submit if self.confirm.is_some() => self.confirmed_by_key(window, cx),
             TextAreaEvent::Submit if *area == self.search => self.open_first(window, cx),
             TextAreaEvent::Submit if *area == self.over.command => self.run_picked(window, cx),
             TextAreaEvent::Submit if *area == self.over.scrap => self.keep_scrap(cx),
@@ -1210,7 +1236,7 @@ impl Notebook {
                 }
             }
             "escape" => self.escape(window, cx),
-            "enter" if self.confirm.is_some() => self.confirmed(window, cx),
+            "enter" if self.confirm.is_some() => self.confirmed_by_key(window, cx),
             "z" | "y" if self.over_drawing(event) => {
                 let again = event.keystroke.key == "y" || event.keystroke.modifiers.shift;
 
@@ -1291,6 +1317,7 @@ impl Notebook {
             && self.others_may_leave(window, cx)
             && self.may_leave(window, cx)
         {
+            self.keep_home(window);
             window.remove_window();
         }
     }
@@ -1382,6 +1409,13 @@ impl Notebook {
         // Enter and Esc answer the question, not the field that had the focus.
         window.focus(&self.focus_handle, cx);
         cx.notify();
+    }
+
+    /// Enter answers a question, but not one that came by itself while someone was typing.
+    fn confirmed_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.confirm, Some(Confirm::LetIn(..))) {
+            self.confirmed(window, cx);
+        }
     }
 
     fn confirmed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1480,6 +1514,8 @@ impl Notebook {
             Confirm::ClearBoard => self.clear_board(cx),
             Confirm::DropStock(at) => self.drop_stock(Some(at), cx),
             Confirm::ClearStock => self.drop_stock(None, cx),
+            Confirm::LetIn(name, token) => self.let_in(&name, &token),
+            Confirm::ForgetBrowser(browser) => self.forget_browser(&browser),
             Confirm::CloseWithKey if self.host.is_some() => self.drop_part(window, cx),
             Confirm::CloseWithKey => window.remove_window(),
         }
@@ -2106,6 +2142,7 @@ impl Render for Notebook {
             (look.radius - 1.).max(0.)
         };
 
+        self.tidy_plots();
         self.tall = (f32::from(self.room(window).height) - 76.).max(200.);
         self.menu_tall = if self.sticky.is_some() {
             f32::from(window.viewport_size().height) - 16.
@@ -2240,9 +2277,16 @@ pub fn open_window(
     target: Target,
     done: impl FnOnce(Option<WindowHandle<Notebook>>, &mut App) + 'static,
 ) {
+    let kept = shell_place::Kept::load();
+    let bounds = kept.bounds(cx);
+
     open_with(
         cx,
-        move |view, window, cx| view.show(target, window, cx),
+        bounds,
+        move |view, window, cx| {
+            view.settle_home(kept, window, cx);
+            view.show(target, window, cx);
+        },
         done,
     );
 }
@@ -2250,27 +2294,21 @@ pub fn open_window(
 /// Open a window that starts with `start`.
 fn open_with(
     cx: &mut App,
+    bounds: WindowBounds,
     start: impl FnOnce(&mut Notebook, &mut Window, &mut Context<Notebook>) + 'static,
     done: impl FnOnce(Option<WindowHandle<Notebook>>, &mut App) + 'static,
 ) {
     let settings = Settings::load_or_default();
-    let screen = cx
-        .primary_display()
-        .map_or(size(px(1180.), px(760.)), |display| display.bounds().size);
-    let wanted = size(
-        px(1180.).min(screen.width - px(40.)).max(px(680.)),
-        px(760.).min(screen.height - px(80.)).max(px(440.)),
-    );
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, wanted, cx))),
+        window_bounds: Some(bounds),
         titlebar: Some(TitlebarOptions {
-            title: Some("Aujar Notes & Vault".into()),
+            title: Some(shell_place::TITLE.into()),
             appears_transparent: true,
             traffic_light_position: None,
         }),
         window_decorations: Some(WindowDecorations::Client),
         window_background: crate::app::background_for(&settings),
-        window_min_size: Some(size(px(680.), px(440.))),
+        window_min_size: Some(size(px(shell_place::LEAST.0), px(shell_place::LEAST.1))),
         app_id: Some("aujar".into()),
         ..Default::default()
     };

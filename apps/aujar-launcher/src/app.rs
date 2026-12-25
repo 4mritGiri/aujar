@@ -38,6 +38,16 @@ async fn deliver(command: LauncherCommand) -> Result<()> {
 }
 
 pub async fn run() -> Result<()> {
+    // A browser starts it with words of its own.
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+
+    if crate::browser::is_host(&args) {
+        return crate::browser::host().await;
+    }
+
     let cli = Cli::parse();
 
     // Silent unless asked for with -v, RUST_LOG, AUJAR_DEBUG, AUJAR_IPC_TRACE or AUJAR_LOG_FILE,
@@ -172,6 +182,7 @@ pub async fn run() -> Result<()> {
             action: ClipboardAction::Show,
         } => deliver(LauncherCommand::Clipboard).await?,
 
+        Command::Browser { action } => crate::browser::run(action)?,
         Command::Vault => deliver(LauncherCommand::Vault).await?,
         Command::Notes { action: None } => deliver(LauncherCommand::Notes).await?,
         Command::Notes {

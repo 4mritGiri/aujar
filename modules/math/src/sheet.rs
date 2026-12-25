@@ -450,6 +450,11 @@ impl Sheet {
         &self.lines
     }
 
+    /// Every name with its value at the end of the sheet.
+    pub fn names(&self) -> impl Iterator<Item = (String, Value)> + '_ {
+        self.lines.iter().filter_map(|line| line.set.clone())
+    }
+
     pub fn line(&self, at: usize) -> Option<&Line> {
         self.lines.get(at)
     }

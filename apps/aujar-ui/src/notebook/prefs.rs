@@ -1077,7 +1077,7 @@ impl Notebook {
             ),
         ];
 
-        vec![
+        let mut groups = vec![
             self.dim(
                 "Notes and the vault are files on this computer. They leave it only in a sync \
                  folder that you choose, encrypted. \
@@ -1088,7 +1088,10 @@ impl Notebook {
             .into_any_element(),
             self.pref_group("", rows),
             self.pref_group("Passwords", passwords),
-        ]
+        ];
+
+        groups.extend(self.browser_prefs(cx));
+        groups
     }
 
     fn trash_prefs(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {

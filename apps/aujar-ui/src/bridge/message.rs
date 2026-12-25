@@ -69,6 +69,8 @@ pub enum UiMessage {
     NoteRings(String),
     /// Open the Notes & Vault window on a note, a vault entry, ...
     Notebook(crate::notebook::Target),
+    /// A browser asks for something in the vault.
+    Browser(super::Asked),
     /// Open the color editor.
     ColorEditor,
     /// Aujar Snip has the picture of the screen: open the overlay.

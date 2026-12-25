@@ -37,10 +37,10 @@ const TEXT: f32 = 14.;
 const TITLE: f32 = 16.;
 /// GPUI opens a window this much further right on X11: without taking it off, a note would move
 /// at every start.
-const SHIFTED: f32 = if cfg!(target_os = "linux") { 2. } else { 0. };
+pub(super) const SHIFTED: f32 = if cfg!(target_os = "linux") { 2. } else { 0. };
 /// How often GNOME is asked for a window until it is there, and how long between.
-const TRIES: usize = 20;
-const WAIT: Duration = Duration::from_millis(150);
+pub(super) const TRIES: usize = 20;
+pub(super) const WAIT: Duration = Duration::from_millis(150);
 /// GNOME is asked where the note is every so many seconds, while it is used.
 const LOOK: u32 = 3;
 
@@ -79,7 +79,7 @@ fn change(change: impl FnOnce(&mut Stickies) -> std::io::Result<()>) {
 }
 
 /// Whether enough of a window at `at` is on one of `screens` to be seen and dragged.
-fn is_seen(at: (f32, f32), wide: f32, screens: &[Bounds<Pixels>]) -> bool {
+pub(super) fn is_seen(at: (f32, f32), wide: f32, screens: &[Bounds<Pixels>]) -> bool {
     let (left, top) = (px(at.0), px(at.1));
 
     screens.iter().any(|screen| {
@@ -92,7 +92,7 @@ fn is_seen(at: (f32, f32), wide: f32, screens: &[Bounds<Pixels>]) -> bool {
 
 /// Where a window is that was at `before`. Until it is first moved, GPUI says where it was asked to
 /// be and not where it is: see [`SHIFTED`].
-fn moved(before: Option<(f32, f32)>, now: (f32, f32)) -> (f32, f32) {
+pub(super) fn moved(before: Option<(f32, f32)>, now: (f32, f32)) -> (f32, f32) {
     before
         .filter(|before| (before.0 - now.0).abs() <= SHIFTED && before.1 == now.1)
         .unwrap_or(now)

@@ -41,6 +41,7 @@ fn sign(kind: &Kind) -> Result<&'static str, String> {
         Kind::Todo(_) => "icons/checklist.svg",
         Kind::Quote => "icons/quote.svg",
         Kind::Callout(_) => "icons/info.svg",
+        Kind::Code(language) if language == super::plot::CODE => "icons/trend.svg",
         Kind::Code(_) => "icons/code.svg",
         Kind::Math => "icons/sigma.svg",
         Kind::Table => "icons/table.svg",
@@ -78,7 +79,13 @@ impl Notebook {
     }
 
     /// A new block after the one at `at`, ready to be typed in.
-    fn add_block(&mut self, at: usize, block: Block, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn add_block(
+        &mut self,
+        at: usize,
+        block: Block,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(to) = self.doc().map(|doc| {
             if doc.is_folded(at) {
                 doc.under(at).end
@@ -450,6 +457,12 @@ impl Notebook {
                 "Equation",
                 ("icons/sigma.svg", look.bad),
                 Kind::Math,
+                cx,
+            ))
+            .child(row(
+                "Graph",
+                ("icons/trend.svg", look.accent),
+                super::plot::kind(),
                 cx,
             ))
             .into_any_element()

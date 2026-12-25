@@ -3,9 +3,10 @@
 //!
 //! [`lexer`] cuts a line into tokens, [`parser`] makes a tree of them, [`eval`] works it out,
 //! and [`sheet`] does that for a whole note from top to bottom, again only for lines whose
-//! words or numbers changed. Nothing here knows how it is shown.
+//! words or numbers changed. [`graph`] draws equations with `x` and `y`. Nothing here knows how it is shown.
 
 pub mod eval;
+pub mod graph;
 pub mod lexer;
 pub mod parser;
 pub mod sheet;

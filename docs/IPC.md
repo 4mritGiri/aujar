@@ -28,6 +28,12 @@ Requests are limited to 64 KB and must arrive within 5 seconds of connecting.
 - `Version` asks the daemon which versions it speaks. Older daemons answer it with
   `Error`; treat that as "v1 only". `aujar doctor` prints the result.
 
+## Beside it: browsers
+
+Browsers do not talk to the daemon. `aujar`, started by a browser, passes one JSON line to the window's
+own socket, `aujar-browser.sock` beside the daemon's (a pipe ending in `-browser` on Windows), and gets
+one line back, so passwords never reach subscribers of the daemon. See `modules/vault/src/browser.rs`.
+
 ## Request / response
 
 One request per connection, one response, then the daemon closes it.

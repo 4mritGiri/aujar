@@ -7,11 +7,13 @@
 //!   is no way to recover it.
 //! * [`import`]: passwords from a browser's or another manager's CSV export.
 
+pub mod browser;
 pub mod disk;
 pub mod generate;
 pub mod import;
 pub mod notes;
 pub mod secret;
+pub mod site;
 pub mod totp;
 pub mod vault;
 
@@ -50,6 +52,16 @@ pub fn stash_path() -> std::path::PathBuf {
 /// Where the sticky notes are on the desktop.
 pub fn stickies_path() -> std::path::PathBuf {
     data_dir().join("notes").join("stickies.json")
+}
+
+/// Where the notes window was, and how large.
+pub fn window_path() -> std::path::PathBuf {
+    data_dir().join("notes").join("window.json")
+}
+
+/// The browsers that may fill in passwords.
+pub fn browsers_path() -> std::path::PathBuf {
+    data_dir().join("vault").join("browsers.json")
 }
 
 /// The vault file.

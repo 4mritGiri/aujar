@@ -86,6 +86,11 @@ pub fn change<T>(change: impl FnOnce(&mut Vault) -> Result<T, VaultError>) -> Re
     })
 }
 
+/// Work with the vault, if it is unlocked, without counting that as using it.
+pub fn with<T>(work: impl FnOnce(&mut Vault) -> T) -> Option<T> {
+    SESSION.with_borrow_mut(|session| session.as_mut().map(|session| work(&mut session.vault)))
+}
+
 fn is_idle(used: u64, now: u64, minutes: u32) -> bool {
     // A clock set back would otherwise keep it open until it catches up.
     now < used || now - used >= u64::from(minutes) * 60

@@ -130,6 +130,11 @@ pub async fn run(auto: bool) -> Result<()> {
         }
     }
 
+    // Nothing where browsers were never set up.
+    if one_time && let Err(error) = crate::browser::refresh() {
+        report.push("Browsers", State::NeedsYou, format!("{error:#}"));
+    }
+
     if running {
         check_shortcuts(&mut report, os).await;
     }

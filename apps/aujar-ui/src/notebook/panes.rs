@@ -376,8 +376,11 @@ impl Notebook {
             return;
         }
 
+        let bounds = super::shell_place::Kept::default().bounds(cx);
+
         super::open_with(
             cx,
+            bounds,
             move |view, window, cx| view.start_with(vec![tab], 0, window, cx),
             |_, _| (),
         );

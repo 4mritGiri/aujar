@@ -1,7 +1,7 @@
 //! What opens above the window: the command palette, the map of links, the password generator,
 //! the shortcuts, the stash, the menu of `/`, questions, messages, and the cover.
 
-use super::{Confirm, Notebook, feed::EntryKind, look::corners, page::TURNS, prefs::Section};
+use super::{Confirm, Notebook, feed::EntryKind, look::corners, page::turns, prefs::Section};
 use crate::{
     support::{text::first_chars, vault_session},
     text_area::TextArea,
@@ -356,7 +356,7 @@ const TODAY: (&str, &str, Act) = ("Today's date", "icons/clock.svg", |this, wind
     this.format(window, cx, |text, cx| text.insert(&today, cx));
 });
 
-/// What `/` offers in a document, after what a block turns into ([`TURNS`]).
+/// What `/` offers in a document, after what a block turns into ([`turns`]).
 const SLASH_PAGE: [(&str, &str, Act); 6] = [
     ("Table", "icons/table.svg", |this, window, cx| {
         this.put_block(Block::table(3, 2), window, cx);
@@ -401,8 +401,7 @@ fn slash_rows(query: &str, page: bool) -> Vec<Offer> {
     let query = query.to_lowercase();
     let act = |(name, icon, act): (&'static str, &'static str, Act)| Offer::Do(name, icon, act);
     let mut rows: Vec<Offer> = if page {
-        TURNS
-            .into_iter()
+        turns()
             .map(|(name, icon, kind)| Offer::Turn(name, icon, kind))
             .chain(SLASH_PAGE.into_iter().map(act))
             .collect()
@@ -1353,6 +1352,7 @@ impl Notebook {
                 },
                 None,
             ),
+            Confirm::LetIn(name, token) => (super::browsers::let_in_question(name, token).0, None),
             _ => return None,
         })
     }
@@ -1370,6 +1370,11 @@ impl Notebook {
             None => question,
         };
         let titled = title.is_some();
+        let yes = if matches!(confirm, Confirm::LetIn(..)) {
+            self.button("yes", verb, true)
+        } else {
+            self.delete_button("yes", verb)
+        };
 
         Some(
             self.raised(14.)
@@ -1411,7 +1416,7 @@ impl Notebook {
                                 cx.notify();
                             },
                         )))
-                        .child(self.delete_button("yes", verb).on_click(
+                        .child(yes.on_click(
                             cx.listener(|this, _, window, cx| this.confirmed(window, cx)),
                         )),
                 )

@@ -406,6 +406,14 @@ fn options(notes: &Choices) -> Options {
 }
 
 impl Notebook {
+    /// The names in the open note that have a value, for its graphs.
+    pub(super) fn sum_names(&self) -> Vec<(String, aujar_math::Value)> {
+        self.form
+            .as_ref()
+            .map(|form| form.worked.sheet.names().collect())
+            .unwrap_or_default()
+    }
+
     /// Work out the sums of the open note. After an edit (`typed`) the answers written in the
     /// text follow what was changed, and a long note waits for a pause.
     pub(super) fn work_out(&mut self, typed: bool, cx: &mut Context<Self>) {

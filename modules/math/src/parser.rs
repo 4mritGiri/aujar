@@ -152,6 +152,10 @@ fn many(name: &str) -> Option<Many> {
     })
 }
 
+pub(crate) fn is_function(name: &str) -> bool {
+    function(name).is_some() || many(name).is_some()
+}
+
 /// Whether `name` is of the numbers above it.
 pub fn is_run(name: &str) -> bool {
     many(name).is_some_and(|many| !matches!(many, Many::Least | Many::Most))

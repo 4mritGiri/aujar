@@ -7,7 +7,7 @@ pub enum Token {
     Number(f64),
     /// In lower case.
     Word(String),
-    /// `+ - * / ^ ( ) % , : = °`, or a sign that no sum has.
+    /// `+ - * / ^ ( ) % , : = ° |`, or a sign that no sum has.
     Sign(char),
 }
 
@@ -121,70 +121,71 @@ pub fn lex(text: &str) -> Vec<Lexed> {
     while let Some(&(_, c)) = chars.get(at) {
         let next = chars.get(at + 1).map(|(_, c)| *c);
         let from = at;
-        let token =
-            if digit(c).is_some() || (c == '.' && next.is_some_and(|next| digit(next).is_some())) {
-                at = number_end(&chars, at, !open.last().copied().unwrap_or_default());
+        let token = if digit(c).is_some()
+            || (c == '.' && next.is_some_and(|next| digit(next).is_some()))
+        {
+            at = number_end(&chars, at, !open.last().copied().unwrap_or_default());
 
-                let written: String = chars[from..at]
-                    .iter()
-                    .filter(|(_, c)| *c != ',')
-                    .map(|(_, c)| digit(*c).unwrap_or(*c))
-                    .collect();
+            let written: String = chars[from..at]
+                .iter()
+                .filter(|(_, c)| *c != ',')
+                .map(|(_, c)| digit(*c).unwrap_or(*c))
+                .collect();
 
-                match written.parse() {
-                    Ok(number) => Token::Number(number),
-                    Err(_) => Token::Sign(OTHER),
-                }
-            } else if is_word(c) || (c == '°' && next.is_some_and(|next| "CcFf".contains(next))) {
+            match written.parse() {
+                Ok(number) => Token::Number(number),
+                Err(_) => Token::Sign(OTHER),
+            }
+        } else if is_word(c) || (c == '°' && next.is_some_and(|next| "CcFf".contains(next))) {
+            at += 1;
+
+            while chars.get(at).is_some_and(|(_, c)| is_word(*c)) {
                 at += 1;
+            }
 
-                while chars.get(at).is_some_and(|(_, c)| is_word(*c)) {
-                    at += 1;
+            Token::Word(text[place(from)..place(at)].to_lowercase())
+        } else if matches!(c, '=' | '<' | '>' | '!' | ':' | '~') && next == Some('=')
+            || c == '=' && next == Some('>')
+        {
+            at += 2;
+            Token::Sign(OTHER)
+        } else if c == '*' && next == Some('*') {
+            // Bold: not a part of the sum.
+            at += 2;
+            continue;
+        } else {
+            at += 1;
+
+            match c {
+                ' ' | '\t' | '\u{a0}' | '`' | '$' | '€' | '£' | '¥' | '₹' => continue,
+                '×' | '·' | '∙' => Token::Sign('*'),
+                '÷' => Token::Sign('/'),
+                '−' => Token::Sign('-'),
+                '√' => Token::Word("sqrt".to_owned()),
+                '²' | '³' => {
+                    out.push(Lexed {
+                        token: Token::Sign('^'),
+                        range: place(from)..place(from),
+                    });
+                    Token::Number(if c == '²' { 2. } else { 3. })
                 }
+                '(' => {
+                    let many = out
+                        .last()
+                        .and_then(Lexed::word)
+                        .is_some_and(|word| MANY.contains(&word));
 
-                Token::Word(text[place(from)..place(at)].to_lowercase())
-            } else if matches!(c, '=' | '<' | '>' | '!' | ':' | '~') && next == Some('=')
-                || c == '=' && next == Some('>')
-            {
-                at += 2;
-                Token::Sign(OTHER)
-            } else if c == '*' && next == Some('*') {
-                // Bold: not a part of the sum.
-                at += 2;
-                continue;
-            } else {
-                at += 1;
-
-                match c {
-                    ' ' | '\t' | '\u{a0}' | '`' | '$' | '€' | '£' | '¥' | '₹' => continue,
-                    '×' | '·' | '∙' => Token::Sign('*'),
-                    '÷' => Token::Sign('/'),
-                    '−' => Token::Sign('-'),
-                    '√' => Token::Word("sqrt".to_owned()),
-                    '²' | '³' => {
-                        out.push(Lexed {
-                            token: Token::Sign('^'),
-                            range: place(from)..place(from),
-                        });
-                        Token::Number(if c == '²' { 2. } else { 3. })
-                    }
-                    '(' => {
-                        let many = out
-                            .last()
-                            .and_then(Lexed::word)
-                            .is_some_and(|word| MANY.contains(&word));
-
-                        open.push(many);
-                        Token::Sign(c)
-                    }
-                    ')' => {
-                        open.pop();
-                        Token::Sign(c)
-                    }
-                    '+' | '-' | '*' | '/' | '^' | '%' | ',' | ':' | '=' | '°' => Token::Sign(c),
-                    _ => Token::Sign(OTHER),
+                    open.push(many);
+                    Token::Sign(c)
                 }
-            };
+                ')' => {
+                    open.pop();
+                    Token::Sign(c)
+                }
+                '+' | '-' | '*' | '/' | '^' | '%' | ',' | ':' | '=' | '°' | '|' => Token::Sign(c),
+                _ => Token::Sign(OTHER),
+            }
+        };
 
         out.push(Lexed {
             token,

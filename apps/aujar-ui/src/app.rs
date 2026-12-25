@@ -455,6 +455,72 @@ fn show_notebook(cx: &mut App, shared: &SharedState, state: &mut UiState, target
     });
 }
 
+/// What a browser gets for its question. See `aujar_vault::browser`.
+fn answer_browser(
+    cx: &mut App,
+    shared: &SharedState,
+    state: &mut UiState,
+    message: aujar_vault::browser::Message,
+) -> aujar_vault::browser::Answer {
+    use crate::support::{time::now_secs, vault_session};
+    use aujar_vault::browser::{Answer, Ask, Browsers, code_of};
+
+    let aujar_vault::browser::Message { token, ask } = message;
+    let known = match Browsers::open(&aujar_vault::browsers_path()) {
+        Ok(browsers) => browsers.knows(&token),
+        Err(error) => {
+            tracing::warn!(%error, "the list of browsers could not be read");
+            return Answer::error("Aujar's list of browsers could not be read");
+        }
+    };
+
+    match &ask {
+        Ask::Hello { .. } if known => return Answer::Ready,
+        Ask::Hello { name } => {
+            let code = code_of(&token);
+
+            show_notebook(
+                cx,
+                shared,
+                state,
+                Target::Browser(name.clone(), token.clone()),
+            );
+            return Answer::Waiting { code };
+        }
+        _ if !known => return Answer::Stranger,
+        Ask::Open => {
+            show_notebook(cx, shared, state, Target::Vault);
+            return Answer::Ready;
+        }
+        Ask::New => {
+            return match aujar_vault::generate::password(20, true) {
+                Ok(password) => Answer::Password { password },
+                Err(error) => Answer::error(error.to_string()),
+            };
+        }
+        _ if !vault_session::exists() => return Answer::None,
+        _ if !vault_session::is_unlocked() => return Answer::Locked,
+        _ => {}
+    }
+
+    // Looking whether a page has an entry happens by itself: that is no use of the vault.
+    if !matches!(ask, Ask::Find { .. } | Ask::Known { .. }) {
+        vault_session::touch();
+    }
+
+    vault_session::refresh();
+
+    let saves = matches!(ask, Ask::Save { .. });
+    let answer = vault_session::with(|vault| aujar_vault::browser::answer(vault, &ask, now_secs()))
+        .unwrap_or(Answer::Locked);
+
+    if saves && let Some(notebook) = &state.notebook {
+        let _ = notebook.update(cx, |_, _, cx| cx.notify());
+    }
+
+    answer
+}
+
 /// How often reminders are looked at, and whether the vault should lock itself.
 const KEEPER_EVERY: Duration = Duration::from_secs(10);
 
@@ -590,6 +656,12 @@ fn handle_message(
         }
         UiMessage::NoteRings(id) => crate::notebook::sticky::ring(cx, id),
         UiMessage::Notebook(target) => show_notebook(cx, shared, state, target),
+        UiMessage::Browser(asked) => {
+            let answer = answer_browser(cx, shared, state, asked.message);
+
+            // Not wanted any more: the browser was closed.
+            let _ = asked.answer.try_send(answer);
+        }
         UiMessage::Launcher(LauncherCommand::Settings) => {
             show_settings(cx, shared, state, requests, None)
         }

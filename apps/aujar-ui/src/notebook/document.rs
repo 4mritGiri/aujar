@@ -323,6 +323,7 @@ impl Notebook {
             Kind::Todo(_) => ("To-do".to_owned(), true),
             Kind::Quote => ("Quote".to_owned(), false),
             Kind::Callout(_) => ("Good to know\u{2026}".to_owned(), false),
+            Kind::Code(language) if language == super::plot::CODE => ("y = x^2".to_owned(), false),
             Kind::Code(_) => ("Code".to_owned(), false),
             Kind::Math => ("e = mc^2".to_owned(), false),
             Kind::File { .. } | Kind::Table => ("Caption".to_owned(), true),

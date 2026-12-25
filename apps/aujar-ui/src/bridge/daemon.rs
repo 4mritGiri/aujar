@@ -240,6 +240,7 @@ pub fn spawn_bridge(
 
         runtime.block_on(async move {
             tokio::spawn(serve_requests(socket.clone(), tx.clone(), requests));
+            tokio::spawn(super::browser::serve(tx.clone()));
 
             // A daemon that is down would otherwise be reported every second: say each
             // distinct failure once, and keep the repeats at debug level.

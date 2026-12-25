@@ -77,6 +77,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   A QR code connects the next computer without typing the password. The vault can go along too, if
   you turn that on: it stays encrypted with the master password, and changes made on two computers
   are put together once it is unlocked.
+- **Passwords in browsers.** Firefox, Chrome, Chromium, Brave, Edge and Vivaldi can use the vault as
+  their password manager: logins are suggested under the fields of their website, one-time codes too, a
+  strong password where a new one is asked for, and new or changed ones can be saved. Set it up in
+  Settings › Vault & Privacy, or with `aujar browser install`; each browser is let in once, by
+  comparing a code. Firefox keeps the extension only until it is closed, unless it is signed by Mozilla.
+- **Notes: graphs of equations.** `/graph` in a document draws `y = x^2`, `x^2 + y^2 = 9`, points and
+  more, with names from the sums above. Drag to move, Ctrl+wheel to zoom, and read the values under
+  the mouse. Equations and lines like `y = x^2` offer to be drawn.
+- **Notes & Vault opens where it was.** The window keeps its size and place (on Wayland the place only
+  on GNOME, with Aujar's extension).
 - **Google Keep: pictures, drawings and recordings come along.** They stand over the text of their
   note. Import the same Takeout folder again to give them to notes imported before. An export in
   several parts can be imported at once.

@@ -47,7 +47,7 @@ const LANGUAGES: [&str; 20] = [
 ];
 
 /// What the menus turn a block into.
-pub(super) const TURNS: [(&str, &str, Kind); 11] = [
+const TURNS: [(&str, &str, Kind); 11] = [
     ("Text", "icons/type.svg", Kind::Text),
     ("Heading 1", "icons/heading.svg", Kind::Heading(1)),
     ("Heading 2", "icons/heading.svg", Kind::Heading(2)),
@@ -60,6 +60,13 @@ pub(super) const TURNS: [(&str, &str, Kind); 11] = [
     ("Code", "icons/code.svg", Kind::Code(String::new())),
     ("Equation", "icons/sigma.svg", Kind::Math),
 ];
+
+/// The same with a graph, whose kind no constant can hold.
+pub(super) fn turns() -> impl Iterator<Item = (&'static str, &'static str, Kind)> {
+    TURNS
+        .into_iter()
+        .chain([("Graph", "icons/trend.svg", super::plot::kind())])
+}
 
 /// A block carried with the mouse.
 pub(super) struct Carried(pub(super) usize);
@@ -302,6 +309,12 @@ impl Notebook {
         };
 
         match &piece.kind {
+            Kind::Text if super::plot::offers(piece.area.read(cx).text()) => div()
+                .w_full()
+                .flex()
+                .child(area().flex_1().min_w_0())
+                .child(self.plot_offer(at, cx))
+                .into_any_element(),
             Kind::Text | Kind::Heading(_) => area().w_full().into_any_element(),
             Kind::Bullet => marker(
                 div()
@@ -365,6 +378,9 @@ impl Notebook {
                     .child(area())
                     .into_any_element()
             }
+            Kind::Code(language) if language == super::plot::CODE => {
+                self.graph_block(at, piece, cx)
+            }
             Kind::Code(language) => {
                 let open = doc.open == Some(Open::Language(at));
 
@@ -375,7 +391,17 @@ impl Notebook {
                 .px_3()
                 .py_2()
                 .bg(rgba(look.fill))
+                .relative()
                 .child(self.math_or_field(piece, window, cx))
+                .when(super::plot::offers(piece.area.read(cx).text()), |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .right(px(6.))
+                            .top(px(6.))
+                            .child(self.plot_offer(at, cx)),
+                    )
+                })
                 .into_any_element(),
             Kind::Table => self.table_block(at, (piece, group), doc, window, cx),
             Kind::Rule => div()
@@ -539,8 +565,7 @@ impl Notebook {
     }
 
     fn turn_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        TURNS
-            .into_iter()
+        turns()
             .map(|(label, icon, kind)| {
                 self.menu_row(label, Some(icon), label)
                     .on_click(cx.listener(move |this, _, window, cx| this.turn(&kind, window, cx)))

@@ -8,6 +8,7 @@ mod app;
 mod autostart;
 mod awake;
 mod backup;
+mod browser;
 mod cli;
 mod clipboard;
 mod doctor;

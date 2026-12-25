@@ -261,6 +261,21 @@ pub enum SyncAction {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum BrowserAction {
+    /// Let the browsers here reach Aujar, and write the extension to add to them.
+    Install,
+
+    /// Undo `install`.
+    Remove,
+
+    /// Say whether it is set up, and which browsers were let in.
+    Status,
+
+    /// Write only the extension: into FOLDER, and as one file beside it.
+    Extension { folder: std::path::PathBuf },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum ExtensionAction {
     /// Copy the extension into your GNOME Shell extensions and enable it.
     Install,
@@ -349,6 +364,12 @@ pub enum Command {
 
     /// Open the encrypted vault (passwords and private notes) in the Aujar UI.
     Vault,
+
+    /// Fill in passwords of the vault in Firefox, Chrome, Chromium, Brave, Edge and Vivaldi.
+    Browser {
+        #[command(subcommand)]
+        action: BrowserAction,
+    },
 
     /// Show, hide or toggle the launcher UI. Bind this to a keyboard shortcut.
     Launcher {

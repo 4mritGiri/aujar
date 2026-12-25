@@ -79,6 +79,9 @@ Over the cards are **+** for something new, the view (folders, list or cards) an
 - **Add the Demo Folders** (on Home) puts in a folder **Demo** with sixteen small collections, to
   look around in. Delete that one folder to be rid of them
 
+The window opens where it was, and as large. On Wayland only GNOME, with Aujar's extension, lets it
+choose the place; elsewhere it has its size.
+
 **Tabs** are along the top: Ctrl+T or Ctrl+click on a card opens one, Ctrl+Tab goes to the next,
 Ctrl+W or a middle click closes one. They are not kept when the window closes. Drag a tab to put it
 elsewhere; its right-click menu pins it, closes others, or opens it in a window of its own.
@@ -239,6 +242,24 @@ a soft color:
   Names like `B2` stay as they are when rows are added or moved; `=sum` and column names go along.
 - In an exported file or on the clipboard, formulas and sums are as you wrote them.
 
+### Graphs
+
+In a document, `/graph` (or **+** › Graph) makes a graph of what you write in it, one thing per line:
+
+| You write | It draws |
+| --- | --- |
+| `y = x^2 - 3`, or only `sin(x)` | a curve |
+| `x = 2` | an upright line |
+| `x^2 + y^2 = 9` | a circle, and other curves of x and y |
+| `(1, 2), (3, 5)` | points |
+| `k = 2`, then `y = k * x` | a curve with a value of its own; names from the sums above work too |
+| `x: -5 .. 5`, `y: 0 .. 10` | nothing: they say which part to show |
+
+- Under a line such as `y = x^2` and under an equation block stands an offer to draw it
+- Drag it to look elsewhere, zoom with Ctrl+wheel or **+** and **−**, and go back with the button beside
+  them. With the mouse on it you read the values of each curve
+- In an exported file it is a code block named `graph`, with your lines in it
+
 ### Boards
 
 Shapes, arrows, lines, drawings, text, sticky notes, pictures and frames, as if drawn by hand. Each
@@ -380,10 +401,50 @@ boards as `.excalidraw`, and the pictures.
   this computer; nothing is sent anywhere, and it does not know which passwords have leaked.
 - While the vault is locked the list cannot show its entries: their names are encrypted too.
 - Secrets are hidden while another window has the focus.
+- **In browsers** it suggests, fills in and saves passwords: see [below](#passwords-in-browsers).
 - **Import**: a CSV exported from a browser or another password manager. Aujar offers to delete that
   file afterwards, because it is not encrypted. **Export** writes such a file, after asking.
 
 Lock time and clipboard time are settings: see `[vault]` in [SETTINGS](SETTINGS.md).
+
+### Passwords in browsers
+
+Aujar works as the password manager of Firefox, Chrome, Chromium, Brave, Edge and Vivaldi:
+
+- Click into the field for a user name or password: the logins of that website stand under it. A click,
+  or the arrow keys and Enter, fills one in. A field for a one-time code is filled the same way
+- Where a new password is asked for it suggests a strong one
+- After you sign in with something the vault does not have, it asks whether to save or change it
+- The extension's button lists the logins of the open page
+
+Nothing is filled in by itself. While the vault is locked the field offers **Unlock Aujar**. Aujar has to
+be running.
+
+**To set it up:**
+
+1. Settings › Vault & Privacy › Browsers › **Set Up**, or `aujar browser install`
+2. Add the extension to the browser.
+   - *Chrome, Chromium, Brave, Edge, Vivaldi*: open `chrome://extensions`, turn on Developer mode,
+     choose **Load unpacked** and the folder `~/.local/share/aujar/browser-extension`
+   - *Firefox*: open `about:debugging`, **This Firefox**, **Load Temporary Add-on**, and choose
+     `~/.local/share/aujar/aujar-passwords.xpi`. It is gone when Firefox closes, see below
+3. Click its button in the browser, then **Connect**. Aujar and the browser show a code; allow it if
+   they are the same
+
+Turn off the browser's own password manager, or both will offer something.
+
+**To keep it in Firefox**, the file has to be signed by Mozilla, and Aujar's is not yet. Until then, load it
+again after a restart, or use Firefox Developer Edition or ESR, which can be told to take unsigned
+add-ons (`xpinstall.signatures.required` in `about:config`).
+
+A browser from Flatpak cannot start Aujar and so cannot be connected. Firefox from Snap may ask
+whether the extension may start a program.
+
+**Remove…** beside a browser in the settings shuts it out; `aujar browser remove` undoes the set-up.
+
+A login is offered on its own website and its subdomains, never on another one, and not in a frame of
+another website. How a browser is let in, and what this cannot protect from, is in the
+[threat model](THREAT_MODEL.md).
 
 ## Where it is kept
 
@@ -394,8 +455,10 @@ Lock time and clipboard time are settings: see `[vault]` in [SETTINGS](SETTINGS.
 | Pictures and files in notes | `~/.local/share/aujar/notes/files/` | No |
 | Stash | `~/.local/share/aujar/notes/stash.json` | No |
 | Which notes are on the desktop, and where | `~/.local/share/aujar/notes/stickies.json` | No |
+| Where the window was, and its size | `~/.local/share/aujar/notes/window.json` | No |
 | How sync is set up, with its key | `~/.local/share/aujar/notes/sync.json` | No |
 | Vault | `~/.local/share/aujar/vault/vault` | Yes |
+| Browsers that were let in (hashes, no keys) | `~/.local/share/aujar/vault/browsers.json` | No |
 
 `%APPDATA%\aujar` on Windows. All are readable only by you. Put private text in the vault: a note
 can be moved there with the shield button. Nothing leaves this computer unless you choose a folder
