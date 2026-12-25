@@ -5,6 +5,7 @@
 //! `pad` the open note and its drawing, `document`, `page`, `handle`, `grid` and `picture` a note
 //! shown as a page, `tabs`, `panes` and `layout` the tabs, the parts of the window and those of their own,
 //! `moving` the dialog that asks where to, `sticky` a note alone on the desktop,
+//! `reminders` what comes of them,
 //! `board` the boards, `passwords` the vault, `tree` the folders in the sidebar, `prefs` the
 //! settings, `overlays` what opens above everything, `when` the times.
 
@@ -33,6 +34,7 @@ mod passwords;
 mod picture;
 mod prefs;
 mod remarks;
+pub(crate) mod reminders;
 pub(crate) mod sticky;
 mod sums;
 mod tabs;

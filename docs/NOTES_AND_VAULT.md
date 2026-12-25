@@ -178,7 +178,14 @@ Notes and folders in a folder named **Templates** are offered under New ▾; `{{
 - **Sketch pad**: pen, highlighter, eraser, shapes, arrows and text. Drag its lower edge to resize
   it; export it as a PNG.
 - **Reminders** (the clock under a note): `2h`, `18:30`, `tomorrow 9am`, `2026-12-24 18:00`. They
-  come as a notification while Aujar's daemon runs.
+  can repeat: type `every day 9am`, `every mon, wed 18:00`, `weekdays 8am`, `every 2 weeks` or
+  `2026-12-31 9am every month`, or choose Daily, Weekdays, Weekly, Monthly or Yearly once a time is
+  set. A month without a 31st uses its last day. They come while Aujar runs; those missed come
+  once when it starts.
+- **When a reminder comes**, the notification has *Done*, *In 10 minutes* and *In 1 hour* on Linux.
+  On Windows and macOS, and on desktops without such buttons, the note comes up on the desktop
+  with them. Until you answer, the note has the buttons too, with *Tomorrow*, and stands first
+  under Reminders. Putting one off does not move the next ones.
 - Deleted items stay in the Trash for 7 days.
 
 ### On the desktop

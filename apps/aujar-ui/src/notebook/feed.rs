@@ -91,6 +91,8 @@ pub(super) struct Entry {
     checks: (usize, usize),
     pub color: Color,
     badge: Option<&'static str>,
+    /// Its reminder, and whether that came already.
+    remind: Option<(String, bool)>,
     pub icon: &'static str,
 }
 
@@ -224,6 +226,7 @@ fn note_entry(note: &Note) -> Entry {
         ),
         color: note.color,
         badge: None,
+        remind: super::reminders::said(note, now_secs()).map(|said| (said, note.rang.is_some())),
         icon: super::notes::kind_icon(note.kind),
     }
 }
@@ -456,7 +459,7 @@ impl Notebook {
             }
 
             counts.pinned += usize::from(note.pinned);
-            counts.reminders += usize::from(note.remind_at.is_some());
+            counts.reminders += usize::from(note.has_reminder());
             note.labels.iter().for_each(&mut label);
         }
 
@@ -512,7 +515,7 @@ impl Notebook {
         match &self.page {
             Page::All | Page::Notes => self.notes.search(Place::Notes, query),
             Page::Pinned => kept(&|note| note.pinned),
-            Page::Reminders => kept(&|note| note.remind_at.is_some()),
+            Page::Reminders => kept(&|note| note.has_reminder()),
             // Beside its folders are only the notes directly in it.
             Page::Folder(folder) if self.gallery && query.trim().is_empty() => {
                 kept(&|note| note.folder == *folder)
@@ -556,7 +559,8 @@ impl Notebook {
         let mut notes = self.page_notes(query);
 
         if self.page == Page::Reminders {
-            notes.sort_by_key(|note| note.remind_at);
+            // Those that wait for an answer first.
+            notes.sort_by_key(|note| (note.rang.is_none(), note.next_reminder()));
         }
 
         let mut entries: Vec<Entry> = notes.into_iter().map(note_entry).collect();
@@ -599,6 +603,7 @@ impl Notebook {
                     checks: (0, 0),
                     color: Color::Default,
                     badge,
+                    remind: None,
                     icon: "icons/shield.svg",
                 })
             }));
@@ -737,6 +742,31 @@ impl Notebook {
             .child(text)
     }
 
+    /// When it reminds, where that matters: among the reminders, or when it came.
+    pub(super) fn entry_reminder(&self, entry: &Entry) -> Option<AnyElement> {
+        let (said, came) = entry
+            .remind
+            .as_ref()
+            .filter(|(_, came)| *came || self.page == Page::Reminders)?;
+        let color = if *came {
+            self.look.warn
+        } else {
+            self.look.ink2
+        };
+
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .text_size(px(11.5))
+                .text_color(rgb(color))
+                .child(self.icon("icons/clock.svg", 11., color))
+                .child(div().min_w_0().truncate().child(said.clone()))
+                .into_any_element(),
+        )
+    }
+
     fn row(&self, entry: Entry, now: u64, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
         let on = self.is_open(&entry);
@@ -786,6 +816,7 @@ impl Notebook {
                                     .child(when::short(entry.changed, now)),
                             ),
                     )
+                    .children(self.entry_reminder(&entry))
                     .when(!entry.about.is_empty() || entry.badge.is_some(), |this| {
                         this.child(
                             div()

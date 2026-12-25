@@ -65,7 +65,7 @@ pub(super) struct NoteForm {
     checks: Vec<(Entity<TextArea>, bool)>,
     labels: Entity<TextArea>,
     folder: Entity<TextArea>,
-    remind: Entity<TextArea>,
+    pub(super) remind: Entity<TextArea>,
     /// Color, pin, place, reminder, paper, drawing: what has no text field.
     pub(super) note: Note,
     /// The sketch pad, while it is open.
@@ -350,13 +350,7 @@ impl Notebook {
             window,
             cx,
         );
-        let remind = self.field(
-            "",
-            "2h, 18:30, tomorrow 9am, 2026-12-24 18:00",
-            false,
-            window,
-            cx,
-        );
+        let remind = self.field("", "2h, tomorrow 9am, every mon 18:30", false, window, cx);
 
         let mark = note.marked.and_then(|at| {
             let piece = doc.as_ref()?.pieces.get(at)?;
@@ -476,17 +470,16 @@ impl Notebook {
             Some(id) => {
                 let new = note.clone();
                 let edited = self.notes.rewrite(id, now, foreign, |old| {
+                    let mut new = new;
+
+                    // It is written when it is set: see `change_reminder`.
+                    new.take_reminder(old);
                     *old = Note {
                         id: old.id.clone(),
                         created: old.created,
                         updated: old.updated,
                         trashed_at: old.trashed_at,
                         place: old.place,
-                        // One that has come is cleared in the file: do not set it again.
-                        remind_at: match new.remind_at {
-                            Some(at) if at <= now => old.remind_at,
-                            at => at,
-                        },
                         ..new
                     };
                 });
@@ -661,13 +654,13 @@ impl Notebook {
         } else if *area == form.remind {
             let typed = area.read(cx).text().to_owned();
 
-            match when::parse(&typed, now_secs()) {
-                Some(at) => {
+            match when::parse_reminder(&typed, now_secs()) {
+                Some((at, repeat)) => {
                     area.update(cx, |area, cx| area.set_text("", cx));
-                    self.set_reminder(Some(at), cx);
+                    self.set_reminder(Some(at), repeat, cx);
                 }
                 None => {
-                    self.fail("Try 2h, 18:30, tomorrow 9am or 2026-12-24 18:00 (in the future)");
+                    self.fail("Try 2h, 18:30, tomorrow 9am, every mon 9am or 2026-12-24 18:00 (in the future)");
                     cx.notify();
                 }
             }
@@ -686,14 +679,6 @@ impl Notebook {
         }
 
         cx.notify();
-    }
-
-    fn set_reminder(&mut self, at: Option<u64>, cx: &mut Context<Self>) {
-        if let Some(form) = self.form.as_mut() {
-            form.note.remind_at = at;
-        }
-
-        self.note_changed(cx);
     }
 
     /// Archive or restore the open note.
@@ -727,7 +712,7 @@ impl Notebook {
         note.comments.clear();
         note.title = format!("{} (Copy)", first_chars(note.heading(), 100));
         note.pinned = false;
-        note.remind_at = None;
+        note.set_reminder(None, None);
 
         match self.notes.add(note, now_secs()) {
             Ok(id) => {
@@ -1321,7 +1306,6 @@ impl Notebook {
 
     pub(super) fn tray(&self, form: &NoteForm, tray: Tray, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
-        let now = now_secs();
         let row = div()
             .flex()
             .flex_wrap()
@@ -1333,9 +1317,9 @@ impl Notebook {
             .border_t_1()
             .border_color(rgba(look.line));
 
-        match (tray, form.note.remind_at) {
-            (Tray::Labels, _) => row.child(self.boxed(form.labels.clone())),
-            (Tray::Folder, _) => {
+        match tray {
+            Tray::Labels => row.child(self.boxed(form.labels.clone())),
+            Tray::Folder => {
                 let current = clean_folder(form.folder.read(cx).text());
                 let folders: Vec<AnyElement> = self
                     .notes
@@ -1363,27 +1347,7 @@ impl Notebook {
 
                 row.child(self.boxed(form.folder.clone())).children(folders)
             }
-            (Tray::Reminder, Some(at)) => row.child(self.dim(when::text(at, now)).flex_1()).child(
-                self.button("no-reminder", "Remove reminder", false)
-                    .on_click(cx.listener(|this, _, _, cx| this.set_reminder(None, cx))),
-            ),
-            (Tray::Reminder, None) => {
-                let quick = [
-                    ("In 1 hour", "1h"),
-                    ("Tonight", "today 20:00"),
-                    ("Tomorrow", "tomorrow 9:00"),
-                    ("Next week", "7d"),
-                ];
-
-                row.children(quick.into_iter().filter_map(|(label, text)| {
-                    let at = when::parse(text, now)?;
-
-                    Some(self.button(label, label, false).on_click(
-                        cx.listener(move |this, _, _, cx| this.set_reminder(Some(at), cx)),
-                    ))
-                }))
-                .child(self.boxed(form.remind.clone()).min_w(px(200.)))
-            }
+            Tray::Reminder => return self.reminder_tray(form, cx),
         }
         .into_any_element()
     }
@@ -1447,8 +1411,8 @@ impl Notebook {
         } else {
             first_chars(&folder, 30)
         };
-        let clock = match form.note.remind_at {
-            Some(at) => format!("Reminder: {}", when::text(at, now)),
+        let clock = match super::reminders::said(&form.note, now) {
+            Some(said) => format!("Reminder: {said}"),
             None => "Remind me".to_owned(),
         };
         let foot = self.detail_foot(format!("{edited} \u{b7} {count}"));
@@ -1463,7 +1427,7 @@ impl Notebook {
                     "note-clock",
                     "icons/clock.svg",
                     clock,
-                    form.note.remind_at.is_some(),
+                    form.note.has_reminder(),
                 )
                 .on_click(toggle(Tray::Reminder)),
             )
@@ -1571,6 +1535,7 @@ impl Notebook {
                     .child(body)
                     .children(form.find.as_ref().map(|find| self.find_panel(find, cx))),
             )
+            .children(self.ringing(form, cx))
             .children(form.tray.map(|tray| self.tray(form, tray, cx)))
             .child(self.note_foot(form, cx))
             .into_any_element()

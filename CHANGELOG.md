@@ -69,6 +69,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   anywhere, and offers the text you have selected (Linux). Any document or Markdown note can be put
   on the desktop from its … menu. They have colors, reminders, checklists and sums, stay above
   other windows if you want, and come back in place when Aujar starts. Also `aujar notes new`.
+- **Reminders that repeat and can be put off.** `every day 9am`, `every mon, wed 18:00`,
+  `every 2 weeks`, or Daily to Yearly for a time that is set. The notification has Done, In 10
+  minutes and In 1 hour on Linux; on Windows and macOS the note comes up on the desktop with them.
+  A reminder stays with its note until it is answered, so one you missed is not lost.
 - **Notes: pictures and the block menu.** One click on a picture in a document picks it, the next
   one shows it large. The menu left of a block begins with signs for what it can turn into, and has
   Comment. Fixed: 25% to 100% did nothing for a picture whose file has another format than its name says.

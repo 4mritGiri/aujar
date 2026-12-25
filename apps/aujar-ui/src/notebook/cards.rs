@@ -449,9 +449,10 @@ impl Notebook {
                     locked: false,
                     comments: Vec::new(),
                     place: Place::Notes,
-                    remind_at: None,
                     ..note
                 };
+
+                copy.set_reminder(None, None);
 
                 if template {
                     TEMPLATES.clone_into(&mut copy.folder);

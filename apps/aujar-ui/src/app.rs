@@ -467,31 +467,12 @@ fn start_keeper(cx: &mut App) {
 
             cx.update(|_| crate::support::vault_session::lock_when_idle(minutes));
             cx.background_executor()
-                .spawn(async { show_due_reminders() })
+                .spawn(async { crate::notebook::reminders::ring_due() })
                 .await;
             cx.background_executor().timer(KEEPER_EVERY).await;
         }
     })
     .detach();
-}
-
-fn show_due_reminders() {
-    let due = aujar_vault::notes::Notes::open(&aujar_vault::notes_path())
-        .and_then(|mut notes| notes.take_due(crate::support::time::now_secs()));
-
-    match due {
-        Ok(due) => {
-            for note in due {
-                let title = crate::support::text::first_chars(note.heading(), 80);
-                let body = crate::support::text::first_chars(&note.plain_text(), 300);
-
-                if !aujar_platform::notify::show(&title, &body, true) {
-                    tracing::warn!("could not show a note's reminder");
-                }
-            }
-        }
-        Err(error) => tracing::warn!(%error, "could not read the notes for reminders"),
-    }
 }
 
 #[derive(Default)]
@@ -599,6 +580,7 @@ fn handle_message(
         UiMessage::Launcher(LauncherCommand::NewNote) => {
             crate::notebook::sticky::open(cx, None, None);
         }
+        UiMessage::NoteRings(id) => crate::notebook::sticky::ring(cx, id),
         UiMessage::Notebook(target) => show_notebook(cx, shared, state, target),
         UiMessage::Launcher(LauncherCommand::Settings) => {
             show_settings(cx, shared, state, requests, None)

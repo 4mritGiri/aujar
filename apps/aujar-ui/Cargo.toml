@@ -70,3 +70,6 @@ async-io = "2"
 raw-window-handle = "0.6"
 x11rb = "0.13"
 zbus = { version = "5", default-features = false, features = ["async-io"] }
+
+[dev-dependencies]
+tempfile = "3"

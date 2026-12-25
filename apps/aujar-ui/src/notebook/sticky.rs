@@ -62,6 +62,8 @@ pub(super) struct Sticky {
     /// It was used since GNOME was asked where it is, and so may have been moved.
     used: bool,
     turns: u32,
+    /// It came by itself, with the note's reminder, and goes when that is answered.
+    called: bool,
     /// The text selected elsewhere, to be taken into a new note.
     offer: Option<String>,
 }
@@ -96,6 +98,16 @@ fn moved(before: Option<(f32, f32)>, now: (f32, f32)) -> (f32, f32) {
         .unwrap_or(now)
 }
 
+/// Why a window opens.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum How {
+    Asked,
+    /// It was there when Aujar ended.
+    Back,
+    /// With its reminder.
+    Called,
+}
+
 /// Open again the notes that were on the desktop when Aujar ended.
 pub(crate) fn restore(cx: &mut App) {
     let stickies = match Stickies::open(&aujar_vault::stickies_path()) {
@@ -123,7 +135,7 @@ pub(crate) fn restore(cx: &mut App) {
             .get(&sticky.note)
             .is_some_and(|note| note.place != Place::Trash)
         {
-            open_new(cx, Some(sticky.note.clone()), None, false);
+            open_new(cx, Some(sticky.note.clone()), None, How::Back);
         }
     }
 
@@ -134,31 +146,47 @@ pub(crate) fn restore(cx: &mut App) {
 pub(crate) fn open(cx: &mut App, id: Option<String>, near: Option<Point<Pixels>>) {
     // Not now: the caller may be the window that is asked.
     cx.defer(move |cx| {
-        let shown = id.as_deref().is_some_and(|id| {
-            let handles = OPEN.with_borrow(Clone::clone);
-
-            handles.into_iter().any(|handle| {
-                handle
-                    .update(cx, |view, window, _| {
-                        let same = view.form.as_ref().and_then(NoteForm::id) == Some(id);
-
-                        if same {
-                            window.activate_window();
-                        }
-
-                        same
-                    })
-                    .unwrap_or(false)
-            })
-        });
+        let shown = id.as_deref().is_some_and(|id| is_open(cx, id, true));
 
         if !shown {
-            open_new(cx, id, near, true);
+            open_new(cx, id, near, How::Asked);
         }
     });
 }
 
-fn open_new(cx: &mut App, id: Option<String>, near: Option<Point<Pixels>>, focus: bool) {
+/// Whether the note `id` is on the desktop; brought to the `front` then.
+fn is_open(cx: &mut App, id: &str, front: bool) -> bool {
+    let handles = OPEN.with_borrow(Clone::clone);
+
+    handles.into_iter().any(|handle| {
+        handle
+            .update(cx, |view, window, _| {
+                let same = view.form.as_ref().and_then(NoteForm::id) == Some(id);
+
+                if same && front {
+                    window.activate_window();
+                }
+
+                same
+            })
+            .unwrap_or(false)
+    })
+}
+
+/// The reminder of the note `id` came: show the note until that is answered. Others than texts
+/// need the large window, and wait there.
+pub(crate) fn ring(cx: &mut App, id: String) {
+    cx.defer(move |cx| {
+        let writes = Notes::open(&aujar_vault::notes_path())
+            .is_ok_and(|notes| notes.get(&id).is_some_and(|note| note.kind.is_text()));
+
+        if writes && !is_open(cx, &id, false) {
+            open_new(cx, Some(id), None, How::Called);
+        }
+    });
+}
+
+fn open_new(cx: &mut App, id: Option<String>, near: Option<Point<Pixels>>, how: How) {
     let stickies = Stickies::open(&aujar_vault::stickies_path()).unwrap_or_default();
     let kept = id.as_deref().and_then(|id| stickies.get(id)).cloned();
     let top = kept
@@ -208,7 +236,8 @@ fn open_new(cx: &mut App, id: Option<String>, near: Option<Point<Pixels>>, focus
         } else {
             WindowKind::Normal
         },
-        focus,
+        // The others come by themselves, and leave the keys where they are.
+        focus: how == How::Asked,
         app_id: Some("aujar".into()),
         ..Default::default()
     };
@@ -228,6 +257,7 @@ fn open_new(cx: &mut App, id: Option<String>, near: Option<Point<Pixels>>, focus
                     title,
                     used: false,
                     turns: 0,
+                    called: how == How::Called,
                     offer: None,
                 });
                 view.start_sticky(id, window, cx);
@@ -396,7 +426,13 @@ impl Notebook {
         if let (true, Some(id)) = (on_top::BY_KIND, id) {
             // As another kind of window, in the same place.
             window.remove_window();
-            cx.defer(|cx| open_new(cx, Some(id), None, true));
+            let how = if self.sticky.as_ref().is_some_and(|sticky| sticky.called) {
+                How::Called
+            } else {
+                How::Asked
+            };
+
+            cx.defer(move |cx| open_new(cx, Some(id), None, how));
         } else {
             self.raise_sticky(window, cx);
         }
@@ -448,6 +484,19 @@ impl Notebook {
 
         if gone {
             self.leave_desktop(window);
+            return false;
+        }
+
+        // Answered in the notification or in the large window.
+        let answered = self
+            .form
+            .as_ref()
+            .and_then(NoteForm::id)
+            .and_then(|id| self.notes.get(id))
+            .is_some_and(|note| note.rang.is_none());
+
+        if answered && self.sticky.as_ref().is_some_and(|sticky| sticky.called) {
+            self.close_sticky(window, cx);
             return false;
         }
 
@@ -512,6 +561,13 @@ impl Notebook {
         }
 
         true
+    }
+
+    /// The reminder is answered: a window that came with it goes.
+    pub(super) fn sticky_answered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sticky.as_ref().is_some_and(|sticky| sticky.called) {
+            self.close_sticky(window, cx);
+        }
     }
 
     fn close_sticky(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -668,6 +724,7 @@ impl Notebook {
                                     ),
                             ),
                     )
+                    .children(self.ringing(form, cx))
                     .children(form.tray.map(|tray| self.tray(form, tray, cx)))
                     .children(self.offered(cx))
                     .when(markdown && window.is_window_active(), |this| {

@@ -690,6 +690,7 @@ impl Notebook {
                 self.opens_menu(Popup::Card(Thing::Note(id.clone())), cx),
             )
             .child(self.written(&entry))
+            .children(self.entry_reminder(&entry))
             .child(
                 div()
                     .flex()

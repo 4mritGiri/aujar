@@ -11,6 +11,7 @@ pub mod history;
 pub mod library;
 pub mod mermaid;
 pub mod mirror;
+pub mod remind;
 pub mod shape;
 pub mod sketch;
 pub mod stash;
@@ -239,6 +240,14 @@ pub struct Note {
     pub place: Place,
     /// When to remind, in seconds since the Unix epoch.
     pub remind_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<remind::Repeat>,
+    /// One that came was put off until then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snoozed: Option<u64>,
+    /// When one came that is not answered yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rang: Option<u64>,
     pub created: u64,
     pub updated: u64,
     /// When it went to the trash.
@@ -979,11 +988,11 @@ impl Notes {
                 let mut copy = Note {
                     id: new_id()?,
                     folder: moved(&note.folder),
-                    remind_at: None,
                     created: now,
                     ..note.clone()
                 };
 
+                copy.set_reminder(None, None);
                 edit(&mut copy);
                 copies.push(copy);
             }
@@ -1136,10 +1145,14 @@ impl Notes {
         Ok(())
     }
 
-    /// The notes whose reminder has come, each once: their reminders are cleared.
-    pub fn take_due(&mut self, now: u64) -> io::Result<Vec<Note>> {
-        let due =
-            |note: &Note| note.place != Place::Trash && note.remind_at.is_some_and(|at| at <= now);
+    /// The notes whose reminder has come, each once. `next` says when a repeated one that came at
+    /// a time comes again.
+    pub fn take_due(
+        &mut self,
+        now: u64,
+        next: impl Fn(&remind::Repeat, u64) -> Option<u64>,
+    ) -> io::Result<Vec<Note>> {
+        let due = |note: &Note| note.place != Place::Trash && note.is_due(now);
 
         if !self.notes.iter().any(due) {
             return Ok(Vec::new());
@@ -1149,8 +1162,8 @@ impl Notes {
             let mut found = Vec::new();
 
             for note in notes.iter_mut().filter(|note| due(note)) {
+                note.ring(now, &next);
                 found.push(note.clone());
-                note.remind_at = None;
             }
 
             found
@@ -1470,11 +1483,44 @@ mod tests {
         let mut call = note("Call", "");
 
         call.remind_at = Some(100);
-        notes.add(call, 1).unwrap();
+        let id = notes.add(call, 1).unwrap();
+        let mut take = |now| notes.take_due(now, |_, _| None).unwrap();
 
-        assert!(notes.take_due(99).unwrap().is_empty());
-        assert_eq!(notes.take_due(100).unwrap().len(), 1);
-        assert!(notes.take_due(101).unwrap().is_empty());
+        assert!(take(99).is_empty());
+        assert_eq!(take(100).len(), 1);
+        assert!(take(101).is_empty());
+
+        // Until it is answered it is known that it came.
+        assert_eq!(notes.get(&id).unwrap().rang, Some(100));
+        notes.edit(&id, None, |note| note.answer()).unwrap();
+        assert!(!notes.get(&id).unwrap().has_reminder());
+    }
+
+    #[test]
+    fn a_repeated_reminder_comes_again_also_while_put_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut notes = Notes::open(&dir.path().join("notes.json")).unwrap();
+        let mut water = note("Water the plants", "");
+
+        water.set_reminder(Some(100), Some(remind::Repeat::new(1, remind::Unit::Day)));
+
+        let id = notes.add(water, 1).unwrap();
+        let next = |_: &remind::Repeat, at: u64| Some(at + 100);
+
+        assert_eq!(notes.take_due(150, next).unwrap().len(), 1);
+        assert_eq!(notes.get(&id).unwrap().next_reminder(), Some(200));
+
+        notes.edit(&id, None, |note| note.snooze(160)).unwrap();
+        assert_eq!(notes.get(&id).unwrap().next_reminder(), Some(160));
+        assert_eq!(notes.take_due(160, next).unwrap().len(), 1);
+
+        let now = notes.get(&id).unwrap();
+
+        assert_eq!((now.remind_at, now.snoozed), (Some(200), None));
+        assert!(now.repeat.is_some());
+        // One that never moves on would come every few seconds.
+        assert_eq!(notes.take_due(200, |_, at| Some(at)).unwrap().len(), 1);
+        assert_eq!(notes.get(&id).unwrap().next_reminder(), None);
     }
 
     #[test]

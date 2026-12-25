@@ -25,6 +25,15 @@ pub fn show(title: &str, body: &str, loud: bool) -> bool {
     platform_show(title, body, loud)
 }
 
+/// The sound of a loud notification.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn chime() {
+    let sound = "/usr/share/sounds/freedesktop/stereo/complete.oga";
+
+    let _ = quietly(Command::new("canberra-gtk-play").args(["-i", "complete"]))
+        || (std::path::Path::new(sound).exists() && quietly(Command::new("paplay").arg(sound)));
+}
+
 #[cfg(all(unix, not(target_os = "macos")))]
 fn platform_show(title: &str, body: &str, loud: bool) -> bool {
     let shown = quietly(Command::new("notify-send").args([
@@ -41,10 +50,7 @@ fn platform_show(title: &str, body: &str, loud: bool) -> bool {
     ]));
 
     if loud {
-        let sound = "/usr/share/sounds/freedesktop/stereo/complete.oga";
-
-        let _ = quietly(Command::new("canberra-gtk-play").args(["-i", "complete"]))
-            || (std::path::Path::new(sound).exists() && quietly(Command::new("paplay").arg(sound)));
+        chime();
     }
 
     shown
