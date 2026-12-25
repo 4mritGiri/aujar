@@ -1,0 +1,1426 @@
+//! The same notes on several computers, through a folder that something else carries between
+//! them: Syncthing, Dropbox, Nextcloud, a USB stick. Everything in it is encrypted with a key
+//! that only a password opens.
+//!
+//! In the folder [`NAME`]:
+//!
+//! * `key`: the key, wrapped with the password (Argon2id). Written once.
+//! * `devices/<id>`: what one computer has: for each note a clock and the name of its contents.
+//!   Only that computer writes it, so two never write the same file.
+//! * `objects/<name>`: a note, a picture. Named by a keyed hash of what is in it, and never
+//!   changed.
+//!
+//! A clock counts each computer's changes of a note. Of two versions, one is newer when its clock
+//! is nowhere behind; when each is ahead somewhere, both were changed apart and are put together
+//! by [`super::merge`]. A computer that missed a round, or a folder that arrives in pieces, only
+//! makes it take longer.
+
+use super::{Marks, Note, Notes, Place, files, history, merge, set};
+use crate::{
+    Secret, disk, new_id,
+    vault::{
+        Kdf, Key, MIN_PASSWORD, NONCE, SALT, VaultError, WRAP, open, random, seal_with, take,
+        to_key, wrap,
+    },
+};
+use hmac::{Hmac, KeyInit, Mac};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sha2::Sha256;
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet, hash_map::DefaultHasher},
+    fs,
+    hash::{Hash, Hasher},
+    io,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+
+/// The folder made in the one that was chosen.
+pub const NAME: &str = "Aujar Sync";
+const MAGIC: &[u8; 4] = b"AJS1";
+/// What the files say about themselves. A higher one is from a later Aujar.
+const VERSION: u32 = 1;
+const PAD: usize = 512;
+/// The largest file read from the folder: a kept file and what encryption adds.
+const LARGEST: u64 = files::LARGEST + 4096;
+/// How long contents stay that no computer names any more: one that comes back may still ask.
+const KEEP: u64 = 7 * 86_400;
+/// A lock older than this is from a run that was stopped.
+const STALE: Duration = Duration::from_secs(5 * 60);
+/// This many notes gone at once, and more than half of them, is not believed without asking.
+const MANY: usize = 10;
+
+#[derive(Debug, thiserror::Error)]
+pub enum SyncError {
+    #[error("Sync is not set up")]
+    Off,
+    #[error("The folder {} is not there now", .0.display())]
+    NotThere(PathBuf),
+    #[error("Wrong sync password")]
+    WrongPassword,
+    #[error("The password needs at least {MIN_PASSWORD} characters")]
+    ShortPassword,
+    #[error("The folder is still being copied to this computer. Try again when it is complete")]
+    Incomplete,
+    #[error(
+        "The folder was set up again with another password. Stop syncing here, then start again"
+    )]
+    OtherKey,
+    #[error("Another computer has a newer Aujar. Update this one to go on")]
+    NewerAujar,
+    #[error("{0} notes are gone from this computer")]
+    ManyGone(usize),
+    #[error("Another sync is still running")]
+    Busy,
+    #[error("The sync folder is damaged")]
+    Damaged,
+    #[error("Could not encrypt the notes")]
+    Crypto,
+    #[error("{0}")]
+    Io(#[from] io::Error),
+}
+
+type Result<T> = std::result::Result<T, SyncError>;
+
+impl From<serde_json::Error> for SyncError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Io(error.into())
+    }
+}
+
+/// What to do when many notes are gone from here at once: see [`SyncError::ManyGone`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Gone {
+    #[default]
+    Ask,
+    /// They were lost: take them from the folder again.
+    BringBack,
+    /// They were deleted: delete them on the other computers too.
+    Delete,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Report {
+    /// Notes changed here by another computer.
+    pub received: usize,
+    /// Notes the others get from here.
+    pub sent: usize,
+    /// Changed on two computers so that both versions are kept: the names of the second ones.
+    pub twice: Vec<String>,
+    /// Empty folders, or what is set for folders, changed.
+    pub folders: bool,
+    /// Notes and files that have not arrived in the folder yet.
+    pub waiting: usize,
+}
+
+/// A computer that takes part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    /// When it last had something new.
+    pub at: u64,
+    /// This computer.
+    pub here: bool,
+}
+
+type Clock = BTreeMap<String, u64>;
+
+/// Which version of a note a computer has.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Record {
+    clock: Clock,
+    /// Its contents; none once it is deleted for good.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    object: Option<String>,
+    /// The computer it was last changed on.
+    by: String,
+}
+
+/// What one computer has.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Sheet {
+    version: u32,
+    name: String,
+    at: u64,
+    notes: BTreeMap<String, Record>,
+    folders: Record,
+    /// `files/<name>` and its contents.
+    files: BTreeMap<String, String>,
+}
+
+/// The folders without notes, and what is set for folders.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Folders {
+    kept: Vec<String>,
+    marks: Marks,
+}
+
+/// What a note was here after the last run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Seen {
+    /// Its contents as this Aujar writes them.
+    object: String,
+    trashed: bool,
+}
+
+/// What this computer knows, in a file beside the notes. The key is in it: whoever reads this file
+/// can read the notes beside it as well.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct State {
+    folder: PathBuf,
+    device: String,
+    key: Secret,
+    /// The wrapped key in the folder, to know it again.
+    lock: String,
+    sheet: Sheet,
+    /// The sheet as it was last written to the folder.
+    published: String,
+    seen: BTreeMap<String, Seen>,
+    seen_folders: String,
+    /// Contents this computer does not name any more, and since when.
+    dropped: BTreeMap<String, u64>,
+}
+
+fn state_path(notes_file: &Path) -> PathBuf {
+    notes_file.with_file_name("sync.json")
+}
+
+impl State {
+    fn load(notes_file: &Path) -> Result<Self> {
+        match fs::read(state_path(notes_file)) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Err(SyncError::Off),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn save(&self, notes_file: &Path) -> Result<()> {
+        disk::replace_only(&state_path(notes_file), &serde_json::to_vec(self)?)?;
+        Ok(())
+    }
+
+    fn store(&self) -> Result<Store> {
+        let key = unhex(self.key.reveal())
+            .and_then(|key| to_key(&key))
+            .ok_or(SyncError::Damaged)?;
+
+        Ok(Store::new(self.folder.join(NAME), &key))
+    }
+
+    /// Count a change of this computer.
+    fn changed(record: &mut Record, device: &str, object: Option<String>) {
+        *record.clock.entry(device.to_owned()).or_default() += 1;
+        record.object = object;
+        device.clone_into(&mut record.by);
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    text.as_bytes()
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect()
+}
+
+/// An id or a name made here: safe as the name of a file.
+fn is_plain(name: &str) -> bool {
+    (16..=64).contains(&name.len()) && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// One run at a time, also of another process.
+struct Lock(PathBuf);
+
+impl Lock {
+    fn take(notes_file: &Path) -> Result<Self> {
+        let path = notes_file.with_file_name("sync.lock");
+        let old = fs::metadata(&path)
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|time| time.elapsed().is_ok_and(|age| age > STALE));
+
+        if old {
+            let _ = fs::remove_file(&path);
+        }
+
+        match fs::File::options().write(true).create_new(true).open(&path) {
+            Ok(_) => Ok(Self(path)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(SyncError::Busy),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Still at it.
+    fn touch(&self) {
+        let _ = fs::File::options()
+            .write(true)
+            .open(&self.0)
+            .and_then(|file| file.set_modified(SystemTime::now()));
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// The encrypted folder.
+struct Store {
+    root: PathBuf,
+    seal: Key,
+    names: Key,
+    nonces: Key,
+}
+
+fn keyed(key: &Key, parts: &[&[u8]]) -> [u8; 32] {
+    // A key of any length is fine for HMAC.
+    let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(key.as_slice()) else {
+        unreachable!("HMAC takes any key")
+    };
+
+    for part in parts {
+        mac.update(&(part.len() as u64).to_le_bytes());
+        mac.update(part);
+    }
+
+    mac.finalize().into_bytes().into()
+}
+
+/// The bytes of a file in the folder; `None` when it is not there or is nothing to read.
+fn read_plain(path: &Path) -> Option<Vec<u8>> {
+    // Not through a link: the folder is not only ours.
+    let meta = fs::symlink_metadata(path).ok()?;
+
+    (meta.is_file() && meta.len() <= LARGEST).then_some(())?;
+    fs::read(path).ok()
+}
+
+/// Write in one step. Not with the permissions of [`disk::replace`]: a USB stick has none.
+fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+
+    let part = path.with_extension("part");
+
+    disk::write_private(&part, bytes)?;
+    fs::rename(&part, path)
+}
+
+impl Store {
+    fn new(root: PathBuf, key: &Key) -> Self {
+        let sub = |name: &str| Key::new(keyed(key, &[b"aujar sync", name.as_bytes()]));
+
+        Self {
+            root,
+            seal: sub("seal"),
+            names: sub("names"),
+            nonces: sub("nonces"),
+        }
+    }
+
+    fn name_of(&self, bytes: &[u8]) -> String {
+        hex(&keyed(&self.names, &[bytes])[..20])
+    }
+
+    fn object(&self, name: &str) -> PathBuf {
+        self.root.join("objects").join(name)
+    }
+
+    fn sheet(&self, device: &str) -> PathBuf {
+        self.root.join("devices").join(device)
+    }
+
+    /// Encrypt for the file `name`, which then cannot stand in for another one.
+    fn seal(&self, name: &str, bytes: &[u8]) -> Result<Vec<u8>> {
+        let length = (bytes.len() as u64).to_le_bytes();
+        let padded = (length.len() + bytes.len()).div_ceil(PAD) * PAD;
+        let mut plain = Vec::with_capacity(padded);
+
+        plain.extend_from_slice(&length);
+        plain.extend_from_slice(bytes);
+        plain.resize(padded, 0);
+
+        // Made from the text: the same file from two computers is the same to the byte, and no
+        // other text ever has it.
+        let mut nonce = [0; NONCE];
+
+        nonce.copy_from_slice(&keyed(&self.nonces, &[name.as_bytes(), &plain])[..NONCE]);
+        seal_with(nonce, &self.seal, name.as_bytes(), &plain).map_err(|_| SyncError::Crypto)
+    }
+
+    fn open(&self, name: &str, path: &Path) -> Option<Vec<u8>> {
+        let plain = open(&self.seal, name.as_bytes(), &read_plain(path)?)?;
+        let mut rest = plain.as_slice();
+        let length = usize::try_from(u64::from_le_bytes(take(&mut rest)?)).ok()?;
+
+        rest.get(..length).map(<[u8]>::to_vec)
+    }
+
+    fn read_object(&self, name: &str) -> Option<Vec<u8>> {
+        is_plain(name).then(|| self.open(name, &self.object(name)))?
+    }
+
+    fn write_object(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        put(&self.object(name), &self.seal(name, bytes)?)?;
+        Ok(())
+    }
+
+    fn read_json<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
+        serde_json::from_slice(&self.read_object(name)?).ok()
+    }
+
+    /// The note `id` that `record` names.
+    fn note(&self, id: &str, record: &Record) -> Option<Note> {
+        self.read_json(record.object.as_deref()?)
+            .filter(|note: &Note| note.id == id)
+    }
+
+    fn read_sheet(&self, device: &str) -> Option<Sheet> {
+        serde_json::from_slice(&self.open(device, &self.sheet(device))?).ok()
+    }
+
+    /// Every computer's sheet that can be read, and how many cannot be yet.
+    fn sheets(&self) -> Result<(BTreeMap<String, Sheet>, usize)> {
+        let mut sheets = BTreeMap::new();
+        let mut unreadable = 0;
+
+        for file in list(&self.root.join("devices"))? {
+            match self.read_sheet(&file) {
+                Some(sheet) if sheet.version > VERSION => return Err(SyncError::NewerAujar),
+                Some(sheet) => {
+                    sheets.insert(file, sheet);
+                }
+                None => unreadable += 1,
+            }
+        }
+
+        Ok((sheets, unreadable))
+    }
+}
+
+/// The names in a folder that were made here. What another program put there is left alone.
+fn list(folder: &Path) -> io::Result<Vec<String>> {
+    let files = match fs::read_dir(folder) {
+        Ok(files) => files,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+
+    Ok(files
+        .flatten()
+        .filter_map(|file| file.file_name().into_string().ok())
+        .filter(|name| is_plain(name))
+        .collect())
+}
+
+// ---- The key -------------------------------------------------------------------------------
+
+/// The folder to work in when `chosen` was chosen: that one, or the one around it when the made
+/// one itself was chosen.
+fn around(chosen: &Path) -> &Path {
+    match chosen.parent() {
+        Some(parent) if chosen.ends_with(NAME) && chosen.join("key").exists() => parent,
+        _ => chosen,
+    }
+}
+
+/// Whether another computer has set up sync in `chosen`: then its password is asked for.
+pub fn is_in_use(chosen: &Path) -> bool {
+    around(chosen).join(NAME).join("key").is_file()
+}
+
+fn make_key(password: &str, kdf: Kdf) -> Result<(Key, Vec<u8>)> {
+    let crypto = |_: VaultError| SyncError::Crypto;
+    let key = Key::new(random().map_err(crypto)?);
+    let salt: [u8; SALT] = random().map_err(crypto)?;
+    let mut file = MAGIC.to_vec();
+
+    for number in [kdf.memory_kib, kdf.passes, kdf.lanes] {
+        file.extend_from_slice(&number.to_le_bytes());
+    }
+
+    file.extend_from_slice(&salt);
+
+    let by_password = kdf.key(password, &salt).map_err(crypto)?;
+
+    file.extend_from_slice(&wrap(&by_password, b"sync", &key).map_err(crypto)?);
+    Ok((key, file))
+}
+
+fn open_key(file: &[u8], password: &str) -> Result<Key> {
+    let mut rest = file;
+    let number = |rest: &mut &[u8]| take(rest).map(u32::from_le_bytes);
+    let read = (|| {
+        (take::<4>(&mut rest).as_ref() == Some(MAGIC)).then_some(())?;
+
+        let kdf = Kdf {
+            memory_kib: number(&mut rest)?,
+            passes: number(&mut rest)?,
+            lanes: number(&mut rest)?,
+        };
+
+        Some((kdf, take::<SALT>(&mut rest)?, take::<WRAP>(&mut rest)?))
+    })();
+    let (kdf, salt, wrapped) = read
+        .filter(|(kdf, ..)| kdf.is_sane())
+        .ok_or(SyncError::Damaged)?;
+    let by_password = kdf.key(password, &salt).map_err(|_| SyncError::Crypto)?;
+
+    open(&by_password, b"sync", &wrapped)
+        .and_then(|key| to_key(&key))
+        .ok_or(SyncError::WrongPassword)
+}
+
+/// Sync the notes through `chosen` from now on, with the password of the other computers, or a
+/// new one when this is the first. `name` is what the others call this computer. Slow on
+/// purpose, like the vault's. Nothing is copied before [`run`].
+pub fn start(notes_file: &Path, chosen: &Path, password: &str, name: &str) -> Result<()> {
+    start_with(notes_file, chosen, password, name, Kdf::STANDARD)
+}
+
+fn start_with(
+    notes_file: &Path,
+    chosen: &Path,
+    password: &str,
+    name: &str,
+    kdf: Kdf,
+) -> Result<()> {
+    if !chosen.is_dir() {
+        return Err(SyncError::NotThere(chosen.to_owned()));
+    }
+
+    let chosen = around(chosen);
+    let root = chosen.join(NAME);
+    let path = root.join("key");
+    let (key, file) = match read_plain(&path) {
+        Some(file) => (open_key(&file, password)?, file),
+        None if path.exists() => return Err(SyncError::Damaged),
+        // Another computer's notes are there, but not its key: a new one would lock them out.
+        None if root.join("devices").exists() || root.join("objects").exists() => {
+            return Err(SyncError::Incomplete);
+        }
+        None => {
+            if password.chars().count() < MIN_PASSWORD {
+                return Err(SyncError::ShortPassword);
+            }
+
+            let (key, file) = make_key(password, kdf)?;
+
+            put(&path, &file)?;
+            (key, file)
+        }
+    };
+    let name: String = name.trim().chars().take(60).collect();
+    let state = State {
+        folder: chosen.to_owned(),
+        device: new_id()?,
+        key: Secret::new(hex(key.as_slice())),
+        lock: hex(&file),
+        sheet: Sheet {
+            version: VERSION,
+            name: if name.is_empty() {
+                "Computer".to_owned()
+            } else {
+                name
+            },
+            ..Sheet::default()
+        },
+        ..State::default()
+    };
+
+    state.save(notes_file)
+}
+
+/// Do not sync any more. The notes stay, here and on the other computers, and so does the folder.
+pub fn stop(notes_file: &Path) -> Result<()> {
+    let _lock = Lock::take(notes_file)?;
+
+    match fs::remove_file(state_path(notes_file)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
+/// The folder that was chosen, when sync is on.
+pub fn folder(notes_file: &Path) -> Option<PathBuf> {
+    State::load(notes_file).ok().map(|state| state.folder)
+}
+
+/// The computers that take part, this one first.
+pub fn devices(notes_file: &Path) -> Result<Vec<Device>> {
+    let state = State::load(notes_file)?;
+    let (sheets, _) = state.store()?.sheets()?;
+    let mut devices: Vec<Device> = sheets
+        .into_iter()
+        .map(|(id, sheet)| Device {
+            here: id == state.device,
+            id,
+            name: sheet.name,
+            at: sheet.at,
+        })
+        .collect();
+
+    devices.sort_by_key(|device| (!device.here, std::cmp::Reverse(device.at)));
+    Ok(devices)
+}
+
+/// Take a computer that is not used any more off the list. Its notes are on the others; if it
+/// syncs again it is back.
+pub fn forget(notes_file: &Path, device: &str) -> Result<()> {
+    let state = State::load(notes_file)?;
+
+    if !is_plain(device) || device == state.device {
+        return Ok(());
+    }
+
+    match fs::remove_file(state.store()?.sheet(device)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Changes when there may be something to do: the notes here, or a sheet in the folder, are not
+/// what they were. `None` when sync is off.
+pub fn stamp(notes_file: &Path) -> Option<u64> {
+    let folder = folder(notes_file)?;
+    let mut hash = DefaultHasher::new();
+    let of = |path: &Path| {
+        let meta = fs::metadata(path).ok()?;
+
+        Some((meta.modified().ok()?, meta.len()))
+    };
+
+    folder.hash(&mut hash);
+    of(notes_file).hash(&mut hash);
+
+    let devices = folder.join(NAME).join("devices");
+    let mut names = list(&devices).unwrap_or_default();
+
+    names.sort_unstable();
+
+    for name in names {
+        of(&devices.join(&name)).hash(&mut hash);
+        name.hash(&mut hash);
+    }
+
+    Some(hash.finish())
+}
+
+// ---- A run ---------------------------------------------------------------------------------
+
+/// `None` when each is ahead of the other somewhere.
+fn compare(a: &Clock, b: &Clock) -> Option<std::cmp::Ordering> {
+    let behind = |a: &Clock, b: &Clock| {
+        a.iter()
+            .any(|(device, count)| b.get(device).is_none_or(|other| other < count))
+    };
+
+    match (behind(b, a), behind(a, b)) {
+        (false, false) => Some(std::cmp::Ordering::Equal),
+        (true, false) => Some(std::cmp::Ordering::Less),
+        (false, true) => Some(std::cmp::Ordering::Greater),
+        (true, true) => None,
+    }
+}
+
+fn join(clock: &mut Clock, other: &Clock) {
+    for (device, count) in other {
+        let own = clock.entry(device.clone()).or_default();
+
+        *own = (*own).max(*count);
+    }
+}
+
+fn bytes_of<T: Serialize>(value: &T) -> Result<Vec<u8>> {
+    Ok(serde_json::to_vec(value)?)
+}
+
+/// The version that could not be merged, as a note of its own. It gets the same id on every
+/// computer that comes to this.
+fn beside(note: &Note, store: &Store, from: &str) -> Result<(String, Note)> {
+    let words = bytes_of(&(&note.title, &note.text, &note.checks, &note.sketch))?;
+    let id = store.name_of(&[note.id.as_bytes(), &words].concat())[..16].to_owned();
+    let mut copy = note.clone();
+
+    copy.id.clone_from(&id);
+    copy.title = format!("{} (from {from})", first_chars(note.heading()));
+    copy.pinned = false;
+    copy.locked = false;
+    copy.set_reminder(None, None);
+    Ok((id, copy))
+}
+
+fn first_chars(text: &str) -> String {
+    text.chars().take(80).collect()
+}
+
+/// Bring the notes here and in the folder together.
+pub fn run(notes_file: &Path, now: u64, gone: Gone) -> Result<Report> {
+    let lock = Lock::take(notes_file)?;
+    let mut state = State::load(notes_file)?;
+    let store = state.store()?;
+
+    // Its drive or service is not there: do not start a new one in its place.
+    match read_plain(&store.root.join("key")) {
+        Some(key) if hex(&key) == state.lock => {}
+        Some(_) => return Err(SyncError::OtherKey),
+        None => return Err(SyncError::NotThere(store.root)),
+    }
+
+    let (mut others, unreadable) = store.sheets()?;
+
+    // Someone else goes by this name: this folder was copied to another computer, or put back
+    // from a backup. Two that count as one would undo each other's changes.
+    if let Some(sheet) = store.open(&state.device, &store.sheet(&state.device))
+        && store.name_of(&sheet) != state.published
+    {
+        state.device = new_id()?;
+        state.published = String::new();
+    }
+
+    others.remove(&state.device);
+
+    let mut notes = Notes::open(notes_file)?;
+
+    if state.sheet.notes.is_empty() {
+        same_ids(&mut notes, &store, &others)?;
+    }
+
+    let mut round = Round::new(&state, &store, &notes);
+
+    round.changed_here(notes_file, gone)?;
+
+    // What to go back to for notes that are changed again before the result is written.
+    let scanned = round.sheet.clone();
+
+    for (device, sheet) in &others {
+        round.take_notes(device, sheet, &others)?;
+        round.take_folders(sheet)?;
+        lock.touch();
+    }
+
+    let left = round.write(&mut notes, now)?;
+
+    for id in &left {
+        match scanned.notes.get(id) {
+            Some(record) => round.sheet.notes.insert(id.clone(), record.clone()),
+            None => round.sheet.notes.remove(id),
+        };
+    }
+
+    let Round {
+        sheet,
+        seen,
+        seen_folders,
+        mut report,
+        ..
+    } = round;
+
+    let before = std::mem::replace(&mut state.sheet, sheet);
+
+    state.seen = seen;
+    state.seen_folders = seen_folders;
+    report.waiting += unreadable;
+    // First what the notes here are now: if the rest fails, the next run goes on from it.
+    state.save(notes_file)?;
+    copy_files(
+        notes_file,
+        &notes,
+        &store,
+        &mut state,
+        &others,
+        &mut report,
+        &lock,
+    )?;
+    publish(&notes, &store, &mut state, now, &lock)?;
+    clean_up(&store, &mut state, &before, &others, now)?;
+    state.save(notes_file)?;
+    Ok(report)
+}
+
+/// The first run on a computer that has the same notes under other ids, as when both imported
+/// them from the same place: they are the same notes from now on.
+fn same_ids(notes: &mut Notes, store: &Store, others: &BTreeMap<String, Sheet>) -> Result<()> {
+    let plain = |note: &Note| {
+        bytes_of(&Note {
+            id: String::new(),
+            updated: 0,
+            ..note.clone()
+        })
+    };
+    let known: HashSet<&String> = others
+        .values()
+        .flat_map(|sheet| sheet.notes.keys())
+        .collect();
+    let mut here: BTreeMap<Vec<u8>, Vec<String>> = BTreeMap::new();
+
+    for note in notes.all() {
+        if !known.contains(&note.id) && !note.is_empty() {
+            here.entry(plain(note)?).or_default().push(note.id.clone());
+        }
+    }
+
+    if here.is_empty() {
+        return Ok(());
+    }
+
+    let mut renamed: BTreeMap<String, String> = BTreeMap::new();
+    let mut done = HashSet::new();
+
+    for (id, record) in others.values().flat_map(|sheet| &sheet.notes) {
+        if done.contains(id) || notes.get(id).is_some() {
+            continue;
+        }
+
+        if let Some(note) = store.note(id, record)
+            && let Some(old) = here.get_mut(&plain(&note)?).and_then(Vec::pop)
+        {
+            done.insert(id);
+            renamed.insert(old, id.clone());
+        }
+    }
+
+    if renamed.is_empty() {
+        return Ok(());
+    }
+
+    let path = notes.path().to_owned();
+
+    notes.change(|notes| {
+        for note in notes {
+            if let Some(id) = renamed.get(&note.id) {
+                history::rename(&path, &note.id, id);
+                note.id.clone_from(id);
+            }
+        }
+    })?;
+    Ok(())
+}
+
+/// One run, as far as it is only thought about: nothing is written before [`Round::write`].
+struct Round<'a> {
+    store: &'a Store,
+    state: &'a State,
+    before: BTreeMap<String, Note>,
+    current: BTreeMap<String, Note>,
+    folders_before: Folders,
+    folders: Folders,
+    sheet: Sheet,
+    seen: BTreeMap<String, Seen>,
+    seen_folders: String,
+    report: Report,
+}
+
+impl<'a> Round<'a> {
+    fn new(state: &'a State, store: &'a Store, notes: &Notes) -> Self {
+        let before: BTreeMap<String, Note> = notes
+            .all()
+            .iter()
+            // One written into the file by hand can have any id.
+            .filter(|note| is_plain(&note.id))
+            .map(|note| (note.id.clone(), note.clone()))
+            .collect();
+        let folders = Folders {
+            kept: notes.kept.clone(),
+            marks: notes.marks.clone(),
+        };
+
+        Self {
+            store,
+            state,
+            current: before.clone(),
+            before,
+            folders_before: folders.clone(),
+            folders,
+            sheet: state.sheet.clone(),
+            seen: state.seen.clone(),
+            seen_folders: state.seen_folders.clone(),
+            report: Report::default(),
+        }
+    }
+
+    /// Count what was changed on this computer since the last run.
+    fn changed_here(&mut self, notes_file: &Path, gone: Gone) -> Result<()> {
+        let me = &self.state.device;
+
+        for (id, note) in &self.before {
+            let object = self.store.name_of(&bytes_of(note)?);
+            let seen = self.seen.entry(id.clone()).or_default();
+
+            if seen.object != object {
+                let record = self.sheet.notes.entry(id.clone()).or_default();
+
+                State::changed(record, me, Some(object.clone()));
+                self.report.sent += 1;
+            }
+
+            *seen = Seen {
+                object,
+                trashed: note.place == Place::Trash,
+            };
+        }
+
+        let alive = self
+            .sheet
+            .notes
+            .values()
+            .filter(|record| record.object.is_some())
+            .count();
+        let missing: Vec<String> = self
+            .sheet
+            .notes
+            .iter()
+            .filter(|(id, record)| record.object.is_some() && !self.before.contains_key(*id))
+            .map(|(id, _)| id.clone())
+            .collect();
+        // From the Trash they go all the time.
+        let sudden = missing
+            .iter()
+            .filter(|id| self.seen.get(*id).is_some_and(|seen| !seen.trashed))
+            .count();
+        let odd = (sudden >= MANY && sudden * 2 > alive) || (sudden > 0 && !notes_file.exists());
+
+        if odd && gone == Gone::Ask {
+            return Err(SyncError::ManyGone(sudden));
+        }
+
+        for id in missing {
+            let Some(record) = self.sheet.notes.get_mut(&id) else {
+                continue;
+            };
+
+            // Also those that were in the Trash: they were lost with the others.
+            if gone == Gone::BringBack {
+                match self.store.note(&id, record) {
+                    Some(note) => {
+                        self.see(&id, &note)?;
+                        self.current.insert(id, note);
+                    }
+                    None => {
+                        // Not in the folder now. Without a record, another computer's is new.
+                        self.sheet.notes.remove(&id);
+                        self.seen.remove(&id);
+                        self.report.waiting += 1;
+                    }
+                }
+
+                continue;
+            }
+
+            State::changed(record, me, None);
+            self.seen.remove(&id);
+            self.report.sent += 1;
+        }
+
+        let object = self.store.name_of(&bytes_of(&self.folders)?);
+
+        // Nothing set and nothing known is nothing to tell.
+        if object != self.seen_folders
+            && !(self.folders == Folders::default() && self.sheet.folders.clock.is_empty())
+        {
+            State::changed(&mut self.sheet.folders, me, Some(object.clone()));
+            self.report.folders = true;
+        }
+
+        self.seen_folders = object;
+        Ok(())
+    }
+
+    fn see(&mut self, id: &str, note: &Note) -> Result<()> {
+        self.seen.insert(
+            id.to_owned(),
+            Seen {
+                object: self.store.name_of(&bytes_of(note)?),
+                trashed: note.place == Place::Trash,
+            },
+        );
+        Ok(())
+    }
+
+    /// Take in what another computer has.
+    fn take_notes(
+        &mut self,
+        device: &str,
+        sheet: &Sheet,
+        others: &BTreeMap<String, Sheet>,
+    ) -> Result<()> {
+        for (id, theirs) in &sheet.notes {
+            if !is_plain(id) {
+                continue;
+            }
+
+            let mine = self.sheet.notes.get(id).cloned().unwrap_or_default();
+            let order = compare(&mine.clock, &theirs.clock);
+
+            if matches!(
+                order,
+                Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Greater)
+            ) {
+                continue;
+            }
+
+            let note = match &theirs.object {
+                Some(_) => match self.store.note(id, theirs) {
+                    Some(note) => Some(note),
+                    None => {
+                        self.report.waiting += 1;
+                        continue;
+                    }
+                },
+                None => None,
+            };
+
+            // Newer there.
+            if order.is_some() {
+                self.set(id, note, theirs.clone())?;
+                continue;
+            }
+
+            let here = self.current.get(id).cloned();
+            let mut record = mine;
+
+            join(&mut record.clock, &theirs.clock);
+
+            // Changed in both places, to the same.
+            if here == note {
+                self.sheet.notes.insert(id.clone(), record);
+                continue;
+            }
+
+            let result = match (here, note) {
+                (Some(here), Some(note)) => {
+                    // What both were made from: the last version this computer told of, when the
+                    // other one had it.
+                    let base = self.state.sheet.notes.get(id).filter(|base| {
+                        matches!(
+                            compare(&base.clock, &theirs.clock),
+                            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+                        )
+                    });
+                    let base = base.and_then(|base| self.store.note(id, base));
+                    let merged = merge::merge(base.as_ref(), &here, &note);
+
+                    if let Some(other) = merged.other {
+                        let by = if other == note {
+                            &theirs.by
+                        } else {
+                            &record.by
+                        };
+                        let from = if *by == self.state.device {
+                            self.sheet.name.clone()
+                        } else {
+                            others
+                                .get(by)
+                                .or_else(|| others.get(device))
+                                .map_or_else(String::new, |sheet| sheet.name.clone())
+                        };
+
+                        self.add_beside(&other, &from)?;
+                    }
+
+                    Some(merged.note)
+                }
+                // Deleted for good on one computer and changed on the other: it stays, unless
+                // all that happened to it was the Trash.
+                (Some(note), None) | (None, Some(note)) => {
+                    (note.place != Place::Trash).then_some(note)
+                }
+                (None, None) => None,
+            };
+            let object = match &result {
+                Some(note) => Some(self.store.name_of(&bytes_of(note)?)),
+                None => None,
+            };
+
+            State::changed(&mut record, &self.state.device, object);
+            self.set(id, result, record)?;
+        }
+
+        Ok(())
+    }
+
+    fn set(&mut self, id: &str, note: Option<Note>, record: Record) -> Result<()> {
+        self.sheet.notes.insert(id.to_owned(), record);
+
+        match note {
+            Some(note) => {
+                self.see(id, &note)?;
+                self.current.insert(id.to_owned(), note);
+            }
+            None => {
+                self.seen.remove(id);
+                self.current.remove(id);
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Keep the version that could not be merged beside the note.
+    fn add_beside(&mut self, note: &Note, from: &str) -> Result<()> {
+        let (id, copy) = beside(note, self.store, from)?;
+
+        // Another computer was faster, or it was looked at and deleted.
+        if self.sheet.notes.contains_key(&id) {
+            return Ok(());
+        }
+
+        let mut record = Record::default();
+        let object = self.store.name_of(&bytes_of(&copy)?);
+
+        State::changed(&mut record, &self.state.device, Some(object));
+        self.report.twice.push(copy.title.clone());
+        self.set(&id, Some(copy), record)
+    }
+
+    fn take_folders(&mut self, sheet: &Sheet) -> Result<()> {
+        let theirs = &sheet.folders;
+        let order = compare(&self.sheet.folders.clock, &theirs.clock);
+
+        if matches!(
+            order,
+            Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Greater)
+        ) {
+            return Ok(());
+        }
+
+        let read = |record: &Record| -> Option<Folders> {
+            self.store.read_json(record.object.as_deref()?)
+        };
+        let Some(new) = read(theirs) else {
+            self.report.waiting += 1;
+            return Ok(());
+        };
+
+        self.report.folders |= new != self.folders;
+
+        if order.is_some() {
+            self.sheet.folders = theirs.clone();
+            self.folders = new;
+        } else {
+            let base = &self.state.sheet.folders;
+            let base = matches!(
+                compare(&base.clock, &theirs.clock),
+                Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+            )
+            .then(|| read(base))
+            .flatten()
+            .unwrap_or_default();
+
+            join(&mut self.sheet.folders.clock, &theirs.clock);
+
+            if new != self.folders {
+                self.folders = both_folders(base, self.folders.clone(), new);
+
+                let object = self.store.name_of(&bytes_of(&self.folders)?);
+
+                State::changed(&mut self.sheet.folders, &self.state.device, Some(object));
+            }
+        }
+
+        self.seen_folders = self.store.name_of(&bytes_of(&self.folders)?);
+        Ok(())
+    }
+
+    /// Write what changed into the notes. Gives the ids of those that were changed here in the
+    /// meantime: they wait for the next run.
+    fn write(&mut self, notes: &mut Notes, now: u64) -> Result<Vec<String>> {
+        let ids: BTreeSet<&String> = self.before.keys().chain(self.current.keys()).collect();
+        let changed: Vec<String> = ids
+            .into_iter()
+            .filter(|id| self.before.get(*id) != self.current.get(*id))
+            .cloned()
+            .collect();
+        let folders = self.folders != self.folders_before;
+
+        if changed.is_empty() && !folders {
+            return Ok(Vec::new());
+        }
+
+        for id in &changed {
+            // The text from before can be brought back here.
+            if let (Some(old), Some(new)) = (self.before.get(id), self.current.get(id)) {
+                let _ = history::keep(notes.path(), old, new, false, now);
+            }
+        }
+
+        let (left, folders_left) = notes.change_file(|file| {
+            let mut left = Vec::new();
+
+            for id in &changed {
+                let at = file.notes.iter().position(|note| note.id == *id);
+
+                if at.map(|at| &file.notes[at]) != self.before.get(id) {
+                    left.push(id.clone());
+                    continue;
+                }
+
+                match (at, self.current.get(id)) {
+                    (Some(at), Some(note)) => file.notes[at] = note.clone(),
+                    (None, Some(note)) => file.notes.push(note.clone()),
+                    (Some(at), None) => {
+                        file.notes.remove(at);
+                    }
+                    (None, None) => {}
+                }
+            }
+
+            let same =
+                file.folders == self.folders_before.kept && file.marks == self.folders_before.marks;
+
+            if folders && same {
+                file.folders.clone_from(&self.folders.kept);
+                file.marks.clone_from(&self.folders.marks);
+            }
+
+            (left, folders && !same)
+        })?;
+
+        if folders_left {
+            // Theirs is not in the notes: ask again next time.
+            self.sheet.folders = self.state.sheet.folders.clone();
+            self.seen_folders = self.state.seen_folders.clone();
+        }
+
+        for id in &left {
+            match self.state.seen.get(id) {
+                Some(seen) => self.seen.insert(id.clone(), seen.clone()),
+                None => self.seen.remove(id),
+            };
+        }
+
+        self.report.received = changed.len() - left.len();
+
+        // What was deleted for good elsewhere is not kept here either.
+        if changed.iter().any(|id| !self.current.contains_key(id)) {
+            notes.drop_backup();
+        }
+
+        Ok(left)
+    }
+}
+
+fn both_folders(mut base: Folders, mut a: Folders, mut b: Folders) -> Folders {
+    let mut kept = merge::sets(&base.kept, &a.kept, &b.kept);
+    let mut marks = Marks::default();
+
+    kept.sort();
+
+    for (((to, base), a), b) in marks
+        .all()
+        .into_iter()
+        .zip(base.marks.all())
+        .zip(a.marks.all())
+        .zip(b.marks.all())
+    {
+        *to = merge::sets(base, a, b);
+        to.sort();
+    }
+
+    // Two orders for one folder: one of them.
+    for folder in marks.by_edit.clone() {
+        set(&mut marks.by_date, &folder, false);
+        set(&mut marks.by_title, &folder, false);
+    }
+
+    for folder in marks.by_date.clone() {
+        set(&mut marks.by_title, &folder, false);
+    }
+
+    Folders { kept, marks }
+}
+
+/// Put the pictures and files of the notes into the folder, and take out those that are not here.
+fn copy_files(
+    notes_file: &Path,
+    notes: &Notes,
+    store: &Store,
+    state: &mut State,
+    others: &BTreeMap<String, Sheet>,
+    report: &mut Report,
+    lock: &Lock,
+) -> Result<()> {
+    let there: HashSet<String> = list(&store.root.join("objects"))?.into_iter().collect();
+    let named: BTreeSet<String> = notes
+        .all()
+        .iter()
+        .flat_map(|note| files::named(&note.text))
+        .collect();
+    let mut known = BTreeMap::new();
+
+    for name in named {
+        let Some(file) = files::find(notes_file, &name) else {
+            continue;
+        };
+        let object = state
+            .sheet
+            .files
+            .get(&name)
+            .or_else(|| others.values().find_map(|sheet| sheet.files.get(&name)))
+            .cloned();
+        let here = file.is_file();
+
+        match object {
+            Some(object) if here && there.contains(&object) => {
+                known.insert(name, object);
+            }
+            _ if here => {
+                let bytes = fs::read(&file)?;
+                let object = store.name_of(&bytes);
+
+                if !there.contains(&object) {
+                    store.write_object(&object, &bytes)?;
+                    lock.touch();
+                }
+
+                known.insert(name, object);
+            }
+            Some(object) => match store.read_object(&object) {
+                Some(bytes) => {
+                    disk::replace_only(&file, &bytes)?;
+                    lock.touch();
+                    known.insert(name, object);
+                }
+                None => report.waiting += 1,
+            },
+            // Lost before sync was on: no computer has it.
+            None => {}
+        }
+    }
+
+    state.sheet.files = known;
+    Ok(())
+}
+
+/// Write the contents that are not in the folder yet, and then the sheet that names them.
+fn publish(notes: &Notes, store: &Store, state: &mut State, now: u64, lock: &Lock) -> Result<()> {
+    let there: HashSet<String> = list(&store.root.join("objects"))?.into_iter().collect();
+    let missing = |record: &Record| {
+        record
+            .object
+            .as_ref()
+            .is_some_and(|object| !there.contains(object))
+    };
+
+    for (id, record) in &mut state.sheet.notes {
+        if !missing(record) {
+            continue;
+        }
+
+        // Changed again just now: the next run writes it.
+        let Some(note) = notes.get(id) else {
+            continue;
+        };
+        let bytes = bytes_of(note)?;
+        let object = store.name_of(&bytes);
+
+        if state.seen.get(id).is_none_or(|seen| seen.object != object) {
+            continue;
+        }
+
+        store.write_object(&object, &bytes)?;
+        record.object = Some(object);
+        lock.touch();
+    }
+
+    if missing(&state.sheet.folders) {
+        let bytes = bytes_of(&Folders {
+            kept: notes.kept.clone(),
+            marks: notes.marks.clone(),
+        })?;
+        let object = store.name_of(&bytes);
+
+        if object == state.seen_folders {
+            store.write_object(&object, &bytes)?;
+            state.sheet.folders.object = Some(object);
+        }
+    }
+
+    state.sheet.version = VERSION;
+
+    if store.name_of(&bytes_of(&state.sheet)?) == state.published
+        && store.sheet(&state.device).is_file()
+    {
+        return Ok(());
+    }
+
+    state.sheet.at = now;
+
+    let bytes = bytes_of(&state.sheet)?;
+
+    put(
+        &store.sheet(&state.device),
+        &store.seal(&state.device, &bytes)?,
+    )?;
+    state.published = store.name_of(&bytes);
+    Ok(())
+}
+
+/// Delete contents this computer once named and no computer names any more, after a while. Never
+/// others: they may belong to a sheet that has not arrived yet.
+fn clean_up(
+    store: &Store,
+    state: &mut State,
+    before: &Sheet,
+    others: &BTreeMap<String, Sheet>,
+    now: u64,
+) -> Result<()> {
+    fn names(sheet: &Sheet) -> impl Iterator<Item = &String> {
+        sheet
+            .notes
+            .values()
+            .chain([&sheet.folders])
+            .filter_map(|record| record.object.as_ref())
+            .chain(sheet.files.values())
+    }
+
+    let used: HashSet<&String> = others
+        .values()
+        .chain([&state.sheet])
+        .flat_map(names)
+        .collect();
+
+    for object in names(before) {
+        if !used.contains(object) {
+            state.dropped.entry(object.clone()).or_insert(now);
+        }
+    }
+
+    let mut left = BTreeMap::new();
+
+    for (object, since) in std::mem::take(&mut state.dropped) {
+        if used.contains(&object) {
+            continue;
+        }
+
+        if now.saturating_sub(since) < KEEP {
+            left.insert(object, since);
+        } else if is_plain(&object) {
+            match fs::remove_file(store.object(&object)) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+                _ => {}
+            }
+        }
+    }
+
+    state.dropped = left;
+    Ok(())
+}
+
+// region:    --- Tests
+
+#[cfg(test)]
+#[path = "sync_tests.rs"]
+mod tests;
+
+// endregion: --- Tests

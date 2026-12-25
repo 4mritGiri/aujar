@@ -129,6 +129,14 @@ pub(super) fn keep(
     disk::replace_only(&file, &serde_json::to_vec(&versions)?)
 }
 
+/// The note `old` is called `new` now.
+pub(super) fn rename(notes_file: &Path, old: &str, new: &str) {
+    if let (Some(old), Some(new)) = (file(notes_file, old), file(notes_file, new)) {
+        // Often there are none.
+        let _ = fs::rename(old, new);
+    }
+}
+
 /// Delete the versions of notes that are gone.
 pub(super) fn prune(notes_file: &Path, notes: &[Note]) {
     let Ok(files) = fs::read_dir(folder(notes_file)) else {

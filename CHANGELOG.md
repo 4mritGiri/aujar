@@ -69,6 +69,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   anywhere, and offers the text you have selected (Linux). Any document or Markdown note can be put
   on the desktop from its … menu. They have colors, reminders, checklists and sums, stay above
   other windows if you want, and come back in place when Aujar starts. Also `aujar notes new`.
+- **Notes: the same on all your computers.** Settings › Sync keeps notes, pictures, folders and
+  reminders the same on several computers, through any folder that Syncthing, Dropbox, Google Drive,
+  Nextcloud or a USB stick carries between them. No server or account; what is in the folder is
+  encrypted with a password of its own. Changes made apart are put together, and where that cannot be
+  done both versions are kept. Also `aujar notes sync`. The vault is not synced.
 - **Google Keep: pictures, drawings and recordings come along.** They stand over the text of their
   note. Import the same Takeout folder again to give them to notes imported before. An export in
   several parts can be imported at once.

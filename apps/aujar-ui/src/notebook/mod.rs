@@ -5,7 +5,7 @@
 //! `pad` the open note and its drawing, `document`, `page`, `handle`, `grid` and `picture` a note
 //! shown as a page, `tabs`, `panes` and `layout` the tabs, the parts of the window and those of their own,
 //! `moving` the dialog that asks where to, `sticky` a note alone on the desktop,
-//! `reminders` what comes of them,
+//! `reminders` what comes of them, `syncing` the same notes on several computers,
 //! `board` the boards, `passwords` the vault, `tree` the folders in the sidebar, `prefs` the
 //! settings, `overlays` what opens above everything, `when` the times.
 
@@ -37,6 +37,7 @@ mod remarks;
 pub(crate) mod reminders;
 pub(crate) mod sticky;
 mod sums;
+mod syncing;
 mod tabs;
 mod tree;
 mod viewer;
@@ -181,6 +182,11 @@ enum Confirm {
     TrashMany(Vec<cards::Thing>),
     /// Copy every note into this folder, from now on.
     Mirror(PathBuf),
+    /// Sync between computers: end it here, take one off the list, delete there what is gone
+    /// here.
+    LeaveSync,
+    ForgetComputer(String, String),
+    DeleteEverywhere,
     /// Take everything off the open board.
     ClearBoard,
     /// Of the boards' library: one thing, or all.
@@ -290,6 +296,26 @@ impl Confirm {
                     "Keep a Copy",
                 );
             }
+            Self::LeaveSync => (
+                "Stop syncing on this computer? The notes stay, here and on the others. If you \
+                 start again later, notes you deleted meanwhile can come back.",
+                "Stop",
+            ),
+            Self::ForgetComputer(_, name) => {
+                return (
+                    format!(
+                        "Take \u{201c}{name}\u{201d} off the list? Do this for a computer you do \
+                         not use any more. Notes it has not synced yet stay only there; if it \
+                         syncs again, it is back."
+                    ),
+                    "Remove",
+                );
+            }
+            Self::DeleteEverywhere => (
+                "Delete the notes that are gone from this computer on all your other computers \
+                 too, for good?",
+                "Delete Everywhere",
+            ),
             Self::CloseWithKey => (
                 "Close without writing down the recovery key? It is never shown again.",
                 "Close",
@@ -417,6 +443,10 @@ pub struct Notebook {
     /// The files of the folder shown, instead of its cards.
     shelf: Option<Vec<folders::Kept>>,
     sync: folders::Sync,
+    /// Sync between computers is being set up.
+    joining: Option<syncing::Joining>,
+    /// What was known of that sync when it was drawn.
+    sync_seen: u64,
     /// What is being moved to another folder.
     moving: Option<moving::Moving>,
     /// The first part of the window, when this is another one.
@@ -527,6 +557,8 @@ impl Notebook {
             manage: None,
             shelf: None,
             sync: folders::Sync::default(),
+            joining: None,
+            sync_seen: 0,
             host: None,
             moving: None,
             parts: layout::Tree::One(None),
@@ -608,6 +640,8 @@ impl Notebook {
             self.sync_tick(cx);
         }
 
+        let synced = self.sticky.is_none() && self.syncing_tick();
+
         let faded = self
             .toast
             .as_ref()
@@ -617,7 +651,7 @@ impl Notebook {
             self.toast = None;
         }
 
-        if self.vault_tick() || changed || faded {
+        if self.vault_tick() || changed || faded || synced {
             cx.notify();
         }
     }
@@ -816,6 +850,7 @@ impl Notebook {
         fields.extend(self.vault.all_fields());
         fields.extend(self.remarks.iter().map(|remarks| remarks.field.clone()));
         fields.extend(self.moving.iter().map(|moving| moving.search.clone()));
+        fields.extend(self.joining.iter().flat_map(syncing::Joining::fields));
         fields.extend(self.form.iter().flat_map(notes::NoteForm::fields));
 
         let style = self.look.text_style(13., FontWeight::NORMAL, cx);
@@ -917,7 +952,8 @@ impl Notebook {
             return;
         }
 
-        if self.sums_event(area, event, cx)
+        if self.joining_event(area, event, window, cx)
+            || self.sums_event(area, event, cx)
             || self.doc_event(area, event, window, cx)
             || self.db_event(area, event, window, cx)
             || self.board_event(area, event, window, cx)
@@ -1005,7 +1041,9 @@ impl Notebook {
 
     /// The fields Tab goes through.
     fn fields(&self) -> Vec<Entity<TextArea>> {
-        if let Some(fields) = self.vault.fields() {
+        if let Some(joining) = &self.joining {
+            joining.fields()
+        } else if let Some(fields) = self.vault.fields() {
             fields
         } else if let Some(form) = &self.form {
             form.fields()
@@ -1180,6 +1218,7 @@ impl Notebook {
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let closed = self.confirm.take().is_some()
             || self.moving.take().is_some()
+            || self.joining.take().is_some()
             || std::mem::take(&mut self.menu)
             || self.over.close()
             || self.close_popups()
@@ -1411,6 +1450,11 @@ impl Notebook {
             Confirm::DropRemark(id, at) => self.drop_remark(&id, at, cx),
             Confirm::TrashMany(things) => self.trash_many(&things, cx),
             Confirm::Mirror(folder) => self.start_sync(folder, cx),
+            Confirm::LeaveSync => self.leave_sync(),
+            Confirm::ForgetComputer(id, _) => self.forget_computer(&id),
+            Confirm::DeleteEverywhere => {
+                self.sync_computers_now(aujar_vault::notes::sync::Gone::Delete, cx);
+            }
             Confirm::ClearBoard => self.clear_board(cx),
             Confirm::DropStock(at) => self.drop_stock(Some(at), cx),
             Confirm::ClearStock => self.drop_stock(None, cx),

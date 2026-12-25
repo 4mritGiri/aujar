@@ -11,6 +11,7 @@ pub mod files;
 pub mod keep;
 pub mod network;
 pub mod network_native;
+pub mod notes_sync;
 pub(crate) mod on_top;
 pub mod open_with;
 pub mod snippets;

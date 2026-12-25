@@ -79,13 +79,7 @@ fn wanted(notes_file: &Path, notes: &[Note]) -> BTreeMap<String, Vec<u8>> {
             .find(|path| taken.insert(path.to_lowercase()))
             .unwrap_or_default();
 
-        for word in note.text.split("files/").skip(1) {
-            let name: String = word
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || ".-_".contains(*c))
-                .collect();
-            let known = format!("files/{name}");
-
+        for known in files::named(&note.text) {
             if !out.contains_key(&known)
                 && let Some(bytes) =
                     files::find(notes_file, &known).and_then(|file| fs::read(file).ok())

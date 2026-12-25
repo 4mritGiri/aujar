@@ -1,14 +1,18 @@
 //! `aujar notes`: read and change notes without the UI, by hand, in a script or from an AI
 //! agent. An open window shows the change within a second. The vault is out of reach here.
 
-use crate::cli::{KindName, NotesAction};
+use crate::cli::{KindName, NotesAction, SyncAction};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use aujar_vault::notes::{
-    Note, NoteKind, Notes, Place, clean_folder, database::Database, diff, library, takeout,
+    Note, NoteKind, Notes, Place, clean_folder,
+    database::Database,
+    diff, library,
+    sync::{self, Gone, SyncError},
+    takeout,
 };
 use serde_json::{Value, json};
 use std::{
-    io::{IsTerminal, Read},
+    io::{BufRead, IsTerminal, Read, Write},
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -183,6 +187,7 @@ pub fn run(action: NotesAction) -> Result<()> {
 
             println!("Wrote {count} notes to {}.", root.display());
         }
+        NotesAction::Sync { action } => run_sync(action, &path, now)?,
     }
 
     Ok(())
@@ -404,6 +409,147 @@ fn history(notes: &Notes, note: &Note, version: Option<usize>, now: u64) -> Resu
     }
 
     Ok(())
+}
+
+fn run_sync(action: Option<SyncAction>, notes: &Path, now: u64) -> Result<()> {
+    let gone = match action {
+        None => Gone::Ask,
+        Some(SyncAction::Start { folder, name }) => {
+            ensure!(
+                sync::folder(notes).is_none(),
+                "sync is on already; stop it first: aujar notes sync stop"
+            );
+
+            // The folder is remembered, and used from elsewhere.
+            let folder = std::path::absolute(&folder)?;
+            let new = !sync::is_in_use(&folder);
+            let password = ask_password(if new {
+                "New sync password: "
+            } else {
+                "Sync password of your other computers: "
+            })?;
+
+            if new && std::io::stdin().is_terminal() {
+                ensure!(
+                    ask_password("The same again: ")? == password,
+                    "the two passwords are not the same"
+                );
+            }
+
+            let name = name.unwrap_or_else(|| {
+                aujar_mouse_borders::config::hostname_as_machine_name().to_string()
+            });
+
+            sync::start(notes, &folder, &password, &name)?;
+            Gone::Ask
+        }
+        Some(SyncAction::Status) => {
+            let Some(folder) = sync::folder(notes) else {
+                println!("Sync is not set up. See: aujar notes sync start --help");
+                return Ok(());
+            };
+
+            println!("Through {}", folder.join(sync::NAME).display());
+
+            for device in sync::devices(notes)? {
+                let here = if device.here { " (this computer)" } else { "" };
+
+                println!(
+                    "  {}{here}: last change {}",
+                    device.name,
+                    ago(device.at, now)
+                );
+            }
+
+            return Ok(());
+        }
+        Some(SyncAction::Stop) => {
+            sync::stop(notes)?;
+            println!("Not synced any more. Your notes stay.");
+            return Ok(());
+        }
+        Some(SyncAction::BringBack) => Gone::BringBack,
+        Some(SyncAction::DeleteEverywhere { yes }) => {
+            if !yes {
+                ensure!(
+                    std::io::stdin().is_terminal(),
+                    "this deletes notes on every computer; add --yes to do it without a question"
+                );
+                eprint!(
+                    "Delete for good, on every computer, the notes that are gone from this one? [y/N] "
+                );
+                std::io::stderr().flush()?;
+
+                let mut answer = String::new();
+
+                std::io::stdin().read_line(&mut answer)?;
+                ensure!(
+                    matches!(answer.trim(), "y" | "Y" | "yes"),
+                    "nothing is deleted"
+                );
+            }
+
+            Gone::Delete
+        }
+    };
+    let report = sync::run(notes, now, gone).map_err(|error| match error {
+        SyncError::ManyGone(_) => anyhow!(
+            "{error}. Were they lost? Then run: aujar notes sync bring-back\nWere they deleted on \
+             purpose? Then run: aujar notes sync delete-everywhere"
+        ),
+        error => error.into(),
+    })?;
+
+    println!(
+        "Synced: {} notes came from other computers, {} go to them.",
+        report.received, report.sent
+    );
+
+    for title in &report.twice {
+        println!("Changed on two computers; the other version is \u{201c}{title}\u{201d}.");
+    }
+
+    if report.waiting > 0 {
+        println!(
+            "{} notes or files have not arrived in the folder yet. Sync again later.",
+            report.waiting
+        );
+    }
+
+    Ok(())
+}
+
+/// A line from standard input. In a terminal it is not shown while it is typed, where `stty` can
+/// do that.
+fn ask_password(question: &str) -> Result<String> {
+    let stdin = std::io::stdin();
+    let asked = stdin.is_terminal();
+    let show = |on: bool| {
+        if asked && cfg!(unix) {
+            let _ = std::process::Command::new("stty")
+                .arg(if on { "echo" } else { "-echo" })
+                .status();
+        }
+    };
+
+    if asked {
+        eprint!("{question}");
+        std::io::stderr().flush()?;
+    }
+
+    show(false);
+
+    let mut line = String::new();
+    let read = stdin.lock().read_line(&mut line);
+
+    show(true);
+
+    if asked {
+        eprintln!();
+    }
+
+    read.context("could not read the password")?;
+    Ok(line.trim_end_matches(['\r', '\n']).to_owned())
 }
 
 fn import(notes: &mut Notes, folder: &Path, now: u64) -> Result<()> {

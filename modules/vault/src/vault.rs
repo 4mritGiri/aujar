@@ -28,10 +28,10 @@ use std::{
 use zeroize::Zeroizing;
 
 const MAGIC: &[u8; 4] = b"AJV1";
-const SALT: usize = 16;
-const NONCE: usize = 24;
+pub(crate) const SALT: usize = 16;
+pub(crate) const NONCE: usize = 24;
 /// A wrapped data key: nonce, key and authentication tag.
-const WRAP: usize = NONCE + 32 + 16;
+pub(crate) const WRAP: usize = NONCE + 32 + 16;
 /// Magic, key settings, salt and both wrapped keys.
 const HEADER: usize = 4 + 12 + SALT + 2 * WRAP;
 const PAD: usize = 512;
@@ -147,29 +147,29 @@ impl Item {
 
 /// How slow it is to try a master password.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Kdf {
-    memory_kib: u32,
-    passes: u32,
-    lanes: u32,
+pub(crate) struct Kdf {
+    pub(crate) memory_kib: u32,
+    pub(crate) passes: u32,
+    pub(crate) lanes: u32,
 }
 
 impl Kdf {
     /// 64 MiB and 3 passes: a fraction of a second here, and as much for every guess.
-    const STANDARD: Self = Self {
+    pub(crate) const STANDARD: Self = Self {
         memory_kib: 64 * 1024,
         passes: 3,
         lanes: 1,
     };
 
     /// A file from elsewhere must not make Aujar use gigabytes or run for minutes.
-    fn is_sane(self) -> bool {
+    pub(crate) fn is_sane(self) -> bool {
         (8..=1024 * 1024).contains(&self.memory_kib)
             && (1..=12).contains(&self.passes)
             && (1..=16).contains(&self.lanes)
             && self.memory_kib >= 8 * self.lanes
     }
 
-    fn key(self, password: &str, salt: &[u8; SALT]) -> Result<Key> {
+    pub(crate) fn key(self, password: &str, salt: &[u8; SALT]) -> Result<Key> {
         let params = Params::new(self.memory_kib, self.passes, self.lanes, Some(32))
             .map_err(|_| VaultError::Damaged)?;
         let mut key = Zeroizing::new([0u8; 32]);
@@ -182,7 +182,7 @@ impl Kdf {
     }
 }
 
-type Key = Zeroizing<[u8; 32]>;
+pub(crate) type Key = Zeroizing<[u8; 32]>;
 
 /// The readable part of the file.
 #[derive(Clone)]
@@ -563,7 +563,7 @@ impl Vault {
     }
 }
 
-fn check_password(password: &str) -> Result<()> {
+pub(crate) fn check_password(password: &str) -> Result<()> {
     if password.chars().count() < MIN_PASSWORD {
         return Err(VaultError::ShortPassword);
     }
@@ -571,7 +571,7 @@ fn check_password(password: &str) -> Result<()> {
     Ok(())
 }
 
-fn random<const N: usize>() -> Result<[u8; N]> {
+pub(crate) fn random<const N: usize>() -> Result<[u8; N]> {
     let mut bytes = [0u8; N];
 
     getrandom::fill(&mut bytes).map_err(|_| VaultError::Crypto)?;
@@ -579,20 +579,29 @@ fn random<const N: usize>() -> Result<[u8; N]> {
 }
 
 /// The first `N` bytes of `rest`, which then starts after them.
-fn take<const N: usize>(rest: &mut &[u8]) -> Option<[u8; N]> {
+pub(crate) fn take<const N: usize>(rest: &mut &[u8]) -> Option<[u8; N]> {
     let (first, after) = rest.split_first_chunk::<N>()?;
 
     *rest = after;
     Some(*first)
 }
 
-fn to_key(bytes: &[u8]) -> Option<Key> {
+pub(crate) fn to_key(bytes: &[u8]) -> Option<Key> {
     bytes.try_into().ok().map(Zeroizing::new)
 }
 
 /// Encrypt: a new nonce, then the text with its tag. `context` is authenticated with it.
 fn seal(key: &Key, context: &[u8], plain: &[u8]) -> Result<Vec<u8>> {
-    let nonce: [u8; NONCE] = random()?;
+    seal_with(random()?, key, context, plain)
+}
+
+/// [`seal`] with a nonce that is never used for another text.
+pub(crate) fn seal_with(
+    nonce: [u8; NONCE],
+    key: &Key,
+    context: &[u8],
+    plain: &[u8],
+) -> Result<Vec<u8>> {
     let sealed = XChaCha20Poly1305::new(&(**key).into())
         .encrypt(
             &XNonce::from(nonce),
@@ -606,7 +615,7 @@ fn seal(key: &Key, context: &[u8], plain: &[u8]) -> Result<Vec<u8>> {
     Ok([nonce.as_slice(), &sealed].concat())
 }
 
-fn open(key: &Key, context: &[u8], mut sealed: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+pub(crate) fn open(key: &Key, context: &[u8], mut sealed: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     let nonce: [u8; NONCE] = take(&mut sealed)?;
 
     XChaCha20Poly1305::new(&(**key).into())
@@ -621,7 +630,7 @@ fn open(key: &Key, context: &[u8], mut sealed: &[u8]) -> Option<Zeroizing<Vec<u8
         .map(Zeroizing::new)
 }
 
-fn wrap(key: &Key, context: &[u8], data_key: &Key) -> Result<[u8; WRAP]> {
+pub(crate) fn wrap(key: &Key, context: &[u8], data_key: &Key) -> Result<[u8; WRAP]> {
     seal(key, context, data_key.as_slice())?
         .try_into()
         .map_err(|_| VaultError::Crypto)

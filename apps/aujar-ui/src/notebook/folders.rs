@@ -264,7 +264,7 @@ impl Notebook {
             ));
         } else {
             rows.push(row(
-                "Sync to a Cloud Folder\u{2026}",
+                "Copy to a Cloud Folder\u{2026}",
                 "icons/cloud.svg",
                 |this, window, cx| this.choose_sync(window, cx),
                 cx,

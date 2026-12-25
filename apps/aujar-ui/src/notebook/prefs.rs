@@ -411,7 +411,7 @@ impl Notebook {
     // ---- The parts of a page ---------------------------------------------------------------
 
     /// What a row is about, and what changes it at its end.
-    fn pref(
+    pub(super) fn pref(
         &self,
         title: impl Into<SharedString>,
         about: impl Into<SharedString>,
@@ -537,7 +537,7 @@ impl Notebook {
         )
     }
 
-    fn pref_button(
+    pub(super) fn pref_button(
         &self,
         (title, about): (&'static str, impl Into<SharedString>),
         label: &'static str,
@@ -555,7 +555,7 @@ impl Notebook {
     }
 
     /// Rows that belong together, with lines between them.
-    fn pref_group(&self, title: &'static str, rows: Vec<AnyElement>) -> AnyElement {
+    pub(super) fn pref_group(&self, title: &'static str, rows: Vec<AnyElement>) -> AnyElement {
         let look = self.look;
 
         div()
@@ -985,17 +985,20 @@ impl Notebook {
             )],
         };
 
-        vec![
+        let mut groups = self.computers_prefs(cx);
+
+        groups.extend([
+            self.pref_group("A Markdown copy", rows),
             self.dim(
-                "Keeps a copy of every note as a Markdown file in a folder that Dropbox, Google \
-                 Drive, Nextcloud or another service uploads. It goes one way: what is changed \
-                 there does not come back. The vault is not copied.",
+                "Keeps a readable copy of every note as a Markdown file in a folder that Dropbox, Google \
+                 Drive, Nextcloud or another service uploads. It is not encrypted and goes one \
+                 way: what is changed there does not come back. The vault is not copied.",
             )
             .text_size(px(13.))
             .line_height(px(19.))
             .into_any_element(),
-            self.pref_group("", rows),
-        ]
+        ]);
+        groups
     }
 
     fn privacy_prefs(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {

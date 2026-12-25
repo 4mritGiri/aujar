@@ -27,6 +27,18 @@ pub fn find(notes_file: &Path, path: &str) -> Option<PathBuf> {
     plain.then(|| folder(notes_file).join(name))
 }
 
+/// The files `text` names, each as `files/<name>`.
+pub(super) fn named(text: &str) -> impl Iterator<Item = String> {
+    text.split("files/").skip(1).map(|rest| {
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || ".-_".contains(*c))
+            .collect();
+
+        format!("files/{name}")
+    })
+}
+
 /// The ending of a file name, when it is a plain one.
 pub(super) fn ending(name: &str) -> Option<String> {
     let (_, ending) = name.rsplit_once('.')?;

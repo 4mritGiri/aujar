@@ -207,6 +207,41 @@ pub enum NotesAction {
 
     /// Write every note as a Markdown file into a new folder in this one.
     Export { folder: PathBuf },
+
+    /// Keep the same notes on several computers, encrypted, through a folder that Syncthing,
+    /// Dropbox, Nextcloud or a USB stick carries between them. Without more, sync now.
+    Sync {
+        #[command(subcommand)]
+        action: Option<SyncAction>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SyncAction {
+    /// Sync through this folder. The password is asked for, or read from standard input: a new
+    /// one on the first computer, the same one on the others.
+    Start {
+        folder: PathBuf,
+        /// What the other computers call this one (default: its host name).
+        #[arg(long)]
+        name: Option<String>,
+    },
+
+    /// Say how it is set up and which computers take part.
+    Status,
+
+    /// Stop on this computer. The notes stay, and so does the folder.
+    Stop,
+
+    /// After many notes were gone here at once: take them from the folder again.
+    BringBack,
+
+    /// After many notes were gone here at once: delete them on the other computers too.
+    DeleteEverywhere {
+        /// Do not ask.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

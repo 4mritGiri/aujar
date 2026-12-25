@@ -33,6 +33,7 @@ aujar notes import ~/Takeout   # an unpacked Google Takeout with Keep in it
 aujar notes import ~/Obsidian  # or a folder of Markdown files
 aujar notes export ~/Documents # every note as a Markdown file, in a new folder there
 aujar notes new                # a small window for a new note, on the desktop
+aujar notes sync               # with your other computers, now: see below
 ```
 
 Scripts and AI agents can work with notes too. A note is named by its id (or the start of it) or
@@ -74,7 +75,7 @@ Over the cards are **+** for something new, the view (folders, list or cards) an
 - **Pictures & Files** shows every one in it; click a picture to look at it
 - **Lock** keeps the folder and what is in it from being changed or deleted by mistake
 - **Remove from Sidebar** hides the folder there only; the same menu shows it again
-- **Sync to a Cloud Folder** keeps a copy elsewhere: [see below](#a-copy-in-a-cloud-folder)
+- **Copy to a Cloud Folder** keeps a readable copy elsewhere: [see below](#a-copy-in-a-cloud-folder)
 - **Add the Demo Folders** (on Home) puts in a folder **Demo** with sixteen small collections, to
   look around in. Delete that one folder to be rid of them
 
@@ -296,9 +297,42 @@ the note's checklist. Pictures in the folder are copied too; your files are not 
 **Export All Notes** writes a new folder of Markdown files, and never replaces one. Drawings,
 colors and reminders are not in them.
 
+### On several computers
+
+Aujar can keep the same notes on all your computers, with their pictures, folders and reminders.
+There is no server and no account: you choose a folder that something else carries between them, such
+as Syncthing, Dropbox, Google Drive, Nextcloud or a USB stick.
+
+1. On the first computer: Settings › Sync › **Choose…**, pick that folder and make up a password.
+2. Wait until the folder has arrived on the next computer, choose it there and type the same
+   password. Notes that are on it already are put together with the others.
+
+While Aujar runs it looks every ten seconds; what you write goes out once you pause, and at least
+once a minute. How long it takes to arrive depends on what carries the folder.
+
+- **It is encrypted.** Whoever has the folder, the cloud included, cannot read notes, titles,
+  pictures or names of folders and computers. They can see how many files there are, how large, and
+  when they change. Choose a long password: someone with the folder can try to guess it
+- **The password cannot be looked up later.** If you forget it, your notes are still on your
+  computers: stop syncing on each and start again with a new folder
+- **Changed on two computers at once**: different lines, rows of a database, things on a board and
+  ticks of a checklist are put together. Where both changed the same line, the newer version stays
+  and the other one becomes a note beside it, *Trip (from Laptop)*
+- **Deleted here, changed there**: the note stays. The Trash is the same on all of them
+- **Many notes gone at once** from one computer, as when its file was lost: nothing is deleted on
+  the others until you say so in Settings › Sync
+- Not synced: the vault, earlier versions of notes, the stash, and which notes are on the desktop
+- **Stop** ends it on one computer; its notes stay. Delete the folder `Aujar Sync` yourself when no
+  computer uses it any more
+- All computers need the same version of Aujar, or one that is close: an older one says when it
+  has to be updated
+
+In a terminal: `aujar notes sync start FOLDER`, `sync` (now), `sync status` and `sync stop`. The
+password is asked for, or read from standard input.
+
 ### A copy in a cloud folder
 
-**… › Sync to a Cloud Folder** asks for a folder that Dropbox, Google Drive, Nextcloud, Syncthing or
+**… › Copy to a Cloud Folder** asks for a folder that Dropbox, Google Drive, Nextcloud, Syncthing or
 the like carries elsewhere, and keeps a copy of the notes there, in `Aujar Notes`: Markdown files,
 boards as `.excalidraw`, and the pictures.
 
@@ -332,11 +366,12 @@ Lock time and clipboard time are settings: see `[vault]` in [SETTINGS](SETTINGS.
 | Pictures and files in notes | `~/.local/share/aujar/notes/files/` | No |
 | Stash | `~/.local/share/aujar/notes/stash.json` | No |
 | Which notes are on the desktop, and where | `~/.local/share/aujar/notes/stickies.json` | No |
+| How sync is set up, with its key | `~/.local/share/aujar/notes/sync.json` | No |
 | Vault | `~/.local/share/aujar/vault/vault` | Yes |
 
 `%APPDATA%\aujar` on Windows. All are readable only by you. Put private text in the vault: a note
-can be moved there with the shield button. Nothing is synced unless you
-choose a cloud folder; to move to another computer, copy the files while Aujar is closed.
+can be moved there with the shield button. Nothing leaves this computer unless you choose a folder
+under Settings › Sync.
 
 Pictures and files put into a document are copied, up to 100 MB each. A copy that no note and no
 earlier version names any more goes when you next delete a note for good, once it is a day old.

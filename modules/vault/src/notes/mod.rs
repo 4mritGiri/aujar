@@ -9,6 +9,7 @@ pub mod diff;
 pub mod files;
 pub mod history;
 pub mod library;
+mod merge;
 pub mod mermaid;
 pub mod mirror;
 pub mod remind;
@@ -17,6 +18,7 @@ pub mod sketch;
 pub mod stash;
 pub mod stickies;
 pub mod stock;
+pub mod sync;
 pub mod takeout;
 
 use crate::{disk, new_id};
