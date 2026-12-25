@@ -12,8 +12,8 @@ use aujar_vault::{
     notes::{self, Color, Note, NoteKind, Order, Place},
 };
 use gpui::{
-    AnyElement, App, Context, CursorStyle, FontWeight, MouseButton, MouseDownEvent, SharedString,
-    div, prelude::*, px, rgb, rgba,
+    AnyElement, App, Context, CursorStyle, FontWeight, MouseButton, MouseDownEvent, ObjectFit,
+    SharedString, div, img, prelude::*, px, rgb, rgba,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -94,6 +94,8 @@ pub(super) struct Entry {
     /// Its reminder, and whether that came already.
     remind: Option<(String, bool)>,
     pub icon: &'static str,
+    /// Its first picture.
+    pub picture: Option<String>,
 }
 
 impl Entry {
@@ -195,8 +197,8 @@ fn note_entry(note: &Note) -> Entry {
         let skip = usize::from(!titled);
 
         read_lines(&words)
-            .skip(skip)
             .filter(|line| !line.is_empty())
+            .skip(skip)
             .collect::<Vec<_>>()
             .join("\n")
     } else {
@@ -228,6 +230,7 @@ fn note_entry(note: &Note) -> Entry {
         badge: None,
         remind: super::reminders::said(note, now_secs()).map(|said| (said, note.rang.is_some())),
         icon: super::notes::kind_icon(note.kind),
+        picture: note.first_picture().map(str::to_owned),
     }
 }
 
@@ -605,6 +608,7 @@ impl Notebook {
                     badge,
                     remind: None,
                     icon: "icons/shield.svg",
+                    picture: None,
                 })
             }));
         });
@@ -684,7 +688,55 @@ impl Notebook {
             .into_any_element()
     }
 
-    fn entry_tile(&self, entry: &Entry) -> AnyElement {
+    /// The picture of a note over its card, `high` pixels.
+    pub(super) fn entry_picture(
+        &self,
+        entry: &Entry,
+        high: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let small = self.small_of(entry.picture.as_ref()?, cx);
+
+        Some(
+            rounded_px(div(), 7.)
+                .flex_shrink_0()
+                .w_full()
+                .h(px(high))
+                .mb(px(9.))
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgba(self.look.fill2))
+                .child(match small {
+                    Some(file) => img(file)
+                        .size_full()
+                        .object_fit(ObjectFit::Cover)
+                        .rounded(px(7.))
+                        .into_any_element(),
+                    None => self
+                        .icon("icons/image.svg", 20., self.look.ink3)
+                        .into_any_element(),
+                })
+                .into_any_element(),
+        )
+    }
+
+    fn entry_tile(&self, entry: &Entry, cx: &mut Context<Self>) -> AnyElement {
+        let small = entry
+            .picture
+            .as_ref()
+            .and_then(|path| self.small_of(path, cx));
+
+        if let Some(file) = small {
+            return img(file)
+                .size(px(32.))
+                .flex_shrink_0()
+                .object_fit(ObjectFit::Cover)
+                .rounded(px(9.))
+                .into_any_element();
+        }
+
         match entry.kind {
             EntryKind::Login => self.tile(&entry.title, false, 32.),
             EntryKind::Secure => self.tile(&entry.title, true, 32.),
@@ -786,7 +838,7 @@ impl Notebook {
             .when(!on, |this| {
                 this.hover(move |style| style.bg(rgba(look.fill)))
             })
-            .child(self.entry_tile(&entry))
+            .child(self.entry_tile(&entry, cx))
             .child(
                 div()
                     .flex_1()
@@ -861,6 +913,7 @@ impl Notebook {
             .when(!on, |this| {
                 this.hover(move |style| style.border_color(rgba((look.accent << 8) | 0x88)))
             })
+            .children(self.entry_picture(&entry, 110., cx))
             .child(
                 div()
                     .flex()

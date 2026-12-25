@@ -410,17 +410,25 @@ fn import(notes: &mut Notes, folder: &Path, now: u64) -> Result<()> {
     let unreadable = || format!("could not read {}", folder.display());
     let keep = takeout::read(folder, now).with_context(unreadable)?;
 
-    if !keep.notes.is_empty() {
-        let (added, skipped) = notes
-            .import(keep.notes)
-            .context("could not save the notes")?;
+    if !keep.is_empty() {
+        let brought = keep.bring(notes).context("could not save the notes")?;
 
-        println!("Imported {added} notes; {skipped} were here already.");
+        println!(
+            "Imported {} notes; {} were here already.",
+            brought.added, brought.known
+        );
 
-        if keep.with_attachments > 0 {
+        if brought.completed > 0 {
             println!(
-                "{} had pictures, drawings or recordings, which stay in the folder.",
-                keep.with_attachments
+                "{} that were here got their pictures and recordings.",
+                brought.completed
+            );
+        }
+
+        if brought.lost > 0 {
+            println!(
+                "{} pictures or recordings are not in the folder, or could not be copied.",
+                brought.lost
             );
         }
 

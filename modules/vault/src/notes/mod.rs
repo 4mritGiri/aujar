@@ -364,8 +364,29 @@ impl Note {
             .chain(self.text.lines())
             .chain(self.checks.iter().map(|check| check.text.as_str()))
             .map(str::trim)
-            .find(|line| !line.is_empty() && !shape::is_note(line))
-            .unwrap_or("Empty note")
+            .find(|line| {
+                // A picture without a caption says nothing.
+                !line.is_empty() && !shape::is_note(line) && !line.starts_with("![](")
+            })
+            .unwrap_or(if self.first_picture().is_some() {
+                "Picture"
+            } else {
+                "Empty note"
+            })
+    }
+
+    /// The first picture of its own in the text, as `files/<name>`.
+    pub fn first_picture(&self) -> Option<&str> {
+        if !self.kind.is_text() {
+            return None;
+        }
+
+        self.text.split("![").skip(1).find_map(|rest| {
+            let (caption, rest) = rest.split_once("](")?;
+            let (path, _) = rest.split_once(')')?;
+
+            (!caption.contains(['\n', ']']) && path.starts_with("files/")).then_some(path)
+        })
     }
 
     /// The whole note as text, checklist included (what "copy" gives).
@@ -1474,6 +1495,21 @@ mod tests {
         notes.move_to(&id, Place::Notes, 2000).unwrap();
         notes.sweep(1000 + 30 * DAY).unwrap();
         assert_eq!(notes.search(Place::Notes, "").len(), 1);
+    }
+
+    #[test]
+    fn a_note_of_pictures_is_called_one() {
+        let mut album = note("", "![](files/a.png)\n\n![Lake](files/b.png)");
+
+        assert_eq!(album.first_picture(), Some("files/a.png"));
+        album.text = "![](files/a.png)".into();
+        assert_eq!(album.heading(), "Picture");
+        album.text.push_str("\n\nAt the lake");
+        assert_eq!(album.heading(), "At the lake");
+        // One on the web is not loaded.
+        album.text = "see ![x](https://example.com/a.png) and ![y](files/c.png)".into();
+        assert_eq!(album.first_picture(), Some("files/c.png"));
+        assert_eq!(note("", "a ![ b").first_picture(), None);
     }
 
     #[test]

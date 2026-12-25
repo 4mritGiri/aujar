@@ -28,6 +28,9 @@ pub(super) struct Shot {
 /// The sizes of pictures by their files.
 pub(super) type Shapes = std::cell::RefCell<std::collections::HashMap<PathBuf, Option<(f32, f32)>>>;
 
+/// A picture as a note calls it, and its reduced copy.
+pub(super) type Small = std::cell::RefCell<std::collections::HashMap<String, PathBuf>>;
+
 pub(super) struct Viewer {
     shots: Vec<Shot>,
     at: usize,
@@ -164,6 +167,42 @@ impl Notebook {
             .borrow_mut()
             .entry(file.to_owned())
             .or_insert_with(|| size_of(file))
+    }
+
+    /// The reduced copy of the picture a note calls `path`. It is made when it is first asked
+    /// for: photos at full size would fill the memory on a page of cards.
+    pub(super) fn small_of(&self, path: &str, cx: &mut Context<Self>) -> Option<PathBuf> {
+        if let Some(small) = self.small.borrow().get(path) {
+            return Some(small.clone());
+        }
+
+        let file = self.file_of(path)?;
+        let small = crate::support::files::thumb_prefix(&file).with_extension("png");
+
+        if small.is_file() {
+            self.small
+                .borrow_mut()
+                .insert(path.to_owned(), small.clone());
+            return Some(small);
+        }
+
+        // Not one that is being made, or could not be.
+        if crate::thumbs::begin(&file) {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .spawn(async move {
+                        let made = crate::thumbs::make(&file);
+
+                        crate::thumbs::finish(&file, made);
+                    })
+                    .await;
+
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+
+        None
     }
 
     fn file_of(&self, path: &str) -> Option<PathBuf> {

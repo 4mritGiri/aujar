@@ -409,6 +409,8 @@ pub struct Notebook {
     viewer: Option<viewer::Viewer>,
     /// How large the pictures in pages are, read once: a file here never changes.
     shapes: viewer::Shapes,
+    /// The small ones for cards, of those that are made.
+    small: viewer::Small,
     remarks: Option<remarks::Remarks>,
     /// Things on Home are picked, not opened.
     manage: Option<Vec<cards::Thing>>,
@@ -520,6 +522,7 @@ impl Notebook {
             untouched: false,
             viewer: None,
             shapes: viewer::Shapes::default(),
+            small: viewer::Small::default(),
             remarks: None,
             manage: None,
             shelf: None,

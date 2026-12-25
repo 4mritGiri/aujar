@@ -319,7 +319,7 @@ impl Notebook {
     }
 
     /// The start of a note, fading out where the paper ends.
-    fn written(&self, entry: &Entry) -> gpui::Div {
+    fn written(&self, entry: &Entry, cx: &mut Context<Self>) -> gpui::Div {
         let look = self.look;
         let paper = self.paper(entry) << 8;
 
@@ -328,6 +328,7 @@ impl Notebook {
             .min_h_0()
             .relative()
             .overflow_hidden()
+            .children(self.entry_picture(entry, 96., cx))
             .child(
                 div()
                     .text_size(px(13.5))
@@ -415,7 +416,7 @@ impl Notebook {
                 .bg(rgb(self.paper(entry)))
                 .border_1()
                 .border_color(rgba(look.line))
-                .child(self.written(entry))
+                .child(self.written(entry, cx))
         });
         let editing = self
             .folder_edit
@@ -689,7 +690,7 @@ impl Notebook {
                 MouseButton::Right,
                 self.opens_menu(Popup::Card(Thing::Note(id.clone())), cx),
             )
-            .child(self.written(&entry))
+            .child(self.written(&entry, cx))
             .children(self.entry_reminder(&entry))
             .child(
                 div()

@@ -279,8 +279,14 @@ Boards are kept in Excalidraw's format, so copy and paste works between the two.
 
 Export Keep at [takeout.google.com](https://takeout.google.com), unpack the file, then New ▾ ›
 Import from Google Keep and choose the folder. Text, checklists, colors, labels, pins and archive
-state come over. Pictures, drawings and recordings do not: the import says how many notes had some.
-Importing the same folder again adds nothing twice.
+state come over, and so do pictures, drawings and recordings: a note with some becomes a document
+with them on top. A large export comes in several files: unpack them into one folder and choose
+that.
+
+Importing again adds nothing twice, unless you have edited the text of a note that has no
+pictures: then the one from Keep comes beside it. Notes imported before Aujar took pictures along
+get theirs. When some are not in the folder, the import says how many. Keep does not export
+reminders and who a note is shared with.
 
 ### Obsidian, Logseq and other Markdown folders
 

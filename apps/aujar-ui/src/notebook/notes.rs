@@ -11,7 +11,10 @@ use crate::{
 };
 use aujar_vault::{
     Item, Kind, Secret,
-    notes::{Check, Color, Note, NoteKind, Paper, Place, Width, clean_folder, library, takeout},
+    notes::{
+        Check, Color, Note, NoteKind, Notes, Paper, Place, Width, clean_folder, library,
+        takeout::{self, Brought},
+    },
 };
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, Focusable, FontWeight, PathPromptOptions,
@@ -833,31 +836,37 @@ impl Notebook {
                 Ok(Ok(None)) => return,
                 _ => None,
             };
-            let read = match folder {
-                Some(folder) => {
-                    cx.background_executor()
-                        .spawn(async move {
-                            takeout::read(&folder, now_secs()).map_err(|error| error.to_string())
-                        })
-                        .await
+            let _ = this.update(cx, |this, cx| {
+                if folder.is_some() {
+                    this.say("Importing\u{2026}");
                 }
+
+                cx.notify();
+            });
+            // With its own view of the notes: pictures can be many, and writing goes on here.
+            let brought = match folder {
+                Some(folder) => cx
+                    .background_executor()
+                    .spawn(async move {
+                        let takeout = takeout::read(&folder, now_secs())?;
+
+                        takeout.bring(&mut Notes::open(&aujar_vault::notes_path())?)
+                    })
+                    .await
+                    .map_err(|error| format!("Nothing imported: {error}")),
                 None => Err(
                     "No file dialog on this desktop. Use: aujar notes import <folder>".to_owned(),
                 ),
             };
+            // They are seen at the next look at the file, within a second.
             let _ = this.update(cx, |this, cx| {
-                let imported = read.and_then(|takeout| {
-                    let attachments = takeout.with_attachments;
-
-                    this.notes
-                        .import(takeout.notes)
-                        .map(|counts| (counts, attachments))
-                        .map_err(|error| error.to_string())
-                });
-
-                match imported {
-                    Ok((counts, attachments)) => this.say(import_text(counts, attachments)),
-                    Err(error) => this.fail(format!("Nothing imported: {error}")),
+                match brought {
+                    Ok(brought) if brought == Brought::default() => {
+                        this.fail("There are no Google Keep notes in that folder");
+                    }
+                    Ok(brought) if brought.lost > 0 => this.fail(import_text(&brought)),
+                    Ok(brought) => this.say(import_text(&brought)),
+                    Err(error) => this.fail(error),
                 }
 
                 cx.notify();
@@ -1640,16 +1649,24 @@ pub(super) fn kind_color(kind: NoteKind) -> u32 {
     }
 }
 
-fn import_text((added, skipped): (usize, usize), attachments: usize) -> String {
-    let mut text = format!("Imported {added} notes");
+fn import_text(brought: &Brought) -> String {
+    let mut text = format!("Imported {} notes", brought.added);
 
-    if skipped > 0 {
-        text.push_str(&format!(", {skipped} were here already"));
+    if brought.known > 0 {
+        text.push_str(&format!(", {} were here already", brought.known));
     }
 
-    if attachments > 0 {
+    if brought.completed > 0 {
         text.push_str(&format!(
-            ". {attachments} had pictures, drawings or recordings, which stay in the folder"
+            ", {} that were here got their pictures",
+            brought.completed
+        ));
+    }
+
+    if brought.lost > 0 {
+        text.push_str(&format!(
+            ". {} pictures or recordings are not in the folder or could not be copied",
+            brought.lost
         ));
     }
 

@@ -69,6 +69,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   anywhere, and offers the text you have selected (Linux). Any document or Markdown note can be put
   on the desktop from its … menu. They have colors, reminders, checklists and sums, stay above
   other windows if you want, and come back in place when Aujar starts. Also `aujar notes new`.
+- **Google Keep: pictures, drawings and recordings come along.** They stand over the text of their
+  note. Import the same Takeout folder again to give them to notes imported before. An export in
+  several parts can be imported at once.
+- **Notes: pictures on cards.** A note with a picture shows it on its card, and small in lists.
 - **Reminders that repeat and can be put off.** `every day 9am`, `every mon, wed 18:00`,
   `every 2 weeks`, or Daily to Yearly for a time that is set. The notification has Done, In 10
   minutes and In 1 hour on Linux; on Windows and macOS the note comes up on the desktop with them.

@@ -28,7 +28,7 @@ pub fn find(notes_file: &Path, path: &str) -> Option<PathBuf> {
 }
 
 /// The ending of a file name, when it is a plain one.
-fn ending(name: &str) -> Option<String> {
+pub(super) fn ending(name: &str) -> Option<String> {
     let (_, ending) = name.rsplit_once('.')?;
 
     (1..=8).contains(&ending.len()).then_some(())?;
