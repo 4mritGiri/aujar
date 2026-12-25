@@ -105,7 +105,7 @@ undocumented_unsafe_blocks = "deny"
 anyhow = "1"
 # Prefer ashpd's async-io backend (not tokio) so feature unification with GPUI succeeds.
 # ashpd refuses to enable both runtimes at once.
-ashpd = { version = "=0.13.13", default-features = false, features = ["async-io"] }
+ashpd = { version = "=0.14.3", default-features = false, features = ["async-io"] }
 async-trait = "0.1"
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
