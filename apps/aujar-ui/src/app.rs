@@ -521,6 +521,66 @@ fn answer_browser(
     answer
 }
 
+/// Unlock with the password someone typed in the browser. Deriving the key is slow on purpose, so
+/// it is done on another thread, and one at a time: a browser cannot try many at once.
+fn unlock_for_browser(
+    cx: &mut App,
+    token: &aujar_vault::Secret,
+    password: aujar_vault::Secret,
+    reply: async_channel::Sender<aujar_vault::browser::Answer>,
+) {
+    use crate::support::vault_session;
+    use aujar_vault::browser::{Answer, Browsers};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static BUSY: AtomicBool = AtomicBool::new(false);
+
+    let known =
+        Browsers::open(&aujar_vault::browsers_path()).is_ok_and(|browsers| browsers.knows(token));
+    let now = if !known {
+        Some(Answer::Stranger)
+    } else if !vault_session::exists() {
+        Some(Answer::None)
+    } else if vault_session::is_unlocked() {
+        vault_session::touch();
+        Some(Answer::Ready)
+    } else if BUSY.swap(true, Ordering::AcqRel) {
+        Some(Answer::error("Aujar is still trying the last password"))
+    } else {
+        None
+    };
+
+    if let Some(answer) = now {
+        let _ = reply.try_send(answer);
+        return;
+    }
+
+    let work = cx.background_executor().spawn(async move {
+        aujar_vault::Vault::open(&aujar_vault::vault_path(), password.reveal())
+    });
+
+    cx.spawn(async move |cx| {
+        let opened = work.await;
+
+        BUSY.store(false, Ordering::Release);
+
+        let answer = match opened {
+            Ok(vault) => {
+                cx.update(|_| {
+                    // One that was opened meanwhile may have an edit going on in the window.
+                    if !vault_session::is_unlocked() {
+                        vault_session::unlocked(vault);
+                    }
+                });
+                Answer::Ready
+            }
+            Err(error) => Answer::error(error.to_string()),
+        };
+        let _ = reply.try_send(answer);
+    })
+    .detach();
+}
+
 /// How often reminders are looked at, and whether the vault should lock itself.
 const KEEPER_EVERY: Duration = Duration::from_secs(10);
 
@@ -657,6 +717,11 @@ fn handle_message(
         UiMessage::NoteRings(id) => crate::notebook::sticky::ring(cx, id),
         UiMessage::Notebook(target) => show_notebook(cx, shared, state, target),
         UiMessage::Browser(asked) => {
+            if let aujar_vault::browser::Ask::Unlock { password } = &asked.message.ask {
+                unlock_for_browser(cx, &asked.message.token, password.clone(), asked.answer);
+                return;
+            }
+
             let answer = answer_browser(cx, shared, state, asked.message);
 
             // Not wanted any more: the browser was closed.

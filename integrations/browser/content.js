@@ -70,6 +70,34 @@
         return fields.length > 1 && /sign.?up|register|join|create/i.test(about) ? rest : [];
     }
 
+    // A code is often asked for in boxes of one digit: all of them, in order.
+    function digits(field) {
+        if (field.maxLength !== 1)
+            return [];
+
+        const {fields} = group(field);
+        const at = fields.indexOf(field);
+        const isBox = other => other.maxLength === 1 && other.type === field.type;
+        let [from, to] = [at, at + 1];
+
+        while (from > 0 && isBox(fields[from - 1]))
+            from--;
+
+        while (to < fields.length && isBox(fields[to]))
+            to++;
+
+        return fields.slice(from, to);
+    }
+
+    function putCode(field, code) {
+        const boxes = digits(field);
+
+        if (boxes.length > 1)
+            boxes.slice(0, code.length).forEach((box, at) => put(box, code[at]));
+        else
+            put(field, code);
+    }
+
     // While fields are filled in, going to them is not the person's doing.
     let filling = false;
 
@@ -286,7 +314,7 @@
 
         if (isCode(field)) {
             if (secret.code)
-                put(field, secret.code);
+                putCode(field, secret.code);
 
             return;
         }
@@ -320,6 +348,9 @@
         });
     }
 
+    // Where the vault was locked: once it is not, its logins are offered there.
+    let locked = null;
+
     async function offerFor(field) {
         const parts = group(field);
         const isNew = fresh(parts).includes(field);
@@ -343,7 +374,8 @@
         if (found?.answer === 'locked')
             rows.push(row('Unlock Aujar', 'The vault is locked', () => {
                 closeList();
-                send({kind: 'open'});
+                locked = field;
+                send({kind: 'unlock'});
             }));
 
         if (isNew && ['logins', 'locked'].includes(found?.answer))
@@ -493,7 +525,7 @@
                     setTimeout(() => banner.close(), 1600);
                 } else if (answer?.answer === 'locked') {
                     about.textContent = 'Unlock Aujar, then press the button again';
-                    send({kind: 'open'});
+                    send({kind: 'unlock'});
                 } else {
                     about.className = 'about bad';
                     about.textContent = answer?.message ?? 'Aujar cannot be reached';
@@ -509,6 +541,14 @@
     // --- From the popup ----------------------------------------------------------------------------
 
     api.runtime.onMessage.addListener((message, sender, reply) => {
+        if (sender.id === api.runtime.id && message?.kind === 'unlocked') {
+            if (locked?.isConnected)
+                offerFor(locked);
+
+            locked = null;
+            return false;
+        }
+
         if (sender.id !== api.runtime.id || sender.tab || message?.kind !== 'choose' ||
             window.top !== window)
             return false;

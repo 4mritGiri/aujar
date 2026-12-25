@@ -81,7 +81,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   their password manager: logins are suggested under the fields of their website, one-time codes too, a
   strong password where a new one is asked for, and new or changed ones can be saved. Set it up in
   Settings › Vault & Privacy, or with `aujar browser install`; each browser is let in once, by
-  comparing a code. Firefox keeps the extension only until it is closed, unless it is signed by Mozilla.
+  comparing a code. The vault can be unlocked from there, in the extension's own window. Codes also go
+  into rows of boxes with one digit each. Firefox keeps the extension only until it is closed, unless it is signed by Mozilla.
 - **Notes: graphs of equations.** `/graph` in a document draws `y = x^2`, `x^2 + y^2 = 9`, points and
   more, with names from the sums above. Drag to move, Ctrl+wheel to zoom, and read the values under
   the mouse. Equations and lines like `y = x^2` offer to be drawn.

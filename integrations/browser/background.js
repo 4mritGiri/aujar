@@ -94,11 +94,42 @@ async function check(tab, offer) {
     return {...offer, state: known.state, id: known.id ?? null, title: known.title};
 }
 
+// The master password is typed in a window of the extension, never in a page.
+async function askToUnlock(tab) {
+    const {unlocking} = await api.storage.session.get('unlocking');
+
+    if (unlocking) {
+        const there = await api.windows.update(unlocking, {focused: true}).catch(() => null);
+
+        if (there)
+            return;
+    }
+
+    const made = await api.windows.create({
+        type: 'popup',
+        url: api.runtime.getURL(`popup.html?tab=${tab}#unlock`),
+        width: 360,
+        height: 300,
+    });
+
+    await api.storage.session.set({unlocking: made.id});
+}
+
+async function unlock({message}) {
+    const answer = await aujar({ask: 'unlock', password: String(message.password)});
+
+    // The page that asked for it goes on by itself.
+    if (answer.answer === 'ready' && Number.isInteger(message.tab))
+        api.tabs.sendMessage(message.tab, {kind: 'unlocked'}).catch(() => {});
+
+    return answer;
+}
+
 const fromPage = {
     find: ({page}) => aujar({ask: 'find', page}),
     fill: ({page, message}) => aujar({ask: 'fill', page, id: String(message.id)}),
     password: () => aujar({ask: 'new'}),
-    open: () => aujar({ask: 'open'}),
+    unlock: ({tab}) => askToUnlock(tab),
 
     // Someone signs in. Asked about once the next page is there.
     async seen({tab, page, message}) {
@@ -173,6 +204,7 @@ const fromPopup = {
     state: () => aujar({ask: 'find', page: 'https://aujar.invalid/'}),
     find: ({message}) => aujar({ask: 'find', page: String(message.page)}),
     open: () => aujar({ask: 'open'}),
+    unlock,
 };
 
 api.runtime.onMessage.addListener((message, sender, reply) => {

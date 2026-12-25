@@ -161,7 +161,7 @@ impl Notebook {
                     "Chrome, Chromium, Brave, Edge, Vivaldi: open chrome://extensions, turn on \
                      Developer mode, choose \u{201c}Load unpacked\u{201d} and the folder \
                      browser-extension. Firefox: open about:debugging, This Firefox, \u{201c}Load \
-                     Temporary Add-on\u{201d} and aujar-passwords.xpi; it stays until Firefox is \
+                     Temporary Add-on\u{201d} and choose aujar-passwords.xpi there, as opening the file itself is refused; it stays until Firefox is \
                      closed, as Firefox keeps only add-ons signed by Mozilla. Then click its button \
                      in the browser and choose Connect.",
                 )

@@ -412,13 +412,15 @@ Lock time and clipboard time are settings: see `[vault]` in [SETTINGS](SETTINGS.
 Aujar works as the password manager of Firefox, Chrome, Chromium, Brave, Edge and Vivaldi:
 
 - Click into the field for a user name or password: the logins of that website stand under it. A click,
-  or the arrow keys and Enter, fills one in. A field for a one-time code is filled the same way
+  or the arrow keys and Enter, fills one in. A field for a one-time code is filled the same way,
+  also when it is a row of boxes with one digit each
 - Where a new password is asked for it suggests a strong one
 - After you sign in with something the vault does not have, it asks whether to save or change it
 - The extension's button lists the logins of the open page
 
-Nothing is filled in by itself. While the vault is locked the field offers **Unlock Aujar**. Aujar has to
-be running.
+Nothing is filled in by itself. While the vault is locked the field offers **Unlock Aujar**: type
+the master password in the extension's own small window, or choose *Unlock in Aujar instead*. Never type
+it into a web page. Aujar has to be running.
 
 **To set it up:**
 
@@ -427,7 +429,8 @@ be running.
    - *Chrome, Chromium, Brave, Edge, Vivaldi*: open `chrome://extensions`, turn on Developer mode,
      choose **Load unpacked** and the folder `~/.local/share/aujar/browser-extension`
    - *Firefox*: open `about:debugging`, **This Firefox**, **Load Temporary Add-on**, and choose
-     `~/.local/share/aujar/aujar-passwords.xpi`. It is gone when Firefox closes, see below
+     `~/.local/share/aujar/aujar-passwords.xpi`. It is gone when Firefox closes, see below.
+     Opened as a file, Firefox refuses it: "could not be installed because it has not been verified"
 3. Click its button in the browser, then **Connect**. Aujar and the browser show a code; allow it if
    they are the same
 
@@ -439,6 +442,9 @@ add-ons (`xpinstall.signatures.required` in `about:config`).
 
 A browser from Flatpak cannot start Aujar and so cannot be connected. Firefox from Snap may ask
 whether the extension may start a program.
+
+After an update of Aujar, press **Repair** in the settings, reload the extension in the browser
+(`chrome://extensions`, the round arrow) and then the open pages.
 
 **Remove…** beside a browser in the settings shuts it out; `aujar browser remove` undoes the set-up.
 

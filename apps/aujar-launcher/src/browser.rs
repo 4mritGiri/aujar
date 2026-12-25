@@ -115,7 +115,7 @@ struct Place {
 }
 
 /// The browsers known on Linux and macOS.
-fn places(os: Os, home: &Path) -> Vec<Place> {
+fn places(os: Os, home: &Path, config: &Path) -> Vec<Place> {
     use Family::{Chromium, Firefox};
 
     let place = |name, family, sign: &str, hosts: &str| Place {
@@ -151,26 +151,36 @@ fn places(os: Os, home: &Path) -> Vec<Place> {
         ];
     }
 
+    // Joined to `home`, an absolute path replaces it.
+    let config = |folder: &str| config.join(folder).display().to_string();
     let firefox = ".mozilla/native-messaging-hosts";
 
     vec![
         place("Firefox", Firefox, ".mozilla", firefox),
-        place("Firefox", Firefox, ".config/mozilla", firefox),
+        place("Firefox", Firefox, &config("mozilla"), firefox),
         place("Firefox", Firefox, "snap/firefox", firefox),
-        chromium("Google Chrome", ".config/google-chrome"),
-        chromium("Chromium", ".config/chromium"),
+        chromium("Google Chrome", &config("google-chrome")),
+        chromium("Chromium", &config("chromium")),
         chromium("Chromium", "snap/chromium/common/chromium"),
-        chromium("Brave", ".config/BraveSoftware/Brave-Browser"),
-        chromium("Microsoft Edge", ".config/microsoft-edge"),
-        chromium("Vivaldi", ".config/vivaldi"),
+        chromium("Brave", &config("BraveSoftware/Brave-Browser")),
+        chromium("Microsoft Edge", &config("microsoft-edge")),
+        chromium("Vivaldi", &config("vivaldi")),
     ]
 }
 
+/// Where Linux browsers have their settings.
+fn config_dir(home: &Path) -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| home.join(".config"))
+}
+
 /// Those that are used here, each file once.
-fn found(os: Os, home: &Path) -> Vec<Place> {
+fn found(os: Os, home: &Path, config: &Path) -> Vec<Place> {
     let mut found: Vec<Place> = Vec::new();
 
-    for place in places(os, home) {
+    for place in places(os, home, config) {
         if place.sign.is_dir() && !found.iter().any(|other| other.hosts == place.hosts) {
             found.push(place);
         }
@@ -291,7 +301,7 @@ fn connect() -> Result<Vec<&'static str>> {
     }
 
     let home = home_dir().context("the home directory is unknown")?;
-    let found = found(Os::current(), &home);
+    let found = found(Os::current(), &home, &config_dir(&home));
 
     for place in &found {
         write(
@@ -321,7 +331,7 @@ fn disconnect() -> Result<()> {
     } else {
         let home = home_dir().context("the home directory is unknown")?;
 
-        for place in places(Os::current(), &home) {
+        for place in places(Os::current(), &home, &config_dir(&home)) {
             gone(fs::remove_file(place.hosts.join(format!("{HOST}.json"))))?;
         }
     }
@@ -512,7 +522,7 @@ mod tests {
         fs::create_dir_all(home.join(".mozilla")).unwrap();
         fs::create_dir_all(home.join(".config/chromium")).unwrap();
 
-        let names: Vec<_> = found(Os::Linux, &home)
+        let names: Vec<_> = found(Os::Linux, &home, &home.join(".config"))
             .iter()
             .map(|place| place.name)
             .collect();

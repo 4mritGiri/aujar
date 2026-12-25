@@ -50,6 +50,8 @@ pub enum Ask {
     },
     /// Show the vault, to unlock it.
     Open,
+    /// Unlock it with the master password, typed in the extension's own window.
+    Unlock { password: Secret },
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -176,7 +178,7 @@ pub fn answer(vault: &mut Vault, ask: &Ask, now: u64) -> Answer {
             Some(page) => page,
             None => return Answer::error("This is no page of a website"),
         },
-        Ask::Hello { .. } | Ask::New | Ask::Open => return Answer::Ready,
+        Ask::Hello { .. } | Ask::New | Ask::Open | Ask::Unlock { .. } => return Answer::Ready,
     };
 
     match ask {
@@ -250,7 +252,7 @@ pub fn answer(vault: &mut Vault, ask: &Ask, now: u64) -> Answer {
                 Err(error) => Answer::error(error.to_string()),
             }
         }
-        Ask::Hello { .. } | Ask::New | Ask::Open => Answer::Ready,
+        Ask::Hello { .. } | Ask::New | Ask::Open | Ask::Unlock { .. } => Answer::Ready,
     }
 }
 

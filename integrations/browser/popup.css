@@ -19,3 +19,12 @@ button:focus-visible { outline: 2px solid var(--accent); }
 .row span { color: var(--dim); font-size: 12px; }
 .code { font: 600 25px ui-monospace, monospace; text-align: center; color: var(--ink);
     padding: 6px; border: 1px solid var(--line); border-radius: 8px; }
+.main:disabled { opacity: .6; cursor: default; }
+.link { display: block; width: 100%; padding: 7px; margin-top: 4px; text-align: center;
+    color: var(--dim); }
+.link:hover { background: var(--over); }
+input { box-sizing: border-box; width: 100%; padding: 7px 9px; margin: 0 0 8px; font: inherit;
+    color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 7px; }
+input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.bad { color: #dc2626; }
+.bad:empty { display: none; }

@@ -226,3 +226,12 @@ fn a_question_must_be_whole() {
     assert!(!format!("{message:?}").contains("hunter2"));
     assert_eq!(code_of(&message.token).len(), 7);
 }
+
+#[test]
+fn the_master_password_is_not_shown_when_a_question_is_logged() {
+    let line = format!("{{\"token\":\"{TOKEN}\",\"ask\":\"unlock\",\"password\":\"apple tree\"}}");
+    let message = read(&line).unwrap();
+
+    assert!(matches!(&message.ask, Ask::Unlock { password } if password.reveal() == "apple tree"));
+    assert!(!format!("{message:?}").contains("apple tree"));
+}

@@ -29,6 +29,53 @@ const open = text => button('main', text, async () => {
     window.close();
 });
 
+// `then` runs once the vault is open.
+function unlock(then) {
+    const form = make('form', '', '');
+    const field = make('input', '', '');
+    const bad = make('p', 'bad', '');
+    const go = button('main', 'Unlock', () => {});
+
+    field.type = 'password';
+    field.placeholder = 'Master password';
+    field.autocomplete = 'off';
+    field.setAttribute('aria-label', 'Master password');
+    form.append(field, bad, go);
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+
+        if (!field.value || go.disabled)
+            return;
+
+        const tab = Number.parseInt(new URLSearchParams(location.search).get('tab') ?? '', 10);
+
+        go.disabled = true;
+        go.textContent = 'Unlocking\u2026';
+        bad.textContent = '';
+
+        const answer = await send({kind: 'unlock', password: field.value, tab});
+
+        go.disabled = false;
+        go.textContent = 'Unlock';
+
+        if (answer.answer === 'ready') {
+            field.value = '';
+            then();
+            return;
+        }
+
+        bad.textContent = answer.message && answer.answer === 'error' ? answer.message
+            : 'Aujar cannot be reached';
+        field.select();
+    });
+    show('Unlock the vault', 'With the master password of Aujar.', form,
+        button('link', 'Unlock in Aujar instead', async () => {
+            await send({kind: 'open'});
+            window.close();
+        }));
+    field.focus();
+}
+
 async function connect() {
     const hello = await send({kind: 'hello'});
 
@@ -100,7 +147,7 @@ async function start() {
             }));
         break;
     case 'locked':
-        show('The vault is locked', 'Unlock it in Aujar.', open('Unlock'));
+        unlock(start);
         break;
     case 'none':
         show('There is no vault yet', 'Make one in Aujar.', open('Open Aujar'));
@@ -112,5 +159,7 @@ async function start() {
 
 if (location.hash === '#connect')
     connect();
+else if (location.hash === '#unlock')
+    unlock(() => window.close());
 else
     start();
