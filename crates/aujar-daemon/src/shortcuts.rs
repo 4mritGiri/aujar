@@ -1,6 +1,6 @@
 //! The global shortcuts the daemon binds, shared by the Unix and Windows daemons: the launcher,
-//! Aujar Snip, Text Extractor and Screen Ruler (plus clipboard and color picker on Windows and
-//! macOS). Each press becomes a launcher event for the UI.
+//! Aujar Snip, Text Extractor and Screen Ruler (plus clipboard, color picker and new note on Windows
+//! and macOS). Each press becomes a launcher event for the UI.
 
 use aujar_config::Settings;
 use aujar_hotkeys::{HotkeyEvent, ShortcutSpec};
@@ -13,9 +13,10 @@ pub(crate) const RULER: &str = "screen-ruler";
 
 pub(crate) const CLIPBOARD: &str = "clipboard";
 pub(crate) const COLOR_PICKER: &str = "color-picker";
+pub(crate) const NEW_NOTE: &str = "new-note";
 
-/// Whether the daemon binds the clipboard and color picker keys itself. GNOME gets them as
-/// custom shortcuts (`aujar clipboard shortcut-install`, `aujar color shortcut-install`);
+/// Whether the daemon binds the clipboard, color picker and new note keys itself. GNOME gets
+/// them as custom shortcuts (`aujar clipboard shortcut-install`, `aujar color ...`);
 /// Windows and macOS have nothing like that, so the daemon does it.
 const BINDS_TOOL_KEYS: bool = cfg!(any(windows, target_os = "macos"));
 
@@ -58,6 +59,11 @@ pub(crate) fn specs(settings: &Settings) -> Vec<ShortcutSpec> {
             description: "Pick a color from the screen".to_owned(),
             trigger: settings.color_picker.shortcut.clone(),
         });
+        specs.push(ShortcutSpec {
+            id: NEW_NOTE.to_owned(),
+            description: "Write a new note".to_owned(),
+            trigger: settings.notes.shortcut.clone(),
+        });
     }
 
     specs
@@ -72,6 +78,7 @@ pub(crate) fn command(id: &str) -> Option<LauncherCommand> {
         RULER => Some(LauncherCommand::Ruler),
         CLIPBOARD => Some(LauncherCommand::Clipboard),
         COLOR_PICKER => Some(LauncherCommand::ColorPicker),
+        NEW_NOTE => Some(LauncherCommand::NewNote),
         _ => None,
     }
 }
@@ -152,6 +159,7 @@ mod tests {
 
         assert_eq!(ids.contains(&CLIPBOARD.to_owned()), BINDS_TOOL_KEYS);
         assert_eq!(ids.contains(&COLOR_PICKER.to_owned()), BINDS_TOOL_KEYS);
+        assert_eq!(ids.contains(&NEW_NOTE.to_owned()), BINDS_TOOL_KEYS);
 
         for spec in specs(&settings) {
             assert!(command(&spec.id).is_some(), "{}", spec.id);

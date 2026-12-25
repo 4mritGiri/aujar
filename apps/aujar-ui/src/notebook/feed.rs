@@ -635,7 +635,15 @@ impl Notebook {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        if kind == EntryKind::Note {
+        if self.sticky.is_some() {
+            let target = if kind == EntryKind::Note {
+                super::Target::Note(id.to_owned())
+            } else {
+                super::Target::VaultItem(id.to_owned())
+            };
+
+            self.show_in_window(target, cx);
+        } else if kind == EntryKind::Note {
             self.open_note(id, window, cx);
         } else {
             self.open_item(id, window, cx);

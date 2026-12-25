@@ -1004,6 +1004,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "libc",
+ "raw-window-handle",
  "regex",
  "resvg",
  "serde",
@@ -1012,6 +1013,7 @@ dependencies = [
  "tokio",
  "tracing",
  "windows-sys 0.61.2",
+ "x11rb",
  "zbus 5.19.0",
 ]
 

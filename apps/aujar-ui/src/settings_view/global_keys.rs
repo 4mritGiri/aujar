@@ -21,16 +21,18 @@ pub(super) enum HotkeyId {
     Ruler,
     Clipboard,
     ColorPicker,
+    NewNote,
 }
 
 impl HotkeyId {
-    pub(super) const ALL: [HotkeyId; 6] = [
+    pub(super) const ALL: [HotkeyId; 7] = [
         HotkeyId::Launcher,
         HotkeyId::Snip,
         HotkeyId::Text,
         HotkeyId::Ruler,
         HotkeyId::Clipboard,
         HotkeyId::ColorPicker,
+        HotkeyId::NewNote,
     ];
 
     pub(super) fn name(self) -> &'static str {
@@ -41,6 +43,7 @@ impl HotkeyId {
             HotkeyId::Ruler => "Screen Ruler",
             HotkeyId::Clipboard => "Clipboard history",
             HotkeyId::ColorPicker => "Color Picker",
+            HotkeyId::NewNote => "New note",
         }
     }
 
@@ -52,6 +55,7 @@ impl HotkeyId {
             HotkeyId::Ruler => "Measure the screen in pixels",
             HotkeyId::Clipboard => "What you copied lately (when clipboard history is on)",
             HotkeyId::ColorPicker => "Pick a color from the screen",
+            HotkeyId::NewNote => "Write a note in a small window that stays on the desktop",
         }
     }
 
@@ -64,6 +68,7 @@ impl HotkeyId {
             HotkeyId::Ruler => "screen-ruler",
             HotkeyId::Clipboard => "clipboard",
             HotkeyId::ColorPicker => "color-picker",
+            HotkeyId::NewNote => "new-note",
         }
     }
 
@@ -75,6 +80,7 @@ impl HotkeyId {
             HotkeyId::Ruler => &settings.snip.ruler_shortcut,
             HotkeyId::Clipboard => &settings.clipboard.shortcut,
             HotkeyId::ColorPicker => &settings.color_picker.shortcut,
+            HotkeyId::NewNote => &settings.notes.shortcut,
         }
     }
 
@@ -86,6 +92,7 @@ impl HotkeyId {
             HotkeyId::Ruler => settings.snip.ruler_shortcut = keys,
             HotkeyId::Clipboard => settings.clipboard.shortcut = keys,
             HotkeyId::ColorPicker => settings.color_picker.shortcut = keys,
+            HotkeyId::NewNote => settings.notes.shortcut = keys,
         }
     }
 
@@ -98,6 +105,7 @@ impl HotkeyId {
             HotkeyId::Ruler => &["ruler", "shortcut-install"],
             HotkeyId::Clipboard => &["clipboard", "shortcut-install"],
             HotkeyId::ColorPicker => &["color", "shortcut-install"],
+            HotkeyId::NewNote => &["notes", "shortcut-install"],
         };
 
         command

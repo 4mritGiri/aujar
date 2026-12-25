@@ -14,6 +14,7 @@ pub mod mirror;
 pub mod shape;
 pub mod sketch;
 pub mod stash;
+pub mod stickies;
 pub mod stock;
 pub mod takeout;
 

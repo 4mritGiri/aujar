@@ -540,8 +540,8 @@ fn gnome_screenshots(report: &mut Report) {
     }
 }
 
-/// GNOME custom shortcuts for the clipboard history and the colour picker (the daemon binds
-/// the launcher, Snip and Text Extractor through the portal). A shortcut already there, or
+/// GNOME custom shortcuts for the clipboard history, the colour picker and a new note (the daemon
+/// binds the launcher, Snip and Text Extractor through the portal). A shortcut already there, or
 /// removed after a previous setup, is left alone.
 fn gnome_shortcuts(report: &mut Report) {
     let settings = aujar_config::Settings::load_or_default();
@@ -559,6 +559,13 @@ fn gnome_shortcuts(report: &mut Report) {
             settings.color_picker.enabled,
             settings.color_picker.shortcut.clone(),
             crate::shortcut::install_color_picker,
+        ),
+        (
+            "GNOME new note key",
+            crate::shortcut::NOTE_ENTRY_PATH,
+            settings.plugins.notes,
+            settings.notes.shortcut.clone(),
+            crate::shortcut::install_new_note,
         ),
     ];
 

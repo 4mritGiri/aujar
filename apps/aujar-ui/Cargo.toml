@@ -61,8 +61,12 @@ tracing = { workspace = true }
 # build through GPUI and ashpd; same versions and features, nothing new is compiled.
 # One UI per session on Windows: a named mutex (Unix uses a socket lock).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# Keeping a sticky note above other windows. GPUI already builds this one, and x11rb below.
+raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 async-io = "2"
+raw-window-handle = "0.6"
+x11rb = "0.13"
 zbus = { version = "5", default-features = false, features = ["async-io"] }

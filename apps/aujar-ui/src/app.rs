@@ -111,6 +111,8 @@ pub fn run() {
             tracing::warn!("the hand-written typeface was not loaded: {error:#}");
         }
 
+        crate::notebook::sticky::restore(cx);
+
         cx.spawn(async move |cx| {
             let state: SharedState = Rc::default();
 
@@ -593,6 +595,9 @@ fn handle_message(
         }
         UiMessage::Launcher(LauncherCommand::Vault) => {
             show_notebook(cx, shared, state, Target::Vault)
+        }
+        UiMessage::Launcher(LauncherCommand::NewNote) => {
+            crate::notebook::sticky::open(cx, None, None);
         }
         UiMessage::Notebook(target) => show_notebook(cx, shared, state, target),
         UiMessage::Launcher(LauncherCommand::Settings) => {

@@ -4,7 +4,7 @@
 //! list, `library` folders, versions and Markdown files, `find` find and replace, `notes` and
 //! `pad` the open note and its drawing, `document`, `page`, `handle`, `grid` and `picture` a note
 //! shown as a page, `tabs`, `panes` and `layout` the tabs, the parts of the window and those of their own,
-//! `moving` the dialog that asks where to,
+//! `moving` the dialog that asks where to, `sticky` a note alone on the desktop,
 //! `board` the boards, `passwords` the vault, `tree` the folders in the sidebar, `prefs` the
 //! settings, `overlays` what opens above everything, `when` the times.
 
@@ -33,6 +33,7 @@ mod passwords;
 mod picture;
 mod prefs;
 mod remarks;
+pub(crate) mod sticky;
 mod sums;
 mod tabs;
 mod tree;
@@ -433,6 +434,8 @@ pub struct Notebook {
     carried: Option<usize>,
     /// The card being dragged.
     taken: Option<cards::Thing>,
+    /// Only a note, on the desktop.
+    sticky: Option<sticky::Sticky>,
 }
 
 impl Focusable for Notebook {
@@ -530,6 +533,7 @@ impl Notebook {
             place: panes::Place::default(),
             carried: None,
             taken: None,
+            sticky: None,
             settings,
         };
 
@@ -590,7 +594,14 @@ impl Notebook {
             }
         }
 
-        self.sync_tick(cx);
+        if self.sticky.is_some() {
+            if !self.sticky_tick(window, cx) {
+                return;
+            }
+        } else {
+            // The large window does it.
+            self.sync_tick(cx);
+        }
 
         let faded = self
             .toast
@@ -1017,6 +1028,15 @@ impl Notebook {
             return;
         }
 
+        if self.sticky.is_some() {
+            if self.sticky_shortcut(event, window, cx) {
+                cx.stop_propagation();
+                cx.notify();
+            }
+
+            return;
+        }
+
         // A dialog has the keys then, not what is under it.
         let free = self.confirm.is_none() && self.moving.is_none();
         let done = match key {
@@ -1168,7 +1188,14 @@ impl Notebook {
             || std::mem::take(&mut self.focus)
             || (self.form.is_none() && self.shelf.take().is_some());
 
-        if closed {
+        if self.sticky.is_some() {
+            if !closed && let Some(form) = self.form.as_mut() {
+                form.tray = None;
+            }
+
+            // Its note stays, whatever Escape closed.
+            self.focus_text(window, cx);
+        } else if closed {
             window.focus(&self.focus_handle, cx);
         } else if self.prefs.is_some() {
             self.close_prefs(window, cx);
@@ -1304,7 +1331,14 @@ impl Notebook {
                 if self.close_note(cx) {
                     let moved = self.notes.move_to(&id, Place::Trash, now_secs());
 
-                    if self.report(moved.map_err(text)) {
+                    let gone = self.report(moved.map_err(text));
+
+                    if gone && self.sticky.is_some() {
+                        self.leave_desktop(window);
+                        return;
+                    }
+
+                    if gone {
                         self.say("Moved to the Trash");
                     }
                 }
@@ -2002,7 +2036,11 @@ impl Render for Notebook {
         };
 
         self.tall = (f32::from(self.room(window).height) - 76.).max(200.);
-        self.menu_tall = (f32::from(window.viewport_size().height) - 76.).max(200.);
+        self.menu_tall = if self.sticky.is_some() {
+            f32::from(window.viewport_size().height) - 16.
+        } else {
+            (f32::from(window.viewport_size().height) - 76.).max(200.)
+        };
 
         // Without its menu there is nothing beside it either.
         let side = self.doc().and_then(|doc| doc.side);
@@ -2079,29 +2117,34 @@ impl Render for Notebook {
                     .when(right, gpui::Styled::border_r_1)
                     .when(bottom, gpui::Styled::border_b_1)
             })
-            .child(self.topbar(window, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .children(self.side(window, cx))
-                    .when(
-                        !self.focus && !self.in_gallery() && self.prefs.is_none(),
-                        |this| this.child(self.feed(window, cx)),
-                    )
-                    .child(
-                        corners(div(), self.detail_corners())
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .bg(rgb(look.canvas))
-                            .child(detail),
-                    )
-                    .children(remarks),
-            );
+            .map(|this| {
+                if self.sticky.is_some() {
+                    return this.child(detail);
+                }
+
+                this.child(self.topbar(window, cx)).child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .children(self.side(window, cx))
+                        .when(
+                            !self.focus && !self.in_gallery() && self.prefs.is_none(),
+                            |this| this.child(self.feed(window, cx)),
+                        )
+                        .child(
+                            corners(div(), self.detail_corners())
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .flex()
+                                .flex_col()
+                                .bg(rgb(look.canvas))
+                                .child(detail),
+                        )
+                        .children(remarks),
+                )
+            });
 
         let own = root
             .child(self.keep_place())

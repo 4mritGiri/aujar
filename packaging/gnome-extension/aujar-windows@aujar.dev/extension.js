@@ -4,6 +4,8 @@
 //                   (dev.aujar.Windows, dev.aujar.Pointer);
 //   - clipboard.js  copies for Aujar's clipboard history, and its top-bar icon
 //                   (dev.aujar.Clipboard; answers only Aujar's UI);
+//   - stickies.js  where Aujar's sticky notes are, and that they stay above other windows
+//                   (dev.aujar.Stickies; a program reaches its own windows only);
 //   - awake.js      Awake in Quick Settings (keep the computer from sleeping);
 //   - nepaliDate.js the Nepali (Bikram Sambat) date next to the clock, with a month calendar.
 //
@@ -14,6 +16,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {AwakeIndicator} from './awake.js';
 import {ClipboardService} from './clipboard.js';
 import {addNepaliDate} from './nepaliDate.js';
+import {StickyService} from './stickies.js';
 import {WindowService} from './windows.js';
 
 export default class AujarExtension extends Extension {
@@ -22,6 +25,12 @@ export default class AujarExtension extends Extension {
 
         this._start('windows', () => {
             const service = new WindowService();
+
+            service.enable();
+            return () => service.disable();
+        });
+        this._start('stickies', () => {
+            const service = new StickyService();
 
             service.enable();
             return () => service.disable();

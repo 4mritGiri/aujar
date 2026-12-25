@@ -115,6 +115,8 @@ pub enum LauncherCommand {
     Notes,
     /// Open the notes window on the vault.
     Vault,
+    /// Open a small window for a new note.
+    NewNote,
 }
 
 /// Messages pushed by the daemon on a subscribed connection.

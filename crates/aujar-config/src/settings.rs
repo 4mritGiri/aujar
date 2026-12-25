@@ -848,6 +848,9 @@ pub struct Notes {
     pub math_places: u8,
     /// `12,50,000` rather than `1,250,000`.
     pub math_lakh: bool,
+    /// Keys that open a small window for a new note: bound by the daemon on Windows and macOS,
+    /// by `aujar notes shortcut-install` on GNOME.
+    pub shortcut: String,
     /// How boards are drawn on (kept last: TOML writes tables after values).
     pub board: NotesBoard,
 }
@@ -908,6 +911,12 @@ impl Default for Notes {
             math: MathResults::default(),
             math_places: 2,
             math_lakh: false,
+            shortcut: if cfg!(target_os = "macos") {
+                // Cmd+Shift+N is a new folder in Finder, and a private window in browsers.
+                "CTRL+ALT+N".into()
+            } else {
+                "SUPER+SHIFT+N".into()
+            },
             board: NotesBoard::default(),
         }
     }

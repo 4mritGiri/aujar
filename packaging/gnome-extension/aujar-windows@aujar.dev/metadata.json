@@ -1,7 +1,7 @@
 {
   "uuid": "aujar-windows@aujar.dev",
   "name": "Aujar",
-  "description": "What only the shell can do for Aujar: lets the launcher list and switch windows and Mouse Borders hide the pointer (dev.aujar.Windows, dev.aujar.Pointer); records copies for Aujar's clipboard history (dev.aujar.Clipboard, answered only to Aujar's UI; password-manager copies skipped) with a top-bar icon; Awake in Quick Settings; and the Nepali (Bikram Sambat) date next to the clock with a month calendar.",
+  "description": "What only the shell can do for Aujar: lets the launcher list and switch windows and Mouse Borders hide the pointer (dev.aujar.Windows, dev.aujar.Pointer); records copies for Aujar's clipboard history (dev.aujar.Clipboard, answered only to Aujar's UI; password-manager copies skipped) with a top-bar icon; puts Aujar's sticky notes where they were and above other windows (dev.aujar.Stickies); Awake in Quick Settings; and the Nepali (Bikram Sambat) date next to the clock with a month calendar.",
   "shell-version": ["45", "46", "47", "48", "49", "50"],
   "url": "https://github.com/4mritGiri/aujar"
 }

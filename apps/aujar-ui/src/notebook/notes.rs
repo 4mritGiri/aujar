@@ -30,7 +30,7 @@ const TINTS: [Color; 5] = [
     Color::Pink,
 ];
 /// The size of a note's text, and between the dots of dotted paper.
-const TEXT: f32 = 15.;
+pub(super) const TEXT: f32 = 15.;
 const DOTS: f32 = 20.;
 /// Ruled paper has at least this many lines.
 const RULED: f32 = 12.;
@@ -39,7 +39,7 @@ const FOLDERS: usize = 16;
 
 /// What is open under the note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tray {
+pub(super) enum Tray {
     Reminder,
     Labels,
     Folder,
@@ -71,7 +71,7 @@ pub(super) struct NoteForm {
     /// The sketch pad, while it is open.
     pub(super) pad: Option<Pad>,
     pub(super) find: Option<Find>,
-    tray: Option<Tray>,
+    pub(super) tray: Option<Tray>,
     dirty: bool,
     /// The words last read or saved here: anything else in the file is someone else's edit.
     seen: String,
@@ -300,16 +300,20 @@ impl Notebook {
             if note.kind == NoteKind::Board {
                 (13., FontWeight::SEMIBOLD)
             } else {
-                (28., FontWeight::SEMIBOLD)
+                (self.note_sizes().0, FontWeight::SEMIBOLD)
             },
             window,
             cx,
         );
         let text = self.field_sized(
             &note.text,
-            "Take a note\u{2026} Type / for more, [[title]] for a link",
+            if self.sticky.is_some() {
+                "Take a note\u{2026}"
+            } else {
+                "Take a note\u{2026} Type / for more, [[title]] for a link"
+            },
             true,
-            (TEXT, FontWeight::NORMAL),
+            (self.note_sizes().1, FontWeight::NORMAL),
             window,
             cx,
         );
@@ -773,6 +777,35 @@ impl Notebook {
         }
     }
 
+    pub(super) fn color_note(&mut self, color: Color, cx: &mut Context<Self>) {
+        if let Some(form) = self.form.as_mut() {
+            form.note.color = color;
+        }
+
+        self.note_changed(cx);
+    }
+
+    /// Open `tray` under the note, or close it.
+    pub(super) fn toggle_tray(&mut self, tray: Tray, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = self.form.as_mut() else {
+            return;
+        };
+
+        form.tray = (form.tray != Some(tray)).then_some(tray);
+
+        let field = match tray {
+            Tray::Reminder => &form.remind,
+            Tray::Labels => &form.labels,
+            Tray::Folder => &form.folder,
+        };
+
+        if form.tray.is_some() {
+            window.focus(&field.focus_handle(cx), cx);
+        }
+
+        cx.notify();
+    }
+
     pub(super) fn note_to_vault(&mut self, id: &str, cx: &mut Context<Self>) {
         self.save_note(cx);
 
@@ -1155,7 +1188,7 @@ impl Notebook {
             })
     }
 
-    fn checks(&self, form: &NoteForm, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn checks(&self, form: &NoteForm, cx: &mut Context<Self>) -> Vec<AnyElement> {
         form.checks
             .iter()
             .enumerate()
@@ -1286,7 +1319,7 @@ impl Notebook {
         cx.notify();
     }
 
-    fn tray(&self, form: &NoteForm, tray: Tray, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn tray(&self, form: &NoteForm, tray: Tray, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
         let now = now_secs();
         let row = div()
@@ -1393,35 +1426,13 @@ impl Notebook {
                         rgba(look.line2)
                     })
                     .bg(color.rgb().map_or(rgba(look.fill2), rgb))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(form) = this.form.as_mut() {
-                            form.note.color = color;
-                        }
-
-                        this.note_changed(cx);
-                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| this.color_note(color, cx)))
                     .into_any_element()
             })
             .collect();
         let toggle = |tray: Tray| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
-                let Some(form) = this.form.as_mut() else {
-                    return;
-                };
-
-                form.tray = (form.tray != Some(tray)).then_some(tray);
-
-                let field = match tray {
-                    Tray::Reminder => &form.remind,
-                    Tray::Labels => &form.labels,
-                    Tray::Folder => &form.folder,
-                };
-
-                if form.tray.is_some() {
-                    window.focus(&field.focus_handle(cx), cx);
-                }
-
-                cx.notify();
+                this.toggle_tray(tray, window, cx);
             })
         };
         let labels = parse_labels(form.labels.read(cx).text());
@@ -1468,7 +1479,7 @@ impl Notebook {
     }
 
     /// The text, on lines when the paper is ruled: one under each of its rows.
-    fn text(&self, form: &NoteForm, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn text(&self, form: &NoteForm, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
         let area = div().flex_shrink_0().child(form.text.clone());
 
@@ -1476,7 +1487,9 @@ impl Notebook {
             return area.into_any_element();
         }
 
-        let row = look.text_style(TEXT, FontWeight::NORMAL, cx).line_height;
+        let row = look
+            .text_style(self.note_sizes().1, FontWeight::NORMAL, cx)
+            .line_height;
         let lines = canvas(
             |_, _, _| (),
             move |bounds, (), window, _| {
@@ -1523,6 +1536,10 @@ impl Notebook {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.sticky.is_some() {
+            return self.sticky_page(form, window, cx);
+        }
+
         let look = self.look;
         let body = match (&form.doc, &form.data) {
             (Some(doc), _) => self.page_body(form, doc, window, cx),

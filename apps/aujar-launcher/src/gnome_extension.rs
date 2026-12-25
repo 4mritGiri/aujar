@@ -28,6 +28,7 @@ const FILES: &[(&str, &str)] = extension_files![
     "aujar.js",
     "windows.js",
     "clipboard.js",
+    "stickies.js",
     "awake.js",
     "nepaliDate.js",
     "stylesheet.css",

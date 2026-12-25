@@ -17,6 +17,8 @@ const SNIP_ENTRY_PATH: &str =
     "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aujar-snip/";
 pub(crate) const CLIPBOARD_ENTRY_PATH: &str =
     "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aujar-clipboard/";
+pub(crate) const NOTE_ENTRY_PATH: &str =
+    "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aujar-note/";
 const TEXT_ENTRY_PATH: &str =
     "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aujar-text/";
 const RULER_ENTRY_PATH: &str =
@@ -143,6 +145,13 @@ pub fn install_clipboard(keys: &str) -> Result<()> {
         keys,
     )?;
     println!("Press it to see what you copied; Enter copies an entry back.");
+    Ok(())
+}
+
+/// Install a GNOME custom shortcut for a new note (`aujar notes new`).
+pub fn install_new_note(keys: &str) -> Result<()> {
+    install_tool(NOTE_ENTRY_PATH, "Aujar New Note", "notes new", keys)?;
+    println!("Press it to write a note in a small window of its own.");
     Ok(())
 }
 

@@ -37,6 +37,8 @@ pub(super) enum Popup {
     Tab(usize),
     /// How sums in the open note are answered.
     Math,
+    /// Of a note on the desktop.
+    Sticky,
 }
 
 /// How wide the menu with the orders is.
@@ -231,6 +233,26 @@ impl Notebook {
                     .into_any_element()
             })
             .collect();
+
+        if let Thing::Note(id) = thing
+            && self.notes.get(id).is_some_and(|note| note.kind.is_text())
+        {
+            let id = id.clone();
+
+            // After the two others that open it.
+            rows.insert(
+                2,
+                self.menu_row("sticky", Some("icons/sticky.svg"), "Put on Desktop")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.pop = None;
+                        this.put_on_desktop(id.clone(), cx);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+
         // Before Pin, Lock and Delete, as many as are there.
         let after = 1 + usize::from(!around || !locked) + usize::from(!locked);
 

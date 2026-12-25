@@ -105,6 +105,16 @@ pub enum KindName {
 
 #[derive(Debug, Subcommand)]
 pub enum NotesAction {
+    /// Open a small window for a new note, which stays on the desktop.
+    New,
+
+    /// Register the new note shortcut in GNOME Keyboard Shortcuts.
+    ShortcutInstall {
+        /// Modifier names followed by one key (default: the settings, SUPER+SHIFT+N).
+        #[arg(long)]
+        keys: Option<String>,
+    },
+
     /// Add a note. Without text, it is read from standard input.
     Add {
         /// The note's text. `#home` in it adds a tag.

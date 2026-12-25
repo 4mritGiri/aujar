@@ -8,6 +8,7 @@ The daemon binds these global shortcuts:
 | Aujar Snip | Super+Shift+S | Win+Shift+X | Ctrl+Shift+S | `[snip] shortcut` |
 | Text Extractor | Super+Shift+T | Win+Shift+T | Ctrl+Shift+T | `[text_extractor] shortcut` |
 | Screen Ruler | Ctrl+Shift+Super+M | Ctrl+Shift+Win+M | Ctrl+Shift+M | `[snip] ruler_shortcut` |
+| New note on the desktop | Super+Shift+N (GNOME, by `aujar setup`) | Win+Shift+N | Ctrl+Option+N | `[notes] shortcut` |
 
 Windows keeps Win+Shift+S for its own Snipping Tool, and macOS uses Cmd+Shift+S for Save As, hence
 the different defaults there. Write keys as `CTRL`, `ALT` (Option), `SHIFT`, `SUPER` (Win, Cmd)

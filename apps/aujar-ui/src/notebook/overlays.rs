@@ -110,9 +110,25 @@ impl Overlays {
 type Act = fn(&mut Notebook, &mut Window, &mut Context<Notebook>);
 
 /// What the palette can do: the name, its shortcut, and the thing itself.
-const COMMANDS: [(&str, &str, Act); 44] = [
+const COMMANDS: [(&str, &str, Act); 46] = [
     ("New Quick Note", "Ctrl+N", |this, window, cx| {
         this.create(false, window, cx);
+    }),
+    ("New Note on the Desktop", "", |_, _, cx| {
+        super::sticky::open(cx, None, None);
+    }),
+    ("Put This Note on the Desktop", "", |this, _, cx| {
+        this.save_note(cx);
+
+        match this
+            .form
+            .as_ref()
+            .and_then(|form| form.id())
+            .map(str::to_owned)
+        {
+            Some(id) => this.put_on_desktop(id, cx),
+            None => this.fail("Open a note first"),
+        }
     }),
     ("New Document", "", |this, window, cx| {
         this.new_note(NoteKind::Document, window, cx);
@@ -1270,7 +1286,8 @@ impl Notebook {
             })
             .collect();
         let size = self.room(window);
-        let height = px((rows.len() as f32 * 28. + 12.).min(SLASH_HEIGHT));
+        let most = SLASH_HEIGHT.min(f32::from(size.height) - 16.);
+        let height = px((rows.len() as f32 * 28. + 12.).min(most));
         // Above the line when there is no room under it.
         let top = if at.y + height + px(12.) > size.height {
             at.y - height - px(30.)
@@ -1286,7 +1303,7 @@ impl Notebook {
                 .left(at.x.min(size.width - px(210.)))
                 .top(top.max(px(0.)))
                 .w(px(200.))
-                .max_h(px(SLASH_HEIGHT))
+                .max_h(px(most))
                 .track_scroll(&self.over.offers)
                 .overflow_y_scroll()
                 .flex()
@@ -1357,6 +1374,7 @@ impl Notebook {
         Some(
             self.raised(14.)
                 .w(px(400.))
+                .max_w_full()
                 .p_5()
                 .flex()
                 .flex_col()
@@ -1434,6 +1452,7 @@ impl Notebook {
             )
             .child(
                 div()
+                    .max_w_full()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(content),
             )

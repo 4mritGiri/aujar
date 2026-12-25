@@ -32,6 +32,7 @@ aujar notes list milk          # or '#home' for a tag
 aujar notes import ~/Takeout   # an unpacked Google Takeout with Keep in it
 aujar notes import ~/Obsidian  # or a folder of Markdown files
 aujar notes export ~/Documents # every note as a Markdown file, in a new folder there
+aujar notes new                # a small window for a new note, on the desktop
 ```
 
 Scripts and AI agents can work with notes too. A note is named by its id (or the start of it) or
@@ -180,6 +181,25 @@ Notes and folders in a folder named **Templates** are offered under New ▾; `{{
   come as a notification while Aujar's daemon runs.
 - Deleted items stay in the Trash for 7 days.
 
+### On the desktop
+
+A note can stand on the desktop in a small window of its own, like a sticky note.
+
+- **Super+Shift+N** (Ctrl+Option+N on macOS) opens a new one, whatever program is in front. Change
+  the key in Settings › General › Global shortcuts. On Linux, text you have selected in another
+  program is offered under the note: click it to add it.
+- **Put on Desktop**, in the … menu of a card or of the open note, shows a note you have. A
+  database or a board needs the large window.
+- Drag it by its bar. **+** (Ctrl+N) makes another, the pin keeps it above other windows, **…** has
+  the colors, a reminder, the large window and Delete, and **×** (Ctrl+W) takes it off the desktop.
+  The note is kept: find it in Notes & Vault, where it can be edited too.
+- Those that are open come back where they were when Aujar starts.
+
+On GNOME with Wayland only the desktop can place a window or keep it on top, so Aujar's GNOME
+extension does it (`aujar setup` installs it; log out and in once after an update). On other
+Wayland desktops the notes open where the desktop puts them, and the pin does nothing; use the
+desktop's own "always on top".
+
 ### Sums
 
 Write a sum with `=` behind it, in a document or a Markdown note, and the answer stands after it in
@@ -298,6 +318,7 @@ Lock time and clipboard time are settings: see `[vault]` in [SETTINGS](SETTINGS.
 | Earlier versions of notes | `~/.local/share/aujar/notes/history/` | No |
 | Pictures and files in notes | `~/.local/share/aujar/notes/files/` | No |
 | Stash | `~/.local/share/aujar/notes/stash.json` | No |
+| Which notes are on the desktop, and where | `~/.local/share/aujar/notes/stickies.json` | No |
 | Vault | `~/.local/share/aujar/vault/vault` | Yes |
 
 `%APPDATA%\aujar` on Windows. All are readable only by you. Put private text in the vault: a note

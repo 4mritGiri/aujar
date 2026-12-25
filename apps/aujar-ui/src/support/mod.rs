@@ -10,6 +10,7 @@ pub mod files;
 pub mod keep;
 pub mod network;
 pub mod network_native;
+pub(crate) mod on_top;
 pub mod open_with;
 pub mod snippets;
 pub mod terminal;

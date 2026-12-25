@@ -810,6 +810,22 @@ impl Notebook {
             ));
         }
 
+        if form.note.kind.is_text() && form.note.place != Place::Trash {
+            rows.push(self.note_row(
+                ("Put on desktop", "icons/sticky.svg", ""),
+                |this, _, cx| {
+                    // A new one has no name before it is saved.
+                    this.save_note(cx);
+
+                    match this.form.as_ref().and_then(NoteForm::id).map(str::to_owned) {
+                        Some(id) => this.put_on_desktop(id, cx),
+                        None => this.fail("Write something first"),
+                    }
+                },
+                cx,
+            ));
+        }
+
         rows.push(self.menu_line());
 
         if saved && !locked {

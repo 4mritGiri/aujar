@@ -552,6 +552,12 @@ impl Notebook {
     /// The document's blocks, with their handles.
     pub(super) fn page(&self, doc: &Doc, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
+        let sticky = self.sticky.is_some();
+        let gutter = if sticky {
+            super::sticky::GUTTER
+        } else {
+            GUTTER
+        };
         // Only what tells the numbers.
         let bare: Vec<Block> = doc
             .pieces
@@ -604,8 +610,8 @@ impl Notebook {
                     .flex_shrink_0()
                     .pt(px(space))
                     // Over the gutter too, so that the handle stays while the mouse goes there.
-                    .ml(px(-GUTTER))
-                    .pl(px(GUTTER + further))
+                    .ml(px(-gutter))
+                    .pl(px(gutter + further))
                     .capture_any_mouse_down(cx.listener(
                         move |this, event: &gpui::MouseDownEvent, _, cx| {
                             if let Some(doc) = this.doc_mut() {
@@ -656,7 +662,7 @@ impl Notebook {
                             .when(bright.is_some_and(|bright| bright != at), |this| {
                                 this.opacity(0.32)
                             })
-                            .when(!fixed, |this| {
+                            .when(!fixed && !sticky, |this| {
                                 this.child(self.handle(at, (piece, &group), doc, window, cx))
                             })
                             .when(marked == Some(at), |this| {

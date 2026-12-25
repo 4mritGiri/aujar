@@ -2,7 +2,7 @@
 
 use crate::cli::{
     AutostartAction, Cli, ClipboardAction, ColorAction, Command, ExtensionAction, ImageAction,
-    RulerAction, ShortcutAction, SnipAction,
+    NotesAction, RulerAction, ShortcutAction, SnipAction,
 };
 use crate::clipboard::copy_to_clipboard;
 use crate::doctor::{doctor, print_platform_report};
@@ -174,6 +174,17 @@ pub async fn run() -> Result<()> {
 
         Command::Vault => deliver(LauncherCommand::Vault).await?,
         Command::Notes { action: None } => deliver(LauncherCommand::Notes).await?,
+        Command::Notes {
+            action: Some(NotesAction::New),
+        } => deliver(LauncherCommand::NewNote).await?,
+        Command::Notes {
+            action: Some(NotesAction::ShortcutInstall { keys }),
+        } => {
+            let keys =
+                keys.unwrap_or_else(|| aujar_config::Settings::load_or_default().notes.shortcut);
+
+            shortcut::install_new_note(&keys)?;
+        }
         Command::Notes {
             action: Some(action),
         } => crate::notes::run(action)?,

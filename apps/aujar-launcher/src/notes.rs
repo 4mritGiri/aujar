@@ -22,6 +22,8 @@ pub fn run(action: NotesAction) -> Result<()> {
         .map_or(0, |time| time.as_secs());
 
     match action {
+        // The app does these: they are for the window and GNOME.
+        NotesAction::New | NotesAction::ShortcutInstall { .. } => {}
         NotesAction::Add {
             text,
             title,

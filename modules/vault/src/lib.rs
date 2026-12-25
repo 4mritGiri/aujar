@@ -47,6 +47,11 @@ pub fn stash_path() -> std::path::PathBuf {
     data_dir().join("notes").join("stash.json")
 }
 
+/// Where the sticky notes are on the desktop.
+pub fn stickies_path() -> std::path::PathBuf {
+    data_dir().join("notes").join("stickies.json")
+}
+
 /// The vault file.
 pub fn vault_path() -> std::path::PathBuf {
     data_dir().join("vault").join("vault")
