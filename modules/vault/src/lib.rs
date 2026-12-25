@@ -16,7 +16,7 @@ pub mod totp;
 pub mod vault;
 
 pub use secret::Secret;
-pub use vault::{Item, Kind, Vault, VaultError};
+pub use vault::{Item, Kind, Vault, VaultError, apart::VaultKey};
 
 /// Where the notes and the vault are kept, each in a folder of its own:
 /// `$XDG_DATA_HOME/aujar` (`~/.local/share/aujar`), `%APPDATA%\aujar` on Windows.

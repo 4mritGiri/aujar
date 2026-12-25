@@ -1,13 +1,13 @@
 //! `aujar notes`: read and change notes without the UI, by hand, in a script or from an AI
 //! agent. An open window shows the change within a second. The vault is out of reach here.
 
-use crate::cli::{KindName, NotesAction, SyncAction};
+use crate::cli::{KindName, NotesAction, OnOff, SyncAction};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use aujar_vault::notes::{
     Note, NoteKind, Notes, Place, clean_folder,
     database::Database,
     diff, library,
-    sync::{self, Gone, SyncError},
+    sync::{self, Gone, SyncError, VaultHere, VaultWaits},
     takeout,
 };
 use serde_json::{Value, json};
@@ -426,7 +426,7 @@ fn run_sync(action: Option<SyncAction>, notes: &Path, now: u64) -> Result<()> {
             let password = ask_password(if new {
                 "New sync password: "
             } else {
-                "Sync password of your other computers: "
+                "Sync password of your other computers, or a connect code: "
             })?;
 
             if new && std::io::stdin().is_terminal() {
@@ -461,12 +461,30 @@ fn run_sync(action: Option<SyncAction>, notes: &Path, now: u64) -> Result<()> {
                 );
             }
 
+            println!(
+                "The vault is {}synced from this computer.",
+                if sync::has_vault(notes) { "" } else { "not " }
+            );
+
             return Ok(());
         }
         Some(SyncAction::Stop) => {
             sync::stop(notes)?;
             println!("Not synced any more. Your notes stay.");
             return Ok(());
+        }
+        Some(SyncAction::Code) => {
+            let code = sync::code(notes)?;
+            let matrix = aujar_adb::QrMatrix::encode(code.reveal()).map_err(anyhow::Error::msg)?;
+
+            println!("{}", matrix.to_terminal(2));
+            println!("{}", code.reveal());
+            println!("\nWhoever has this code and the sync folder can read your notes.");
+            return Ok(());
+        }
+        Some(SyncAction::Vault { state }) => {
+            sync::set_vault(notes, state == OnOff::On)?;
+            Gone::Ask
         }
         Some(SyncAction::BringBack) => Gone::BringBack,
         Some(SyncAction::DeleteEverywhere { yes }) => {
@@ -492,7 +510,11 @@ fn run_sync(action: Option<SyncAction>, notes: &Path, now: u64) -> Result<()> {
             Gone::Delete
         }
     };
-    let report = sync::run(notes, now, gone).map_err(|error| match error {
+    let vault = VaultHere {
+        path: &aujar_vault::vault_path(),
+        key: None,
+    };
+    let report = sync::run(notes, vault, now, gone).map_err(|error| match error {
         SyncError::ManyGone(_) => anyhow!(
             "{error}. Were they lost? Then run: aujar notes sync bring-back\nWere they deleted on \
              purpose? Then run: aujar notes sync delete-everywhere"
@@ -507,6 +529,20 @@ fn run_sync(action: Option<SyncAction>, notes: &Path, now: u64) -> Result<()> {
 
     for title in &report.twice {
         println!("Changed on two computers; the other version is \u{201c}{title}\u{201d}.");
+    }
+
+    match &report.vault_waits {
+        None if report.vault_changed => println!("The vault here is up to date again."),
+        None => {}
+        Some(VaultWaits::Unlock) => println!(
+            "The vault was changed on two computers. Unlock it in the Notes & Vault window to put \
+             both together."
+        ),
+        Some(VaultWaits::Other) => println!(
+            "Your other computers have another vault. Join the two in the Notes & Vault window, \
+             under Settings \u{203a} Sync."
+        ),
+        Some(VaultWaits::Failed(error)) => println!("The vault is not synced: {error}"),
     }
 
     if report.waiting > 0 {

@@ -12,6 +12,8 @@
 //! `"AJV1" | m_kib u32 | t u32 | p u32 | salt[16] | n1[24] | wrap1[48] | n2[24] | wrap2[48]`,
 //! then `nb[24] | body`, where the body is `length u32 | entries as JSON | zeros`.
 
+pub(crate) mod apart;
+
 use crate::{Secret, disk, new_id, notes::TRASH_DAYS};
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::{
@@ -215,8 +217,11 @@ impl Header {
             return Err(VaultError::NotAVault);
         }
 
-        let file = fs::read(path)?;
-        let mut rest = file.as_slice();
+        Self::parse(&fs::read(path)?)
+    }
+
+    fn parse(file: &[u8]) -> Result<(Self, Vec<u8>)> {
+        let mut rest = file;
 
         if take::<4>(&mut rest).as_ref() != Some(MAGIC) {
             return Err(VaultError::NotAVault);
@@ -295,7 +300,7 @@ impl Vault {
         Self::create_with(path, password, Kdf::STANDARD)
     }
 
-    fn create_with(path: &Path, password: &str, kdf: Kdf) -> Result<(Self, Secret)> {
+    pub(crate) fn create_with(path: &Path, password: &str, kdf: Kdf) -> Result<(Self, Secret)> {
         check_password(password)?;
 
         if path.exists() {
@@ -346,13 +351,7 @@ impl Vault {
 
     fn read(path: &Path, header: Header, key: Key, body: &[u8]) -> Result<Self> {
         let seen = stamp(path);
-        let plain = open(&key, &header.to_bytes(), body).ok_or(VaultError::Damaged)?;
-        let mut rest = plain.as_slice();
-        let length = take::<4>(&mut rest)
-            .and_then(|length| usize::try_from(u32::from_le_bytes(length)).ok())
-            .ok_or(VaultError::Damaged)?;
-        let json = rest.get(..length).ok_or(VaultError::Damaged)?;
-        let contents: Contents = serde_json::from_slice(json).map_err(|_| VaultError::Damaged)?;
+        let contents = contents(&header, &key, body)?;
 
         Ok(Self {
             path: path.to_path_buf(),
@@ -364,33 +363,12 @@ impl Vault {
     }
 
     fn save(&self, header: &Header, items: &[Item]) -> Result<()> {
-        #[derive(Serialize)]
-        struct Borrowed<'a> {
-            items: &'a [Item],
-        }
-
         // Saving writes everything: it must not undo what another program saved.
         if stamp(&self.path) != self.seen.get() {
             return Err(VaultError::Changed);
         }
 
-        let json = serde_json::to_vec(&Borrowed { items })
-            .map(Zeroizing::new)
-            .map_err(|_| VaultError::Crypto)?;
-        let length = u32::try_from(json.len()).map_err(|_| VaultError::Crypto)?;
-        // Room for everything at once: growing would leave copies of it in memory.
-        let padded = (4 + json.len()).div_ceil(PAD) * PAD;
-        let mut plain = Zeroizing::new(Vec::with_capacity(padded));
-
-        plain.extend_from_slice(&length.to_le_bytes());
-        plain.extend_from_slice(&json);
-        plain.resize(padded, 0);
-
-        let mut file = header.to_bytes();
-        let body = seal(&self.key, &file, &plain)?;
-
-        file.extend_from_slice(&body);
-        disk::replace(&self.path, &file)?;
+        disk::replace(&self.path, &to_file(header, &self.key, items)?)?;
         self.seen.set(stamp(&self.path));
         Ok(())
     }
@@ -416,7 +394,7 @@ impl Vault {
 
     /// Save `items` as the vault's entries; the ones in memory change only if that worked.
     fn commit(&mut self, mut items: Vec<Item>) -> Result<()> {
-        items.sort_by_key(|item| (!item.favorite, item.title.to_lowercase()));
+        sort(&mut items);
         self.save(&self.header, &items)?;
         self.items = items;
         Ok(())
@@ -563,6 +541,49 @@ impl Vault {
     }
 }
 
+/// Favorites first, then by title.
+fn sort(items: &mut [Item]) {
+    items.sort_by_key(|item| (!item.favorite, item.title.to_lowercase()));
+}
+
+/// The entries in the encrypted part of a file.
+fn contents(header: &Header, key: &Key, body: &[u8]) -> Result<Contents> {
+    let plain = open(key, &header.to_bytes(), body).ok_or(VaultError::Damaged)?;
+    let mut rest = plain.as_slice();
+    let length = take::<4>(&mut rest)
+        .and_then(|length| usize::try_from(u32::from_le_bytes(length)).ok())
+        .ok_or(VaultError::Damaged)?;
+    let json = rest.get(..length).ok_or(VaultError::Damaged)?;
+
+    serde_json::from_slice(json).map_err(|_| VaultError::Damaged)
+}
+
+/// The whole file, encrypted.
+fn to_file(header: &Header, key: &Key, items: &[Item]) -> Result<Vec<u8>> {
+    #[derive(Serialize)]
+    struct Borrowed<'a> {
+        items: &'a [Item],
+    }
+
+    let json = serde_json::to_vec(&Borrowed { items })
+        .map(Zeroizing::new)
+        .map_err(|_| VaultError::Crypto)?;
+    let length = u32::try_from(json.len()).map_err(|_| VaultError::Crypto)?;
+    // Room for everything at once: growing would leave copies of it in memory.
+    let padded = (4 + json.len()).div_ceil(PAD) * PAD;
+    let mut plain = Zeroizing::new(Vec::with_capacity(padded));
+
+    plain.extend_from_slice(&length.to_le_bytes());
+    plain.extend_from_slice(&json);
+    plain.resize(padded, 0);
+
+    let mut file = header.to_bytes();
+    let body = seal(key, &file, &plain)?;
+
+    file.extend_from_slice(&body);
+    Ok(file)
+}
+
 pub(crate) fn check_password(password: &str) -> Result<()> {
     if password.chars().count() < MIN_PASSWORD {
         return Err(VaultError::ShortPassword);
@@ -640,7 +661,12 @@ const BASE32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 /// `ABCD-EFGH-...`: 52 characters in 13 groups.
 fn encode_recovery(key: &Key) -> Secret {
-    let mut text = Zeroizing::new(String::with_capacity(64));
+    encode(key.as_slice())
+}
+
+/// Base32 in groups of four.
+pub(crate) fn encode(bytes: &[u8]) -> Secret {
+    let mut text = Zeroizing::new(String::with_capacity(bytes.len() * 2 + 8));
     let (mut buffer, mut bits, mut written) = (0u32, 0u32, 0usize);
     let mut push = |value: u32| {
         if written > 0 && written % 4 == 0 {
@@ -651,7 +677,7 @@ fn encode_recovery(key: &Key) -> Secret {
         written += 1;
     };
 
-    for byte in key.iter() {
+    for byte in bytes {
         buffer = (buffer << 8) | u32::from(*byte);
         bits += 8;
 

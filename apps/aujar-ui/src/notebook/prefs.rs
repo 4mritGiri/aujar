@@ -1079,7 +1079,8 @@ impl Notebook {
 
         vec![
             self.dim(
-                "Notes and the vault are files on this computer, and Aujar sends them nowhere. \
+                "Notes and the vault are files on this computer. They leave it only in a sync \
+                 folder that you choose, encrypted. \
                  The vault is encrypted with your master password; notes are not encrypted.",
             )
             .text_size(px(13.))

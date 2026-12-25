@@ -1,7 +1,8 @@
 use super::*;
-use crate::notes::Check;
+use crate::{Item, notes::Check};
 
 const PASSWORD: &str = "a long sync password";
+const MASTER: &str = "correct horse battery";
 const QUICK: Kdf = Kdf {
     memory_kib: 8,
     passes: 1,
@@ -33,8 +34,59 @@ impl Computer {
         Notes::open(&self.file()).unwrap()
     }
 
+    fn vault_file(&self) -> PathBuf {
+        self.dir.path().join("vault")
+    }
+
+    /// With the vault locked.
+    fn run(&self, now: u64, gone: Gone) -> Result<Report> {
+        let path = self.vault_file();
+
+        run(
+            &self.file(),
+            VaultHere {
+                path: &path,
+                key: None,
+            },
+            now,
+            gone,
+        )
+    }
+
+    /// With the vault unlocked.
+    fn open_sync(&self, now: u64) -> Report {
+        let path = self.vault_file();
+        let key = Vault::open(&path, MASTER).unwrap().key();
+
+        run(
+            &self.file(),
+            VaultHere {
+                path: &path,
+                key: Some(&key),
+            },
+            now,
+            Gone::Ask,
+        )
+        .unwrap()
+    }
+
+    fn vault(&self) -> Vault {
+        Vault::open(&self.vault_file(), MASTER).unwrap()
+    }
+
+    fn put(&self, item: Item, now: u64) -> String {
+        self.vault().put(item, now).unwrap()
+    }
+
+    fn entries(&self) -> Vec<(String, String)> {
+        self.vault()
+            .items()
+            .map(|item| (item.title.clone(), item.password.reveal().to_owned()))
+            .collect()
+    }
+
     fn sync(&self, now: u64) -> Report {
-        run(&self.file(), now, Gone::Ask).unwrap()
+        self.run(now, Gone::Ask).unwrap()
     }
 
     fn add(&self, text: &str, now: u64) -> String {
@@ -158,63 +210,90 @@ fn changes_made_apart_come_together_or_stay_beside_each_other() {
     assert_eq!(a.text(&id).unwrap(), "1\ntwo\nthree\nfour");
 }
 
+/// A computer with a folder of its own, for a service that takes its time: [`carry`] brings what
+/// it wrote to another one.
+fn apart(names: &[&str]) -> Vec<Computer> {
+    let mut computers: Vec<Computer> = Vec::new();
+
+    for name in names {
+        let cloud = tempfile::tempdir().unwrap().keep();
+
+        if let Some(first) = computers.first() {
+            fs::create_dir(cloud.join(NAME)).unwrap();
+            fs::copy(
+                first.cloud.join(NAME).join("key"),
+                cloud.join(NAME).join("key"),
+            )
+            .unwrap();
+        }
+
+        computers.push(Computer::new(name, &cloud));
+    }
+
+    computers
+}
+
+fn carry(from: &Computer, to: &Computer) {
+    let device = State::load(&from.file()).unwrap().device;
+
+    for folder in ["objects", "devices"] {
+        let [here, there] = [from, to].map(|one| one.cloud.join(NAME).join(folder));
+
+        fs::create_dir_all(&there).unwrap();
+
+        for name in list(&here).unwrap() {
+            if folder == "objects" || name == device {
+                fs::copy(here.join(&name), there.join(&name)).unwrap();
+            }
+        }
+    }
+}
+
 /// Both saw the other's change before either had put them together.
 #[test]
 fn both_put_the_same_two_versions_together() {
-    let clouds = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
-    let carry = |from: usize, to: usize, device: &Computer| {
-        // The sheet of one computer and all contents, as a slow service would.
-        let state = State::load(&device.file()).unwrap();
-        let [from, to] = [from, to].map(|at| clouds[at].path().join(NAME));
+    for (from_a, from_b, wanted) in [
+        ("A\ntwo", "B\ntwo\nthree", &["A\ntwo", "B\ntwo\nthree"][..]),
+        // Different lines: one note.
+        ("A\ntwo", "one\ntwo\nthree", &["A\ntwo\nthree"][..]),
+    ] {
+        let computers = apart(&["Laptop", "Desk"]);
+        let [a, b] = [&computers[0], &computers[1]];
+        let id = a.add("one\ntwo", 1);
 
-        for folder in ["objects", "devices"] {
-            fs::create_dir_all(to.join(folder)).unwrap();
+        a.sync(1);
+        carry(a, b);
+        b.sync(1);
+        carry(b, a);
+        assert_eq!(b.text(&id).unwrap(), "one\ntwo");
 
-            for name in list(&from.join(folder)).unwrap() {
-                if folder == "objects" || name == state.device {
-                    fs::copy(from.join(folder).join(&name), to.join(folder).join(&name)).unwrap();
-                }
-            }
+        // Many versions each, all of them sent, none seen.
+        for now in 2..20 {
+            a.write(&id, &format!("{from_a} {now}"), now);
+            b.write(&id, &format!("{from_b} {now}"), now);
+            a.sync(now);
+            b.sync(now);
         }
-    };
-    let a = Computer::new("Laptop", clouds[0].path());
 
-    fs::create_dir(clouds[1].path().join(NAME)).unwrap();
-    fs::copy(
-        clouds[0].path().join(NAME).join("key"),
-        clouds[1].path().join(NAME).join("key"),
-    )
-    .unwrap();
+        a.write(&id, from_a, 20);
+        b.write(&id, from_b, 21);
 
-    let b = Computer::new("Desk", clouds[1].path());
-    let id = a.add("one\ntwo", 1);
+        for now in 21..26 {
+            a.sync(now);
+            b.sync(now);
+            carry(a, b);
+            carry(b, a);
+        }
 
-    a.sync(1);
-    carry(0, 1, &a);
-    b.sync(1);
-    carry(1, 0, &b);
-    assert_eq!(b.text(&id).unwrap(), "one\ntwo");
+        assert_eq!(a.texts(), wanted);
+        assert_eq!(a.texts(), b.texts());
+        assert_eq!(a.sync(26), Report::default());
+        assert_eq!(b.sync(26), Report::default());
 
-    a.write(&id, "A\ntwo", 2);
-    b.write(&id, "B\ntwo\nthree", 3);
-    a.sync(3);
-    b.sync(3);
-    carry(0, 1, &a);
-    carry(1, 0, &b);
-    a.sync(4);
-    b.sync(4);
-
-    for _ in 0..3 {
-        carry(0, 1, &a);
-        carry(1, 0, &b);
-        a.sync(5);
-        b.sync(5);
+        for one in &computers {
+            fs::remove_dir_all(&one.cloud).unwrap();
+        }
     }
-
-    assert_eq!(a.texts(), ["A\ntwo", "B\ntwo\nthree"]);
-    assert_eq!(a.texts(), b.texts());
-    assert_eq!(a.sync(6), Report::default());
-    assert_eq!(b.sync(6), Report::default());
 }
 
 #[test]
@@ -323,10 +402,7 @@ fn a_folder_that_is_not_there_changes_nothing() {
     a.add("one", 1);
     a.sync(1);
     fs::rename(cloud.path().join(NAME), cloud.path().join("gone")).unwrap();
-    assert!(matches!(
-        run(&a.file(), 2, Gone::Ask),
-        Err(SyncError::NotThere(_))
-    ));
+    assert!(matches!(a.run(2, Gone::Ask), Err(SyncError::NotThere(_))));
     assert!(!cloud.path().join(NAME).exists());
     assert_eq!(a.texts(), ["one"]);
 
@@ -357,12 +433,9 @@ fn lost_notes_are_not_deleted_everywhere() {
     a.notes().move_to(&trashed, Place::Trash, 14).unwrap();
     settle(&[&a, &b], 20);
     fs::remove_file(a.file()).unwrap();
-    assert!(matches!(
-        run(&a.file(), 21, Gone::Ask),
-        Err(SyncError::ManyGone(12))
-    ));
+    assert!(matches!(a.run(21, Gone::Ask), Err(SyncError::ManyGone(12))));
     assert_eq!(b.sync(21), Report::default());
-    run(&a.file(), 22, Gone::BringBack).unwrap();
+    a.run(22, Gone::BringBack).unwrap();
     settle(&[&a, &b], 23);
     assert_eq!(a.notes().all().len(), 13);
     assert_eq!(b.notes().get(&trashed).unwrap().place, Place::Trash);
@@ -374,8 +447,8 @@ fn lost_notes_are_not_deleted_everywhere() {
         a.notes().remove(&id).unwrap();
     }
 
-    assert!(run(&a.file(), 24, Gone::Ask).is_err());
-    run(&a.file(), 24, Gone::Delete).unwrap();
+    assert!(a.run(24, Gone::Ask).is_err());
+    a.run(24, Gone::Delete).unwrap();
     settle(&[&a, &b], 25);
     assert!(b.notes().all().is_empty());
 }
@@ -473,19 +546,26 @@ fn old_contents_go_after_a_while() {
     }
 
     assert_eq!(count(), 5);
-    a.sync(6 + KEEP);
-    assert_eq!(count(), 1);
+    // One is not changed any more; the versions it was made from are remembered for a while.
+    for at in 6..20 {
+        a.write(&id, &format!("text {at}"), at);
+        a.sync(at);
+    }
+
+    a.sync(20 + KEEP);
+    assert_eq!(count(), 1 + PAST);
 
     // What is missing is written again.
-    let object = list(&cloud.path().join(NAME).join("objects")).unwrap()[0].clone();
+    let state = State::load(&a.file()).unwrap();
+    let object = state.sheet.notes[&id].object.clone().unwrap();
 
     fs::remove_file(cloud.path().join(NAME).join("objects").join(object)).unwrap();
-    a.sync(7 + KEEP);
-    assert_eq!(count(), 1);
+    a.sync(21 + KEEP);
+    assert_eq!(count(), PAST + 1);
 }
 
-/// Many random changes on three computers, seen in any order: all end up the same, and no line
-/// that was only ever added is lost.
+/// Many random changes on three computers, with a folder that brings them in any order: all end up
+/// the same, and no line that was only ever added is lost.
 #[test]
 fn any_order_ends_the_same() {
     // The same numbers each time.
@@ -496,30 +576,51 @@ fn any_order_ends_the_same() {
     };
 
     for round in 0..12 {
-        let cloud = tempfile::tempdir().unwrap();
-        let computers = ["A", "B", "C"].map(|name| Computer::new(name, cloud.path()));
-        let all: Vec<&Computer> = computers.iter().collect();
+        let computers = apart(&["A", "B", "C"]);
+        let everywhere = |now: u64| {
+            let mut quiet = true;
+
+            for one in &computers {
+                quiet &= one.sync(now) == Report::default();
+
+                for other in &computers {
+                    if other.cloud != one.cloud {
+                        carry(one, other);
+                    }
+                }
+            }
+
+            quiet
+        };
         let mut added = Vec::new();
 
         computers[0].add("start", 1);
-        settle(&all, 1);
+        everywhere(1);
+        everywhere(1);
 
-        for step in 0..40 {
+        for step in 0..60 {
             let now = 10 + step;
-            let one = all[random(3) as usize];
+            let one = &computers[random(3) as usize];
             let ids: Vec<String> = one.notes().all().iter().map(|n| n.id.clone()).collect();
 
-            match random(5) {
-                0 => {
+            match random(7) {
+                0 | 1 => {
                     one.sync(now);
                 }
-                1 => {
+                2 | 3 => {
+                    let other = &computers[random(3) as usize];
+
+                    if other.cloud != one.cloud {
+                        carry(one, other);
+                    }
+                }
+                4 => {
                     let line = format!("new {round}-{step}");
 
                     one.add(&line, now);
                     added.push(line);
                 }
-                2 => {
+                5 => {
                     let id = &ids[random(ids.len() as u64) as usize];
                     let folder = format!("F{}", random(3));
 
@@ -541,12 +642,259 @@ fn any_order_ends_the_same() {
             }
         }
 
-        settle(&all, 100);
+        assert!((0..12).any(|_| everywhere(100)), "it does not come to rest");
 
-        let texts = all[0].texts().join("\n");
+        let all = |one: &Computer| {
+            let mut all = one.notes().all().to_vec();
+
+            all.sort_by(|a, b| a.id.cmp(&b.id));
+            all
+        };
+
+        assert_eq!(all(&computers[0]), all(&computers[1]));
+        assert_eq!(all(&computers[0]), all(&computers[2]));
+
+        let texts = computers[0].texts().join("\n");
 
         for line in added {
-            assert!(texts.lines().any(|one| one == line), "{line} is lost");
+            let times = texts.lines().filter(|one| *one == line).count();
+
+            assert_eq!(times, 1, "{line}");
         }
+
+        // Only added lines: always one note, never a second version.
+        assert!(
+            !all(&computers[0])
+                .iter()
+                .any(|note| note.title.contains("(from"))
+        );
+
+        for one in &computers {
+            fs::remove_dir_all(&one.cloud).unwrap();
+        }
+    }
+}
+
+fn login(title: &str, password: &str) -> Item {
+    Item {
+        title: title.to_owned(),
+        password: Secret::new(password),
+        ..Item::default()
+    }
+}
+
+fn pairs(entries: &[(&str, &str)]) -> Vec<(String, String)> {
+    entries
+        .iter()
+        .map(|(title, password)| ((*title).to_owned(), (*password).to_owned()))
+        .collect()
+}
+
+/// Two computers with one vault in common.
+fn with_vaults(cloud: &Path) -> (Computer, Computer, String) {
+    let (a, b) = (Computer::new("Laptop", cloud), Computer::new("Desk", cloud));
+
+    Vault::create_with(&a.vault_file(), MASTER, QUICK).unwrap();
+
+    let id = a.put(login("Mail", "one"), 1);
+
+    set_vault(&a.file(), true).unwrap();
+    a.sync(1);
+    // Not asked for there: it stays away.
+    b.sync(1);
+    assert!(!b.vault_file().exists());
+    set_vault(&b.file(), true).unwrap();
+    assert!(b.sync(2).vault_changed);
+    a.sync(2);
+    (a, b, id)
+}
+
+#[test]
+fn the_vault_goes_along_while_it_is_locked() {
+    let cloud = tempfile::tempdir().unwrap();
+    let (a, b, id) = with_vaults(cloud.path());
+
+    assert_eq!(b.entries(), pairs(&[("Mail", "one")]));
+
+    let item = Item {
+        id,
+        ..login("Mail", "two")
+    };
+
+    b.put(item, 3);
+    b.sync(3);
+    assert!(a.sync(3).vault_changed);
+    assert_eq!(a.entries(), pairs(&[("Mail", "two")]));
+
+    // A new master password too.
+    a.vault()
+        .change_password("another master password")
+        .unwrap();
+    a.sync(4);
+    b.sync(4);
+    assert!(Vault::open(&b.vault_file(), "another master password").is_ok());
+    settle(&[&a, &b], 5);
+
+    // A vault that is gone from one computer is not deleted anywhere.
+    fs::remove_file(b.vault_file()).unwrap();
+    b.sync(6);
+    a.sync(6);
+    assert!(a.vault_file().exists() && b.vault_file().exists());
+}
+
+#[test]
+fn two_changed_vaults_wait_for_the_key_and_come_together() {
+    let cloud = tempfile::tempdir().unwrap();
+    let (a, b, id) = with_vaults(cloud.path());
+    let with = |password: &str, username: &str| Item {
+        id: id.clone(),
+        username: username.to_owned(),
+        ..login("Mail", password)
+    };
+
+    a.put(with("from a", ""), 3);
+    a.put(login("Bank", "b"), 3);
+    b.put(with("from b", "sita"), 4);
+    a.sync(4);
+
+    let report = b.sync(4);
+
+    assert_eq!(report.vault_waits, Some(VaultWaits::Unlock));
+    assert_eq!(b.entries(), pairs(&[("Mail", "from b")]));
+
+    // Both do it, before either knows of the other's.
+    a.sync(5);
+    assert!(a.open_sync(5).vault_changed);
+    b.open_sync(5);
+
+    for now in 6..9 {
+        a.open_sync(now);
+        b.open_sync(now);
+    }
+
+    assert_eq!(a.entries(), pairs(&[("Bank", "b"), ("Mail", "from b")]));
+    assert_eq!(a.entries(), b.entries());
+    assert_eq!(
+        fs::read(a.vault_file()).unwrap(),
+        fs::read(b.vault_file()).unwrap()
+    );
+    settle(&[&a, &b], 9);
+
+    // The password that lost can still be found.
+    let vault = a.vault();
+    let mail = vault.get(&id).unwrap();
+
+    assert_eq!(mail.username, "sita");
+    assert!(
+        mail.old_passwords
+            .iter()
+            .any(|old| old.password.reveal() == "from a")
+    );
+}
+
+#[test]
+fn two_private_texts_are_both_kept() {
+    let cloud = tempfile::tempdir().unwrap();
+    let (a, b, id) = with_vaults(cloud.path());
+    let with = |notes: &str| Item {
+        id: id.clone(),
+        notes: Secret::new(notes),
+        ..login("Mail", "one")
+    };
+
+    a.put(with("text a"), 3);
+    b.put(with("text b"), 4);
+
+    for now in 5..9 {
+        a.open_sync(now);
+        b.open_sync(now);
+    }
+
+    assert_eq!(
+        a.entries(),
+        pairs(&[("Mail", "one"), ("Mail (other version)", "one")])
+    );
+    assert_eq!(a.entries(), b.entries());
+
+    // Deleted for good here, unchanged there.
+    a.vault().remove(&id).unwrap();
+    b.put(login("New", "n"), 10);
+
+    for now in 11..14 {
+        a.open_sync(now);
+        b.open_sync(now);
+    }
+
+    assert_eq!(
+        b.entries(),
+        pairs(&[("Mail (other version)", "one"), ("New", "n")])
+    );
+}
+
+#[test]
+fn two_vaults_made_apart_become_one_with_the_password_of_the_other() {
+    let cloud = tempfile::tempdir().unwrap();
+    let (a, _, _) = with_vaults(cloud.path());
+    let c = Computer::new("Old", cloud.path());
+    let (mut own, _) = Vault::create_with(&c.vault_file(), "the password of c", QUICK).unwrap();
+
+    own.put(login("Mail", "one"), 1).unwrap();
+    own.put(login("Only here", "c"), 1).unwrap();
+    set_vault(&c.file(), true).unwrap();
+    assert_eq!(c.sync(5).vault_waits, Some(VaultWaits::Other));
+    assert!(matches!(
+        join_vaults(&c.file(), &c.vault_file(), &own.key(), "wrong password"),
+        Err(SyncError::Vault(VaultError::WrongPassword))
+    ));
+    assert!(Vault::open(&c.vault_file(), "the password of c").is_ok());
+
+    let joined = join_vaults(&c.file(), &c.vault_file(), &own.key(), MASTER).unwrap();
+
+    assert_eq!(joined.items().count(), 2, "Mail is there once");
+    settle(&[&c, &a], 6);
+    assert_eq!(a.entries(), pairs(&[("Mail", "one"), ("Only here", "c")]));
+}
+
+#[test]
+fn a_code_connects_in_place_of_the_password() {
+    let cloud = tempfile::tempdir().unwrap();
+    let a = Computer::new("Laptop", cloud.path());
+
+    a.add("one", 1);
+    a.sync(1);
+
+    let code = code(&a.file()).unwrap();
+    let join = |cloud: &Path, code: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let started = start_with(&dir.path().join("notes.json"), cloud, code, "x", QUICK);
+
+        started.map(|()| dir)
+    };
+    let typed = format!(" {} ", code.reveal().to_lowercase());
+
+    for code in [code.reveal(), typed.as_str()] {
+        assert!(join(cloud.path(), code).is_ok());
+    }
+
+    // One letter off, half of it, or for another folder.
+    let mut off = code.reveal().to_owned();
+    let last = off.remove(CODE.len());
+
+    off.insert(CODE.len(), if last == 'A' { 'B' } else { 'A' });
+
+    let other = tempfile::tempdir().unwrap();
+
+    assert!(matches!(
+        join(other.path(), code.reveal()),
+        Err(SyncError::WrongCode)
+    ));
+    Computer::new("Other", other.path());
+
+    for (cloud, code) in [
+        (cloud.path(), off.as_str()),
+        (cloud.path(), &code.reveal()[..40]),
+        (other.path(), code.reveal()),
+    ] {
+        assert!(matches!(join(cloud, code), Err(SyncError::WrongCode)));
     }
 }

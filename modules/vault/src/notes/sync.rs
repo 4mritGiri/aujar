@@ -14,13 +14,19 @@
 //! is nowhere behind; when each is ahead somewhere, both were changed apart and are put together
 //! by [`super::merge`]. A computer that missed a round, or a folder that arrives in pieces, only
 //! makes it take longer.
+//!
+//! The vault can go along: its file as a whole, encrypted as it is, with a clock of its own. A newer
+//! one replaces an older one also while it is locked. Two that were changed apart wait until it is
+//! unlocked, because only then can they be put together.
 
 use super::{Marks, Note, Notes, Place, files, history, merge, set};
 use crate::{
-    Secret, disk, new_id,
+    Secret, Vault, VaultKey, disk, new_id,
+    totp::base32,
     vault::{
-        Kdf, Key, MIN_PASSWORD, NONCE, SALT, VaultError, WRAP, open, random, seal_with, take,
-        to_key, wrap,
+        Kdf, Key, MIN_PASSWORD, NONCE, SALT, VaultError, WRAP,
+        apart::{self, Together},
+        encode, open, random, seal_with, take, to_key, wrap,
     },
 };
 use hmac::{Hmac, KeyInit, Mac};
@@ -41,6 +47,8 @@ const MAGIC: &[u8; 4] = b"AJS1";
 /// What the files say about themselves. A higher one is from a later Aujar.
 const VERSION: u32 = 1;
 const PAD: usize = 512;
+/// What the code that connects a computer starts with.
+pub const CODE: &str = "AUJAR-SYNC:1:";
 /// The largest file read from the folder: a kept file and what encryption adds.
 const LARGEST: u64 = files::LARGEST + 4096;
 /// How long contents stay that no computer names any more: one that comes back may still ask.
@@ -58,6 +66,12 @@ pub enum SyncError {
     NotThere(PathBuf),
     #[error("Wrong sync password")]
     WrongPassword,
+    #[error("This code is for another sync folder, or not complete")]
+    WrongCode,
+    #[error("The other computers have no other vault now. Sync again")]
+    NoOtherVault,
+    #[error("The vault: {0}")]
+    Vault(#[from] VaultError),
     #[error("The password needs at least {MIN_PASSWORD} characters")]
     ShortPassword,
     #[error("The folder is still being copied to this computer. Try again when it is complete")]
@@ -111,6 +125,28 @@ pub struct Report {
     pub folders: bool,
     /// Notes and files that have not arrived in the folder yet.
     pub waiting: usize,
+    /// The vault here is a newer one now.
+    pub vault_changed: bool,
+    /// Why the vaults are not the same yet.
+    pub vault_waits: Option<VaultWaits>,
+}
+
+/// What the vault waits for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VaultWaits {
+    /// It was changed on two computers: it has to be unlocked to put them together.
+    Unlock,
+    /// The other computers have another one, made on its own: see [`join_vaults`].
+    Other,
+    Failed(String),
+}
+
+/// The vault on this computer, for [`run`].
+#[derive(Debug, Clone, Copy)]
+pub struct VaultHere<'a> {
+    pub path: &'a Path,
+    /// While it is unlocked.
+    pub key: Option<&'a VaultKey>,
 }
 
 /// A computer that takes part.
@@ -136,6 +172,124 @@ struct Record {
     object: Option<String>,
     /// The computer it was last changed on.
     by: String,
+    /// Versions it was made from, the newest last. Two that were changed apart are put together by
+    /// what each made of the last one they have in common.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    past: Vec<Past>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Past {
+    clock: Clock,
+    object: String,
+}
+
+/// Versions remembered beside those that another computer still has. Any older one will do too.
+const PAST: usize = 6;
+
+impl Record {
+    /// Count a change made on `device`. `others` are the versions other computers have.
+    fn change(&mut self, device: &str, object: Option<String>, others: &[&Clock]) {
+        self.leave(others);
+        *self.clock.entry(device.to_owned()).or_default() += 1;
+        self.object = object;
+        device.clone_into(&mut self.by);
+    }
+
+    /// What it is now is a version of the past.
+    fn leave(&mut self, others: &[&Clock]) {
+        if let Some(object) = &self.object
+            && self.past.iter().all(|past| past.clock != self.clock)
+        {
+            self.past.push(Past {
+                clock: self.clock.clone(),
+                object: object.clone(),
+            });
+        }
+
+        self.past.sort_by_cached_key(|past| age(&past.clock));
+
+        let last = self.past.len().saturating_sub(PAST);
+        let had: Vec<Option<usize>> = others
+            .iter()
+            .map(|other| self.past.iter().rposition(|past| is_in(&past.clock, other)))
+            .collect();
+        let mut at = 0;
+
+        self.past.retain(|_| {
+            at += 1;
+            at > last || had.contains(&Some(at - 1))
+        });
+    }
+
+    /// Go on from `other`, which is newer.
+    fn follow(&mut self, other: &Self, others: &[&Clock]) {
+        self.leave(others);
+
+        let past = std::mem::take(&mut self.past);
+
+        *self = other.clone();
+        self.remember(past);
+    }
+
+    /// Take in the clock and the past of `other`.
+    fn join(&mut self, other: &Self) {
+        join(&mut self.clock, &other.clock);
+        self.remember(other.past.clone());
+    }
+
+    fn remember(&mut self, past: Vec<Past>) {
+        for one in past {
+            if self.past.iter().all(|known| known.clock != one.clock) {
+                self.past.push(one);
+            }
+        }
+
+        self.past.sort_by_cached_key(|past| age(&past.clock));
+    }
+
+    /// The contents of the versions both come from, the newest first.
+    fn common<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = &'a str> {
+        let mut both: Vec<&Past> = self
+            .past
+            .iter()
+            .chain(&other.past)
+            .filter(|past| is_in(&past.clock, &self.clock) && is_in(&past.clock, &other.clock))
+            .collect();
+
+        both.sort_by_cached_key(|past| std::cmp::Reverse(age(&past.clock)));
+        both.into_iter().map(|past| past.object.as_str())
+    }
+}
+
+/// Orders versions so that a newer one comes after those it was made from, and the same on every
+/// computer.
+fn age(clock: &Clock) -> (u64, Vec<(String, u64)>) {
+    (
+        clock.values().sum(),
+        clock
+            .iter()
+            .map(|(id, count)| (id.clone(), *count))
+            .collect(),
+    )
+}
+
+/// Whether the version `past` is part of `clock`.
+fn is_in(past: &Clock, clock: &Clock) -> bool {
+    compare(past, clock).is_some_and(|order| order.is_le())
+}
+
+/// The versions the other computers have of what `of` gives.
+fn clocks<'a>(
+    others: &'a BTreeMap<String, Sheet>,
+    of: impl Fn(&'a Sheet) -> Option<&'a Record>,
+) -> Vec<&'a Clock> {
+    others
+        .values()
+        .filter_map(of)
+        .map(|record| &record.clock)
+        .collect()
 }
 
 /// What one computer has.
@@ -147,6 +301,8 @@ struct Sheet {
     at: u64,
     notes: BTreeMap<String, Record>,
     folders: Record,
+    /// The vault's file; nothing when it does not go along.
+    vault: Record,
     /// `files/<name>` and its contents.
     files: BTreeMap<String, String>,
 }
@@ -183,6 +339,9 @@ struct State {
     published: String,
     seen: BTreeMap<String, Seen>,
     seen_folders: String,
+    /// The vault goes along.
+    with_vault: bool,
+    seen_vault: String,
     /// Contents this computer does not name any more, and since when.
     dropped: BTreeMap<String, u64>,
 }
@@ -211,13 +370,6 @@ impl State {
             .ok_or(SyncError::Damaged)?;
 
         Ok(Store::new(self.folder.join(NAME), &key))
-    }
-
-    /// Count a change of this computer.
-    fn changed(record: &mut Record, device: &str, object: Option<String>) {
-        *record.clock.entry(device.to_owned()).or_default() += 1;
-        record.object = object;
-        device.clone_into(&mut record.by);
     }
 }
 
@@ -481,8 +633,48 @@ fn open_key(file: &[u8], password: &str) -> Result<Key> {
         .ok_or(SyncError::WrongPassword)
 }
 
-/// Sync the notes through `chosen` from now on, with the password of the other computers, or a
-/// new one when this is the first. `name` is what the others call this computer. Slow on
+fn mark_of(key: &Key, file: &[u8]) -> [u8; 8] {
+    let mut mark = [0; 8];
+
+    mark.copy_from_slice(&keyed(key, &[b"code", file])[..8]);
+    mark
+}
+
+/// What another computer can be connected with in place of the password, shown as a QR code: the
+/// key itself, and what tells that it is of this folder. Whoever has it can read the folder.
+pub fn code(notes_file: &Path) -> Result<Secret> {
+    let state = State::load(notes_file)?;
+    let bytes = |text: &str| unhex(text).ok_or(SyncError::Damaged);
+    let mut parts = zeroize::Zeroizing::new(bytes(state.key.reveal())?);
+    let key = to_key(&parts).ok_or(SyncError::Damaged)?;
+
+    parts.extend_from_slice(&mark_of(&key, &bytes(&state.lock)?));
+    Ok(Secret::new(format!("{CODE}{}", encode(&parts).reveal())))
+}
+
+/// What follows [`CODE`]; `None` for a password.
+fn read_code(text: &str) -> Option<&str> {
+    let text = text.trim();
+
+    text.get(..CODE.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(CODE))
+        .then(|| &text[CODE.len()..])
+}
+
+fn check_code(code: &str, file: &[u8]) -> Result<Key> {
+    let bytes = base32(code).ok_or(SyncError::WrongCode)?;
+    let (key, mark) = bytes.split_at_checked(32).ok_or(SyncError::WrongCode)?;
+    let key = to_key(key).ok_or(SyncError::WrongCode)?;
+
+    if mark != mark_of(&key, file) {
+        return Err(SyncError::WrongCode);
+    }
+
+    Ok(key)
+}
+
+/// Sync the notes through `chosen` from now on, with the password of the other computers or
+/// their [`code`], or a new password when this is the first. `name` is what the others call this computer. Slow on
 /// purpose, like the vault's. Nothing is copied before [`run`].
 pub fn start(notes_file: &Path, chosen: &Path, password: &str, name: &str) -> Result<()> {
     start_with(notes_file, chosen, password, name, Kdf::STANDARD)
@@ -503,12 +695,17 @@ fn start_with(
     let root = chosen.join(NAME);
     let path = root.join("key");
     let (key, file) = match read_plain(&path) {
-        Some(file) => (open_key(&file, password)?, file),
+        Some(file) => match read_code(password) {
+            Some(code) => (check_code(code, &file)?, file),
+            None => (open_key(&file, password)?, file),
+        },
         None if path.exists() => return Err(SyncError::Damaged),
         // Another computer's notes are there, but not its key: a new one would lock them out.
         None if root.join("devices").exists() || root.join("objects").exists() => {
             return Err(SyncError::Incomplete);
         }
+        // A code of a folder that is not this one.
+        None if read_code(password).is_some() => return Err(SyncError::WrongCode),
         None => {
             if password.chars().count() < MIN_PASSWORD {
                 return Err(SyncError::ShortPassword);
@@ -556,6 +753,68 @@ pub fn folder(notes_file: &Path) -> Option<PathBuf> {
     State::load(notes_file).ok().map(|state| state.folder)
 }
 
+/// Whether the vault goes along from this computer.
+pub fn has_vault(notes_file: &Path) -> bool {
+    State::load(notes_file).is_ok_and(|state| state.with_vault)
+}
+
+/// Let the vault go along, or not any more. The one on this computer stays as it is.
+pub fn set_vault(notes_file: &Path, on: bool) -> Result<()> {
+    let _lock = Lock::take(notes_file)?;
+    let mut state = State::load(notes_file)?;
+
+    if state.with_vault != on {
+        state.with_vault = on;
+        state.sheet.vault = Record::default();
+        state.seen_vault = String::new();
+        state.save(notes_file)?;
+    }
+
+    Ok(())
+}
+
+/// The other computers have a vault of their own ([`VaultWaits::Other`]): put the entries of the
+/// one here, which is unlocked, into it. It opens with `password`, the master password of the
+/// other one, from then on. Slow on purpose, like unlocking.
+pub fn join_vaults(
+    notes_file: &Path,
+    vault: &Path,
+    key: &VaultKey,
+    password: &str,
+) -> Result<Vault> {
+    let _lock = Lock::take(notes_file)?;
+    let mut state = State::load(notes_file)?;
+    let store = state.store()?;
+    let (sheets, _) = store.sheets()?;
+    let own = fs::read(vault)?;
+    let id = apart::identity(&own);
+    let other = sheets.iter().find_map(|(device, sheet)| {
+        if *device == state.device
+            || compare(&state.sheet.vault.clock, &sheet.vault.clock)
+                .is_some_and(|order| order.is_ge())
+        {
+            return None;
+        }
+
+        let file = store.read_object(sheet.vault.object.as_deref()?)?;
+
+        (apart::identity(&file).is_some() && apart::identity(&file) != id)
+            .then_some((&sheet.vault, file))
+    });
+    let (record, theirs) = other.ok_or(SyncError::NoOtherVault)?;
+    let joined = apart::adopt(vault, key, &theirs, password)?;
+    let object = store.name_of(&fs::read(vault)?);
+
+    state.sheet.vault.join(record);
+    state
+        .sheet
+        .vault
+        .change(&state.device, Some(object.clone()), &[]);
+    state.seen_vault = object;
+    state.save(notes_file)?;
+    Ok(joined)
+}
+
 /// The computers that take part, this one first.
 pub fn devices(notes_file: &Path) -> Result<Vec<Device>> {
     let state = State::load(notes_file)?;
@@ -591,7 +850,7 @@ pub fn forget(notes_file: &Path, device: &str) -> Result<()> {
 
 /// Changes when there may be something to do: the notes here, or a sheet in the folder, are not
 /// what they were. `None` when sync is off.
-pub fn stamp(notes_file: &Path) -> Option<u64> {
+pub fn stamp(notes_file: &Path, vault: &Path) -> Option<u64> {
     let folder = folder(notes_file)?;
     let mut hash = DefaultHasher::new();
     let of = |path: &Path| {
@@ -602,6 +861,7 @@ pub fn stamp(notes_file: &Path) -> Option<u64> {
 
     folder.hash(&mut hash);
     of(notes_file).hash(&mut hash);
+    of(vault).hash(&mut hash);
 
     let devices = folder.join(NAME).join("devices");
     let mut names = list(&devices).unwrap_or_default();
@@ -665,7 +925,7 @@ fn first_chars(text: &str) -> String {
 }
 
 /// Bring the notes here and in the folder together.
-pub fn run(notes_file: &Path, now: u64, gone: Gone) -> Result<Report> {
+pub fn run(notes_file: &Path, vault: VaultHere, now: u64, gone: Gone) -> Result<Report> {
     let lock = Lock::take(notes_file)?;
     let mut state = State::load(notes_file)?;
     let store = state.store()?;
@@ -696,7 +956,7 @@ pub fn run(notes_file: &Path, now: u64, gone: Gone) -> Result<Report> {
         same_ids(&mut notes, &store, &others)?;
     }
 
-    let mut round = Round::new(&state, &store, &notes);
+    let mut round = Round::new(&state, &store, &notes, &others);
 
     round.changed_here(notes_file, gone)?;
 
@@ -704,7 +964,7 @@ pub fn run(notes_file: &Path, now: u64, gone: Gone) -> Result<Report> {
     let scanned = round.sheet.clone();
 
     for (device, sheet) in &others {
-        round.take_notes(device, sheet, &others)?;
+        round.take_notes(device, sheet)?;
         round.take_folders(sheet)?;
         lock.touch();
     }
@@ -742,6 +1002,16 @@ pub fn run(notes_file: &Path, now: u64, gone: Gone) -> Result<Report> {
         &mut report,
         &lock,
     )?;
+
+    if state.with_vault {
+        // Whatever is wrong with the vault, the notes go on.
+        if let Err(error) = take_vault(vault, &store, &mut state, &others, &mut report) {
+            report.vault_waits = Some(VaultWaits::Failed(error.to_string()));
+        }
+
+        state.save(notes_file)?;
+    }
+
     publish(&notes, &store, &mut state, now, &lock)?;
     clean_up(&store, &mut state, &before, &others, now)?;
     state.save(notes_file)?;
@@ -811,6 +1081,7 @@ fn same_ids(notes: &mut Notes, store: &Store, others: &BTreeMap<String, Sheet>) 
 struct Round<'a> {
     store: &'a Store,
     state: &'a State,
+    others: &'a BTreeMap<String, Sheet>,
     before: BTreeMap<String, Note>,
     current: BTreeMap<String, Note>,
     folders_before: Folders,
@@ -822,7 +1093,12 @@ struct Round<'a> {
 }
 
 impl<'a> Round<'a> {
-    fn new(state: &'a State, store: &'a Store, notes: &Notes) -> Self {
+    fn new(
+        state: &'a State,
+        store: &'a Store,
+        notes: &Notes,
+        others: &'a BTreeMap<String, Sheet>,
+    ) -> Self {
         let before: BTreeMap<String, Note> = notes
             .all()
             .iter()
@@ -838,6 +1114,7 @@ impl<'a> Round<'a> {
         Self {
             store,
             state,
+            others,
             current: before.clone(),
             before,
             folders_before: folders.clone(),
@@ -860,7 +1137,9 @@ impl<'a> Round<'a> {
             if seen.object != object {
                 let record = self.sheet.notes.entry(id.clone()).or_default();
 
-                State::changed(record, me, Some(object.clone()));
+                let known = clocks(self.others, |sheet| sheet.notes.get(id));
+
+                record.change(me, Some(object.clone()), &known);
                 self.report.sent += 1;
             }
 
@@ -917,7 +1196,9 @@ impl<'a> Round<'a> {
                 continue;
             }
 
-            State::changed(record, me, None);
+            let known = clocks(self.others, |sheet| sheet.notes.get(&id));
+
+            record.change(me, None, &known);
             self.seen.remove(&id);
             self.report.sent += 1;
         }
@@ -928,7 +1209,9 @@ impl<'a> Round<'a> {
         if object != self.seen_folders
             && !(self.folders == Folders::default() && self.sheet.folders.clock.is_empty())
         {
-            State::changed(&mut self.sheet.folders, me, Some(object.clone()));
+            let known = clocks(self.others, |sheet| Some(&sheet.folders));
+
+            self.sheet.folders.change(me, Some(object.clone()), &known);
             self.report.folders = true;
         }
 
@@ -948,12 +1231,9 @@ impl<'a> Round<'a> {
     }
 
     /// Take in what another computer has.
-    fn take_notes(
-        &mut self,
-        device: &str,
-        sheet: &Sheet,
-        others: &BTreeMap<String, Sheet>,
-    ) -> Result<()> {
+    fn take_notes(&mut self, device: &str, sheet: &Sheet) -> Result<()> {
+        let others = self.others;
+
         for (id, theirs) in &sheet.notes {
             if !is_plain(id) {
                 continue;
@@ -980,16 +1260,20 @@ impl<'a> Round<'a> {
                 None => None,
             };
 
+            let known = clocks(others, |sheet| sheet.notes.get(id));
+            let mut record = mine.clone();
+
             // Newer there.
             if order.is_some() {
-                self.set(id, note, theirs.clone())?;
+                record.follow(theirs, &known);
+                self.set(id, note, record)?;
                 continue;
             }
 
             let here = self.current.get(id).cloned();
-            let mut record = mine;
 
-            join(&mut record.clock, &theirs.clock);
+            record.leave(&known);
+            record.join(theirs);
 
             // Changed in both places, to the same.
             if here == note {
@@ -999,15 +1283,9 @@ impl<'a> Round<'a> {
 
             let result = match (here, note) {
                 (Some(here), Some(note)) => {
-                    // What both were made from: the last version this computer told of, when the
-                    // other one had it.
-                    let base = self.state.sheet.notes.get(id).filter(|base| {
-                        matches!(
-                            compare(&base.clock, &theirs.clock),
-                            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                        )
-                    });
-                    let base = base.and_then(|base| self.store.note(id, base));
+                    let base = mine
+                        .common(theirs)
+                        .find_map(|object| self.store.read_json::<Note>(object));
                     let merged = merge::merge(base.as_ref(), &here, &note);
 
                     if let Some(other) = merged.other {
@@ -1042,7 +1320,7 @@ impl<'a> Round<'a> {
                 None => None,
             };
 
-            State::changed(&mut record, &self.state.device, object);
+            record.change(&self.state.device, object, &known);
             self.set(id, result, record)?;
         }
 
@@ -1078,7 +1356,7 @@ impl<'a> Round<'a> {
         let mut record = Record::default();
         let object = self.store.name_of(&bytes_of(&copy)?);
 
-        State::changed(&mut record, &self.state.device, Some(object));
+        record.change(&self.state.device, Some(object), &[]);
         self.report.twice.push(copy.title.clone());
         self.set(&id, Some(copy), record)
     }
@@ -1104,27 +1382,27 @@ impl<'a> Round<'a> {
 
         self.report.folders |= new != self.folders;
 
+        let known = clocks(self.others, |sheet| Some(&sheet.folders));
+        let record = &mut self.sheet.folders;
+
         if order.is_some() {
-            self.sheet.folders = theirs.clone();
+            record.follow(theirs, &known);
             self.folders = new;
         } else {
-            let base = &self.state.sheet.folders;
-            let base = matches!(
-                compare(&base.clock, &theirs.clock),
-                Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-            )
-            .then(|| read(base))
-            .flatten()
-            .unwrap_or_default();
+            let base = record
+                .common(theirs)
+                .find_map(|object| self.store.read_json(object))
+                .unwrap_or_default();
 
-            join(&mut self.sheet.folders.clock, &theirs.clock);
+            record.leave(&known);
+            record.join(theirs);
 
             if new != self.folders {
                 self.folders = both_folders(base, self.folders.clone(), new);
 
                 let object = self.store.name_of(&bytes_of(&self.folders)?);
 
-                State::changed(&mut self.sheet.folders, &self.state.device, Some(object));
+                record.change(&self.state.device, Some(object), &known);
             }
         }
 
@@ -1238,6 +1516,139 @@ fn both_folders(mut base: Folders, mut a: Folders, mut b: Folders) -> Folders {
     }
 
     Folders { kept, marks }
+}
+
+/// Bring the vault here and in the folder together, as far as that can be done.
+fn take_vault(
+    here: VaultHere,
+    store: &Store,
+    state: &mut State,
+    others: &BTreeMap<String, Sheet>,
+    report: &mut Report,
+) -> Result<()> {
+    let read = || match fs::read(here.path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    };
+    let own = read()?;
+    let known = clocks(others, |sheet| Some(&sheet.vault));
+    let mut record = state.sheet.vault.clone();
+
+    match &own {
+        Some(own) => {
+            if apart::identity(own).is_none() {
+                return Err(VaultError::NotAVault.into());
+            }
+
+            let object = store.name_of(own);
+
+            if object != state.seen_vault {
+                record.change(&state.device, Some(object.clone()), &known);
+                state.seen_vault = object;
+            }
+        }
+        // There is none, or not any more: never a reason to delete the others.
+        None => {
+            record = Record::default();
+            state.seen_vault = String::new();
+        }
+    }
+
+    state.sheet.vault = record.clone();
+
+    let mut current = own.clone();
+
+    for sheet in others.values() {
+        let theirs = &sheet.vault;
+        let order = compare(&record.clock, &theirs.clock);
+
+        if order.is_some_and(|order| order.is_ge()) {
+            continue;
+        }
+
+        let Some(file) = theirs
+            .object
+            .as_deref()
+            .and_then(|object| store.read_object(object))
+            .filter(|file| apart::identity(file).is_some())
+        else {
+            report.waiting += 1;
+            continue;
+        };
+
+        let Some(mine) = current.as_ref().filter(|_| order.is_none()) else {
+            // Newer there.
+            record.follow(theirs, &known);
+            current = Some(file);
+            continue;
+        };
+
+        if *mine != file {
+            if apart::identity(mine) != apart::identity(&file) {
+                report.vault_waits = Some(VaultWaits::Other);
+                continue;
+            }
+
+            let Some(key) = here.key else {
+                report.vault_waits = Some(VaultWaits::Unlock);
+                continue;
+            };
+            let old = record
+                .common(theirs)
+                .find_map(|object| store.read_object(object));
+
+            match apart::together(key, old.as_deref(), mine, &file)? {
+                // Encrypted twice, it looks different: both computers take the same one.
+                Together::Same => {
+                    if theirs.object > record.object {
+                        record.object.clone_from(&theirs.object);
+                        current = Some(file);
+                    }
+                }
+                Together::File(file) => {
+                    record.leave(&known);
+                    record.join(theirs);
+                    record.change(&state.device, Some(store.name_of(&file)), &known);
+                    current = Some(file);
+                }
+            }
+        }
+
+        record.join(theirs);
+    }
+
+    let Some(file) = current else {
+        return Ok(());
+    };
+
+    if own.as_ref() != Some(&file) {
+        // Changed here just now: the next run sees it.
+        if read()? != own {
+            report.waiting += 1;
+            return keep_vault(store, own.as_deref());
+        }
+
+        disk::replace(here.path, &file)?;
+        report.vault_changed = true;
+    }
+
+    state.seen_vault = store.name_of(&file);
+    record.object = Some(state.seen_vault.clone());
+    state.sheet.vault = record;
+    keep_vault(store, Some(&file))
+}
+
+fn keep_vault(store: &Store, file: Option<&[u8]>) -> Result<()> {
+    if let Some(file) = file {
+        let object = store.name_of(file);
+
+        if !store.object(&object).is_file() {
+            store.write_object(&object, file)?;
+        }
+    }
+
+    Ok(())
 }
 
 /// Put the pictures and files of the notes into the folder, and take out those that are not here.
@@ -1379,8 +1790,12 @@ fn clean_up(
         sheet
             .notes
             .values()
-            .chain([&sheet.folders])
-            .filter_map(|record| record.object.as_ref())
+            .chain([&sheet.folders, &sheet.vault])
+            .flat_map(|record| {
+                let past = record.past.iter().map(|past| &past.object);
+
+                record.object.iter().chain(past)
+            })
             .chain(sheet.files.values())
     }
 

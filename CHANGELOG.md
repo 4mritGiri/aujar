@@ -73,7 +73,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   reminders the same on several computers, through any folder that Syncthing, Dropbox, Google Drive,
   Nextcloud or a USB stick carries between them. No server or account; what is in the folder is
   encrypted with a password of its own. Changes made apart are put together, and where that cannot be
-  done both versions are kept. Also `aujar notes sync`. The vault is not synced.
+  done both versions are kept. Also `aujar notes sync`.
+  A QR code connects the next computer without typing the password. The vault can go along too, if
+  you turn that on: it stays encrypted with the master password, and changes made on two computers
+  are put together once it is unlocked.
 - **Google Keep: pictures, drawings and recordings come along.** They stand over the text of their
   note. Import the same Takeout folder again to give them to notes imported before. An export in
   several parts can be imported at once.

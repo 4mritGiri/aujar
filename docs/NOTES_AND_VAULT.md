@@ -305,7 +305,7 @@ as Syncthing, Dropbox, Google Drive, Nextcloud or a USB stick.
 
 1. On the first computer: Settings › Sync › **Choose…**, pick that folder and make up a password.
 2. Wait until the folder has arrived on the next computer, choose it there and type the same
-   password. Notes that are on it already are put together with the others.
+   password, or connect it with a [QR code](#connect-with-a-qr-code). Notes that are on it already are put together with the others.
 
 While Aujar runs it looks every ten seconds; what you write goes out once you pause, and at least
 once a minute. How long it takes to arrive depends on what carries the folder.
@@ -316,19 +316,47 @@ once a minute. How long it takes to arrive depends on what carries the folder.
 - **The password cannot be looked up later.** If you forget it, your notes are still on your
   computers: stop syncing on each and start again with a new folder
 - **Changed on two computers at once**: different lines, rows of a database, things on a board and
-  ticks of a checklist are put together. Where both changed the same line, the newer version stays
+  ticks of a checklist are put together, also when neither had seen the other's change yet. Where both changed the same line, the newer version stays
   and the other one becomes a note beside it, *Trip (from Laptop)*
 - **Deleted here, changed there**: the note stays. The Trash is the same on all of them
 - **Many notes gone at once** from one computer, as when its file was lost: nothing is deleted on
   the others until you say so in Settings › Sync
-- Not synced: the vault, earlier versions of notes, the stash, and which notes are on the desktop
+- Not synced: earlier versions of notes, the stash, and which notes are on the desktop
 - **Stop** ends it on one computer; its notes stay. Delete the folder `Aujar Sync` yourself when no
   computer uses it any more
 - All computers need the same version of Aujar, or one that is close: an older one says when it
   has to be updated
 
-In a terminal: `aujar notes sync start FOLDER`, `sync` (now), `sync status` and `sync stop`. The
-password is asked for, or read from standard input.
+#### Connect with a QR code
+
+On a computer that syncs: Settings › Sync › Connect another computer › **Show Code…**. Take a photo of
+it. On the other one, choose the folder, then **Read QR Code…** and open the photo. Or use *Copy as
+Text*, and paste the code in place of the password. The code also works when the picture is on the
+screen: Aujar Snip reads it.
+
+The code has the key of the sync folder, not a password. Whoever has it **and** the folder can read
+your notes, so delete the photo afterwards; it closes by itself after two minutes. It only works for
+this folder. A phone shows it as text for now: there is no Aujar for phones yet.
+
+#### The vault too
+
+Settings › Sync › **Sync the vault too**, on each computer that should have it. It is off at first. The
+vault's file goes along as it is, encrypted with your master password, and once more with the sync
+key.
+
+- A computer without a vault gets it, and opens it with the same master password and recovery key
+- A newer vault arrives also while it is locked. A changed master password comes along
+- **Changed on two computers at once**: the next time it is unlocked on one of them, both are put
+  together, entry by entry. Of two new passwords for one login the later one counts, and the other is
+  under its earlier passwords. When something else in an entry was changed on both, the second
+  version stays beside it, *Mail (other version)*
+- **Each computer had a vault of its own**: Settings › Sync says so. **Join…** adds the entries of the
+  one to the other; you need both master passwords. From then on the one you type there counts
+- A vault that is gone from one computer is not deleted on the others: it comes back
+- **Turn Off** leaves the vault on this computer as it is
+
+In a terminal: `aujar notes sync start FOLDER`, `sync` (now), `sync status`, `sync code`,
+`sync vault on` and `sync stop`. The password is asked for, or read from standard input.
 
 ### A copy in a cloud folder
 

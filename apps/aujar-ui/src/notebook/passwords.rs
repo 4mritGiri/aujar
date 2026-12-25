@@ -392,7 +392,7 @@ impl Notebook {
     /// Enter, or the main button.
     pub(super) fn vault_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(auth) = self.vault.auth else {
-            self.save_item(cx);
+            self.save_item(window, cx);
             return;
         };
 
@@ -571,7 +571,7 @@ impl Notebook {
         cx.notify();
     }
 
-    pub(super) fn save_item(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = &self.vault.form else {
             return;
         };
@@ -595,6 +595,8 @@ impl Notebook {
             Ok(id) => {
                 self.vault.form = None;
                 self.vault.select(Some(id));
+                // The fields are gone; without this no key would work until the next click.
+                window.focus(&self.focus_handle, cx);
                 self.say("Saved in the vault");
             }
             Err(error) => self.fail(format!("Not saved: {error}")),
@@ -1385,8 +1387,9 @@ impl Notebook {
                             })),
                     )
                     .child(
-                        self.button("item-save", "Save", true)
-                            .on_click(cx.listener(|this, _, _, cx| this.save_item(cx))),
+                        self.button("item-save", "Save", true).on_click(
+                            cx.listener(|this, _, window, cx| this.save_item(window, cx)),
+                        ),
                     ),
             )
             .child(

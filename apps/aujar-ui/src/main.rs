@@ -27,6 +27,7 @@ mod news_doc;
 mod notebook;
 mod pdf_pages;
 mod pin;
+mod qr_view;
 mod quote_card;
 mod quote_plot;
 mod quote_resize;

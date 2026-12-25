@@ -216,6 +216,12 @@ pub enum NotesAction {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum OnOff {
+    On,
+    Off,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum SyncAction {
     /// Sync through this folder. The password is asked for, or read from standard input: a new
@@ -232,6 +238,16 @@ pub enum SyncAction {
 
     /// Stop on this computer. The notes stay, and so does the folder.
     Stop,
+
+    /// Show the QR code that connects another computer in place of the password, and the same as
+    /// text. Whoever has it and the folder can read the notes.
+    Code,
+
+    /// Let the encrypted vault go along from this computer, or not any more.
+    Vault {
+        #[arg(value_enum)]
+        state: OnOff,
+    },
 
     /// After many notes were gone here at once: take them from the folder again.
     BringBack,

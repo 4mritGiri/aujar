@@ -407,6 +407,19 @@ struct Side<T> {
     gaps: Vec<Vec<T>>,
 }
 
+impl<T: PartialEq> Side<T> {
+    /// What is new, in any place.
+    fn added<'a>(&'a self, base: &'a [T]) -> impl Iterator<Item = &'a T> {
+        let changed = self
+            .lines
+            .iter()
+            .zip(base)
+            .filter_map(|(new, old)| new.as_ref().filter(|new| *new != old));
+
+        self.gaps.iter().flatten().chain(changed)
+    }
+}
+
 fn side<T: Clone + PartialEq>(base: &[T], new: &[T]) -> Option<Side<T>> {
     let mut lines: Vec<Option<T>> = base.iter().cloned().map(Some).collect();
     let mut gaps = vec![Vec::new(); base.len() + 1];
@@ -433,9 +446,28 @@ fn side<T: Clone + PartialEq>(base: &[T], new: &[T]) -> Option<Side<T>> {
     Some(Side { lines, gaps })
 }
 
+/// One of a list that is merged.
+trait Piece {
+    /// Says nothing by itself, and may be there any number of times.
+    fn is_blank(&self) -> bool {
+        false
+    }
+}
+
+impl Piece for &str {
+    fn is_blank(&self) -> bool {
+        self.trim().is_empty()
+    }
+}
+
+impl Piece for Check {}
+impl Piece for Comment {}
+impl Piece for Value {}
+impl Piece for &Value {}
+
 /// Both changes of a list as one. `settle` is asked when both changed the same line. `None` when
 /// too much changed to compare it.
-fn three<T: Clone + PartialEq>(
+fn three<T: Clone + PartialEq + Piece>(
     base: &[T],
     a: &[T],
     b: &[T],
@@ -470,6 +502,23 @@ fn three<T: Clone + PartialEq>(
                     .find(|line| *line != old)
                     .cloned(),
             ),
+        }
+    }
+
+    // What both have already, from an earlier merge, can stand at two places by now: once is enough.
+    for one in x.added(base).filter(|one| !one.is_blank()) {
+        if y.added(base).any(|other| other == one) {
+            let times = |list: &[T]| list.iter().filter(|other| *other == one).count();
+            let mut left = times(a).max(times(b));
+
+            out.retain(|other| {
+                other != one || {
+                    let stays = left > 0;
+
+                    left = left.saturating_sub(1);
+                    stays
+                }
+            });
         }
     }
 
@@ -546,6 +595,15 @@ mod tests {
 
         assert_eq!(merged.note.text, "b\na");
         assert!(merged.other.is_none());
+    }
+
+    #[test]
+    fn what_both_have_already_is_there_once() {
+        let base = note("one\ntwo", 1);
+        let (a, b) = (note("new\none\ntwo\n\nx", 2), note("one\nnew\ntwo\n\ny", 3));
+        let merged = both(Some(&base), &a, &b);
+
+        assert_eq!(merged.note.text, "new\none\ntwo\n\ny\n\nx");
     }
 
     #[test]

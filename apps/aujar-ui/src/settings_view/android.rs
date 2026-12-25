@@ -17,9 +17,6 @@ const REFRESH: Duration = Duration::from_secs(3);
 const QR_WAIT: Duration = Duration::from_secs(120);
 /// Side of one QR module, in pixels.
 const MODULE: f32 = 5.;
-/// Light modules around the code; scanners need some.
-const QUIET: usize = 3;
-
 #[derive(Default)]
 pub(super) struct State {
     status: Option<Result<AdbStatus, String>>,
@@ -493,47 +490,13 @@ impl SettingsView {
 
     /// The QR code, drawn as runs of dark and light modules on white.
     fn android_qr(&self, matrix: &QrMatrix) -> AnyElement {
-        let side = matrix.width() + 2 * QUIET;
-        let dark =
-            |x: usize, y: usize| x >= QUIET && y >= QUIET && matrix.is_dark(x - QUIET, y - QUIET);
-
-        let rows = (0..side).map(|y| {
-            let mut row = div().flex().flex_row().h(px(MODULE));
-            let mut x = 0;
-
-            while x < side {
-                let colour = dark(x, y);
-                let start = x;
-
-                while x < side && dark(x, y) == colour {
-                    x += 1;
-                }
-
-                row = row.child(
-                    div()
-                        .h_full()
-                        .w(px(MODULE * (x - start) as f32))
-                        .bg(rgb(if colour { 0x000000 } else { 0xffffff })),
-                );
-            }
-
-            row
-        });
-
         div()
             .flex()
             .flex_row()
             .justify_center()
             .px_4()
             .py_3()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_shrink_0()
-                    .bg(rgb(0xffffff))
-                    .children(rows),
-            )
+            .child(crate::qr_view::qr_view(matrix, MODULE))
             .into_any_element()
     }
 

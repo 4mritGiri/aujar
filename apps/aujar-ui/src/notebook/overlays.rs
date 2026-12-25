@@ -1440,6 +1440,7 @@ impl Notebook {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
                     if this.confirm.take().is_none()
+                        && this.connect.take().is_none()
                         && this.moving.take().is_none()
                         && !this.close_row()
                     {
@@ -1543,6 +1544,10 @@ impl Notebook {
 
         if let Some(moving) = self.moving_dialog(window, cx) {
             layers.push(self.modal(moving, false, cx));
+        }
+
+        if let Some(connect) = self.connect_dialog(cx) {
+            layers.push(self.modal(connect, false, cx));
         }
 
         if let Some(question) = self.question(cx) {

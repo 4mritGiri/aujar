@@ -3,36 +3,83 @@
 
 use super::{Confirm, Notebook, when};
 use crate::{
+    qr_view::qr_view,
     support::{
         notes_sync::{self, Last, Status},
         time::now_secs,
+        vault_session,
     },
     text_area::{TextArea, TextAreaEvent},
 };
 use aujar_vault::{
     Secret,
-    notes::sync::{self, Gone},
-    notes_path,
+    notes::sync::{self, Gone, VaultWaits},
+    notes_path, vault_path,
 };
 use gpui::{
     AnyElement, Context, Entity, Focusable, FontWeight, PathPromptOptions, Window, div, prelude::*,
     px,
 };
-use std::path::PathBuf;
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
-/// The folder is chosen, and the password is asked for.
+/// The connect code goes away by itself: it opens the notes.
+const CODE_SHOWN: Duration = Duration::from_secs(120);
+/// As wide as the code may be.
+const CODE_WIDTH: f32 = 290.;
+
+/// What a password is asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum What {
+    /// A new password for the chosen folder.
+    New(PathBuf),
+    /// The one it has: other computers use it already.
+    Known(PathBuf),
+    /// The master password of the vault the other computers have.
+    Vault,
+}
+
 pub(super) struct Joining {
-    folder: PathBuf,
-    /// Other computers use it already: it has a password.
-    known: bool,
+    what: What,
     typed: [Entity<TextArea>; 2],
     busy: bool,
 }
 
 impl Joining {
     pub(super) fn fields(&self) -> Vec<Entity<TextArea>> {
-        self.typed[..if self.known { 1 } else { 2 }].to_vec()
+        self.typed[..if matches!(self.what, What::New(_)) {
+            2
+        } else {
+            1
+        }]
+            .to_vec()
     }
+}
+
+/// The code another computer is connected with, while it is shown.
+pub(super) struct Connect {
+    code: Secret,
+    matrix: aujar_adb::QrMatrix,
+    until: Instant,
+}
+
+/// The connect code in a picture: a photo of the other screen, or a snip.
+fn code_in(path: &Path) -> Result<String, String> {
+    let picture =
+        image::open(path).map_err(|error| format!("This picture could not be read: {error}"))?;
+    let read = |picture: image::DynamicImage| {
+        aujar_text_extractor::codes::find(&picture.to_rgba8())
+            .into_iter()
+            .map(|code| code.text)
+            .find(|text| text.starts_with(sync::CODE))
+    };
+
+    // Smaller, the grain of a photo does not matter.
+    read(picture.thumbnail(1200, 1200))
+        .or_else(|| read(picture))
+        .ok_or_else(|| "There is no Aujar connect code in this picture".to_owned())
 }
 
 impl Notebook {
@@ -70,11 +117,23 @@ impl Notebook {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let known = sync::is_in_use(&folder);
-        let names = if known {
-            ["The password from your other computers", ""]
+        let what = if sync::is_in_use(&folder) {
+            What::Known(folder)
         } else {
-            ["New sync password", "The same again"]
+            What::New(folder)
+        };
+
+        self.ask_password_for(what, window, cx);
+    }
+
+    fn ask_password_for(&mut self, what: What, window: &mut Window, cx: &mut Context<Self>) {
+        let names = match what {
+            What::New(_) => ["New sync password", "The same again"],
+            What::Known(_) => [
+                "The password from your other computers, or a connect code",
+                "",
+            ],
+            What::Vault => ["Master password of the other vault", ""],
         };
         let typed = names.map(|name| {
             let style = self.look.text_style(13., FontWeight::NORMAL, cx);
@@ -91,8 +150,7 @@ impl Notebook {
 
         window.focus(&typed[0].focus_handle(cx), cx);
         self.joining = Some(Joining {
-            folder,
-            known,
+            what,
             typed,
             busy: false,
         });
@@ -129,7 +187,7 @@ impl Notebook {
         let [password, again] =
             [0, 1].map(|index| Secret::new(joining.typed[index].read(cx).text()));
 
-        if !joining.known {
+        if matches!(joining.what, What::New(_)) {
             if again.is_empty() && !password.is_empty() {
                 window.focus(&joining.typed[1].focus_handle(cx), cx);
                 return;
@@ -142,9 +200,13 @@ impl Notebook {
             }
         }
 
+        let folder = match &joining.what {
+            What::New(folder) | What::Known(folder) => folder.clone(),
+            What::Vault => return self.start_joining_vaults(password, window, cx),
+        };
+
         joining.busy = true;
 
-        let folder = joining.folder.clone();
         // Making the key from the password is slow on purpose.
         let work = cx.background_executor().spawn(async move {
             let name = aujar_mouse_borders::config::hostname_as_machine_name().to_string();
@@ -160,7 +222,7 @@ impl Notebook {
                         this.joining = None;
                         this.save_note(cx);
                         notes_sync::reset();
-                        notes_sync::start(Gone::Ask);
+                        notes_sync::start(Gone::Ask, vault_session::key());
                         this.say("Sync is on");
                         window.focus(&this.focus_handle, cx);
                     }
@@ -180,9 +242,205 @@ impl Notebook {
         cx.notify();
     }
 
+    fn start_joining_vaults(
+        &mut self,
+        password: Secret,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(key) = vault_session::key() else {
+            self.fail("Unlock the vault here first");
+            cx.notify();
+            return;
+        };
+
+        if let Some(joining) = &mut self.joining {
+            joining.busy = true;
+        }
+
+        let work = cx.background_executor().spawn(async move {
+            sync::join_vaults(&notes_path(), &vault_path(), &key, password.reveal())
+        });
+
+        cx.spawn_in(window, async move |this, cx| {
+            let joined = work.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match joined {
+                    Ok(vault) => {
+                        this.joining = None;
+                        vault_session::unlocked(vault);
+                        notes_sync::start(Gone::Ask, vault_session::key());
+                        this.say("One vault now, with the master password you just typed");
+                        window.focus(&this.focus_handle, cx);
+                    }
+                    Err(error) => {
+                        if let Some(joining) = &mut this.joining {
+                            joining.busy = false;
+                        }
+
+                        this.fail(error.to_string());
+                    }
+                }
+
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn ask_for_other_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_vault(window, cx) {
+            self.ask_password_for(What::Vault, window, cx);
+        }
+    }
+
+    /// Let the vault go along, or not.
+    pub(super) fn switch_vault_sync(&mut self, on: bool) {
+        if self.report(sync::set_vault(&notes_path(), on).map_err(|error| error.to_string())) {
+            notes_sync::reset();
+            notes_sync::start(Gone::Ask, vault_session::key());
+        }
+    }
+
+    pub(super) fn show_connect_code(&mut self) {
+        let made = sync::code(&notes_path())
+            .map_err(|error| error.to_string())
+            .and_then(|code| {
+                let matrix = aujar_adb::QrMatrix::encode(code.reveal())?;
+
+                Ok((code, matrix))
+            });
+
+        match made {
+            Ok((code, matrix)) => {
+                self.connect = Some(Connect {
+                    code,
+                    matrix,
+                    until: Instant::now() + CODE_SHOWN,
+                });
+            }
+            Err(error) => self.fail(error),
+        }
+    }
+
+    pub(super) fn connect_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let connect = self.connect.as_ref()?;
+        // Whole pixels: a blurred code is hard to read.
+        let module = (CODE_WIDTH / (connect.matrix.width() + 8) as f32)
+            .floor()
+            .max(2.);
+        let step = |text: &'static str| self.dim(text).line_height(px(18.));
+
+        Some(
+            self.raised(14.)
+                .w(px(360.))
+                .max_w_full()
+                .flex()
+                .flex_col()
+                .p_5()
+                .gap_3()
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Connect another computer"),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_center()
+                        .child(qr_view(&connect.matrix, module)),
+                )
+                .child(step(
+                    "1. Wait until the sync folder has arrived there, and choose it in Settings \
+                     \u{203a} Sync.",
+                ))
+                .child(step(
+                    "2. Take a photo of this code and open it there with Read QR Code. Or copy the \
+                     code as text and paste it in place of the password.",
+                ))
+                .child(step(
+                    "Whoever has this code and the folder can read your notes. Delete the photo \
+                     afterwards.",
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(self.button("code-copy", "Copy as Text", false).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                let copied = this
+                                    .connect
+                                    .as_ref()
+                                    .map(|connect| vault_session::copy(&connect.code, cx));
+
+                                if let Some(copied) = copied
+                                    && this.report(copied)
+                                {
+                                    this.say("Copied. It leaves the clipboard again by itself");
+                                }
+
+                                cx.notify();
+                            }),
+                        ))
+                        .child(
+                            self.button("code-close", "Done", true)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.connect = None;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Read the connect code from a picture, and connect.
+    fn choose_code_picture(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let prompt = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Read".into()),
+        });
+
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = match prompt.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Ok(None)) => return,
+                _ => None,
+            };
+            let read = match chosen {
+                Some(path) => {
+                    cx.background_executor()
+                        .spawn(async move { code_in(&path) })
+                        .await
+                }
+                None => Err("No file dialog on this desktop: paste the code as text".to_owned()),
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                match read {
+                    Ok(code) => {
+                        if let Some(joining) = &this.joining {
+                            joining.typed[0].update(cx, |area, cx| area.set_text(code, cx));
+                        }
+
+                        this.start_joining(window, cx);
+                    }
+                    Err(error) => this.fail(error),
+                }
+
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn sync_computers_now(&mut self, gone: Gone, cx: &mut Context<Self>) {
         self.save_note(cx);
-        notes_sync::start(gone);
+        notes_sync::start(gone, vault_session::key());
     }
 
     pub(super) fn leave_sync(&mut self) {
@@ -194,7 +452,7 @@ impl Notebook {
 
     pub(super) fn forget_computer(&mut self, id: &str) {
         if self.report(sync::forget(&notes_path(), id).map_err(|error| error.to_string())) {
-            notes_sync::start(Gone::Ask);
+            notes_sync::start(Gone::Ask, vault_session::key());
         }
     }
 
@@ -204,9 +462,13 @@ impl Notebook {
             self.fail(news);
         }
 
+        let old = self
+            .connect
+            .take_if(|connect| connect.until <= Instant::now())
+            .is_some();
         let changes = notes_sync::changes();
 
-        std::mem::replace(&mut self.sync_seen, changes) != changes
+        std::mem::replace(&mut self.sync_seen, changes) != changes || old
     }
 
     /// Settings › Sync, the first part.
@@ -216,7 +478,7 @@ impl Notebook {
                 "The same notes on all your computers, with their pictures. Choose a folder that \
                  Syncthing, Dropbox, Google Drive, Nextcloud or a USB stick carries between them, \
                  then choose it on each computer. What is in it is encrypted with a password of \
-                 its own. The vault is not synced.",
+                 its own.",
             )
             .text_size(px(13.))
             .line_height(px(19.))
@@ -246,11 +508,20 @@ impl Notebook {
     }
 
     fn joining_prefs(&self, joining: &Joining, cx: &mut Context<Self>) -> AnyElement {
-        let help = if joining.known {
-            "Your other computers use this folder already. Type the password you chose there."
-        } else {
-            "Choose a password for this folder, and type it on your other computers too. A long \
-             one: whoever gets the folder can try to guess it. It cannot be looked up later."
+        let help = match joining.what {
+            What::Known(_) => {
+                "Your other computers use this folder already. Type the password you chose there, or \
+                 show a connect code on one of them, in Settings \u{203a} Sync, and read it here."
+            }
+            What::New(_) => {
+                "Choose a password for this folder, and type it on your other computers too. A long \
+                 one: whoever gets the folder can try to guess it. It cannot be looked up later."
+            }
+            What::Vault => {
+                "Type the master password of the vault on your other computers. What is in the vault \
+                 here is added to it. After that, there is one vault, and it opens with that \
+                 password and its recovery key, here too."
+            }
         };
         let fields = joining
             .fields()
@@ -269,6 +540,15 @@ impl Notebook {
                     .flex()
                     .justify_end()
                     .gap_2()
+                    .when(matches!(joining.what, What::Known(_)), |this| {
+                        this.child(
+                            self.button("sync-read", "Read QR Code\u{2026}", false)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.choose_code_picture(window, cx);
+                                })),
+                        )
+                        .child(div().flex_1())
+                    })
                     .child(
                         self.button("sync-cancel", "Cancel", false)
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -282,6 +562,8 @@ impl Notebook {
                             "sync-start",
                             if joining.busy {
                                 "One moment\u{2026}"
+                            } else if joining.what == What::Vault {
+                                "Join the Vaults"
                             } else {
                                 "Start Syncing"
                             },
@@ -294,13 +576,16 @@ impl Notebook {
             )
             .into_any_element();
 
-        self.pref_group(
-            "Between your computers",
-            vec![
-                self.pref("Sync folder", joining.folder.display().to_string(), div()),
-                form,
-            ],
-        )
+        match &joining.what {
+            What::New(folder) | What::Known(folder) => self.pref_group(
+                "Between your computers",
+                vec![
+                    self.pref("Sync folder", folder.display().to_string(), div()),
+                    form,
+                ],
+            ),
+            What::Vault => self.pref_group("Join two vaults", vec![form]),
+        }
     }
 
     fn synced_prefs(
@@ -371,38 +656,149 @@ impl Notebook {
             ],
         ));
 
-        let computers: Vec<AnyElement> = status
-            .devices
-            .into_iter()
-            .map(|device| {
-                let about = format!("Last change {}", when::text(device.at, now));
-
-                if device.here {
-                    return self.pref(device.name, format!("This computer. {about}"), div());
-                }
-
-                let button = self
-                    .button(format!("forget-{}", device.id), "Remove\u{2026}", false)
-                    .on_click(cx.listener({
-                        let name = device.name.clone();
-
-                        move |this, _, window, cx| {
-                            this.ask(
-                                Confirm::ForgetComputer(device.id.clone(), name.clone()),
-                                window,
-                                cx,
-                            );
-                        }
-                    }));
-
-                self.pref(device.name, about, button)
-            })
-            .collect();
-
-        if !computers.is_empty() {
-            groups.push(self.pref_group("Computers", computers));
+        if let Some(joining) = &self.joining {
+            groups.push(self.joining_prefs(joining, cx));
         }
 
+        groups.push(self.pref_group(
+            "Passwords",
+            self.vault_rows(status.vault, status.vault_waits, cx),
+        ));
+
+        let computers: Vec<AnyElement> = std::iter::once(self.pref_button(
+            (
+                "Connect another computer",
+                "With a QR code, without typing the sync password",
+            ),
+            "Show Code\u{2026}",
+            |this, window, cx| this.ask(Confirm::ShowCode, window, cx),
+            cx,
+        ))
+        .chain(status.devices.into_iter().map(|device| {
+            let about = format!("Last change {}", when::text(device.at, now));
+
+            if device.here {
+                return self.pref(device.name, format!("This computer. {about}"), div());
+            }
+
+            let button = self
+                .button(format!("forget-{}", device.id), "Remove\u{2026}", false)
+                .on_click(cx.listener({
+                    let name = device.name.clone();
+
+                    move |this, _, window, cx| {
+                        this.ask(
+                            Confirm::ForgetComputer(device.id.clone(), name.clone()),
+                            window,
+                            cx,
+                        );
+                    }
+                }));
+
+            self.pref(device.name, about, button)
+        }))
+        .collect();
+
+        groups.push(self.pref_group("Computers", computers));
         groups
     }
+
+    fn vault_rows(
+        &self,
+        on: bool,
+        waits: Option<VaultWaits>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if !on {
+            return vec![self.pref_button(
+                (
+                    "Sync the vault too",
+                    "Off. It stays encrypted with your master password",
+                ),
+                "Turn On\u{2026}",
+                |this, window, cx| this.ask(Confirm::SyncVault, window, cx),
+                cx,
+            )];
+        }
+
+        let state = match &waits {
+            None if vault_session::exists() => "On".to_owned(),
+            None => "On. There is no vault yet".to_owned(),
+            Some(VaultWaits::Unlock) => {
+                "Changed on two computers. Unlock it to put both together".to_owned()
+            }
+            Some(VaultWaits::Other) => "Waits: your other computers have another vault".to_owned(),
+            Some(VaultWaits::Failed(error)) => error.clone(),
+        };
+        let mut rows = vec![self.pref_button(
+            ("Sync the vault too", state),
+            "Turn Off",
+            |this, _, _| this.switch_vault_sync(false),
+            cx,
+        )];
+
+        match waits {
+            Some(VaultWaits::Unlock) if !vault_session::is_unlocked() => {
+                rows.push(self.pref_button(
+                    ("The vault is locked", ""),
+                    "Unlock",
+                    |this, window, cx| this.start_unlocking(window, cx),
+                    cx,
+                ));
+            }
+            Some(VaultWaits::Other) if self.joining.is_none() => rows.push(self.pref_button(
+                (
+                    "Join the two vaults",
+                    "Adds what is in this one to the other. Needs both master passwords",
+                ),
+                "Join\u{2026}",
+                |this, window, cx| this.ask_for_other_vault(window, cx),
+                cx,
+            )),
+            _ => {}
+        }
+
+        rows
+    }
 }
+
+// region:    --- Tests
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_photo_of_the_code_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.png");
+        // As long as a real one.
+        let code = format!("{}{}", sync::CODE, ["ABCD"; 16].join("-"));
+        let matrix = aujar_adb::QrMatrix::encode(&code).unwrap();
+        let photo = |module: u32| {
+            image::RgbaImage::from_fn(2400, 1800, |x, y| {
+                let at = |v: u32| (v.checked_sub(300)? / module).try_into().ok();
+                let dark = at(x)
+                    .zip(at(y))
+                    .is_some_and(|(x, y): (usize, usize)| matrix.is_dark(x, y));
+
+                image::Rgba(if dark {
+                    [40, 40, 50, 255]
+                } else {
+                    [210, 205, 200, 255]
+                })
+            })
+        };
+
+        for module in [6, 20] {
+            photo(module).save(&path).unwrap();
+            assert_eq!(code_in(&path).unwrap(), code, "{module}");
+        }
+
+        image::RgbaImage::new(300, 300).save(&path).unwrap();
+        assert!(code_in(&path).is_err());
+        assert!(code_in(&dir.path().join("none.png")).is_err());
+    }
+}
+
+// endregion: --- Tests

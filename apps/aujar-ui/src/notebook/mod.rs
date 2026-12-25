@@ -187,6 +187,9 @@ enum Confirm {
     LeaveSync,
     ForgetComputer(String, String),
     DeleteEverywhere,
+    /// Send the vault along, and show the code that connects another computer.
+    SyncVault,
+    ShowCode,
     /// Take everything off the open board.
     ClearBoard,
     /// Of the boards' library: one thing, or all.
@@ -315,6 +318,18 @@ impl Confirm {
                 "Delete the notes that are gone from this computer on all your other computers \
                  too, for good?",
                 "Delete Everywhere",
+            ),
+            Self::SyncVault => (
+                "Put the vault into the sync folder too? It is encrypted with your master password \
+                 and again with the sync key, but whoever gets both the folder and the sync \
+                 password can try to guess the master password. Turn it on on each computer that \
+                 should have it.",
+                "Sync the Vault",
+            ),
+            Self::ShowCode => (
+                "Show the code that connects another computer? Whoever photographs it and gets at \
+                 the sync folder can read your notes. Your master password is not in it.",
+                "Show Code",
             ),
             Self::CloseWithKey => (
                 "Close without writing down the recovery key? It is never shown again.",
@@ -445,6 +460,8 @@ pub struct Notebook {
     sync: folders::Sync,
     /// Sync between computers is being set up.
     joining: Option<syncing::Joining>,
+    /// The code that connects another computer.
+    connect: Option<syncing::Connect>,
     /// What was known of that sync when it was drawn.
     sync_seen: u64,
     /// What is being moved to another folder.
@@ -558,6 +575,7 @@ impl Notebook {
             shelf: None,
             sync: folders::Sync::default(),
             joining: None,
+            connect: None,
             sync_seen: 0,
             host: None,
             moving: None,
@@ -1081,7 +1099,7 @@ impl Notebook {
         }
 
         // A dialog has the keys then, not what is under it.
-        let free = self.confirm.is_none() && self.moving.is_none();
+        let free = self.confirm.is_none() && self.moving.is_none() && self.connect.is_none();
         let done = match key {
             "escape" if modifiers.shift => {
                 self.cover(window, cx);
@@ -1129,7 +1147,7 @@ impl Notebook {
                 true
             }
             "s" if command => {
-                self.save_now(cx);
+                self.save_now(window, cx);
                 true
             }
             "h" if command && self.form.is_some() => {
@@ -1218,6 +1236,7 @@ impl Notebook {
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let closed = self.confirm.take().is_some()
             || self.moving.take().is_some()
+            || self.connect.take().is_some()
             || self.joining.take().is_some()
             || std::mem::take(&mut self.menu)
             || self.over.close()
@@ -1286,9 +1305,9 @@ impl Notebook {
     }
 
     /// Ctrl+S: save now what is open.
-    fn save_now(&mut self, cx: &mut Context<Self>) {
+    fn save_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.vault.form.is_some() {
-            self.save_item(cx);
+            self.save_item(window, cx);
         } else if self.form.is_some() {
             self.save_note(cx);
             self.say("Saved");
@@ -1335,6 +1354,7 @@ impl Notebook {
 
     fn cover_own(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.covered = true;
+        self.connect = None;
         self.over.close();
         self.save_note(cx);
 
@@ -1451,6 +1471,8 @@ impl Notebook {
             Confirm::TrashMany(things) => self.trash_many(&things, cx),
             Confirm::Mirror(folder) => self.start_sync(folder, cx),
             Confirm::LeaveSync => self.leave_sync(),
+            Confirm::SyncVault => self.switch_vault_sync(true),
+            Confirm::ShowCode => self.show_connect_code(),
             Confirm::ForgetComputer(id, _) => self.forget_computer(&id),
             Confirm::DeleteEverywhere => {
                 self.sync_computers_now(aujar_vault::notes::sync::Gone::Delete, cx);

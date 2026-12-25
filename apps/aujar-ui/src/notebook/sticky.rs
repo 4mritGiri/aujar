@@ -605,7 +605,7 @@ impl Notebook {
                 true
             }
             "s" if command => {
-                self.save_now(cx);
+                self.save_now(window, cx);
                 true
             }
             _ => false,

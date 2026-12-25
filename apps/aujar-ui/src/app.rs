@@ -465,11 +465,16 @@ fn start_keeper(cx: &mut App) {
         loop {
             let minutes = Settings::load_or_default().vault.lock_minutes;
 
-            cx.update(|_| crate::support::vault_session::lock_when_idle(minutes));
+            let key = cx.update(|_| {
+                crate::support::vault_session::lock_when_idle(minutes);
+                crate::support::vault_session::refresh();
+                crate::support::vault_session::key()
+            });
+
             cx.background_executor()
                 .spawn(async {
                     crate::notebook::reminders::ring_due();
-                    crate::support::notes_sync::look();
+                    crate::support::notes_sync::look(key);
                 })
                 .await;
             cx.background_executor().timer(KEEPER_EVERY).await;

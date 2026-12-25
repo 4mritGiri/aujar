@@ -3,8 +3,9 @@
 
 use super::time::now_secs;
 use aujar_vault::{
-    notes::sync::{self, Device, Gone, Report, SyncError},
-    notes_path,
+    VaultKey,
+    notes::sync::{self, Device, Gone, Report, SyncError, VaultHere, VaultWaits},
+    notes_path, vault_path,
 };
 use std::{
     path::PathBuf,
@@ -41,6 +42,9 @@ struct Shared {
     ran: Option<Instant>,
     last: Option<Last>,
     devices: Vec<Device>,
+    /// Whether the vault goes along, and what it waits for.
+    vault: bool,
+    vault_waits: Option<VaultWaits>,
     /// To be said once, in a window.
     news: Vec<String>,
     /// Counts what a window shows of this.
@@ -54,6 +58,8 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
     ran: None,
     last: None,
     devices: Vec::new(),
+    vault: false,
+    vault_waits: None,
     news: Vec::new(),
     changes: 0,
 });
@@ -69,6 +75,8 @@ pub struct Status {
     pub folder: Option<PathBuf>,
     pub last: Option<Last>,
     pub devices: Vec<Device>,
+    pub vault: bool,
+    pub vault_waits: Option<VaultWaits>,
 }
 
 pub fn status() -> Status {
@@ -79,6 +87,8 @@ pub fn status() -> Status {
         folder: shared.folder.clone(),
         last: shared.last.clone(),
         devices: shared.devices.clone(),
+        vault: shared.vault,
+        vault_waits: shared.vault_waits.clone(),
     }
 }
 
@@ -92,17 +102,23 @@ pub fn take_news() -> Vec<String> {
     std::mem::take(&mut shared().news)
 }
 
-/// Every few seconds: sync when there is something to do. Called off the UI thread.
-pub fn look() {
+/// Every few seconds: sync when there is something to do. Called off the UI thread. `key` is there
+/// while the vault is unlocked.
+pub fn look(key: Option<VaultKey>) {
     let file = notes_path();
-    let folder = sync::folder(&file);
+    let now = (sync::folder(&file), sync::has_vault(&file));
+    let known = {
+        let shared = shared();
+
+        (shared.folder.clone(), shared.vault)
+    };
 
     // Also set up or stopped by `aujar notes sync`.
-    if shared().folder != folder {
+    if known != now {
         reset();
     }
 
-    let Some(stamp) = sync::stamp(&file) else {
+    let Some(stamp) = sync::stamp(&file, &vault_path()) else {
         return;
     };
     let resting = std::fs::metadata(&file)
@@ -120,9 +136,12 @@ pub fn look() {
             Some(Last::ManyGone(_)) => return,
             None => true,
         };
+        let unlocked = key.is_some() && shared.vault_waits == Some(VaultWaits::Unlock);
 
         !shared.busy
-            && if shared.stamp == Some(stamp) {
+            && if unlocked {
+                true
+            } else if shared.stamp == Some(stamp) {
                 restless && since.is_none_or(|since| since >= AGAIN)
             } else {
                 resting || since.is_none_or(|since| since >= LONGEST)
@@ -130,12 +149,12 @@ pub fn look() {
     };
 
     if due {
-        start(Gone::Ask);
+        start(Gone::Ask, key);
     }
 }
 
 /// Sync now, on a thread of its own: pictures can take a while.
-pub fn start(gone: Gone) {
+pub fn start(gone: Gone, key: Option<VaultKey>) {
     {
         let mut shared = shared();
 
@@ -149,8 +168,13 @@ pub fn start(gone: Gone) {
     std::thread::spawn(move || {
         let file = notes_path();
         // From before: what arrives meanwhile is looked at next time.
-        let stamp = sync::stamp(&file);
-        let result = sync::run(&file, now_secs(), gone);
+        let vault = vault_path();
+        let stamp = sync::stamp(&file, &vault);
+        let here = VaultHere {
+            path: &vault,
+            key: key.as_ref(),
+        };
+        let result = sync::run(&file, here, now_secs(), gone);
         let devices = sync::devices(&file).unwrap_or_default();
         let mut shared = shared();
 
@@ -163,6 +187,13 @@ pub fn start(gone: Gone) {
         match result {
             Ok(report) => {
                 shared.news.extend(news(&report));
+
+                // Said when it begins, not at every run.
+                if report.vault_waits != shared.vault_waits {
+                    shared.news.extend(vault_news(report.vault_waits.as_ref()));
+                    shared.vault_waits.clone_from(&report.vault_waits);
+                }
+
                 shared.last = Some(Last::Done {
                     at: now_secs(),
                     waiting: report.waiting,
@@ -198,12 +229,27 @@ fn news(report: &Report) -> Option<String> {
     }
 }
 
+fn vault_news(waits: Option<&VaultWaits>) -> Option<String> {
+    Some(match waits? {
+        VaultWaits::Unlock => {
+            "The vault was changed on two computers. Unlock it here to put both together".to_owned()
+        }
+        VaultWaits::Other => {
+            "Your other computers have another vault. See Settings \u{203a} Sync".to_owned()
+        }
+        VaultWaits::Failed(error) => format!("The vault is not synced: {error}"),
+    })
+}
+
 /// It was set up or stopped: what was is of no matter.
 pub fn reset() {
     let folder = sync::folder(&notes_path());
+    let vault = sync::has_vault(&notes_path());
     let mut shared = shared();
 
     shared.folder = folder;
+    shared.vault = vault;
+    shared.vault_waits = None;
 
     shared.stamp = None;
     shared.ran = None;

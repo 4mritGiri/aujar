@@ -3,7 +3,7 @@
 //! the clipboard again.
 
 use super::time::now_secs;
-use aujar_vault::{Secret, Vault, VaultError};
+use aujar_vault::{Secret, Vault, VaultError, VaultKey};
 use std::{cell::RefCell, time::Duration};
 
 struct Session {
@@ -42,6 +42,24 @@ pub fn take() -> Option<Vault> {
     SESSION.take().map(|session| session.vault)
 }
 
+/// For work on another thread with the unlocked vault.
+pub fn key() -> Option<VaultKey> {
+    read(Vault::key)
+}
+
+/// Sync brought a newer one: read it again. One that this key does not open any more is locked.
+pub fn refresh() {
+    let broken = SESSION.with_borrow_mut(|session| {
+        session
+            .as_mut()
+            .is_some_and(|session| session.vault.refresh().is_err())
+    });
+
+    if broken {
+        lock();
+    }
+}
+
 /// The vault is being used: start counting the idle time again.
 pub fn touch() {
     SESSION.with_borrow_mut(|session| {
@@ -58,6 +76,7 @@ pub fn read<T>(read: impl FnOnce(&Vault) -> T) -> Option<T> {
 
 /// Change the vault, if it is unlocked. Changes are saved by the vault itself.
 pub fn change<T>(change: impl FnOnce(&mut Vault) -> Result<T, VaultError>) -> Result<T, String> {
+    refresh();
     SESSION.with_borrow_mut(|session| match session {
         Some(session) => {
             session.used = now_secs();
