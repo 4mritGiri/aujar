@@ -83,7 +83,7 @@ Patro > Festivals turns it off).
 | [Backup](docs/BACKUP.md) | Daily database and folder backups to this computer (any server over SSH), encryption, retention, cron |
 | [Aujar Snip](docs/SNIP.md) | Freeze the screen, select an area, copy it, copy its text or save it |
 | [Text Extractor](docs/TEXT_EXTRACTOR.md) | Select part of the screen and copy the text in it (OCR with Tesseract) |
-| [Notes & Vault](docs/NOTES_AND_VAULT.md) | Quick notes with checklists, drawings and reminders, and an encrypted password vault |
+| [Notes & Vault](docs/NOTES_AND_VAULT.md) | Quick notes with checklists, drawings and reminders, also as an Android app, and an encrypted password vault |
 | [Android](docs/ANDROID.md) | Pair a phone for wireless debugging with a QR code or pairing code and connect adb over Wi-Fi |
 | [NexDesk](docs/NEXDESK.md) | Opening the NexDesk remote-access suite from Aujar (git submodule, separate process) |
 | [Roadmap](docs/ROADMAP.md) | Milestones |

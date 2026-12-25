@@ -1,8 +1,8 @@
 //! Puts a formula's signs in their places, by the rules TeX has for it (The TeXbook,
 //! appendix G) and the sizes of its fonts.
 
-use super::parse::{Class, Columns, Face, Node, Over, Row};
 use ab_glyph::{Font, FontRef, GlyphId, Outline};
+use aujar_math::tex::{Class, Columns, Face, Node, Over, Row};
 use std::sync::OnceLock;
 
 /// Where fractions and big signs are centered, over the line.

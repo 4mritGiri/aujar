@@ -647,6 +647,20 @@ impl Notes {
         Ok(notes)
     }
 
+    /// Notes that someone else keeps: nothing is read or written here.
+    fn loose(notes: Vec<Note>, kept: Vec<String>, marks: Marks) -> Self {
+        Self {
+            notes,
+            kept,
+            marks,
+            ..Self::default()
+        }
+    }
+
+    fn is_loose(&self) -> bool {
+        self.path.as_os_str().is_empty()
+    }
+
     fn stamp(&self) -> Option<(SystemTime, u64)> {
         let meta = fs::metadata(&self.path).ok()?;
 
@@ -703,7 +717,10 @@ impl Notes {
             || file.marks != self.marks
             || file.mirror != self.mirror
         {
-            disk::replace(&self.path, &serde_json::to_vec_pretty(&file)?)?;
+            if !self.is_loose() {
+                disk::replace(&self.path, &serde_json::to_vec_pretty(&file)?)?;
+            }
+
             self.notes = file.notes;
             self.kept = file.folders;
             self.marks = file.marks;
@@ -1163,6 +1180,10 @@ impl Notes {
 
     /// What was deleted for good is not kept in the copy of the last save or as a version.
     fn drop_backup(&self) {
+        if self.is_loose() {
+            return;
+        }
+
         history::prune(&self.path, &self.notes);
         files::prune(&self.path, &self.notes);
 
@@ -1208,6 +1229,18 @@ impl Notes {
             }
 
             found
+        })
+    }
+
+    /// The reminder of one note has come. `next` is when a repeated one comes again.
+    pub fn ring(&mut self, id: &str, now: u64, next: Option<u64>) -> io::Result<()> {
+        self.change(|notes| {
+            if let Some(note) = notes
+                .iter_mut()
+                .find(|note| note.id == id && note.is_due(now))
+            {
+                note.ring(now, |_, _| next);
+            }
         })
     }
 

@@ -364,3 +364,114 @@ fn a_note_that_was_only_looked_at_is_not_changed() {
         Some(std::cmp::Ordering::Equal)
     );
 }
+
+#[test]
+fn a_phone_works_alone_and_takes_its_notes_to_a_folder() {
+    let mut alone = Phone::alone("Phone").unwrap();
+    let id = alone.add(note("Bus", "at 9"), 1).unwrap();
+    let (picture, write) = alone.add_picture("jpg", b"a bus").unwrap();
+
+    alone.with(|notes| notes.add_folder("Trips")).unwrap();
+    alone.with(|notes| notes.pin_folder("Trips", true)).unwrap();
+
+    let (key, kept) = (alone.key().unwrap(), alone.keep().unwrap());
+    let alone = Phone::open_again(&[], &key, "Phone", Some(&kept)).unwrap();
+
+    assert_eq!(alone.get(&id).unwrap().text, "at 9");
+    assert!(
+        Phone::open_again(&[], &[7; 32], "Phone", Some(&kept))
+            .unwrap()
+            .notes()
+            .is_empty()
+    );
+
+    // A computer has notes already.
+    let cloud = tempfile::tempdir().unwrap();
+    let desk = Computer::new(cloud.path());
+
+    desk.notes().add(note("Shop", "rice"), 1).unwrap();
+    desk.run(2);
+
+    let mut phone = phone(cloud.path(), None);
+
+    phone.adopt(&alone);
+
+    for name in alone.pictures() {
+        let bytes = alone.picture(&name, &write.bytes).unwrap();
+        let write = phone.adopt_picture(&name, &bytes).unwrap();
+
+        fs::write(root(cloud.path()).join(&write.path), write.bytes).unwrap();
+    }
+
+    sync(&mut phone, cloud.path(), 3);
+    desk.run(4);
+
+    let notes = desk.notes();
+
+    assert_eq!(notes.all().len(), 2);
+    assert_eq!(phone.notes().len(), 2);
+    assert_eq!(notes.get(&id).unwrap().text, "at 9");
+    assert!(notes.folders().contains(&"Trips".to_owned()) && notes.is_pinned("Trips"));
+
+    let file = root(cloud.path()).join(phone.picture_file(&picture).unwrap());
+
+    assert_eq!(
+        phone.picture(&picture, &fs::read(file).unwrap()).unwrap(),
+        b"a bus"
+    );
+}
+
+#[test]
+fn folders_are_changed_as_on_a_computer() {
+    let cloud = tempfile::tempdir().unwrap();
+    let desk = Computer::new(cloud.path());
+    let mut inside = note("Lake", "[[Hill]]");
+
+    inside.folder = "Trips/East".to_owned();
+
+    let id = desk.notes().add(inside, 1).unwrap();
+
+    desk.run(2);
+
+    let mut phone = phone(cloud.path(), None);
+
+    sync(&mut phone, cloud.path(), 3);
+    phone
+        .with(|notes| notes.move_folder("Trips", "Travel"))
+        .unwrap();
+    phone.with(|notes| notes.relink("Hill", "Peak")).unwrap();
+    phone
+        .with(|notes| notes.lock_folder("Travel", true))
+        .unwrap();
+    assert!(phone.with(|notes| notes.trash_folder("Travel", 4)).is_err());
+    assert!(phone.look(|notes| notes.is_locked_folder("Travel/East")));
+    sync(&mut phone, cloud.path(), 5);
+    desk.run(6);
+
+    let notes = desk.notes();
+
+    assert_eq!(notes.get(&id).unwrap().folder, "Travel/East");
+    assert_eq!(notes.get(&id).unwrap().text, "[[Peak]]");
+    assert!(notes.has_lock("Travel"));
+}
+
+#[test]
+fn earlier_versions_come_back() {
+    let mut phone = Phone::alone("Phone").unwrap();
+    let id = phone.add(note("Plan", "one"), 1).unwrap();
+
+    phone.write(&id, "Plan", "one", "two", 1_000);
+    // Still the same sitting.
+    phone.write(&id, "Plan", "two", "three", 1_010);
+    assert_eq!(phone.versions(&id).len(), 1);
+    assert!(phone.restore(&id, 0, 1_020));
+    assert_eq!(phone.get(&id).unwrap().text, "one");
+    assert_eq!(phone.versions(&id)[0].text, "three");
+
+    let (key, kept) = (phone.key().unwrap(), phone.keep().unwrap());
+    let mut again = Phone::open_again(&[], &key, "Phone", Some(&kept)).unwrap();
+
+    assert_eq!(again.versions(&id).len(), 2);
+    again.with(|notes| notes.remove(&id)).unwrap();
+    assert!(again.versions(&id).is_empty());
+}

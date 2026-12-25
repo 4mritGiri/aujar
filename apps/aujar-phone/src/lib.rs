@@ -2,7 +2,23 @@
 //! what is in them is only understood here, by the same code as on the computers
 //! (`aujar_vault::notes::sync::phone`). Nothing is sent anywhere.
 
-use aujar_vault::notes::{Color, Note, Place, html, sync::phone};
+mod canvas;
+mod ops;
+mod page;
+mod zip;
+
+pub use canvas::Canvas;
+
+use aujar_math::{Options, graph::View};
+use aujar_vault::notes::{
+    Color, Note, NoteKind, Order, Place,
+    blocks::{self, Block},
+    board::Board,
+    database::{Database, FieldKind, Layout, Test},
+    docx, html, library,
+    sketch::Sketch,
+    sync::phone,
+};
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
@@ -59,7 +75,14 @@ fn row(phone: &phone::Phone, note: &Note) -> Value {
             .then(|| note.color.rgb())
             .flatten()
             .map(|color| format!("#{color:06x}")),
+        "colorName": note.color,
         "checks": [done, note.checks.len()],
+        "comments": note.comments.iter().filter(|comment| !comment.done).count(),
+        "picture": note.first_picture(),
+        "remind": note.next_reminder(),
+        "repeats": note.repeat.is_some(),
+        "rang": note.rang,
+        "created": note.created,
         "updated": note.updated,
         "locked": phone.is_locked(note),
     })
@@ -94,6 +117,28 @@ impl Notes {
         phone::Phone::open_again(key_file, key, name, kept.as_deref())
             .map(Self)
             .map_err(failed)
+    }
+
+    /// Without a sync folder: only on this phone.
+    pub fn alone(name: &str) -> Result<Notes, JsError> {
+        phone::Phone::alone(name).map(Self).map_err(failed)
+    }
+
+    /// Take over the notes of a phone that had no folder.
+    pub fn adopt(&mut self, other: &Notes) {
+        self.0.adopt(&other.0);
+    }
+
+    pub fn pictures(&self) -> Vec<String> {
+        self.0.pictures()
+    }
+
+    /// The file to write for a picture that was taken over, and what goes into it.
+    #[wasm_bindgen(js_name = adoptPicture)]
+    pub fn adopt_picture(&mut self, name: &str, bytes: &[u8]) -> Result<Vec<JsValue>, JsError> {
+        let write = self.0.adopt_picture(name, bytes).map_err(failed)?;
+
+        Ok(vec![write.path.into(), write.bytes.into()])
     }
 
     pub fn key(&self) -> Option<Vec<u8>> {
@@ -149,66 +194,385 @@ impl Notes {
         self.0.folders()
     }
 
-    /// The notes in `kept` (notes, archive, trash) and `folder` that match, as JSON.
-    pub fn list(&self, kept: &str, folder: &str, query: &str) -> String {
-        let kept = place(kept);
-        let rows: Vec<Value> = self
+    /// The folders directly in `parent`, as JSON: the pinned ones first.
+    #[wasm_bindgen(js_name = foldersIn)]
+    pub fn folders_in(&self, parent: &str) -> String {
+        let notes = self.0.notes();
+
+        self.0.look(|marks| {
+            let mut found: Vec<Value> = self
+                .0
+                .folders()
+                .into_iter()
+                .filter(|folder| folder.rsplit_once('/').map_or("", |(around, _)| around) == parent)
+                .map(|folder| {
+                    let inside = || {
+                        notes
+                            .iter()
+                            .filter(|note| note.place == Place::Notes && note.is_in(&folder))
+                    };
+
+                    json!({
+                        "path": folder,
+                        "name": folder.rsplit('/').next(),
+                        "count": inside().count(),
+                        "newest": inside().max_by_key(|note| note.updated).map(|note| note.heading()),
+                        "pinned": marks.is_pinned(&folder),
+                        "locked": marks.is_locked_folder(&folder),
+                        "ownLock": marks.has_lock(&folder),
+                    })
+                })
+                .collect();
+
+            found.sort_by_key(|folder| folder["pinned"] != true);
+            Value::Array(found).to_string()
+        })
+    }
+
+    pub fn labels(&self) -> Vec<String> {
+        let mut labels: Vec<String> = self
             .0
             .notes()
             .into_iter()
-            .filter(|note| note.place == kept && (folder.is_empty() || note.is_in(folder)))
-            .filter(|note| note.matches(query))
-            .map(|note| row(&self.0, note))
+            .filter(|note| note.place != Place::Trash)
+            .flat_map(|note| note.labels.iter().cloned())
             .collect();
+
+        labels.sort_by_key(|label| label.to_lowercase());
+        labels.dedup();
+        labels
+    }
+
+    /// The notes that `wanted` asks for, as JSON: `place`, `folder` (with `deep` also those in the
+    /// folders inside), `query`, `label`, `order`, and `only` reminders.
+    pub fn list(&self, wanted: &str) -> String {
+        let wanted: Value = serde_json::from_str(wanted).unwrap_or_default();
+        let text = |name: &str| wanted[name].as_str().unwrap_or_default();
+        let kept = place(text("place"));
+        let folder = text("folder");
+        let label = text("label").to_lowercase();
+        let mut found: Vec<&Note> = self
+            .0
+            .notes()
+            .into_iter()
+            .filter(|note| note.place == kept)
+            .filter(|note| {
+                if wanted["deep"] == true {
+                    folder.is_empty() || note.is_in(folder)
+                } else {
+                    note.folder == folder
+                }
+            })
+            .filter(|note| {
+                label.is_empty() || note.labels.iter().any(|own| own.to_lowercase() == label)
+            })
+            .filter(|note| wanted["only"] != "reminders" || note.has_reminder())
+            .filter(|note| note.matches(text("query")))
+            .collect();
+        let own = self.0.look(|marks| marks.folder_order(folder));
+
+        match (own, text("order")) {
+            _ if wanted["only"] == "reminders" => {
+                found.sort_by_key(|note| (note.rang.is_none(), note.next_reminder()));
+            }
+            (Some(Order::Title), _) | (None, "title") => {
+                found.sort_by_cached_key(|note| (!note.pinned, note.heading().to_lowercase()));
+            }
+            (Some(Order::Created), _) | (None, "created") => {
+                found.sort_by_key(|note| (!note.pinned, std::cmp::Reverse(note.created)));
+            }
+            _ => {}
+        }
+
+        let rows: Vec<Value> = found.into_iter().map(|note| row(&self.0, note)).collect();
 
         Value::Array(rows).to_string()
     }
 
-    /// One note as JSON, with its text as HTML to read.
-    pub fn note(&self, id: &str, dark: bool) -> Option<String> {
+    /// One note as JSON, with everything but what its text is shown as.
+    pub fn note(&self, id: &str) -> Option<String> {
         let note = self.0.get(id)?;
         let mut out = row(&self.0, note);
 
         out["heading"] = out["title"].take();
         out["title"] = note.title.clone().into();
-        out["text"] = if note.kind.is_text() {
-            note.text.clone().into()
-        } else {
-            Value::Null
-        };
-        out["html"] = html::note(note).into();
-        out["board"] = html::board_of(note, dark).into();
-        out["place"] = match note.place {
-            Place::Notes => "notes",
-            Place::Archive => "archive",
-            Place::Trash => "trash",
-        }
-        .into();
-        out["tasks"] = note
-            .checks
+        out["text"] = note.text.clone().into();
+        out["isText"] = note.kind.is_text().into();
+        out["place"] = json!(note.place);
+        out["tasks"] = json!(note.checks);
+        out["remarks"] = json!(note.comments);
+        out["paper"] = json!(note.paper);
+        out["width"] = json!(note.width);
+        out["indented"] = note.indented.into();
+        out["ownLock"] = note.locked.into();
+        out["sketch"] = json!(note.sketch);
+        out["remindAt"] = note.remind_at.into();
+        out["repeat"] = json!(note.repeat);
+        out["versions"] = self
+            .0
+            .versions(id)
             .iter()
-            .map(|check| json!([html::inline(&check.text), check.done]))
+            .map(|version| json!([version.at, version.plain_text()]))
             .collect();
-        out["comments"] = note
-            .comments
-            .iter()
-            .filter(|comment| !comment.done)
-            .map(|comment| {
-                let replies: Vec<Value> = comment
-                    .replies
-                    .iter()
-                    .map(|reply| json!([reply.by, reply.text]))
-                    .collect();
+        out["links"] = self
+            .0
+            .notes()
+            .into_iter()
+            .filter(|other| {
+                other.id != id && other.place == Place::Notes && other.links_to(note.heading())
+            })
+            .map(|other| json!([other.id, other.heading()]))
+            .collect();
 
-                json!({
-                    "about": comment.about,
-                    "by": comment.by,
-                    "text": comment.text,
-                    "replies": replies,
-                })
+        let words = note.words();
+
+        out["counts"] = json!([words.split_whitespace().count(), words.chars().count()]);
+        Some(out.to_string())
+    }
+
+    /// Change something: see `ops::Op`. `None` when nothing changed, else what was made.
+    pub fn act(&mut self, op: &str, now: f64) -> Result<Option<String>, JsError> {
+        let op = serde_json::from_str(op).map_err(failed)?;
+
+        ops::run(&mut self.0, op, now as u64).map_err(failed)
+    }
+
+    /// The reminders that have come, as JSON: id, when, and how it repeats.
+    pub fn due(&self, now: f64) -> String {
+        let due: Vec<Value> = self
+            .0
+            .notes()
+            .into_iter()
+            .filter(|note| note.place != Place::Trash)
+            .filter(|note| note.next_reminder().is_some_and(|at| at <= now as u64))
+            .map(|note| json!([note.id, note.remind_at, note.repeat, note.heading()]))
+            .collect();
+
+        Value::Array(due).to_string()
+    }
+
+    /// Those to come: id, title, when it was put off to, when it comes, and how it repeats.
+    pub fn coming(&self) -> String {
+        let coming: Vec<Value> = self
+            .0
+            .notes()
+            .into_iter()
+            .filter(|note| note.place != Place::Trash && note.next_reminder().is_some())
+            .map(|note| {
+                json!([
+                    note.id,
+                    note.heading().trim_start_matches(['#', ' ']),
+                    note.snoozed,
+                    note.remind_at,
+                    note.repeat
+                ])
             })
             .collect();
-        Some(out.to_string())
+
+        Value::Array(coming).to_string()
+    }
+
+    /// The note as a file for others: its name, its kind and what is in it.
+    pub fn file(&self, id: &str) -> Option<Vec<String>> {
+        let note = self.0.get(id)?;
+        let (ending, mime, text) = match note.kind {
+            NoteKind::Database => (
+                "csv",
+                "text/csv",
+                Database::parse(&note.text).ok()?.to_csv(),
+            ),
+            NoteKind::Board => ("excalidraw", "application/json", note.text.clone()),
+            _ => ("md", "text/markdown", library::markdown(note)),
+        };
+
+        Some(vec![
+            format!("{}.{ending}", library::file_name(note.heading())),
+            mime.to_owned(),
+            text,
+        ])
+    }
+
+    /// The note as plain text.
+    #[wasm_bindgen(js_name = plainText)]
+    pub fn plain_text(&self, id: &str) -> Option<String> {
+        self.0.get(id).map(Note::plain_text)
+    }
+
+    /// Make notes of a file. Its id.
+    #[wasm_bindgen(js_name = takeFile)]
+    pub fn take_file(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        folder: &str,
+        now: f64,
+    ) -> Result<String, JsError> {
+        let (stem, ending) = name.rsplit_once('.').unwrap_or((name, ""));
+        let text = || {
+            std::str::from_utf8(bytes)
+                .map(|text| text.trim_start_matches('\u{feff}').to_owned())
+                .map_err(|_| JsError::new("This file is no text"))
+        };
+        let of = |kind, text| Note {
+            kind,
+            title: stem.to_owned(),
+            text,
+            ..Note::default()
+        };
+        let mut note = match ending.to_ascii_lowercase().as_str() {
+            "docx" => of(
+                NoteKind::Document,
+                docx::to_markdown(bytes).map_err(failed)?,
+            ),
+            "csv" => of(
+                NoteKind::Database,
+                Database::from_csv(&text()?)
+                    .ok_or_else(|| JsError::new("There is no table in this file"))?
+                    .to_text(),
+            ),
+            "excalidraw" | "json" => {
+                let text = text()?;
+
+                if !text.contains("\"excalidraw\"") {
+                    return Err(JsError::new("This file is no board"));
+                }
+
+                of(
+                    NoteKind::Board,
+                    Board::parse(&text).map_err(failed)?.to_text(),
+                )
+            }
+            "md" | "markdown" | "txt" | "" => library::parse(stem, &text()?),
+            _ => return Err(JsError::new("Files of this kind cannot be read")),
+        };
+
+        if !folder.is_empty() {
+            note.folder = aujar_vault::notes::clean_folder(folder);
+        }
+
+        self.0.add(note, now as u64).map_err(failed)
+    }
+
+    /// All notes but those in the Trash as files in a zip file. `pictures` are the names and the
+    /// contents of their pictures, one after the other.
+    pub fn pack(&self, pictures: Vec<JsValue>) -> Option<Vec<u8>> {
+        let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+
+        for note in self.0.notes() {
+            if note.place == Place::Trash {
+                continue;
+            }
+
+            let [name, _, text] = <[String; 3]>::try_from(self.file(&note.id)?).ok()?;
+            let folder = if note.folder.is_empty() {
+                String::new()
+            } else {
+                let parts: Vec<String> = note.folder.split('/').map(library::file_name).collect();
+
+                parts.join("/") + "/"
+            };
+            let (stem, ending) = name.rsplit_once('.').unwrap_or((&name, "md"));
+            let mut path = format!("{folder}{name}");
+            let mut count = 2;
+
+            while files
+                .iter()
+                .any(|(known, _)| known.eq_ignore_ascii_case(&path))
+            {
+                path = format!("{folder}{stem} {count}.{ending}");
+                count += 1;
+            }
+
+            // The pictures are beside the topmost folder.
+            let up = "../".repeat(folder.matches('/').count());
+
+            files.push((
+                path,
+                text.replace("](files/", &format!("]({up}files/"))
+                    .into_bytes(),
+            ));
+        }
+
+        for two in pictures.chunks_exact(2) {
+            let name = two[0].as_string()?;
+
+            files.push((name, js_bytes(&two[1])));
+        }
+
+        zip::pack(&files)
+    }
+
+    // ---- Databases -----------------------------------------------------------------------------
+
+    /// A view of a database, worked out: its fields, its rows in groups, and what is under them.
+    pub fn table(&self, id: &str, view: usize) -> Result<String, JsError> {
+        let note = self
+            .0
+            .get(id)
+            .ok_or_else(|| JsError::new("The note is not there any more"))?;
+        let data = Database::parse(&note.text).map_err(failed)?;
+        let at = view.min(data.views.len().saturating_sub(1));
+        let view = &data.views[at];
+        let shown = data.shown(view);
+        let groups: Vec<Value> = data
+            .groups(view)
+            .into_iter()
+            .map(|group| {
+                let rows: Vec<&_> = group.rows.iter().map(|row| &data.rows[*row]).collect();
+
+                json!({"value": group.value, "color": hue(group.color), "rows": rows})
+            })
+            .collect();
+        let sums: Vec<String> = data
+            .fields
+            .iter()
+            .map(|field| data.summary(field, &shown))
+            .collect();
+        let hues: serde_json::Map<String, Value> = data
+            .fields
+            .iter()
+            .map(|field| {
+                let choices: serde_json::Map<String, Value> = field
+                    .choices
+                    .iter()
+                    .map(|choice| (choice.name.clone(), json!(hue(choice.color))))
+                    .collect();
+
+                (field.id.to_string(), Value::Object(choices))
+            })
+            .collect();
+
+        Ok(json!({
+            "fields": data.fields,
+            "views": data.views,
+            "at": at,
+            "groups": groups,
+            "sums": sums,
+            "hues": hues,
+            "count": [shown.len(), data.rows.len()],
+        })
+        .to_string())
+    }
+
+    /// Change a database: see `ops::Data`. The id of what was made.
+    #[wasm_bindgen(js_name = actTable)]
+    pub fn act_table(&mut self, id: &str, op: &str, now: f64) -> Result<Option<u32>, JsError> {
+        let op = serde_json::from_str(op).map_err(failed)?;
+        let note = self
+            .0
+            .get(id)
+            .ok_or_else(|| JsError::new("The note is not there any more"))?;
+        let before = note.text.clone();
+        let mut data = Database::parse(&before).map_err(failed)?;
+        let made = ops::change(&mut data, op);
+        let text = ops::Op::Text {
+            id: id.to_owned(),
+            before,
+            text: data.to_text(),
+        };
+
+        ops::run(&mut self.0, text, now as u64).map_err(failed)?;
+        Ok(made)
     }
 
     /// The note with this title, for a link.
@@ -258,15 +622,6 @@ impl Notes {
         self.0.edit(id, Some(now as u64), |note| note.text = text)
     }
 
-    /// The same in the checklist under the text.
-    pub fn check(&mut self, id: &str, at: usize, now: f64) -> bool {
-        self.0.edit(id, Some(now as u64), |note| {
-            if let Some(check) = note.checks.get_mut(at) {
-                check.done = !check.done;
-            }
-        })
-    }
-
     pub fn pin(&mut self, id: &str, on: bool) -> bool {
         self.0.edit(id, None, |note| note.pinned = on)
     }
@@ -295,6 +650,162 @@ impl Notes {
 
         Ok(vec![name.into(), write.path.into(), write.bytes.into()])
     }
+}
+
+fn hue(color: Color) -> Option<String> {
+    color.rgb().map(|color| format!("#{color:06x}"))
+}
+
+fn js_bytes(value: &JsValue) -> Vec<u8> {
+    use wasm_bindgen::JsCast as _;
+
+    value
+        .dyn_ref::<js_sys::Uint8Array>()
+        .map(js_sys::Uint8Array::to_vec)
+        .unwrap_or_default()
+}
+
+// ---- Without a folder --------------------------------------------------------------------------
+
+fn options(places: u8, lakh: bool) -> Options {
+    Options { places, lakh }
+}
+
+/// The blocks of a text, each with how it is shown, as JSON.
+#[wasm_bindgen]
+pub fn page_of(text: &str, places: u8, lakh: bool, dark: bool) -> String {
+    let mut blocks = blocks::parse(text);
+
+    Value::Array(page::page(&mut blocks, options(places, lakh), dark)).to_string()
+}
+
+/// The same from blocks as JSON.
+#[wasm_bindgen]
+pub fn page_from(blocks: &str, places: u8, lakh: bool, dark: bool) -> Result<String, JsError> {
+    let mut blocks: Vec<Block> = serde_json::from_str(blocks).map_err(failed)?;
+
+    Ok(Value::Array(page::page(&mut blocks, options(places, lakh), dark)).to_string())
+}
+
+/// The text of blocks as JSON.
+#[wasm_bindgen]
+pub fn text_from(blocks: &str) -> Result<String, JsError> {
+    let blocks: Vec<Block> = serde_json::from_str(blocks).map_err(failed)?;
+
+    Ok(blocks::write(&blocks))
+}
+
+/// The blocks of a text as JSON, not worked out.
+#[wasm_bindgen]
+pub fn blocks_of(text: &str) -> String {
+    json!(blocks::parse(text)).to_string()
+}
+
+/// The block that typing this at the start of a line makes.
+#[wasm_bindgen]
+pub fn typed(start: &str) -> Option<String> {
+    Block::typed(start).map(|block| json!(block).to_string())
+}
+
+/// Change a table of a document: see `ops::Cells`.
+#[wasm_bindgen]
+pub fn reshape(table: &str, op: &str) -> Result<String, JsError> {
+    let mut table: Block = serde_json::from_str(table).map_err(failed)?;
+
+    ops::reshape(&mut table, serde_json::from_str(op).map_err(failed)?);
+    Ok(json!(table).to_string())
+}
+
+/// A graph after `blocks`: its SVG and what part it shows, as JSON.
+#[wasm_bindgen]
+pub fn graph(blocks: &str, text: &str, view: &[f64], dark: bool) -> Result<String, JsError> {
+    let mut blocks: Vec<Block> = serde_json::from_str(blocks).map_err(failed)?;
+    let view = match view {
+        [ax, bx, ay, by] if ax < bx && ay < by => Some(View {
+            x: (*ax, *bx),
+            y: (*ay, *by),
+        }),
+        _ => None,
+    };
+    let (svg, view) = page::graph(text, page::names(&mut blocks), view, (640., 400.), dark);
+
+    Ok(json!({"svg": svg, "view": [view.x.0, view.x.1, view.y.0, view.y.1]}).to_string())
+}
+
+/// A drawing pad as SVG.
+#[wasm_bindgen]
+pub fn sketch_svg(sketch: &str, width: u32, dark: bool) -> Result<String, JsError> {
+    let sketch: Sketch = serde_json::from_str(sketch).map_err(failed)?;
+    let (ink, paper) = if dark {
+        (0xec_ee_f2, 0x1a_1d_22)
+    } else {
+        (0x14_16_1a, 0xff_ff_ff)
+    };
+
+    Ok(sketch.to_svg(width, ink, paper))
+}
+
+/// Rub out in a drawing pad.
+#[wasm_bindgen]
+pub fn sketch_erase(sketch: &str, x: i32, y: i32, radius: i32) -> Result<String, JsError> {
+    let mut sketch: Sketch = serde_json::from_str(sketch).map_err(failed)?;
+
+    sketch.erase((x, y), radius);
+    Ok(json!(sketch).to_string())
+}
+
+/// What there is to choose from: colors, kinds of fields, tests and layouts, with their names.
+#[wasm_bindgen]
+pub fn choices() -> String {
+    let colors: Vec<Value> = Color::ALL
+        .iter()
+        .map(|color| json!([color, color.label(), hue(*color)]))
+        .collect();
+    let kinds: Vec<Value> = FieldKind::ALL
+        .iter()
+        .map(|kind| json!([kind, kind.label()]))
+        .collect();
+    let tests: Vec<Value> = Test::ALL
+        .iter()
+        .map(|test| json!([test, test.label(), test.takes_value()]))
+        .collect();
+    let layouts: Vec<Value> = Layout::ALL
+        .iter()
+        .map(|layout| json!([layout, layout.label()]))
+        .collect();
+
+    json!({"colors": colors, "kinds": kinds, "tests": tests, "layouts": layouts}).to_string()
+}
+
+/// What changed from one text to another, as JSON: `[sign, line]`.
+#[wasm_bindgen]
+pub fn changes(old: &str, new: &str) -> String {
+    use aujar_vault::notes::diff::{Line, lines};
+
+    let lines: Vec<Value> = lines(old, new)
+        .into_iter()
+        .map(|line| match line {
+            Line::Same(text) => json!([" ", text]),
+            Line::Removed(text) => json!(["-", text]),
+            Line::Added(text) => json!(["+", text]),
+        })
+        .collect();
+
+    Value::Array(lines).to_string()
+}
+
+/// The words of a QR code in a picture of gray dots.
+#[wasm_bindgen]
+pub fn read_code(gray: &[u8], wide: usize, high: usize) -> Option<String> {
+    if gray.len() != wide * high || gray.is_empty() {
+        return None;
+    }
+
+    rqrr::PreparedImage::prepare_from_greyscale(wide, high, |x, y| gray[y * wide + x])
+        .detect_grids()
+        .iter()
+        .find_map(|grid| grid.decode().ok())
+        .map(|(_, words)| words)
 }
 
 // region:    --- Tests

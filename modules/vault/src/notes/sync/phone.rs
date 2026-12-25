@@ -1,6 +1,7 @@
 //! A phone as one more computer that syncs. It runs in a web page, which reads and writes the
 //! folder and hands the files over; everything else is what the computers do ([`super::run`]).
-//! The vault does not go along.
+//! The vault does not go along. Without a folder the notes are only on the phone, until they are
+//! taken to one with [`Phone::adopt`].
 
 use super::{
     Folders, Gone, Held, Place, Record, Result, Round, Seen, Sheet, State, Store, SyncError,
@@ -8,8 +9,11 @@ use super::{
 };
 use crate::{
     Secret, new_id,
-    notes::{Note, NoteKind, files},
-    vault::to_key,
+    notes::{
+        Note, NoteKind, Notes, files,
+        history::{self, Version},
+    },
+    vault::{random, to_key},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -19,6 +23,9 @@ use std::{
 
 /// What the copy on the phone is encrypted as.
 const COPY: &str = "copy";
+
+/// The most the earlier versions of one note take, in bytes. The newest is always kept.
+const VERSIONS: usize = 512 * 1024;
 
 /// A file to write into the folder: `objects/<name>`, `devices/<id>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +46,7 @@ struct Kept {
     notes: Vec<Note>,
     folders: Folders,
     files: BTreeMap<String, String>,
+    versions: BTreeMap<String, Vec<Version>>,
 }
 
 pub struct Phone {
@@ -48,6 +56,8 @@ pub struct Phone {
     folders: Folders,
     /// The pictures of all computers, and their contents.
     files: BTreeMap<String, String>,
+    /// Earlier ones of the notes changed here, the newest first. They stay on the phone.
+    versions: BTreeMap<String, Vec<Version>>,
     /// The sheet that [`Phone::outgoing`] gave, until [`Phone::sent`].
     pending: Option<String>,
 }
@@ -68,6 +78,13 @@ impl Phone {
         };
 
         Self::with_key(key_file, key, name, kept)
+    }
+
+    /// Without a folder. [`Phone::key`] opens it the next time, with an empty key file.
+    pub fn alone(name: &str) -> Result<Self> {
+        let key: [u8; 32] = random()?;
+
+        Self::open_again(&[], &key, name, None)
     }
 
     /// With the key from [`Phone::key`], for one that stays signed in.
@@ -125,6 +142,7 @@ impl Phone {
             notes: kept.notes,
             folders: kept.folders,
             files: kept.files,
+            versions: kept.versions,
             pending: None,
         })
     }
@@ -147,8 +165,62 @@ impl Phone {
                 notes: self.notes.clone(),
                 folders: self.folders.clone(),
                 files: self.files.clone(),
+                versions: self.versions.clone(),
             })?,
         )
+    }
+
+    /// Take over the notes and folders of a phone that had no sync folder. Its pictures come with
+    /// [`Phone::adopt_picture`].
+    pub fn adopt(&mut self, other: &Self) {
+        for note in &other.notes {
+            if self.get(&note.id).is_none() {
+                self.notes.push(note.clone());
+            }
+        }
+
+        for (id, versions) in &other.versions {
+            self.versions
+                .entry(id.clone())
+                .or_insert_with(|| versions.clone());
+        }
+
+        self.folders.kept.extend(other.folders.kept.iter().cloned());
+
+        for (mine, more) in self
+            .folders
+            .marks
+            .all()
+            .into_iter()
+            .zip(other.folders.marks.clone().all())
+        {
+            mine.append(more);
+        }
+
+        let marks = self.folders.marks.all();
+
+        for list in std::iter::once(&mut self.folders.kept).chain(marks) {
+            list.sort();
+            list.dedup();
+        }
+    }
+
+    /// The names of the pictures known here.
+    pub fn pictures(&self) -> Vec<String> {
+        self.files.keys().cloned().collect()
+    }
+
+    /// Keep a picture of another phone under the name the notes have for it.
+    pub fn adopt_picture(&mut self, name: &str, bytes: &[u8]) -> Result<Write> {
+        let object = self.store.name_of(bytes);
+        let write = Write {
+            path: format!("objects/{object}"),
+            bytes: self.store.seal(&object, bytes)?,
+        };
+
+        self.files.insert(name.to_owned(), object.clone());
+        self.state.sheet.files.insert(name.to_owned(), object);
+        Ok(write)
     }
 
     // ---- Syncing ---------------------------------------------------------------------------
@@ -420,7 +492,95 @@ impl Phone {
         }
 
         if let Some(now) = words {
+            let after = note.clone();
+
             note.updated = now;
+            self.keep_version(&before, &after, false, now);
+        }
+
+        true
+    }
+
+    /// What the computers do with their notes and folders, done here.
+    pub fn with<T>(&mut self, act: impl FnOnce(&mut Notes) -> std::io::Result<T>) -> Result<T> {
+        let mut notes = Notes::loose(
+            std::mem::take(&mut self.notes),
+            std::mem::take(&mut self.folders.kept),
+            std::mem::take(&mut self.folders.marks),
+        );
+        let result = act(&mut notes);
+
+        self.notes = notes.notes;
+        self.folders.kept = notes.kept;
+        self.folders.marks = notes.marks;
+        self.versions
+            .retain(|id, _| self.notes.iter().any(|note| note.id == *id));
+        Ok(result?)
+    }
+
+    /// The folders with what is set for them.
+    pub fn look<T>(&self, look: impl FnOnce(&Notes) -> T) -> T {
+        look(&Notes::loose(
+            Vec::new(),
+            self.folders.kept.clone(),
+            self.folders.marks.clone(),
+        ))
+    }
+
+    // ---- Versions --------------------------------------------------------------------------
+
+    fn keep_version(&mut self, old: &Note, new: &Note, always: bool, now: u64) {
+        let version = Version::of(old, now);
+        let versions = self.versions.entry(old.id.clone()).or_default();
+        let last = versions.first();
+
+        if old.is_empty()
+            || version.is_of(new)
+            || last.is_some_and(|last| last.is_of(old))
+            || !(always || history::is_due(old, new, last.map_or(0, |last| last.kept), now))
+        {
+            return;
+        }
+
+        versions.insert(0, version);
+        versions.truncate(history::KEEP);
+
+        let mut size = 0;
+        let fits = versions
+            .iter()
+            .take_while(|version| {
+                size += version.text.len();
+                size <= VERSIONS
+            })
+            .count();
+
+        versions.truncate(fits.max(1));
+    }
+
+    /// Earlier versions of a note, the newest first.
+    pub fn versions(&self, id: &str) -> &[Version] {
+        self.versions.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    /// Go back to a version. What the note says now is kept as one.
+    pub fn restore(&mut self, id: &str, at: usize, now: u64) -> bool {
+        let Some(version) = self.versions(id).get(at).cloned() else {
+            return false;
+        };
+        let Some(before) = self.get(id).cloned() else {
+            return false;
+        };
+
+        // Without a time: `edit` would decide by itself whether to keep one.
+        if !self.edit(id, None, |note| {
+            version.restore_to(note);
+            note.updated = now;
+        }) {
+            return false;
+        }
+
+        if let Some(after) = self.get(id).cloned() {
+            self.keep_version(&before, &after, true, now);
         }
 
         true
@@ -493,14 +653,8 @@ impl Phone {
             .take(8)
             .collect();
         let name = format!("files/{}.{ending}", new_id()?);
-        let object = self.store.name_of(bytes);
-        let write = Write {
-            path: format!("objects/{object}"),
-            bytes: self.store.seal(&object, bytes)?,
-        };
+        let write = self.adopt_picture(&name, bytes)?;
 
-        self.files.insert(name.clone(), object.clone());
-        self.state.sheet.files.insert(name.clone(), object);
         Ok((name, write))
     }
 }

@@ -2,10 +2,12 @@
 //! reads that and writes it back. What it does not know stays as text.
 
 use super::shape::{self, Align, Shape};
+use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
 /// What a callout is for.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Tone {
     #[default]
     Note,
@@ -36,7 +38,8 @@ impl Tone {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
     #[default]
     Text,
@@ -76,7 +79,8 @@ impl Kind {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Block {
     pub kind: Kind,
     /// How deep a list item is, or how far in anything else.

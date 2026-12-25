@@ -1,0 +1,361 @@
+// Getting to the notes: a sync folder and its password, or none at all.
+
+import {Notes, read_code} from './notes.js';
+import {AppFolder, Files, Folder, Local, NAME, canRead, canWrite, pick} from './folder.js';
+import * as kept from './kept.js';
+import * as native from './native.js';
+import {app, forgetStamp, keepCopy, settle, sync} from './store.js';
+import {ask, button, field, make, say, sheet} from './ui.js';
+
+const main = document.getElementById('main');
+const missing = `There is no \u201c${NAME}\u201d in that folder. Turn sync on in Aujar on a computer first ` +
+    '(Settings \u203a Sync), and wait until the folder has arrived here.';
+
+let keyFile = null;
+// What to do with the notes once they are open. Set by `app.js`.
+let opened = null;
+
+const head = () => [Object.assign(make('img'), {src: 'icon.png', alt: ''}), make('h1', '', 'Aujar Notes')];
+
+export function phoneName() {
+    const agent = navigator.userAgent;
+
+    return /iPhone/.test(agent) ? 'iPhone' : /iPad/.test(agent) ? 'iPad'
+        : /Android/.test(agent) ? 'Android phone' : 'Web page';
+}
+
+// Let the user choose a folder; `then` gets it. `error` is where to say what is wrong.
+function chooser(error, then) {
+    const failed = fault => {
+        if (fault.name !== 'AbortError')
+            error.textContent = fault.message;
+    };
+    const use = async chosen => {
+        error.textContent = '';
+
+        if (chosen)
+            await then(chosen);
+        else
+            error.textContent = missing;
+    };
+
+    if (canWrite())
+        return button('big', 'Choose the Sync Folder', () => pick().then(use).catch(failed));
+
+    if (!canRead()) {
+        return make('p', 'bad', 'This browser cannot open folders. Use Aujar\u2019s Android app, Chrome on Android, ' +
+            'or Safari on an iPhone or iPad with a current system.');
+    }
+
+    const files = Object.assign(make('input'), {type: 'file', webkitdirectory: true, hidden: true});
+
+    files.addEventListener('change', () => use(Files.of(files.files)).catch(failed));
+    return make('div', 'stack', files, button('big', 'Choose the Sync Folder', () => files.click()),
+        make('p', 'dim', 'This browser can only read folders. To write here too, use the Android app or Chrome on Android.'));
+}
+
+export function start() {
+    const error = make('p', 'bad', '');
+
+    main.replaceChildren(make('div', 'start', head(),
+        make('p', '', 'With your computers: choose the folder they sync through, the one with ' +
+            `\u201c${NAME}\u201d in it. It has to be on this phone, for example with Syncthing.`), error,
+        chooser(error, async chosen => {
+            app.folder = chosen;
+            keyFile = await chosen.read('key');
+            password();
+        }),
+        make('p', '', 'Or without a computer. You can connect one later, and your notes go along.'),
+        button('big soft', 'Start on This Phone Only', async () => {
+            const notes = Notes.alone(phoneName());
+
+            await kept.put('alone', true);
+            await kept.putKey(notes.key());
+            await enter(notes, true);
+        }),
+        make('p', 'dim', 'Everything stays on this phone: there is no server, and your notes are not sent anywhere.')));
+}
+
+function password() {
+    const error = make('p', 'bad', '');
+
+    main.replaceChildren(make('div', 'start', head(), signIn(error, async (notes, stay) => {
+            if (stay)
+                await kept.putKey(notes.key());
+            else
+                await kept.drop('key');
+
+            await enter(notes);
+        }),
+        button('plain', 'Another folder', async () => {
+            if (await kept.get('waiting') && !await ask('Use another folder?', 'Some of what you wrote on this ' +
+                'phone is not in the sync folder yet, and would be lost.', 'Use Another', true))
+                return;
+
+            native.forgetFolder();
+            app.folder = null;
+            start();
+        })));
+}
+
+// The form for the sync password. `then` gets the notes, and whether to stay signed in.
+function signIn(error, then, fresh = false) {
+    const word = field({type: 'password', autocomplete: 'off', placeholder: 'Sync password'});
+    const stay = field({type: 'checkbox', checked: native.isApp}, '');
+    const go = button('big', 'Open', () => form.requestSubmit());
+    const form = make('form', 'stack', make('p', '', 'The password you chose in Settings \u203a Sync on your ' +
+        'computer. It is not the vault\u2019s master password.'), word, error,
+    make('label', 'tick', stay, make('span', '', 'Stay signed in on this phone', make('br'),
+        make('span', 'dim', 'Only when nobody else can unlock it'))), go,
+    navigator.mediaDevices ? button('plain', 'Scan a computer\u2019s QR code instead', () => scan(code => {
+        word.value = code;
+        form.requestSubmit();
+    })) : null);
+
+    word.setAttribute('aria-label', 'Sync password or code');
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+
+        if (!word.value || go.disabled)
+            return;
+
+        go.disabled = true;
+        go.textContent = 'Opening\u2026';
+        error.textContent = '';
+
+        // While this is a tap: later the browser would refuse to ask.
+        const allowed = app.folder?.allow().catch(() => false);
+
+        // Deriving the key keeps the page busy: first let it say so.
+        await new Promise(done => setTimeout(done, 60));
+
+        try {
+            const notes = new Notes(keyFile, word.value, phoneName(), fresh ? undefined : await kept.get('copy'));
+
+            await allowed;
+
+            await then(notes, stay.checked);
+        } catch (fault) {
+            error.textContent = fault.message;
+            go.disabled = false;
+            go.textContent = 'Open';
+            word.select();
+        }
+    });
+    return form;
+}
+
+// The code of Settings › Sync › Show Code on a computer.
+async function scan(found) {
+    const video = Object.assign(make('video'), {playsInline: true, muted: true});
+    let stream = null;
+    const box = sheet('Scan the code', [make('p', '', 'On the computer: Settings \u203a Sync \u203a Show Code.'), video,
+        make('div', 'acts', button('', 'Cancel', () => box.close()))], () => {
+        stream?.getTracks().forEach(track => track.stop());
+        stream = null;
+    });
+    const glass = document.createElement('canvas');
+    const pen = glass.getContext('2d', {willReadFrequently: true});
+    const read = () => {
+        const by = Math.min(1, 720 / Math.max(video.videoWidth, video.videoHeight, 1));
+        const [wide, high] = [Math.round(video.videoWidth * by), Math.round(video.videoHeight * by)];
+
+        if (!wide || !high)
+            return null;
+
+        Object.assign(glass, {width: wide, height: high});
+        pen.drawImage(video, 0, 0, wide, high);
+
+        const {data} = pen.getImageData(0, 0, wide, high);
+        const gray = new Uint8Array(wide * high);
+
+        for (let at = 0; at < gray.length; at += 1)
+            gray[at] = (data[at * 4] * 77 + data[at * 4 + 1] * 151 + data[at * 4 + 2] * 28) >> 8;
+
+        return read_code(gray, wide, high);
+    };
+
+    try {
+        const got = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment'}});
+
+        if (!box.open) {
+            got.getTracks().forEach(track => track.stop());
+            return;
+        }
+
+        stream = got;
+        video.srcObject = stream;
+        await video.play();
+
+        while (stream) {
+            const code = read();
+
+            if (code?.toUpperCase().startsWith('AUJAR-SYNC:')) {
+                box.close();
+                found(code);
+                return;
+            }
+
+            await new Promise(done => setTimeout(done, 200));
+        }
+    } catch (fault) {
+        if (box.open) {
+            box.close();
+            say(`No camera: ${fault.message}`);
+        }
+    }
+}
+
+async function enter(notes, alone = false) {
+    app.notes = notes;
+    app.alone = alone;
+
+    if (alone) {
+        app.folder = new Local();
+    } else {
+        await kept.put('keyFile', keyFile);
+
+        if (app.folder?.root)
+            await kept.put('folder', app.folder.root);
+    }
+
+    app.waiting = await kept.get('waiting') ?? false;
+    await keepCopy();
+    // The browser may not throw the copy away to make room.
+    navigator.storage?.persist?.();
+    forgetStamp();
+    opened();
+    await sync();
+}
+
+export async function begin(then) {
+    opened = then;
+    Object.assign(app.prefs, await kept.get('prefs'));
+
+    const alone = await kept.get('alone') ?? false;
+    const handle = await kept.get('folder');
+    const key = await kept.getKey();
+    const copy = await kept.get('copy');
+
+    keyFile = await kept.get('keyFile') ?? null;
+
+    if (alone) {
+        // The key is the only way in: without it nothing is written over.
+        if (!key)
+            throw new Error('the key of your notes cannot be read');
+
+        await enter(Notes.again(new Uint8Array(), key, phoneName(), copy), true);
+        return;
+    }
+
+    if (!keyFile) {
+        start();
+        return;
+    }
+
+    if (native.isApp)
+        app.folder = native.hasFolder() ? new AppFolder() : null;
+    else if (handle)
+        app.folder = new Folder(handle);
+
+    if (key) {
+        try {
+            await enter(Notes.again(keyFile, key, phoneName(), copy));
+            return;
+        } catch (fault) {
+            console.error(fault);
+        }
+    }
+
+    // Read-only browsers do not keep the folder: the copy opens without it.
+    password();
+}
+
+// The same folder once more, after the browser forgot it.
+export function pickAgain() {
+    const error = make('p', 'bad', '');
+    const box = sheet('Choose the folder', [error, chooser(error, async chosen => {
+        const key = await chosen.read('key');
+
+        if (!key || key.length !== keyFile.length || key.some((byte, at) => byte !== keyFile[at])) {
+            error.textContent = 'That is another sync folder. Sign out first to use it.';
+            return;
+        }
+
+        box.close();
+        app.folder = chosen;
+
+        if (chosen.root)
+            await kept.put('folder', chosen.root);
+
+        forgetStamp();
+        await sync();
+        app.refresh();
+    })]);
+}
+
+// Notes that were only here go to a sync folder.
+export function connect() {
+    const error = make('p', 'bad', '');
+    const box = sheet('Connect your computers', [make('p', '', 'Choose the folder your computers sync through. The ' +
+        'notes on this phone are put together with those in it.'), error, chooser(error, async chosen => {
+        const [old, own] = [app.notes, app.folder];
+
+        keyFile = await chosen.read('key');
+        app.folder = chosen;
+
+        const back = () => {
+            // Not signed in after all.
+            if (app.notes === old)
+                app.folder = own;
+        };
+
+        box.close();
+
+        const form = sheet('Sync password', signIn(make('p', 'bad', ''), async (notes, stay) => {
+            notes.adopt(old);
+
+            for (const name of old.pictures()) {
+                const path = old.pictureFile(name);
+                const sealed = path && await own.read(path);
+                const bytes = sealed && old.picture(name, sealed);
+
+                if (bytes)
+                    await chosen.write(...notes.adoptPicture(name, bytes));
+            }
+
+            await settle();
+
+            // The old copy goes only together with its key, and when the new ones are there.
+            await kept.swap({keyFile, waiting: true, copy: notes.keep(),
+                ...stay ? {key: await kept.seal(notes.key())} : {}}, stay ? ['alone'] : ['alone', 'key']);
+            app.notes = notes;
+            form.close();
+            await enter(notes);
+            await kept.dropFiles();
+            say('Connected');
+        }, true), back);
+    })]);
+}
+
+export async function signOut() {
+    const only = app.alone;
+    const about = only ? 'Your notes are only on this phone. All of them would be deleted, and cannot be brought back. '
+        + 'Save them with \u201cSave all notes\u201d first.'
+        : `${app.waiting ? 'Some of what you wrote here is not in the sync folder yet, and would be lost. ' : ''}` +
+            'The copy of your notes is taken off this phone. The sync folder and your computers keep theirs.';
+
+    if (!await ask(only ? 'Delete all notes?' : 'Sign out?', about, only ? 'Delete Everything' : 'Sign Out', true))
+        return;
+
+    if (only && !await ask('Really delete everything?', `${JSON.parse(app.notes.list(JSON.stringify(
+        {place: 'notes', deep: true}))).length} notes will be gone.`, 'Delete Everything', true))
+        return;
+
+    await settle();
+    app.notes = null;
+    native.remind([]);
+    native.forgetFolder();
+    await kept.clear();
+    location.replace(location.pathname);
+}

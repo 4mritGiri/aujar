@@ -10,6 +10,7 @@ on:
       - "site/**"
       - "apps/aujar-phone/**"
       - "modules/vault/**"
+      - "modules/math/**"
       - "scripts/build-phone.sh"
       - ".github/workflows/pages.yml"
   workflow_dispatch:

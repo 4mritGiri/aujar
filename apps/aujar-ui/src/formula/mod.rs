@@ -1,10 +1,10 @@
-//! Formulas as in a book: LaTeX is read (`parse`), laid out by TeX's rules with KaTeX's fonts
+//! Formulas as in a book: LaTeX is read (`aujar_math::tex`), laid out by TeX's rules with KaTeX's fonts
 //! (`layout`), and drawn here, once for each size and color, as a picture.
 
 mod layout;
-mod parse;
 
 use ab_glyph::OutlineCurve;
+use aujar_math::tex;
 use gpui::{
     AnyElement, App, Bounds, Corners, Hsla, IntoElement, ParentElement, Pixels, Point, RenderImage,
     Rgba, Styled, Window, canvas, div, point, px, size,
@@ -55,7 +55,7 @@ fn laid(text: &str, display: bool) -> Option<Rc<Piece>> {
     }
 
     let piece = (text.len() <= LONGEST)
-        .then(|| layout::whole(&parse::parse(text), display))
+        .then(|| layout::whole(&tex::parse(text), display))
         .flatten()
         .filter(|piece| piece.wide > 0. && piece.wide.is_finite())
         .map(Rc::new);

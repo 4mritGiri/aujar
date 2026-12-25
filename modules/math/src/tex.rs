@@ -6,7 +6,7 @@ const DEEPEST: u8 = 60;
 
 /// What a symbol is to its neighbours, which decides the space between them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Class {
+pub enum Class {
     Ord,
     Op,
     Bin,
@@ -18,7 +18,7 @@ pub(super) enum Class {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Face {
+pub enum Face {
     Main,
     Bold,
     /// Words in italics.
@@ -35,16 +35,16 @@ pub(super) enum Face {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Over {
+pub enum Over {
     Line,
     Brace,
     Arrow,
 }
 
-pub(super) type Row = Vec<Node>;
+pub type Row = Vec<Node>;
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum Node {
+pub enum Node {
     Sign(char, Face, Class),
     /// A sign crossed out.
     Not(char),
@@ -113,7 +113,7 @@ pub(super) enum Node {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Columns {
+pub enum Columns {
     /// `l`, `c`, `r` for each; the last goes on.
     Set(String),
     /// Right and left in turns, without room between the two.
@@ -402,7 +402,7 @@ enum Until {
 }
 
 /// The whole formula.
-pub(super) fn parse(text: &str) -> Row {
+pub fn parse(text: &str) -> Row {
     let mut reader = Reader {
         rest: text.trim(),
         depth: 0,

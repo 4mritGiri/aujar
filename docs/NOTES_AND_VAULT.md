@@ -382,22 +382,49 @@ this folder.
 
 #### Notes on your phone
 
-<https://4mritgiri.github.io/aujar/phone/> shows the notes of the sync folder on a phone. It is a web page,
-with nothing to install; *Add to Home screen* makes it look like an app, and it then also opens
-without a connection.
+The notes come to a phone in two ways. Both are the same app inside, and neither has a server:
 
-1. Bring the folder `Aujar Sync` to the phone, for example with Syncthing. The page cannot open the
-   app of a cloud by itself: the files have to be on the phone
-2. Open the page, choose that folder and type the **sync password**
+- **The Android app** (Android 8 or later). `just android` makes `target/android/aujar-notes-<version>.apk`,
+  which is opened on the phone to install it. It has no permission for the internet, so it cannot send your
+  notes anywhere
+- **The web page** <https://4mritgiri.github.io/aujar/phone/>, with nothing to install; *Add to Home screen*
+  makes it look like an app, and it then also opens without a connection. On Android, Chrome or another
+  browser that lets a page open a folder is needed. An **iPhone or iPad** can only read the sync folder this
+  way, as Safari does not let a page write into one
 
-- You can search, read, write, tick, move and delete notes, and add pictures from the camera. They go to
-  the other computers through the folder, encrypted as from a computer
-- *Stay signed in on this phone* keeps the key in the browser. Without it, the password is asked each time
-- Databases and boards can be looked at, not changed. Formulas stand as they were typed, and sums
-  have no answers there. There are no reminders, and the vault is not on the phone
-- **Android**: Chrome, or another browser that lets a page open a folder. **iPhone and iPad**: only
-  reading, as Safari does not let a page write into a folder
-- The page has no server and may not talk to any: everything happens on the phone
+Begin in one of two ways:
+
+- **With your computers**: bring the folder `Aujar Sync` to the phone, for example with Syncthing, choose it, and
+  type the **sync password** or scan the code from *Settings › Sync › Show Code*. The app of a cloud can only
+  be used when it lets other apps open its folders
+- **On this phone only**: no computer is needed. *More › Connect your computers* later puts these notes together with
+  those in a sync folder. Until then nothing else has them: use *Save all notes* now and then
+
+What you can do there:
+
+- **Documents**: write in blocks. `# `, `- `, `[] ` and the like work while typing, `/` offers everything, and the bar over
+  the keyboard has bold, lists, links, order and undo. Tables with sums, equations, graphs, code, callouts, pictures
+  from the camera, drawings, comments, headings, find and replace, and the whole text as Markdown
+- **Sums**: as on the computer; a line that ends with `=` offers its answer
+- **Databases**: tables, boards (hold a card to drag it) and galleries, with fields, choices, filters, order and groups
+- **Boards**: shapes, arrows that stay with their shapes, pen, eraser, sticky notes, frames, pictures, Mermaid; two
+  fingers move and zoom
+- **Everything else**: folders, templates, labels, colors, pins, locks, search, archive, Trash, earlier versions, import
+  (Markdown, Word, CSV) and export
+- **Reminders**, also repeated ones. The Android app shows them while it is closed, with *Done* and *In 1 hour*. The
+  web page shows them only while it is open
+- In the Android app you can also share text to it, and hold its icon for a new note
+
+Not on the phone: the vault, the map of links, the stash, the picture editor and import from Google Keep. *Stay
+signed in on this phone* keeps the key there; without it the password is asked each time.
+
+Android takes an update of the app only when it is signed with the same key as before. Without a key of your own,
+`just android` uses the debug key of your computer. To make and use your own, and keep a copy of it safe:
+
+```sh
+keytool -genkeypair -keystore ~/aujar.keystore -alias aujar -keyalg RSA -keysize 4096 -validity 10000
+AUJAR_KEYSTORE=~/aujar.keystore AUJAR_KEY_ALIAS=aujar AUJAR_KEYSTORE_PASS=... just android
+```
 
 #### The vault too
 

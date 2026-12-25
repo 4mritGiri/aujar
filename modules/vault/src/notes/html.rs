@@ -6,6 +6,7 @@ use super::{
     blocks::{self, Block, Kind},
     board::{Board, Shot, Tint},
     database::Database,
+    shape::Align,
 };
 use std::fmt::Write as _;
 
@@ -222,18 +223,44 @@ fn link(text: &str) -> Option<(&str, &str, &str)> {
         .then_some((words, address, after))
 }
 
-fn table(rows: &[Vec<String>], header: bool) -> String {
+/// The class for where something stands; none when it is as usual.
+fn side(align: Align) -> &'static str {
+    match align {
+        Align::Auto => "",
+        Align::Left => " class=\"left\"",
+        Align::Center => " class=\"center\"",
+        Align::Right => " class=\"right\"",
+    }
+}
+
+fn table(block: &Block) -> String {
+    let shape = &block.shape;
     let mut out = String::from("<div class=\"table\"><table>");
 
-    for (at, row) in rows.iter().enumerate() {
-        let tag = if at == 0 && header { "th" } else { "td" };
-
+    for (at, row) in block.rows.iter().enumerate() {
         out.push_str("<tr>");
 
-        for cell in row {
+        for (column, cell) in row.iter().enumerate() {
+            let header = (at == 0 && !shape.no_header) || (column == 0 && shape.side);
+            let tag = if header { "th" } else { "td" };
+            let mut span = String::new();
+
+            if let Some(merged) = block.merged_at(at, column) {
+                // The first of them has the words.
+                if (merged.row, merged.column) != (at, column) {
+                    continue;
+                }
+
+                span = format!(
+                    " rowspan=\"{}\" colspan=\"{}\"",
+                    merged.rows, merged.columns
+                );
+            }
+
             let _ = write!(
                 out,
-                "<{tag}>{}</{tag}>",
+                "<{tag}{}{span} data-cell=\"{at} {column}\">{}</{tag}>",
+                side(shape.aligns.get(column).copied().unwrap_or_default()),
                 inline(&cell.replace("<br>", "\n"))
             );
         }
@@ -244,7 +271,8 @@ fn table(rows: &[Vec<String>], header: bool) -> String {
     out + "</table></div>"
 }
 
-fn block(block: &Block, number: Option<u32>, task: &mut usize) -> String {
+/// One block. `number` is that of a list item, and `task` counts the to-dos.
+pub fn block(block: &Block, number: Option<u32>, task: &mut usize) -> String {
     let words = || inline(&block.text);
     let indent = match block.indent {
         0 => String::new(),
@@ -283,7 +311,7 @@ fn block(block: &Block, number: Option<u32>, task: &mut usize) -> String {
         ),
         Kind::Code(_) => format!("<pre><code>{}</code></pre>", escape(&block.text)),
         Kind::Math => format!("<pre class=\"math\">{}</pre>", escape(&block.text)),
-        Kind::Table => table(&block.rows, !block.shape.no_header),
+        Kind::Table => table(block),
         Kind::Rule => "<hr>".to_owned(),
         Kind::File {
             picture: true,
@@ -295,7 +323,17 @@ fn block(block: &Block, number: Option<u32>, task: &mut usize) -> String {
                 format!("<figcaption>{}</figcaption>", escape(&block.text))
             };
 
-            format!("<figure>{}{caption}</figure>", picture(path, &block.text))
+            // How much of the page it takes: the page sees to that.
+            let share = match block.shape.share {
+                0 => String::new(),
+                share => format!(" data-share=\"{}\"", share.min(100)),
+            };
+
+            format!(
+                "<figure{}{share}>{}{caption}</figure>",
+                side(block.shape.align),
+                picture(path, &block.text)
+            )
         }
         Kind::File { path, .. } => format!(
             "<p><a data-open=\"{}\">{}</a></p>",
@@ -511,7 +549,7 @@ mod tests {
         });
 
         assert!(
-            out.contains("<th>Name</th>") && out.contains("<td>120</td>"),
+            out.contains(">Name</th>") && out.contains(">120</td>"),
             "{out}"
         );
     }

@@ -72,6 +72,7 @@ the current target's machine-readable feature support report.
 | CLI (`aujar`) | ✅ | `ping`, `health`, `windows`, `modules`, `search`, `run`, `launcher`, `events`, `color`, `text`, `snip`, `doctor`, `shortcut`, `rename`, `daemon`, `autostart` |
 | Settings app | 📅 | v0.4+; GPUI (proposed, [ADR 0002](adr/0002-ui-framework-gpui.md)) |
 | Launcher UI | 🚧 spike in `apps/aujar-ui` (official `gpui` 0.3.0 from crates.io): window + daemon events, search field with selection, undo and IME (composed text), launch; cross-desktop checklist still open | See [UI_SPIKE](UI_SPIKE.md), [UI_UX](UI_UX.md) |
+| Notes on phones | ✅ `apps/aujar-phone`: one page (wasm), online and as an Android app without Gradle (`just android`); not yet tried on many phones | [Guide](NOTES_AND_VAULT.md#notes-on-your-phone) |
 | Tray / status indicator | 📅 | StatusNotifierItem |
 | IPC event stream (daemon → UI) | ✅ | `Subscribe`, `Launcher` show/hide/toggle, `Shutdown`; see [IPC](IPC.md) |
 | GPU renderer selection / software fallback | 📅 | Part of the UI spike |

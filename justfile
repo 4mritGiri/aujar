@@ -228,6 +228,11 @@ packages: release
 phone out="target/phone-page":
     ./scripts/build-phone.sh {{out}}
 
+# The notes as an Android app in target/android. Needs also the Android SDK (platform 35, build-tools 35.0.0)
+# and a JDK; signed with the debug key unless AUJAR_KEYSTORE is set, see docs/NOTES_AND_VAULT.md.
+android out="target/android":
+    ./scripts/build-android.sh {{out}}
+
 # The browser extension as a file to hand in at Mozilla, see integrations/browser/store/README.md.
 extension out="target/extension":
     cargo run --locked -p aujar-launcher-app --bin aujar -- browser extension {{out}}/browser-extension

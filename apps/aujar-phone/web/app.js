@@ -1,601 +1,397 @@
-// The page: the list, a note, writing. What notes are, and how they sync, is in `notes.js`, made
-// from Rust; the text of a note comes from there as HTML in which nothing of the note is a tag.
+// The page: where one is, the lists, a note and the settings. What notes are, and how they sync, is in
+// `notes.js`, made from Rust.
 
-import init, {Notes} from './notes.js';
-import {Files, Folder, NAME, canRead, canWrite} from './folder.js';
-import * as kept from './kept.js';
+import init from './notes.js';
+import * as board from './board.js';
+import * as data from './data.js';
+import * as doc from './doc.js';
+import * as native from './native.js';
+import * as pad from './pad.js';
+import * as remind from './remind.js';
+import {begin, connect, phoneName, pickAgain, signOut} from './start.js';
+import {act, app, bytesOf, changed, dark, forgetStamp, keepFile, noteOf, now, pickFiles, setPrefs, showPicture, sync,
+    writable} from './store.js';
+import {ask, askFor, button, chip, choose, closeTop, dot, field, icon, make, round, say, sheet, titled, when}
+    from './ui.js';
 
 const main = document.getElementById('main');
-const says = document.getElementById('says');
-const now = () => Math.floor(Date.now() / 1000);
-const dark = matchMedia('(prefers-color-scheme: dark)');
-
-let notes = null;
-let folder = null;
-let shown = {view: 'list'};
-// What the list is of.
-const list = {kept: 'notes', folder: '', query: '', from: 0};
-
-// ---- Making things ---------------------------------------------------------------------------
-
-const ICONS = {
-    back: 'M15 5l-7 7 7 7',
-    plus: 'M12 5v14M5 12h14',
-    pin: 'M9 4h6l-1 6 3 3H7l3-3zM12 13v7',
-    pen: 'M4 20l1-4L16 5l3 3L8 19z',
-    more: 'M5 12h.01M12 12h.01M19 12h.01',
-    sync: 'M4 11a8 8 0 0 1 14-4l2 2M20 5v4h-4M20 13a8 8 0 0 1-14 4l-2-2M4 19v-4h4',
-    lock: 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3',
-    trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',
-    archive: 'M4 5h16v4H4zM6 9v10h12V9M10 13h4',
-    task: 'M4 6h5v5H4zM5 16l2 2 4-4M13 8h7M14 17h6',
-    list: 'M9 6h11M9 12h11M9 18h11M5 6h.01M5 12h.01M5 18h.01',
-    bold: 'M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z',
-    heading: 'M6 5v14M18 5v14M6 12h12',
-    picture: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h.01',
-    out: 'M14 5h5v14h-5M10 8l-4 4 4 4M6 12h9',
-    notes: 'M6 4h12v16H6zM9 9h6M9 13h6',
-    folder: 'M3 6h6l2 2h10v11H3z',
-};
-
-function icon(name) {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('class', 'i');
-    svg.setAttribute('aria-hidden', 'true');
-    path.setAttribute('d', ICONS[name]);
-    svg.append(path);
-    return svg;
-}
-
-function make(tag, name = '', ...children) {
-    const made = document.createElement(tag);
-
-    if (name)
-        made.className = name;
-
-    made.append(...children.filter(child => child !== null && child !== undefined));
-    return made;
-}
-
-function button(name, children, act) {
-    const made = make('button', name, ...[children].flat());
-
-    made.type = 'button';
-    made.addEventListener('click', act);
-    return made;
-}
-
-function round(name, label, act, on = false) {
-    const made = button(`round${on ? ' on' : ''}`, icon(name), act);
-
-    made.setAttribute('aria-label', label);
-    return made;
-}
-
-let saying = 0;
-
-function say(text, verb = '', act = null) {
-    clearTimeout(saying);
-    says.replaceChildren(make('span', '', text));
-
-    if (act) {
-        says.append(button('', verb, () => {
-            says.replaceChildren();
-            act();
-        }));
-    }
-
-    saying = setTimeout(() => says.replaceChildren(), act ? 7000 : 4000);
-}
-
-// A question over the page; `true` for yes.
-function ask(title, about, verb, loss = false) {
-    return new Promise(done => {
-        const box = make('dialog', '', make('h2', '', title), make('p', '', about));
-        const answer = yes => () => {
-            box.close();
-            done(yes);
-        };
-
-        box.append(make('div', 'acts', button('', 'Cancel', answer(false)),
-            button(loss ? 'loss' : 'on', verb, answer(true))));
-        box.addEventListener('close', () => {
-            box.remove();
-            done(false);
-        });
-        document.body.append(box);
-        box.showModal();
-    });
-}
-
-// A choice of things to do.
-function menu(...rows) {
-    const box = make('dialog');
-
-    for (const [name, text, act] of rows.filter(Boolean)) {
-        box.append(button('pick', [icon(name), text], () => {
-            box.close();
-            act();
-        }));
-    }
-
-    box.addEventListener('click', event => event.target === box && box.close());
-    box.addEventListener('close', () => box.remove());
-    document.body.append(box);
-    box.showModal();
-}
-
-// ---- Syncing -----------------------------------------------------------------------------------
-
-let running = null;
-let stamp = '';
-// Changed here and not in the folder yet.
-let waiting = false;
-let state = '';
-
-async function keepCopy() {
-    await kept.put('copy', notes.keep());
-    await kept.put('waiting', waiting);
-}
-
-async function syncOnce() {
-    if (!folder || !notes || !await folder.allowed())
-        return false;
-
-    // From before anything is read: what a computer writes meanwhile is seen the next time.
-    const seen = await folder.stamp(notes.device());
-
-    if (seen === stamp && !waiting)
-        return false;
-
-    const from = notes;
-
-    from.lookAgain();
-
-    for (const name of await folder.names('devices')) {
-        const bytes = await folder.read(`devices/${name}`);
-
-        if (bytes)
-            from.handOver(`devices/${name}`, bytes);
-    }
-
-    const asked = new Set();
-
-    for (;;) {
-        const wanted = from.takeIn(false).filter(path => !asked.has(path));
-
-        // The rest has not arrived in the folder yet.
-        if (!wanted.length)
-            break;
-
-        for (const [at, path] of wanted.entries()) {
-            asked.add(path);
-
-            if (at % 25 === 24)
-                tell(`Reading ${at + 1} of ${wanted.length}\u2026`);
-
-            const bytes = await folder.read(path);
-
-            if (bytes)
-                from.handOver(path, bytes);
-        }
-    }
-
-    // What is typed from here on waits for the next round.
-    waiting = false;
-    from.takeIn(true);
-    // First on the phone: if writing stops half way, nothing is lost.
-    await kept.put('copy', from.keep());
-
-    if (folder.writes) {
-        const out = from.outgoing(await folder.names('objects'), now());
-
-        for (let at = 0; at < out.length; at += 2)
-            await folder.write(out[at], out[at + 1]);
-
-        from.sent();
-    }
-
-    if (from === notes)
-        await keepCopy();
-
-    stamp = seen;
-    return true;
-}
-
-// One round after the other.
-function sync() {
-    running ??= syncOnce().then(changed => {
-        state = folder ? '' : 'away';
-
-        if (changed)
-            refresh();
-    }, error => {
-        console.error(error);
-        waiting = true;
-        state = 'failed';
-        say(`Not synced: ${error.message}`, 'Try again', sync);
-    }).finally(() => {
-        running = null;
-        tell('');
-    });
-
-    return running;
-}
-
-function tell(text) {
-    const line = document.getElementById('state');
-
-    if (line)
-        line.textContent = text;
-}
-
-let later = 0;
-
-// Something was changed here.
-async function changed() {
-    waiting = true;
-    clearTimeout(later);
-    later = setTimeout(sync, 1500);
-    await keepCopy();
-}
-
-// ---- Starting ----------------------------------------------------------------------------------
-
-function start(problem = '') {
-    const error = make('p', 'bad', problem);
-    const screen = make('div', 'start', Object.assign(make('img'), {src: 'icon.png', alt: ''}),
-        make('h1', '', 'Aujar Notes'));
-
-    if (folder) {
-        screen.append(...signIn(error));
-        main.replaceChildren(screen);
-        return;
-    }
-
-    screen.append(make('p', '', `Choose the folder your computers sync through: the one with \u201c${NAME}\u201d ` +
-        'in it. It has to be on this phone, for example with Syncthing.'), error);
-
-    if (canWrite()) {
-        screen.append(button('big', 'Choose Folder', async () => {
-            try {
-                const chosen = await Folder.of(await showDirectoryPicker({mode: 'readwrite'}));
-
-                chosen ? await use(chosen) : error.replaceChildren(missing);
-            } catch (fault) {
-                if (fault.name !== 'AbortError')
-                    error.textContent = fault.message;
-            }
-        }));
-    } else if (canRead()) {
-        const field = Object.assign(make('input'), {type: 'file', webkitdirectory: true, hidden: true});
-
-        field.addEventListener('change', () => {
-            const chosen = Files.of(field.files);
-
-            chosen ? use(chosen) : error.replaceChildren(missing);
-        });
-        screen.append(field, button('big', 'Choose Folder', () => field.click()),
-            make('p', '', 'This browser can only read folders. To write here too, use Chrome on Android.'));
-    } else {
-        screen.append(make('p', 'bad', 'This browser cannot open folders. Use Chrome on Android, or ' +
-            'Safari on an iPhone or iPad with a current system.'));
-    }
-
-    screen.append(make('p', 'dim', 'Everything stays on this phone: the page has no server and cannot ' +
-        'send your notes anywhere.'));
-    main.replaceChildren(screen);
-}
-
-const missing = `There is no \u201c${NAME}\u201d in that folder. Turn sync on in Aujar on a computer first ` +
-    '(Settings \u203a Sync), and wait until the folder has arrived here.';
-
-let keyFile = null;
-
-async function use(chosen) {
-    folder = chosen;
-    keyFile = await folder.read('key');
-    start();
-}
-
-function signIn(error) {
-    const field = Object.assign(make('input', 'field'), {type: 'password', autocomplete: 'off',
-        placeholder: 'Sync password'});
-    const stay = Object.assign(make('input'), {type: 'checkbox'});
-    const go = button('big', 'Open', () => form.requestSubmit());
-    const form = make('form', 'start', make('p', '', 'The password you chose in Settings \u203a Sync on your ' +
-        'computer. It is not the vault\u2019s master password.'), field, error,
-    make('label', 'tick', stay, make('span', '', 'Stay signed in on this phone',
-        make('br'), make('span', 'dim', 'Only when nobody else can unlock it'))), go);
-
-    form.style.padding = '0';
-    field.setAttribute('aria-label', 'Sync password or code');
-    form.addEventListener('submit', async event => {
-        event.preventDefault();
-
-        if (!field.value || go.disabled)
-            return;
-
-        go.disabled = true;
-        go.textContent = 'Opening\u2026';
-        error.textContent = '';
-
-        // While this is a tap: later the browser would refuse to ask.
-        const allowed = folder?.allow().catch(() => false);
-
-        // Deriving the key keeps the page busy: first let it say so.
-        await new Promise(done => setTimeout(done, 60));
-
-        try {
-            const opened = new Notes(keyFile, field.value, phoneName(), await kept.get('copy'));
-
-            if (stay.checked)
-                await kept.putKey(opened.key());
-            else
-                await kept.drop('key');
-
-            await allowed;
-            await enter(opened);
-        } catch (fault) {
-            error.textContent = fault.message;
-            go.disabled = false;
-            go.textContent = 'Open';
-            field.select();
-        }
-    });
-
-    const rows = [form];
-
-    if ('BarcodeDetector' in window && navigator.mediaDevices) {
-        rows.push(button('plain', 'Scan a computer\u2019s QR code instead', () => scan(code => {
-            field.value = code;
-            form.requestSubmit();
-        })));
-    }
-
-    rows.push(button('plain', 'Another folder', async () => {
-        if (await kept.get('waiting') && !await ask('Use another folder?', 'Some of what you wrote on this ' +
-            'phone is not in the sync folder yet, and would be lost.', 'Use Another', true))
-            return;
-
-        folder = null;
-        start();
-    }));
-    return rows;
-}
-
-// The code of Settings › Sync › Show Code on a computer.
-async function scan(found) {
-    const video = Object.assign(make('video'), {playsInline: true, muted: true});
-    const box = make('dialog', '', make('h2', '', 'Scan the code'), make('p', '',
-        'On the computer: Settings \u203a Sync \u203a Show Code.'), video,
-    make('div', 'acts', button('', 'Cancel', () => box.close())));
-    let stream = null;
-
-    box.addEventListener('close', () => {
-        stream?.getTracks().forEach(track => track.stop());
-        stream = null;
-        box.remove();
-    });
-    document.body.append(box);
-    box.showModal();
-
-    try {
-        stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment'}});
-
-        if (!box.open) {
-            stream.getTracks().forEach(track => track.stop());
-            return;
-        }
-
-        video.srcObject = stream;
-        await video.play();
-
-        const detector = new BarcodeDetector({formats: ['qr_code']});
-
-        while (stream) {
-            const [code] = await detector.detect(video);
-
-            if (code?.rawValue.toUpperCase().startsWith('AUJAR-SYNC:')) {
-                box.close();
-                found(code.rawValue);
-                return;
-            }
-
-            await new Promise(done => setTimeout(done, 200));
-        }
-    } catch (fault) {
-        if (box.open) {
-            box.close();
-            say(`No camera: ${fault.message}`);
-        }
-    }
-}
-
-function phoneName() {
-    const agent = navigator.userAgent;
-
-    return /iPhone/.test(agent) ? 'iPhone' : /iPad/.test(agent) ? 'iPad'
-        : /Android/.test(agent) ? 'Android phone' : 'Web page';
-}
-
-async function enter(opened) {
-    notes = opened;
-    waiting = await kept.get('waiting') ?? false;
-    await kept.put('keyFile', keyFile);
-
-    if (folder?.root)
-        await kept.put('folder', folder.root);
-
-    history.replaceState({view: 'list'}, '');
-    show({view: 'list'});
-    // The browser may not throw the copy away to make room.
-    navigator.storage?.persist?.();
-    stamp = '';
-    await sync();
-}
-
-async function begin() {
-    await init();
-    keyFile = await kept.get('keyFile') ?? null;
-
-    const handle = await kept.get('folder');
-
-    if (handle)
-        folder = new Folder(handle);
-
-    if (!keyFile) {
-        folder = null;
-        start();
-        return;
-    }
-
-    const key = await kept.getKey();
-
-    if (key) {
-        try {
-            await enter(Notes.again(keyFile, key, phoneName(), await kept.get('copy')));
-            return;
-        } catch (fault) {
-            console.error(fault);
-        }
-    }
-
-    // Read-only browsers do not keep the folder: the copy opens without it.
-    main.replaceChildren(make('div', 'start', Object.assign(make('img'), {src: 'icon.png', alt: ''}),
-        make('h1', '', 'Aujar Notes'), ...signIn(make('p', 'bad', ''))));
-}
-
-// ---- The list ----------------------------------------------------------------------------------
-
+const HOME = {view: 'home', folder: ''};
 const ROWS = 60;
 
-function row(note) {
-    const title = make('b', '', make('span', '', note.title));
-    const facts = [note.folder, ...note.labels.map(label => `#${label}`)];
+let shown = HOME;
+let query = '';
+let from = 0;
 
-    if (note.pinned)
-        title.append(icon('pin'));
+app.name = phoneName();
 
-    if (note.locked)
-        title.append(icon('lock'));
+// ---- Going about -------------------------------------------------------------------------------
+
+// The note that was just made: when nothing was written into it, it goes again.
+let made = null;
+
+function show(to) {
+    doc.leave();
+    board.leave();
+    titleDone();
+
+    const left = made && made !== to.id && noteOf(made);
+
+    if (left && !left.title && ['', '- [ ]'].includes(left.text.trim()) && !left.tasks.length && !left.sketch
+        && !left.remind)
+        act({do: 'remove', id: made});
+
+    if (made !== to.id)
+        made = null;
+
+    shown = to;
+    document.body.dataset.view = to.view;
+    document.body.style.removeProperty('--tint');
+
+    ({home: showFolder, list: showList, note: showNote, settings: showSettings}[to.view] ?? showFolder)(to);
+}
+
+function go(to) {
+    history.replaceState({...history.state, top: scrollY}, '');
+    history.pushState(to, '');
+    query = '';
+    from = 0;
+    show(to);
+    scrollTo(0, 0);
+}
+
+app.go = go;
+app.replace = to => {
+    history.replaceState(to, '');
+    shown = to;
+};
+
+const back = () => history.length > 1 && shown.view !== 'home' ? history.back() : go(HOME);
+
+// Something arrived. What someone writes in stays as it is.
+app.refresh = () => {
+    if (!app.notes)
+        return;
+
+    const typing = document.activeElement?.matches('input:not([type=checkbox]), textarea');
+
+    if (shown.view === 'note') {
+        if (doc.isWriting() || typing || document.querySelector('dialog[open]'))
+            return;
+
+        if (board.isOpen() && !board.renew())
+            return;
+
+        show(shown);
+    } else if (typing) {
+        document.getElementById('rows')?.replaceChildren(...rowsOf(shown));
+    } else {
+        show(shown);
+    }
+};
+
+app.flush = () => {
+    doc.save();
+    board.save();
+    titleDone();
+};
+
+addEventListener('popstate', event => {
+    if (!app.notes)
+        return;
+
+    const to = event.state ?? HOME;
+
+    query = '';
+    show(to);
+    scrollTo(0, to.top ?? 0);
+});
+
+// The back button of the app; whether there was somewhere to go.
+window.aujarBack = () => {
+    if (closeTop())
+        return true;
+
+    if (doc.isWriting()) {
+        doc.done();
+        return true;
+    }
+
+    if (!app.notes || shown.view === 'home' && !shown.folder)
+        return false;
+
+    history.back();
+    return true;
+};
+
+// ---- The bottom --------------------------------------------------------------------------------
+
+function nav(on) {
+    const due = JSON.parse(app.notes.list(JSON.stringify({place: 'notes', deep: true, only: 'reminders'})))
+        .filter(note => note.rang).length;
+    const tab = (name, text, to, count = 0) => {
+        const made = button(`tab${on === text ? ' on' : ''}`, [icon(name), make('span', '', text),
+            count ? make('em', '', String(count)) : null], () => {
+            if (on !== text)
+                go(to);
+        });
+
+        if (on === text)
+            made.setAttribute('aria-current', 'page');
+
+        return made;
+    };
+
+    return make('nav', '', tab('home', 'Home', HOME), tab('notes', 'All', {view: 'list', place: 'notes'}),
+        tab('bell', 'Reminders', {view: 'list', place: 'notes', only: 'reminders'}, due),
+        tab('settings', 'More', {view: 'settings'}));
+}
+
+function plus(folder = '') {
+    if (!writable())
+        return null;
+
+    const made = button('add', icon('plus'), () => create(folder));
+
+    made.setAttribute('aria-label', 'New');
+    return made;
+}
+
+// ---- Making things -----------------------------------------------------------------------------
+
+app.make = note => {
+    const id = act({do: 'add', note});
+
+    if (id) {
+        made = id;
+        go({view: 'note', id, fresh: true});
+    }
+
+    return id;
+};
+
+function create(folder) {
+    const kind = (name, text, kind, more = {}) => [name, text, () => app.make({kind, folder, ...more})];
+    const templates = JSON.parse(app.notes.list(JSON.stringify({place: 'notes', folder: 'Templates', deep: true})));
+
+    titled(folder ? `New in ${folder.split('/').at(-1)}` : 'New',
+        kind('notes', 'Note', 'document'),
+        ['task', 'Checklist', () => app.make({kind: 'document', folder, text: '- [ ] '})],
+        kind('table', 'Database', 'database'), kind('draw', 'Board', 'board'),
+        ['picture', 'Photo', async () => {
+            const files = await pickFiles('image/*', true);
+            const names = [];
+
+            for (const file of files)
+                names.push(await keepFile(file));
+
+            const text = names.filter(Boolean).map(name => `![](${name})`).join('\n\n');
+
+            if (text)
+                app.make({kind: 'document', folder, text});
+        }],
+        ['folder', 'Folder', async () => {
+            const name = (await askFor('New folder'))?.replaceAll('/', ' ').trim();
+
+            if (name) {
+                act({do: 'addFolder', folder: folder ? `${folder}/${name}` : name});
+                app.refresh();
+            }
+        }],
+        templates.length > 0 && ['copy', 'From a template', () => titled('Templates', ...templates.map(note =>
+            ['notes', note.title, () => {
+                const old = noteOf(note.id);
+                const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+
+                app.make({kind: old.kind.toLowerCase(), folder, labels: old.labels, color: old.colorName,
+                    checks: old.tasks, title: old.title.replaceAll('{{date}}', today),
+                    text: old.text.replaceAll('{{date}}', today)});
+            }]))],
+        ['open', 'Import files', () => importFiles(folder)]);
+}
+
+async function importFiles(folder) {
+    const files = await pickFiles('', true);
+    let count = 0;
+
+    for (const file of files) {
+        try {
+            app.notes.takeFile(file.name, new Uint8Array(await file.arrayBuffer()), folder, now());
+            count += 1;
+        } catch (fault) {
+            say(`${file.name}: ${fault.message}`);
+        }
+    }
+
+    if (count) {
+        changed();
+        app.refresh();
+        say(count === 1 ? 'Imported' : `${count} files imported`);
+    }
+}
+
+// ---- Lists -------------------------------------------------------------------------------------
+
+const KINDS = {Document: 'notes', Markdown: 'code', Database: 'table', Board: 'draw'};
+
+function row(note, picked) {
+    const facts = [note.repeats || note.remind ? `\u23f0 ${when(note.remind, true)}` : '', when(note.updated),
+        note.folder !== shown.folder && note.folder, ...note.labels.map(label => `#${label}`)];
+    const title = make('b', '', icon(KINDS[note.kind]), make('span', '', note.title));
+
+    for (const [on, name] of [[note.rang, 'bell'], [note.pinned, 'pin'], [note.locked, 'lock'], [note.comments, 'comment']]) {
+        if (on)
+            title.append(icon(name));
+    }
 
     if (note.checks[1])
         facts.unshift(`${note.checks[0]} of ${note.checks[1]} done`);
 
-    const made = button('row', [title, note.about ? make('p', '', note.about) : null,
-        make('small', '', [when(note.updated), ...facts].filter(Boolean).join(' \u00b7 '))]
-        .filter(Boolean), () => go({view: 'note', id: note.id}));
+    const image = note.picture && Object.assign(make('img', 'thumb'), {alt: '', loading: 'lazy'});
+    const made = button(`row${picked?.has(note.id) ? ' chosen' : ''}`, [make('div', 'grow', title,
+        note.about ? make('p', '', note.about) : null,
+        make('small', '', facts.filter(Boolean).join(' \u00b7 '))), image].filter(Boolean), () => {
+        if (picking)
+            pickOne(note.id);
+        else
+            go({view: 'note', id: note.id});
+    });
+
+    if (image) {
+        image.dataset.file = note.picture;
+        showPicture(image);
+    }
 
     if (note.color)
         made.style.setProperty('--tint', note.color);
 
+    hold(made, () => {
+        if (picking)
+            pickOne(note.id);
+        else
+            noteMenu(note.id, true);
+    });
     return made;
 }
 
-function when(seconds) {
-    const date = new Date(seconds * 1000);
-    const day = {day: 'numeric', month: 'short'};
-
-    if (!seconds)
-        return '';
-
-    if (date.toDateString() === new Date().toDateString())
-        return date.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
-
-    return date.toLocaleDateString([], date.getFullYear() === new Date().getFullYear() ? day
-        : {...day, year: 'numeric'});
+// Held down, or clicked with the other button.
+function hold(box, act) {
+    box.addEventListener('contextmenu', event => {
+        event.preventDefault();
+        act();
+    });
 }
 
-const writable = () => !folder || folder.writes;
+const wanted = to => JSON.stringify({place: to.place ?? 'notes', folder: to.folder ?? '', query,
+    deep: to.view === 'list' || Boolean(query), label: to.label ?? '', only: to.only ?? '', order: app.prefs.order});
 
-function rowsOf() {
-    const found = JSON.parse(notes.list(list.kept, list.folder, list.query));
-    const rows = found.slice(0, list.from + ROWS).map(row);
+function rowsOf(to) {
+    const found = JSON.parse(app.notes.list(wanted(to)));
+    const some = found.slice(0, from + ROWS);
+    const rows = [];
 
-    if (!found.length) {
-        rows.push(make('p', 'quiet', list.query ? 'Nothing matches'
-            : list.kept === 'trash' ? 'The Trash is empty' : 'No notes here yet'));
+    if (to.view === 'home' && !query) {
+        const folders = JSON.parse(app.notes.foldersIn(to.folder));
+
+        rows.push(make('div', 'folders', folders.map(folderCard)));
+        rows.push(make('div', app.prefs.cards ? 'cards-of' : '', some.map(note => row(note, picking))));
+
+        if (!folders.length && !found.length)
+            rows.push(make('p', 'quiet', to.folder ? 'Nothing in this folder yet' : 'No notes yet. Tap + to write one'));
+    } else {
+        rows.push(make('div', app.prefs.cards ? 'cards-of' : '', some.map(note => row(note, picking))));
+
+        if (!found.length) {
+            rows.push(make('p', 'quiet', query ? 'Nothing matches' : to.place === 'trash' ? 'The Trash is empty'
+                : to.only ? 'No reminders. Set one with the clock in a note' : 'No notes here yet'));
+        }
     }
 
-    if (found.length > rows.length) {
-        rows.push(button('plain', `Show more (${found.length - rows.length} left)`, () => {
-            list.from += ROWS;
-            box().replaceChildren(...rowsOf());
+    if (found.length > some.length) {
+        rows.push(button('plain', `Show more (${found.length - some.length} left)`, () => {
+            from += ROWS;
+            document.getElementById('rows').replaceChildren(...rowsOf(to));
         }));
     }
 
     return rows;
 }
 
-const box = () => document.getElementById('rows');
+function folderCard(folder) {
+    const made = button('folder', [icon(folder.locked ? 'lock' : 'folder'), make('div', 'grow', make('b', '', folder.name),
+        make('small', '', [`${folder.count}`, folder.newest?.replace(/^([#>\s]|- |\[[ xX]\])+/, '')].filter(Boolean).join(' \u00b7 '))),
+    folder.pinned ? icon('pin') : null].filter(Boolean), () => go({view: 'home', folder: folder.path}));
 
-function showList() {
-    const search = Object.assign(make('input', 'field search'), {type: 'search',
-        placeholder: {notes: 'Search notes', archive: 'Search the archive', trash: 'Search the Trash'}[list.kept],
-        value: list.query});
-    const chips = ['', ...notes.folders()].map(name => {
-        const made = button(`chip${name === list.folder ? ' on' : ''}`, name || 'All', () => {
-            list.folder = name;
-            list.from = 0;
-            showList();
-        });
+    hold(made, () => folderMenu(folder.path));
+    return made;
+}
 
-        made.setAttribute('aria-pressed', name === list.folder);
-        return made;
-    });
-    const rows = make('div', '', ...rowsOf());
-    const line = make('div', 'dim');
+function searchBar(placeholder, to) {
+    const search = field({type: 'search', placeholder, value: query}, 'field search');
 
-    rows.id = 'rows';
-    line.id = 'state';
     search.setAttribute('aria-label', 'Search');
     search.addEventListener('input', () => {
-        list.query = search.value;
-        list.from = 0;
-        rows.replaceChildren(...rowsOf());
+        query = search.value;
+        from = 0;
+        document.getElementById('rows').replaceChildren(...rowsOf(to));
     });
-
-    const top = make('div', 'top', make('div', 'grow', search), round('sync', 'Sync now', async () => {
-        if (!folder || !await folder.allow().catch(() => false)) {
-            pickAgain();
-            return;
-        }
-
-        stamp = '';
-        await sync();
-
-        if (!state)
-            say(folder.writes ? 'Everything is synced' : 'Read again');
-    }), round('more', 'More', () => menu(
-        list.kept !== 'notes' && ['notes', 'Notes', () => turn('notes')],
-        list.kept !== 'archive' && ['archive', 'Archive', () => turn('archive')],
-        list.kept !== 'trash' && ['trash', 'Trash', () => turn('trash')],
-        ['folder', 'Choose the folder again', pickAgain],
-        ['out', 'Sign out', signOut],
-    )));
-
-    main.replaceChildren(...[top, chips.length > 1 ? make('div', 'chips', ...chips) : null, banner(), line, rows,
-        writable() && list.kept === 'notes' ? add() : null].filter(Boolean));
+    return search;
 }
 
-function turn(to) {
-    Object.assign(list, {kept: to, folder: '', from: 0, query: ''});
-    showList();
+function page(top, on, to, ...under) {
+    const rows = make('div', '', rowsOf(to));
+
+    rows.id = 'rows';
+    main.replaceChildren(...[make('div', 'top', top), banner(), Object.assign(make('div', 'dim'), {id: 'state'}), ...under,
+        rows, picking ? pickBar() : to.place === 'trash' ? null : plus(to.folder), picking ? null : nav(on)].filter(Boolean));
 }
 
-function add() {
-    const made = button('add', icon('plus'), () => go({view: 'edit', id: null}));
+const viewButton = () => round('sort', 'View', () => titled('View',
+    ['list', 'List', () => setPrefs({cards: false}).then(app.refresh), app.prefs.cards ? '' : 'on'],
+    ['cards', 'Cards', () => setPrefs({cards: true}).then(app.refresh), app.prefs.cards ? 'on' : ''],
+    ...[['edited', 'Last edited first'], ['created', 'Newest first'], ['title', 'By title']].map(([order, text]) =>
+        ['sort', text, () => setPrefs({order}).then(app.refresh), app.prefs.order === order ? 'on' : '']),
+    ['done', 'Choose several', () => choosing()]));
 
-    made.setAttribute('aria-label', 'New note');
-    return made;
+function showFolder(to) {
+    const {folder} = to;
+    const name = folder.split('/').at(-1);
+
+    if (folder && !app.notes.folders().includes(folder)) {
+        app.replace(HOME);
+        show(HOME);
+        return;
+    }
+
+    page([folder ? round('back', 'Back', back) : null,
+        make('div', 'grow', searchBar(folder ? `Search in ${name}` : 'Search notes', to)), viewButton(),
+        folder ? round('more', 'Folder', () => folderMenu(folder)) : null], 'Home', to,
+    folder ? make('h1', 'title', name) : null);
+}
+
+function showList(to) {
+    const names = {archive: 'the archive', trash: 'the Trash'};
+    const title = to.label ? `#${to.label}` : to.only ? 'Reminders' : {archive: 'Archive', trash: 'Trash'}[to.place];
+    const labels = to.place === 'notes' && !to.only ? app.notes.labels() : [];
+
+    page([title ? round('back', 'Back', back) : null,
+        make('div', 'grow', searchBar(`Search ${names[to.place] ?? 'all notes'}`, to)), viewButton()],
+    to.only ? 'Reminders' : to.place === 'notes' && !to.label ? 'All' : '', to,
+    title ? make('h1', 'title', title) : null,
+    labels.length ? make('div', 'chips', labels.map(label => chip(`#${label}`, () => go(label === to.label
+        ? {view: 'list', place: 'notes'} : {view: 'list', place: 'notes', label}), label === to.label))) : null,
+    to.place === 'trash' && writable() ? make('div', 'note-bar', 'Deleted for good after 7 days. ',
+        chip('Empty the Trash', async () => {
+            if (await ask('Empty the Trash?', 'Everything in it is deleted for good, on your computers too.', 'Delete', true)) {
+                act({do: 'emptyTrash'});
+                app.refresh();
+            }
+        })) : null);
 }
 
 // Why this is not all there could be.
 function banner() {
+    const {folder} = app;
+
     if (!folder)
         return bar('These are your notes as they were the last time.', 'Choose the folder', pickAgain);
 
@@ -608,9 +404,11 @@ function banner() {
         if (!allowed) {
             line.replaceWith(bar('Aujar may not use the sync folder now.', 'Allow', async () => {
                 if (await folder.allow().catch(() => false)) {
-                    stamp = '';
+                    forgetStamp();
                     await sync();
-                    refresh();
+                    app.refresh();
+                } else {
+                    pickAgain();
                 }
             }));
         }
@@ -619,421 +417,573 @@ function banner() {
 }
 
 function bar(text, verb, act) {
-    const line = make('div', 'note-bar', text);
-
-    if (verb)
-        line.append(' ', button('chip on', verb, act));
-
-    return line;
+    return make('div', 'note-bar', text, verb ? [' ', button('chip on', verb, act)] : null);
 }
 
-async function pickAgain() {
-    try {
-        if (canWrite()) {
-            const chosen = await Folder.of(await showDirectoryPicker({mode: 'readwrite'}));
+// ---- Several at once ---------------------------------------------------------------------------
 
-            await take(chosen);
-        } else {
-            const field = Object.assign(make('input'), {type: 'file', webkitdirectory: true});
+let picking = null;
 
-            field.addEventListener('change', () => take(Files.of(field.files)));
-            field.click();
-        }
-    } catch (fault) {
-        if (fault.name !== 'AbortError')
-            say(fault.message);
-    }
+function choosing(...ids) {
+    picking = new Set(ids);
+    app.refresh();
 }
 
-async function take(chosen) {
-    const key = chosen && await chosen.read('key');
+function pickOne(id) {
+    if (!picking.delete(id))
+        picking.add(id);
 
-    if (!key) {
-        say('There is no sync folder in there');
-        return;
-    }
-
-    if (key.length !== keyFile.length || key.some((byte, at) => byte !== keyFile[at])) {
-        say('That is another sync folder. Sign out first to use it');
-        return;
-    }
-
-    folder = chosen;
-
-    if (folder.root)
-        await kept.put('folder', folder.root);
-
-    stamp = '';
-    await sync();
-    refresh();
+    app.refresh();
 }
 
-async function signOut() {
-    const about = waiting ? 'Some of what you wrote here is not in the sync folder yet, and would be lost. '
-        : '';
+function pickBar() {
+    const all = (make, done) => {
+        const count = [...picking].filter(id => act(make(id)) !== null).length;
 
-    if (!await ask('Sign out?', `${about}The copy of your notes is taken off this phone. The sync folder ` +
-        'and your computers keep theirs.', 'Sign Out', true))
+        picking = null;
+        app.refresh();
+        say(`${count} ${done}`);
+    };
+    const some = [...picking];
+    const trash = async to => {
+        const moved = some.filter(id => app.notes.moveTo(id, to, now()));
+
+        picking = null;
+        changed();
+        app.refresh();
+        say(`${moved.length} moved`, 'Undo', () => {
+            moved.forEach(id => app.notes.moveTo(id, shown.place ?? 'notes', now()));
+            changed();
+            app.refresh();
+        });
+    };
+
+    return make('div', 'bar', make('span', 'grow dim', `${picking.size} chosen`),
+        make('div', 'tools', round('folder', 'Move', () => some.length && pickFolder('Move to', '', folder =>
+            all(id => ({do: 'folder', id, folder}), 'moved'))),
+        round('color', 'Color', () => some.length && colors('', color => all(id => ({do: 'color', id, color}), 'colored'))),
+        round('archive', 'Archive', () => some.length && trash('archive')),
+        round('trash', 'Move to Trash', () => some.length && trash('trash'))),
+        round('done', 'Done', () => {
+            picking = null;
+            app.refresh();
+        }, true));
+}
+
+// ---- Folders -----------------------------------------------------------------------------------
+
+// Choose a folder. `not` and what is in it cannot be chosen.
+function pickFolder(title, not, act) {
+    const all = app.notes.folders().filter(folder => !not || folder !== not && !folder.startsWith(`${not}/`));
+
+    titled(title, ['home', 'No folder', () => act('')],
+        ...all.map(folder => ['folder', '\u2003'.repeat(folder.split('/').length - 1) + folder.split('/').at(-1),
+            () => act(folder)]),
+        ['plus', 'New folder', async () => {
+            const name = (await askFor('New folder', '', {placeholder: 'Work, or Work/Trips'}))?.trim();
+
+            if (name)
+                act(name);
+        }]);
+}
+
+function folderMenu(path) {
+    if (!writable())
         return;
 
-    clearTimeout(later);
-    await running;
-    await kept.clear();
-    location.replace(location.pathname);
+    const [name, around] = [path.split('/').at(-1), path.split('/').slice(0, -1).join('/')];
+    const about = JSON.parse(app.notes.foldersIn(around)).find(folder => folder.path === path) ?? {};
+    const under = folder => folder ? `${folder}/${name}` : name;
+    const run = (op, to = null) => {
+        if (act(op) === null)
+            return;
+
+        if (to !== null && shown.folder === path)
+            app.replace({view: 'home', folder: to});
+
+        app.refresh();
+    };
+
+    titled(name,
+        ['pen', 'Rename', async () => {
+            const to = (await askFor('Name', name))?.replaceAll('/', ' ').trim();
+
+            if (to && to !== name) {
+                const whole = around ? `${around}/${to}` : to;
+
+                if (app.notes.folders().includes(whole) && !await ask(`There is a folder \u201c${to}\u201d`,
+                    'What is in both is put together.', 'Put Together'))
+                    return;
+
+                run({do: 'moveFolder', from: path, to: whole}, whole);
+            }
+        }],
+        ['folder', 'Move to', () => pickFolder('Move to', path, to =>
+            run({do: 'moveFolder', from: path, to: under(to)}, under(to)))],
+        ['copy', 'Duplicate', () => run({do: 'copyFolder', from: path, to: `${path} (copy)`})],
+        ['pin', about.pinned ? 'Take off the pin' : 'Pin', () => run({do: 'pinFolder', folder: path, on: !about.pinned})],
+        ['sort', 'Order of its notes', () => choose('Order', [[null, 'As in other folders'], ['edited', 'Last edited first'],
+            ['created', 'Newest first'], ['title', 'By title']], undefined, order => run({do: 'orderFolder', folder: path, order}))],
+        ['lock', about.ownLock ? 'Unlock' : 'Lock', () => run({do: 'lockFolder', folder: path, on: !about.ownLock})],
+        ['trash', 'Delete', async () => {
+            if (await ask(`Delete \u201c${name}\u201d?`, about.count === 1 ? 'The note in it goes to the Trash for 7 days.'
+                : `The ${about.count ?? 0} notes in it go to the Trash for 7 days.`,
+                'Delete', true))
+                run({do: 'trashFolder', folder: path}, around);
+        }, 'loss']);
 }
 
 // ---- A note ------------------------------------------------------------------------------------
 
-let pictures = [];
+const colors = (now, act) => titled('Color', ...data.colors().map(([value, name, hue]) =>
+    [dot(hue), name, () => act(value), value === now ? 'on' : '']));
 
-function forgetPictures() {
-    pictures.forEach(address => URL.revokeObjectURL(address));
-    pictures = [];
+async function setLabels(note) {
+    const text = await askFor('Labels', note.labels.join(', '), {placeholder: 'home, work'});
+
+    if (text !== null) {
+        act({do: 'labels', id: note.id, labels: text.split(',')});
+        app.refresh();
+    }
 }
 
-const TYPES = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
-    svg: 'image/svg+xml', bmp: 'image/bmp', avif: 'image/avif'};
-
-async function address(name, type) {
-    const path = notes.pictureFile(name);
-    const sealed = path && folder && await folder.allowed() && await folder.read(path);
-    const bytes = sealed && notes.picture(name, sealed);
-
-    if (!bytes)
-        return null;
-
-    const made = URL.createObjectURL(new Blob([bytes], {type}));
-
-    pictures.push(made);
-    return made;
-}
-
-function showNote(id) {
-    const text = notes.note(id, dark.matches);
-
-    if (!text) {
-        go({view: 'list'}, true);
+function move(note, to, words) {
+    if (!app.notes.moveTo(note.id, to, now())) {
+        say('It is locked. Unlock it first');
         return;
     }
 
-    const note = JSON.parse(text);
-    const body = make('div', 'text');
-    const editable = writable() && !note.locked;
+    changed();
 
-    // Only tags that `aujar_vault::notes::html` writes: see its tests.
-    body.innerHTML = note.html;
+    if (shown.view === 'note')
+        back();
+    else
+        app.refresh();
 
-    for (const image of body.querySelectorAll('img[data-file]')) {
-        const name = image.dataset.file;
+    say(words, 'Undo', () => {
+        app.notes.moveTo(note.id, note.place, now());
 
-        address(name, TYPES[name.split('.').at(-1).toLowerCase()] ?? 'application/octet-stream').then(found => {
-            if (found)
-                image.src = found;
-            else
-                image.replaceWith(make('span', 'gone', `Picture not here yet${image.alt && `: ${image.alt}`}`));
-        });
-    }
-
-    body.addEventListener('click', async event => {
-        const link = event.target.closest('a');
-
-        if (link?.dataset.note) {
-            const found = notes.find(link.dataset.note);
-
-            found ? go({view: 'note', id: found}) : say('There is no such note');
-        } else if (link?.dataset.open) {
-            const found = await address(link.dataset.open, 'application/octet-stream');
-
-            if (found)
-                Object.assign(make('a'), {href: found, download: link.textContent}).click();
-            else
-                say('This file is not here yet');
-        }
-    });
-
-    const tick = act => event => {
-        // Drawn again from what the note says now.
-        if (!act())
-            say('This note was changed or is locked');
-        else
-            changed();
-
-        event.target.blur();
-        showNote(id);
-    };
-
-    for (const field of body.querySelectorAll('input[data-task]')) {
-        field.disabled = !editable;
-        field.addEventListener('change', tick(() => notes.toggle(id, Number(field.dataset.task), now())));
-    }
-
-    note.tasks.forEach(([words, done], at) => {
-        const field = Object.assign(make('input'), {type: 'checkbox', checked: done, disabled: !editable});
-        const label = make('div');
-
-        label.innerHTML = words;
-        field.addEventListener('change', tick(() => notes.check(id, at, now())));
-        body.append(make('div', 'item', field, label));
-    });
-
-    if (note.board) {
-        const image = make('img', 'board');
-        const made = URL.createObjectURL(new Blob([note.board], {type: 'image/svg+xml'}));
-
-        pictures.push(made);
-        image.src = made;
-        image.alt = 'The board';
-        body.append(image);
-    }
-
-    for (const comment of note.comments) {
-        body.append(make('div', 'remark', comment.about ? make('i', '', `\u201c${comment.about}\u201d`) : null,
-            make('div', '', make('b', '', comment.by ? `${comment.by}: ` : ''), comment.text),
-            ...comment.replies.map(([by, words]) => make('div', '', make('b', '', by ? `${by}: ` : ''), words))));
-    }
-
-    const move = (to, words) => {
-        const from = note.place;
-
-        if (!notes.moveTo(id, to, now()))
-            return;
+        if (note.pinned)
+            app.notes.pin(note.id, true);
 
         changed();
-        history.back();
-        say(words, 'Undo', () => {
-            notes.moveTo(id, from, now());
-
-            if (note.pinned)
-                notes.pin(id, true);
-
-            changed();
-            refresh();
-        });
-    };
-    const top = make('div', 'top', round('back', 'Back', () => history.back()), make('div', 'grow'));
-
-    if (editable && note.place === 'notes') {
-        top.append(round('pin', note.pinned ? 'Take off the pin' : 'Pin', () => {
-            notes.pin(id, !note.pinned);
-            changed();
-            showNote(id);
-        }, note.pinned));
-
-        if (note.text !== null)
-            top.append(round('pen', 'Edit', () => go({view: 'edit', id})));
-    }
-
-    if (editable) {
-        top.append(round('more', 'More', () => menu(
-            note.place !== 'notes' && ['notes', 'Put back into the notes', () => move('notes', 'Put back')],
-            note.place === 'notes' && ['archive', 'Archive', () => move('archive', 'Archived')],
-            note.place !== 'trash' && ['trash', 'Move to Trash', () => move('trash', 'Moved to the Trash')],
-        )));
-    }
-
-    const facts = [note.folder, ...note.labels.map(label => `#${label}`), when(note.updated),
-        note.locked && 'Locked', note.text === null && `${note.kind}: change it on a computer`];
-
-    main.replaceChildren(top, make('h1', 'title', note.title || (note.text === null ? note.heading : '')),
-        make('div', 'dim', facts.filter(Boolean).join(' \u00b7 ')), body);
+        app.refresh();
+    });
 }
 
-// ---- Writing -----------------------------------------------------------------------------------
-
-// What is being written: kept with every pause, so nothing is lost when the phone rings.
-let draft = null;
-
-function saveDraft() {
-    if (!draft)
-        return;
-
-    const [title, text] = [draft.title.value, draft.text.value];
-
-    if (title === draft.was[0] && text === draft.was[1])
-        return;
-
-    if (!draft.id) {
-        if (!title.trim() && !text.trim())
-            return;
-
-        draft.id = notes.add(title, text, list.kept === 'notes' ? list.folder : '', now());
-        // So that going back and forth finds the note, not another new one.
-        if (history.state?.view === 'edit' && !history.state.id)
-            history.replaceState({view: 'edit', id: draft.id}, '');
-    } else if (!notes.write(draft.id, title, draft.before, text, now())) {
-        // A computer changed it while it was open here. Both stay.
-        draft.id = notes.add(`${title} (from this phone)`, text, list.folder, now());
-        say('Changed on a computer meanwhile: yours is kept as a second note');
-    }
-
-    draft.was = [title, text];
-    draft.before = JSON.parse(notes.note(draft.id, false)).text;
+function pin(note) {
+    app.notes.pin(note.id, !note.pinned);
     changed();
+    app.refresh();
 }
 
-let pause = 0;
+async function shareNote(id) {
+    if (!await native.share(noteOf(id).heading, app.notes.plainText(id)))
+        copyNote(id);
+}
 
-function showEdit(id) {
-    const note = id ? JSON.parse(notes.note(id, false) ?? 'null') : {title: '', text: ''};
+async function copyNote(id) {
+    await navigator.clipboard.writeText(app.notes.plainText(id));
+    say('Copied');
+}
 
-    if (!note || note.locked) {
-        history.back();
+const saveNote = id => native.save(...app.notes.file(id)).catch(fault => say(fault.message));
+
+function noteMenu(id, listed = false) {
+    // First what is being typed.
+    app.flush();
+
+    const note = noteOf(id);
+
+    if (!note)
         return;
-    }
 
-    const title = Object.assign(make('input'), {value: note.title, placeholder: 'Title'});
-    const text = Object.assign(make('textarea'), {value: note.text, placeholder: 'Write\u2026'});
-
-    // The field has line ends of its own.
-    draft = {id, title, text, before: note.text, was: [title.value, text.value]};
-
-    for (const field of [title, text]) {
-        field.addEventListener('input', () => {
-            clearTimeout(pause);
-            pause = setTimeout(saveDraft, 1200);
-        });
-    }
-
-    const typed = () => text.dispatchEvent(new Event('input'));
-    // Put `mark` before the lines that are picked.
-    const lines = mark => () => {
-        const from = text.value.lastIndexOf('\n', text.selectionStart - 1) + 1;
-        const end = text.selectionEnd;
-        const picked = text.value.slice(from, end);
-        const all = picked.split('\n').every(line => line.startsWith(mark));
-
-        text.setRangeText(picked.split('\n').map(line => all ? line.slice(mark.length) : mark + line)
-            .join('\n'), from, end, 'end');
-        text.focus();
-        typed();
-    };
-    const bold = () => {
-        const [from, end] = [text.selectionStart, text.selectionEnd];
-
-        text.setRangeText(`**${text.value.slice(from, end)}**`, from, end, 'end');
-
-        if (from === end)
-            text.setSelectionRange(from + 2, from + 2);
-
-        text.focus();
-        typed();
+    const editable = writable() && !note.locked;
+    const there = note.place === 'notes';
+    const run = op => {
+        if (act(op) !== null)
+            app.refresh();
     };
 
-    text.addEventListener('keydown', event => {
-        if (event.key !== 'Enter' || event.isComposing || text.selectionStart !== text.selectionEnd)
+    titled(listed ? note.heading : '',
+        listed && ['done', 'Choose several', () => choosing(id)],
+        editable && listed && there && ['pin', note.pinned ? 'Take off the pin' : 'Pin', () => pin(note)],
+        writable() && there && ['bell', 'Remind me', () => remind.setReminder(note)],
+        editable && ['color', 'Color', () => colors(note.colorName, color => run({do: 'color', id, color}))],
+        editable && ['label', 'Labels', () => setLabels(note)],
+        editable && ['folder', 'Move to', () => pickFolder('Move to', '', folder => run({do: 'folder', id, folder}))],
+        ...listed ? [] : [
+            ...board.menuRows(),
+            note.isText && ['find', editable ? 'Find and replace' : 'Find', () => doc.find(note, editable, app.refresh)],
+            note.isText && ['heading', 'Headings', doc.outline],
+            editable && note.isText && ['task', 'Add a checklist under it', () => {
+                run({do: 'checks', id, checks: [...note.tasks, {text: '', done: false}]});
+                document.querySelector('.checks .line:last-child textarea')?.focus();
+            }],
+            editable && note.isText && ['draw', 'Drawing', () => pad.edit(note, app.refresh)],
+            editable && note.isText && ['code', 'Edit as Markdown', () => raw(note)],
+            note.remarks.some(remark => remark.done) && ['comment', 'Show resolved comments', () => {
+                resolved = !resolved;
+                app.refresh();
+            }, resolved ? 'on' : ''],
+            ['clock', 'Earlier versions', () => doc.versions(note, editable, () => {
+                doc.leave();
+                board.leave();
+                show(shown);
+            })],
+        ],
+        ['share', 'Share', () => shareNote(id)],
+        ['copy', 'Copy as text', () => copyNote(id)],
+        ['save', note.kind === 'Database' ? 'Save as CSV' : note.kind === 'Board' ? 'Save for Excalidraw'
+            : 'Save as Markdown', () => saveNote(id)],
+        writable() && ['copy', 'Duplicate', () => run({do: 'duplicate', id})],
+        writable() && there && ['copy', 'Save as a template', () => {
+            const made = act({do: 'duplicate', id});
+
+            if (made) {
+                act({do: 'folder', id: made, folder: 'Templates'});
+                act({do: 'title', id: made, title: note.heading});
+                say('It is offered under + \u203a From a template');
+            }
+        }],
+        writable() && (note.ownLock || !note.locked) && [note.ownLock ? 'unlock' : 'lock', note.ownLock ? 'Unlock' : 'Lock',
+            () => run({do: 'lock', id, on: !note.ownLock})],
+        ['info', 'About this note', () => about(note)],
+        editable && !there && ['notes', 'Put back into the notes', () => move(note, 'notes', 'Put back')],
+        editable && there && ['archive', 'Archive', () => move(note, 'archive', 'Archived')],
+        editable && note.place !== 'trash' && ['trash', 'Move to Trash', () => move(note, 'trash', 'Moved to the Trash'), 'loss'],
+        editable && note.place === 'trash' && ['trash', 'Delete for good', async () => {
+            if (await ask('Delete for good?', 'It cannot be brought back, on your computers neither.', 'Delete', true)) {
+                act({do: 'remove', id});
+
+                if (shown.view === 'note')
+                    back();
+                else
+                    app.refresh();
+            }
+        }, 'loss']);
+}
+
+function about(note) {
+    const [words, signs] = note.counts;
+
+    const box = sheet('About this note', [make('div', 'facts', [['Kind', note.kind], ['Folder', note.folder || 'None'],
+        ['Made', when(note.created, true)], ['Edited', when(note.updated, true)], ['Words', words], ['Signs', signs],
+        ['Reading', `${Math.max(1, Math.round(words / 200))} min`], ['Linked from', note.links.length]]
+        .flatMap(([name, value]) => [make('span', 'dim', name), make('span', '', String(value))])),
+    make('div', 'acts', button('', 'Close', () => box.close()))]);
+}
+
+let resolved = false;
+let titling = null;
+
+// Keep the title that is being typed.
+function titleDone() {
+    if (!titling)
+        return;
+
+    const {id, area, links} = titling;
+    const note = app.notes && noteOf(id);
+    const title = area.value.trim();
+
+    if (!note || note.title === title)
+        return;
+
+    const old = note.title;
+
+    if (act({do: 'title', id, title}) !== null && old && links)
+        act({do: 'relink', old, new: title});
+}
+
+function titleOf(note, editable) {
+    if (!editable)
+        return make('h1', 'title', note.title || (note.isText ? '' : note.heading));
+
+    const area = field({tag: 'textarea', value: note.title, rows: 1, placeholder: 'Title'}, 'title');
+
+    area.setAttribute('aria-label', 'Title');
+    titling = {id: note.id, area, links: true};
+    area.addEventListener('keydown', event => {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            area.blur();
+        }
+    });
+    area.addEventListener('blur', titleDone);
+    return area;
+}
+
+function checks(note, editable) {
+    if (!note.tasks.length)
+        return null;
+
+    const list = structuredClone(note.tasks);
+    const save = () => act({do: 'checks', id: note.id, checks: list});
+    const box = make('div', 'checks');
+    const draw = (focus = -1) => {
+        box.replaceChildren(...list.map((task, at) => {
+            const tick = field({type: 'checkbox', checked: task.done, disabled: !editable}, 'check');
+            const text = field({tag: 'textarea', value: task.text, rows: 1, disabled: !editable}, 'grow');
+
+            tick.setAttribute('aria-label', 'Done');
+            text.setAttribute('aria-label', 'To do');
+            tick.addEventListener('change', () => {
+                task.done = tick.checked;
+                save();
+                draw();
+            });
+            text.addEventListener('input', event => {
+                if (event.inputType === 'insertLineBreak' || event.inputType === 'insertParagraph') {
+                    const caret = text.selectionStart;
+
+                    task.text = text.value.slice(0, caret - 1);
+                    list.splice(at + 1, 0, {text: text.value.slice(caret), done: false});
+                    save();
+                    draw(at + 1);
+                    return;
+                }
+
+                task.text = text.value;
+            });
+            text.addEventListener('change', save);
+            return make('div', `line${task.done ? ' over' : ''}`, tick, text, editable ? round('trash', 'Take away', () => {
+                list.splice(at, 1);
+                save();
+
+                if (list.length)
+                    draw();
+                else
+                    box.remove();
+            }) : null);
+        }), editable ? button('plain', '+ To-do', () => {
+            list.push({text: '', done: false});
+            save();
+            draw(list.length - 1);
+        }) : '');
+        box.querySelectorAll('textarea')[focus]?.focus();
+    };
+
+    draw();
+    return box;
+}
+
+// The whole text as Markdown.
+function raw(note) {
+    const area = field({tag: 'textarea', value: note.text}, 'field raw');
+    let kept = note.text;
+    const save = () => {
+        // The field has line ends of its own.
+        if (area.value === kept.replaceAll('\r\n', '\n'))
             return;
 
-        // The next item of the list; an empty one ends it.
-        const from = text.value.lastIndexOf('\n', text.selectionStart - 1) + 1;
-        const line = text.value.slice(from, text.selectionStart);
-        const mark = /^(\s*[-*] (?:\[[ xX]\] )?)(.*)$/.exec(line);
-
-        if (!mark)
-            return;
-
-        event.preventDefault();
-
-        if (mark[2])
-            text.setRangeText(`\n${mark[1].replace(/\[[xX]\]/, '[ ]')}`, text.selectionStart, text.selectionStart, 'end');
+        if (app.notes.write(note.id, noteOf(note.id).title, kept, area.value, now()))
+            kept = area.value;
         else
-            text.setRangeText('', from, text.selectionStart, 'end');
+            app.notes.add(`${note.heading} (from this phone)`, area.value, note.folder, now());
 
-        typed();
+        changed();
+    };
+    let pause = 0;
+
+    area.setAttribute('aria-label', 'Markdown');
+    area.addEventListener('input', () => {
+        clearTimeout(pause);
+        pause = setTimeout(save, 900);
+    });
+    area.addEventListener('change', save);
+
+    const box = sheet('', [area, make('div', 'acts', button('on', 'Done', () => box.close()))], () => {
+        clearTimeout(pause);
+        save();
+        doc.leave();
+        show(shown);
     });
 
-    const camera = Object.assign(make('input'), {type: 'file', accept: 'image/*', hidden: true});
+    box.classList.add('large');
+    area.focus();
+    area.setSelectionRange(0, 0);
+}
 
-    camera.addEventListener('change', async () => {
-        const [file] = camera.files;
+function showNote(to) {
+    const note = noteOf(to.id);
 
-        if (!file || !folder?.writes || !await folder.allowed()) {
-            if (file)
-                say('Pictures need the sync folder: allow it first');
+    titling = null;
 
-            return;
+    if (!note) {
+        app.replace(HOME);
+        show(HOME);
+        return;
+    }
+
+    const editable = writable() && !note.locked;
+    const top = make('div', 'top', round('back', 'Back', back), make('div', 'grow'));
+    const body = make('div', 'text');
+    const facts = make('div', 'line wrap facts-line', [
+        chip([icon('folder'), ` ${note.folder || 'No folder'}`], () => editable && pickFolder('Move to', '', folder => {
+            act({do: 'folder', id: note.id, folder});
+            app.refresh();
+        })),
+        ...note.labels.map(label => chip(`#${label}`, () => go({view: 'list', place: 'notes', label}))),
+        note.remind ? chip([icon('bell'), ` ${when(note.remind, true)}${note.repeats
+            ? `, ${remind.say_repeat(note.repeat).toLowerCase()}` : ''}`], () => remind.setReminder(note)) : null,
+        note.locked ? make('span', 'dim', note.ownLock ? 'Locked' : 'Locked with its folder') : null]);
+    const under = [];
+
+    if (note.kind === 'Board') {
+        under.push(board.show(note, top));
+    } else if (note.kind === 'Database') {
+        data.show(note, body, editable);
+        under.push(body);
+    } else {
+        doc.show(note, body, editable);
+        under.push(body, checks(note, editable), pad.show(note, editable, app.refresh));
+    }
+
+    if (writable() && note.place === 'notes') {
+        if (editable)
+            top.append(round('pin', note.pinned ? 'Take off the pin' : 'Pin', () => pin(note), note.pinned));
+
+        top.append(round('clock', 'Remind me', () => remind.setReminder(note), Boolean(note.remind)));
+    }
+
+    top.append(round('more', 'More', () => noteMenu(note.id)));
+
+    if (note.color)
+        document.body.style.setProperty('--tint', note.color);
+
+    if (note.kind !== 'Board') {
+        under.push(...doc.remarks(note, resolved, writable(), app.refresh));
+
+        if (note.links.length) {
+            under.push(make('div', 'linked', make('div', 'dim', 'Linked from'), note.links.map(([id, title]) =>
+                chip([icon('link'), ` ${title}`], () => go({view: 'note', id})))));
         }
+    }
 
-        try {
-            const ending = /\.(\w+)$/.exec(file.name)?.[1] ?? file.type.split('/')[1] ?? 'jpg';
-            const [name, path, bytes] = notes.addPicture(ending.toLowerCase(),
-                new Uint8Array(await file.arrayBuffer()));
+    main.replaceChildren(...[top, remind.answers(note), titleOf(note, editable), facts, ...under].filter(Boolean));
 
-            await folder.write(path, bytes);
-            text.setRangeText(`\n![](${name})\n`, text.selectionEnd, text.selectionEnd, 'end');
-            typed();
-        } catch (fault) {
-            say(`Not added: ${fault.message}`);
-        }
-    });
+    if (to.fresh) {
+        app.replace({view: 'note', id: note.id});
 
-    const top = make('div', 'top', round('back', 'Done', () => history.back()), make('div', 'grow'),
-        make('span', 'dim', 'Saves by itself'));
-    const tools = make('div', 'tools', round('task', 'To-do', lines('- [ ] ')), round('list', 'List', lines('- ')),
-        round('heading', 'Heading', lines('## ')), round('bold', 'Bold', bold),
-        round('picture', 'Picture', () => camera.click()), camera);
-
-    // The field keeps the caret, and the keyboard stays.
-    tools.addEventListener('mousedown', event => event.preventDefault());
-    main.replaceChildren(top, make('div', 'edit', title, text), tools);
-
-    if (!id)
-        text.focus();
+        if (note.isText && editable)
+            doc.begin();
+    }
 }
 
-// ---- Going about -------------------------------------------------------------------------------
+// ---- Settings ----------------------------------------------------------------------------------
 
-function show(to) {
-    clearTimeout(pause);
-    saveDraft();
-    draft = null;
-    forgetPictures();
-    shown = to;
+function showSettings() {
+    const line = (name, text, act, more = '') => button('setting', [icon(name), make('span', 'grow', text),
+        make('span', 'dim', more)], act);
+    const {prefs} = app;
+    const others = app.alone ? [] : app.notes.computers();
+    const again = () => show(shown);
 
-    if (to.view === 'note')
-        showNote(to.id);
-    else if (to.view === 'edit')
-        showEdit(to.id);
-    else
-        showList();
+    main.replaceChildren(...[make('div', 'top', make('h1', 'title grow', 'More')),
+        line('archive', 'Archive', () => go({view: 'list', place: 'archive'})),
+        line('trash', 'Trash', () => go({view: 'list', place: 'trash'})),
+        make('h2', '', 'Sync'),
+        app.alone ? make('p', 'dim', 'Your notes are only on this phone. Connect your computers, or save a copy now and then.')
+            : make('p', 'dim', others.length ? `With ${others.join(', ')}` : 'Through the sync folder'),
+        app.alone ? line('sync', 'Connect your computers', connect) : line('sync', 'Sync now', async () => {
+            if (!app.folder || !await app.folder.allow().catch(() => false)) {
+                pickAgain();
+                return;
+            }
+
+            forgetStamp();
+
+            if (await sync())
+                say(app.folder.writes ? 'Everything is synced' : 'Read again');
+        }),
+        app.alone ? null : line('folder', 'Choose the folder again', pickAgain),
+        make('h2', '', 'Sums'),
+        line('sum', 'Decimals', () => choose('Decimals', [0, 1, 2, 3, 4, 6].map(places => [places, String(places)]),
+            prefs.places, places => setPrefs({places}).then(again)), String(prefs.places)),
+        line('sum', 'Grouping', () => choose('Grouping', [[false, '1,250,000'], [true, '12,50,000']], prefs.lakh,
+            lakh => setPrefs({lakh}).then(again)), prefs.lakh ? '12,50,000' : '1,250,000'),
+        make('h2', '', 'Your notes'),
+        writable() ? line('open', 'Import files', () => importFiles(''), 'Markdown, Word, CSV') : null,
+        line('save', 'Save all notes', saveAll, 'Zip'),
+        native.isApp && !native.mayNotify() ? line('bell', 'Allow reminders', () => native.askToNotify().then(again)) : null,
+        line('out', app.alone ? 'Delete everything on this phone' : 'Sign out', signOut),
+        make('p', 'dim', native.isApp ? 'Reminders come also while the app is closed.'
+            : 'In a browser, reminders come only while this page is open. The Android app shows them always.'), nav('More')].filter(Boolean));
 }
 
-function go(to, instead = false) {
-    if (instead)
-        history.replaceState(to, '');
-    else
-        history.pushState(to, '');
-
-    show(to);
-    scrollTo(0, 0);
-}
-
-// Something arrived. What someone writes in stays as it is.
-function refresh() {
-    if (shown.view === 'list' && document.activeElement?.type !== 'search')
-        showList();
-    else if (shown.view === 'list')
-        box().replaceChildren(...rowsOf());
-    else if (shown.view === 'note')
-        showNote(shown.id);
-}
-
-addEventListener('popstate', event => notes && show(event.state ?? {view: 'list'}));
-document.addEventListener('visibilitychange', () => {
-    if (!notes)
+async function saveAll() {
+    if (!await ask('Save all notes?', 'They are saved as readable files, not encrypted.', 'Save'))
         return;
 
-    if (document.visibilityState === 'hidden')
-        saveDraft();
+    const pictures = [];
 
+    for (const name of app.notes.pictures()) {
+        const bytes = await bytesOf(name);
+
+        if (bytes)
+            pictures.push(name, bytes);
+    }
+
+    const zip = app.notes.pack(pictures);
+
+    if (zip)
+        native.save('Aujar Notes.zip', 'application/zip', zip).catch(fault => say(fault.message));
+    else
+        say('This is too much for one file');
+}
+
+// ---- Beginning ---------------------------------------------------------------------------------
+
+// Something another app or a notification sent here.
+window.aujarCome = () => {
+    const come = app.notes && native.incoming();
+
+    if (!come)
+        return;
+
+    remind.takeAnswers();
+    closeTop();
+
+    if (come.id && noteOf(come.id)) {
+        go({view: 'note', id: come.id});
+    } else if (come.text !== undefined) {
+        app.make({kind: 'document', title: come.title ?? '', text: come.text});
+    }
+};
+
+document.addEventListener('visibilitychange', () => {
+    if (!app.notes)
+        return;
+
+    app.flush();
+    remind.takeAnswers();
     sync();
 });
-dark.addEventListener('change', () => notes && refresh());
-setInterval(() => notes && document.visibilityState === 'visible' && sync(), 20_000);
+addEventListener('pagehide', () => app.notes && app.flush());
+dark.addEventListener('change', () => app.notes && app.refresh());
+setInterval(() => {
+    if (app.notes && document.visibilityState === 'visible') {
+        remind.ring();
+        sync();
+    }
+}, 20_000);
 
-if ('serviceWorker' in navigator)
+if (!native.isApp && 'serviceWorker' in navigator)
     navigator.serviceWorker.register('sw.js').catch(error => console.warn(error));
 
-begin().catch(error => {
+init().then(() => begin(() => {
+    const at = history.state?.view ? history.state : HOME;
+
+    history.replaceState(at, '');
+
+    if (writable())
+        act({do: 'sweep'});
+
+    show(at);
+    remind.takeAnswers();
+    remind.plan();
+    window.aujarCome();
+})).catch(error => {
     console.error(error);
     main.replaceChildren(make('p', 'quiet bad', `Aujar Notes did not start: ${error.message}`));
 });

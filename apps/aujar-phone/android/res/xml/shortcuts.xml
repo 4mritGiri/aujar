@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="new" android:icon="@drawable/plus" android:shortcutShortLabel="@string/new_note">
+        <intent
+            android:action="dev.aujar.notes.NEW"
+            android:targetClass="dev.aujar.notes.Main"
+            android:targetPackage="dev.aujar.notes" />
+    </shortcut>
+</shortcuts>

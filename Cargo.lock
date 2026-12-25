@@ -885,8 +885,12 @@ dependencies = [
 name = "aujar-phone"
 version = "0.2.1"
 dependencies = [
+ "aujar-math",
  "aujar-vault",
  "getrandom 0.4.4",
+ "js-sys",
+ "rqrr",
+ "serde",
  "serde_json",
  "wasm-bindgen",
 ]

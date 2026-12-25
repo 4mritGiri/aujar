@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app">Aujar Notes</string>
+    <string name="new_note">New note</string>
+    <string name="reminders">Reminders</string>
+    <color name="back">#f6f7f9</color>
+    <color name="icon_back">#101215</color>
+    <style name="App" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/back</item>
+        <item name="android:statusBarColor">@color/back</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

@@ -3,7 +3,8 @@
 
 // Written by `just phone`: another version, other files.
 const VERSION = 'aujar-notes-dev';
-const FILES = ['./', 'index.html', 'app.css', 'app.js', 'folder.js', 'kept.js', 'icon.png',
+const FILES = ['./', 'index.html', 'app.css', 'app.js', 'board.js', 'data.js', 'doc.js', 'folder.js',
+    'kept.js', 'native.js', 'pad.js', 'remind.js', 'start.js', 'store.js', 'ui.js', 'icon.png',
     'app.webmanifest', 'notes.js', 'notes_bg.wasm'];
 
 addEventListener('install', event => {
@@ -27,4 +28,10 @@ addEventListener('fetch', event => {
     event.respondWith(caches.open(VERSION)
         .then(cache => cache.match(event.request, {ignoreSearch: true}))
         .then(kept => kept ?? fetch(event.request)));
+});
+
+// A reminder was tapped.
+addEventListener('notificationclick', event => {
+    event.notification.close();
+    event.waitUntil(clients.matchAll({type: 'window'}).then(pages => pages[0]?.focus() ?? clients.openWindow('./')));
 });

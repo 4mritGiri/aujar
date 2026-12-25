@@ -3,6 +3,7 @@
 //! other programs do not show. Also what is done to a table's rows and columns.
 
 use super::blocks::Block;
+use serde::{Deserialize, Serialize};
 use std::{fmt::Write as _, ops::Range};
 
 const START: &str = "<!-- aujar ";
@@ -14,7 +15,8 @@ pub const NEW_WIDTH: u16 = 140;
 /// The narrowest a picture gets, in percent of the page.
 pub const LEAST_SHARE: u8 = 10;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Align {
     /// As the program likes: text at the left, pictures in the middle.
     #[default]
@@ -66,7 +68,7 @@ impl Align {
 }
 
 /// Cells of a table that are one: the first of them has the words.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Merged {
     pub row: usize,
     pub column: usize,
@@ -88,7 +90,8 @@ impl Merged {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Shape {
     /// Of a table's columns; empty when all are as the program likes.
     pub aligns: Vec<Align>,

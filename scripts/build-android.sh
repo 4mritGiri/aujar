@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Build the Android app: the page of `build-phone.sh` in a window (apps/aujar-phone/android). Only the
+# Android SDK and a JDK are needed, no Gradle.
+#
+# It is signed with the key in AUJAR_KEYSTORE (with AUJAR_KEYSTORE_PASS and AUJAR_KEY_ALIAS), or else with
+# Android's debug key. Android takes an update only when it has the same key as the app it replaces.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+app="$root/apps/aujar-phone/android"
+out="$(realpath -m "${1:-$root/target/android}")"
+sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+platform="$sdk/platforms/android-35/android.jar"
+tools="$sdk/build-tools/35.0.0"
+
+for file in "$platform" "$tools/aapt2" "$tools/d8" "$tools/apksigner"; do
+    if [ ! -e "$file" ]; then
+        echo "$file is missing. With the SDK's own tool:" >&2
+        echo "  sdkmanager 'platforms;android-35' 'build-tools;35.0.0'" >&2
+        exit 1
+    fi
+done
+
+version="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml")"
+IFS=. read -r major minor patch <<<"$version"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$out" "$work"/{assets,res/drawable-nodpi,gen,classes,dex}
+
+"$root/scripts/build-phone.sh" "$work/assets"
+# The app needs no service worker: its files are always there.
+rm "$work/assets/sw.js" "$work/assets/app.webmanifest"
+cp "$work/assets/icon.png" "$work/res/drawable-nodpi/logo.png"
+
+"$tools/aapt2" compile --dir "$app/res" -o "$work/res.zip"
+"$tools/aapt2" compile --dir "$work/res" -o "$work/logo.zip"
+"$tools/aapt2" link -I "$platform" --manifest "$app/AndroidManifest.xml" -A "$work/assets" \
+    --min-sdk-version 26 --target-sdk-version 35 --version-name "$version" \
+    --version-code "$((major * 10000 + minor * 100 + patch))" ${AUJAR_DEBUG:+--debug-mode} \
+    --java "$work/gen" -o "$work/app.apk" "$work/res.zip" "$work/logo.zip"
+
+find "$app/src" "$work/gen" -name '*.java' -print0 |
+    xargs -0 javac -Xlint:all,-options,-serial -Werror -source 17 -target 17 -classpath "$platform" -d "$work/classes"
+find "$work/classes" -name '*.class' -print0 |
+    xargs -0 "$tools/d8" --release --min-api 26 --lib "$platform" --output "$work/dex"
+jar uf "$work/app.apk" -C "$work/dex" classes.dex
+"$tools/zipalign" -f -p 4 "$work/app.apk" "$work/aligned.apk"
+
+if [ -n "${AUJAR_KEYSTORE:-}" ]; then
+    : "${AUJAR_KEYSTORE_PASS:?}" "${AUJAR_KEY_ALIAS:?}"
+    key=(--ks "$AUJAR_KEYSTORE" --ks-pass env:AUJAR_KEYSTORE_PASS --ks-key-alias "$AUJAR_KEY_ALIAS")
+else
+    debug="$HOME/.android/debug.keystore"
+
+    if [ ! -e "$debug" ]; then
+        mkdir -p "$(dirname "$debug")"
+        keytool -genkeypair -keystore "$debug" -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+    fi
+
+    echo "Signed with the debug key: for trying it out, not for giving away." >&2
+    key=(--ks "$debug" --ks-pass pass:android --ks-key-alias androiddebugkey)
+fi
+
+"$tools/apksigner" sign "${key[@]}" --out "$out/aujar-notes-$version.apk" "$work/aligned.apk"
+rm -f "$out/aujar-notes-$version.apk.idsig"
+"$tools/apksigner" verify "$out/aujar-notes-$version.apk"
+echo "Built $out/aujar-notes-$version.apk"

@@ -34,7 +34,7 @@ pub struct Version {
 }
 
 impl Version {
-    fn of(note: &Note, now: u64) -> Self {
+    pub(super) fn of(note: &Note, now: u64) -> Self {
         Self {
             at: note.updated,
             kept: now,
@@ -90,7 +90,7 @@ pub fn read(notes_file: &Path, id: &str) -> io::Result<Vec<Version>> {
     }
 }
 
-fn is_due(old: &Note, new: &Note, last_kept: u64, now: u64) -> bool {
+pub(super) fn is_due(old: &Note, new: &Note, last_kept: u64, now: u64) -> bool {
     let (before, after) = (old.text.chars().count(), new.text.chars().count());
 
     now.saturating_sub(old.updated) >= PAUSE
