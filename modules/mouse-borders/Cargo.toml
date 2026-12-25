@@ -59,7 +59,7 @@ windows-sys = { version = "0.61", features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 evdev = { version = "0.13", features = ["tokio"], optional = true }
-x11rb = { version = "0.13", features = ["xfixes"], optional = true }
+x11rb = { version = "0.14", features = ["xfixes"], optional = true }
 # Wayland: the desktop's input-capture portal tells us when the pointer reaches a screen edge
 # (the pointer position itself cannot be read), and libei is the connection that portal needs.
 ashpd = { workspace = true, features = ["input_capture"], optional = true }
