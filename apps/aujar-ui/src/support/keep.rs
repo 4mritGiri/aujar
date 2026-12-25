@@ -6,7 +6,7 @@ use super::{text::first_chars, vault_session};
 use aujar_config::Plugins;
 use aujar_ipc::SearchHit;
 use aujar_vault::{
-    Kind, Vault,
+    Address, Card, Kind, Vault,
     notes::{Note, Notes, Place},
     totp::Totp,
 };
@@ -93,7 +93,11 @@ pub fn hits(query: Query<'_>, plugins: &Plugins) -> Vec<SearchHit> {
                     (
                         "vault:unlock",
                         "Unlock Vault",
-                        "Type your master password to use your passwords",
+                        if vault_session::takes_pin() {
+                            "Type your PIN or master password to use your passwords"
+                        } else {
+                            "Type your master password to use your passwords"
+                        },
                     )
                 } else {
                     (
@@ -242,13 +246,32 @@ fn vault_hits(vault: &Vault, text: &str) -> Vec<SearchHit> {
             ));
         };
 
-        if item.kind == Kind::Note {
-            row(
-                "show",
-                item.title.clone(),
-                "Private note \u{b7} Enter opens it",
-            );
-            continue;
+        match item.kind {
+            Kind::Login => {}
+            Kind::Note => {
+                row(
+                    "show",
+                    item.title.clone(),
+                    "Private note \u{b7} Enter opens it",
+                );
+                continue;
+            }
+            Kind::Card => {
+                let name = item.card.as_ref().map(Card::name).unwrap_or_default();
+
+                row(
+                    "number",
+                    item.title.clone(),
+                    &format!("{name} \u{b7} Enter copies the number"),
+                );
+                continue;
+            }
+            Kind::Address => {
+                let about = item.address.as_ref().map(Address::about);
+
+                row("show", item.title.clone(), &about.unwrap_or_default());
+                continue;
+            }
         }
 
         let about: Vec<&str> = [item.username.as_str(), item.url.as_str()]

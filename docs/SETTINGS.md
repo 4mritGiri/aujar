@@ -305,6 +305,8 @@ lock_minutes = 5      # 1..240; lock the vault after this long without use
 clear_seconds = 30    # 10..300; take a copied password off the clipboard after this
 ask_in_launcher = true # the launcher asks for the master password before it shows or copies a
                       # secret, once per opening; false: only when the vault is locked
+check_leaks = false   # ask haveibeenpwned.com whether your passwords are in known leaks; it gets
+                      # the first 5 of the 40 digits of each one's hash
 
 [snip]
 ruler_shortcut = "CTRL+SHIFT+SUPER+M" # Screen Ruler; CTRL+SHIFT+M on macOS

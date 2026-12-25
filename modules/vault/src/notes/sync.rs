@@ -19,6 +19,8 @@
 //! one replaces an older one also while it is locked. Two that were changed apart wait until it is
 //! unlocked, because only then can they be put together.
 
+pub mod phone;
+
 use super::{Marks, Note, Notes, Place, files, history, merge, set};
 use crate::{
     Secret, Vault, VaultKey, disk, new_id,
@@ -33,6 +35,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::Sha256;
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashSet, hash_map::DefaultHasher},
     fs,
     hash::{Hash, Hasher},
@@ -425,9 +428,20 @@ impl Drop for Lock {
     }
 }
 
+/// Files of the folder that were handed over, where this program cannot read it itself.
+#[derive(Default)]
+struct Held {
+    /// By folder and name: `objects/<name>`.
+    files: BTreeMap<String, Vec<u8>>,
+    /// What was looked for and is not among them.
+    missing: RefCell<BTreeSet<String>>,
+}
+
 /// The encrypted folder.
 struct Store {
     root: PathBuf,
+    /// In place of what is at `root`.
+    held: Option<Held>,
     seal: Key,
     names: Key,
     nonces: Key,
@@ -474,6 +488,7 @@ impl Store {
 
         Self {
             root,
+            held: None,
             seal: sub("seal"),
             names: sub("names"),
             nonces: sub("nonces"),
@@ -510,8 +525,45 @@ impl Store {
         seal_with(nonce, &self.seal, name.as_bytes(), &plain).map_err(|_| SyncError::Crypto)
     }
 
+    /// The bytes of `<folder>/<name>`.
+    fn read(&self, path: &Path) -> Option<Vec<u8>> {
+        let Some(held) = &self.held else {
+            return read_plain(path);
+        };
+        let name = path
+            .strip_prefix(&self.root)
+            .ok()?
+            .to_str()?
+            .replace('\\', "/");
+        let file = held.files.get(&name).cloned();
+
+        if file.is_none() {
+            held.missing.borrow_mut().insert(name);
+        }
+
+        file
+    }
+
+    fn list(&self, folder: &str) -> io::Result<Vec<String>> {
+        let Some(held) = &self.held else {
+            return list(&self.root.join(folder));
+        };
+
+        Ok(held
+            .files
+            .keys()
+            .filter_map(|path| path.strip_prefix(folder)?.strip_prefix('/'))
+            .filter(|name| is_plain(name))
+            .map(str::to_owned)
+            .collect())
+    }
+
     fn open(&self, name: &str, path: &Path) -> Option<Vec<u8>> {
-        let plain = open(&self.seal, name.as_bytes(), &read_plain(path)?)?;
+        self.open_bytes(name, &self.read(path)?)
+    }
+
+    fn open_bytes(&self, name: &str, sealed: &[u8]) -> Option<Vec<u8>> {
+        let plain = open(&self.seal, name.as_bytes(), sealed)?;
         let mut rest = plain.as_slice();
         let length = usize::try_from(u64::from_le_bytes(take(&mut rest)?)).ok()?;
 
@@ -546,7 +598,7 @@ impl Store {
         let mut sheets = BTreeMap::new();
         let mut unreadable = 0;
 
-        for file in list(&self.root.join("devices"))? {
+        for file in self.list("devices")? {
             match self.read_sheet(&file) {
                 Some(sheet) if sheet.version > VERSION => return Err(SyncError::NewerAujar),
                 Some(sheet) => {
@@ -956,9 +1008,13 @@ pub fn run(notes_file: &Path, vault: VaultHere, now: u64, gone: Gone) -> Result<
         same_ids(&mut notes, &store, &others)?;
     }
 
-    let mut round = Round::new(&state, &store, &notes, &others);
+    let folders = Folders {
+        kept: notes.kept.clone(),
+        marks: notes.marks.clone(),
+    };
+    let mut round = Round::new(&state, &store, notes.all(), folders, &others);
 
-    round.changed_here(notes_file, gone)?;
+    round.changed_here(notes_file.exists(), gone)?;
 
     // What to go back to for notes that are changed again before the result is written.
     let scanned = round.sheet.clone();
@@ -1096,20 +1152,16 @@ impl<'a> Round<'a> {
     fn new(
         state: &'a State,
         store: &'a Store,
-        notes: &Notes,
+        notes: &[Note],
+        folders: Folders,
         others: &'a BTreeMap<String, Sheet>,
     ) -> Self {
         let before: BTreeMap<String, Note> = notes
-            .all()
             .iter()
             // One written into the file by hand can have any id.
             .filter(|note| is_plain(&note.id))
             .map(|note| (note.id.clone(), note.clone()))
             .collect();
-        let folders = Folders {
-            kept: notes.kept.clone(),
-            marks: notes.marks.clone(),
-        };
 
         Self {
             store,
@@ -1127,7 +1179,8 @@ impl<'a> Round<'a> {
     }
 
     /// Count what was changed on this computer since the last run.
-    fn changed_here(&mut self, notes_file: &Path, gone: Gone) -> Result<()> {
+    /// `there`: the notes' file exists.
+    fn changed_here(&mut self, there: bool, gone: Gone) -> Result<()> {
         let me = &self.state.device;
 
         for (id, note) in &self.before {
@@ -1167,7 +1220,7 @@ impl<'a> Round<'a> {
             .iter()
             .filter(|id| self.seen.get(*id).is_some_and(|seen| !seen.trashed))
             .count();
-        let odd = (sudden >= MANY && sudden * 2 > alive) || (sudden > 0 && !notes_file.exists());
+        let odd = (sudden >= MANY && sudden * 2 > alive) || (sudden > 0 && !there);
 
         if odd && gone == Gone::Ask {
             return Err(SyncError::ManyGone(sudden));

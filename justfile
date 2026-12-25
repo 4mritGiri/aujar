@@ -223,6 +223,15 @@ packages: release
     cargo deb -p aujar-launcher-app --no-build
     cargo generate-rpm -p apps/aujar-launcher
 
+# The notes on a phone, as a web page in target/phone-page. Needs `rustup target add
+# wasm32-unknown-unknown` and the wasm-bindgen CLI of the version in Cargo.lock.
+phone out="target/phone-page":
+    ./scripts/build-phone.sh {{out}}
+
+# The browser extension as a file to hand in at Mozilla, see integrations/browser/store/README.md.
+extension out="target/extension":
+    cargo run --locked -p aujar-launcher-app --bin aujar -- browser extension {{out}}/browser-extension
+
 # ---- local installation ----
 
 install-local:

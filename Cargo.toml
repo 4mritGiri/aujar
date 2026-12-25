@@ -24,6 +24,8 @@ members = [
     # default member: plain `cargo build` / `cargo check` skip it and need no GPU or
     # windowing libraries. CI still passes `--exclude aujar-ui` so platform jobs stay light.
     "apps/aujar-ui",
+    # The notes on a phone: a web page. Built by `just phone`.
+    "apps/aujar-phone",
     "modules/launcher",
     "modules/window",
     "modules/zones",
@@ -236,3 +238,13 @@ opt-level = 1
 # pictures (third_party/README.md).
 [patch.crates-io]
 gpui_platform_linux = { path = "third_party/gpui_platform_linux" }
+
+# What a phone has to download.
+[profile.phone]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+# Not all of it: wasm-bindgen reads which features the browser needs.
+strip = "debuginfo"

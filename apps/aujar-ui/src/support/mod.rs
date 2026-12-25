@@ -9,6 +9,7 @@ mod emoji_data;
 pub mod file_ops;
 pub mod files;
 pub mod keep;
+pub mod leaks;
 pub mod network;
 pub mod network_native;
 pub mod notes_sync;

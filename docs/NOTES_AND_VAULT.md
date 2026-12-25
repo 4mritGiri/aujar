@@ -13,12 +13,13 @@ with separate passwords, and neither reads the other.
 | `note buy milk #home` | Enter saves the note, with the tag `home` |
 | `notes milk` | Notes with these words; Enter opens one |
 | `pw mail` | Logins that match, with their details beside the list; Enter copies the password |
+| `pw card`, `pw address` | Your cards and addresses; Enter copies the number of a card |
 
 The details show the username, password, strength, one-time code and notes, each with a copy button.
 **New Random Password** (in `pw`) shows a password to copy (Enter), make again (Ctrl+R), edit by hand
 (Ctrl+E), lengthen, shorten or keep free of symbols.
 
-Before the launcher shows or copies a secret it asks for the master password, once each time you
+Before the launcher shows or copies a secret it asks for the master password (or [PIN](#a-pin)), once each time you
 open it, even while the vault is unlocked. Usernames and websites are not asked for. To be asked
 only when the vault is locked, turn off Settings › Search plugins › Ask before showing passwords.
 
@@ -377,7 +378,26 @@ screen: Aujar Snip reads it.
 
 The code has the key of the sync folder, not a password. Whoever has it **and** the folder can read
 your notes, so delete the photo afterwards; it closes by itself after two minutes. It only works for
-this folder. A phone shows it as text for now: there is no Aujar for phones yet.
+this folder.
+
+#### Notes on your phone
+
+<https://4mritgiri.github.io/aujar/phone/> shows the notes of the sync folder on a phone. It is a web page,
+with nothing to install; *Add to Home screen* makes it look like an app, and it then also opens
+without a connection.
+
+1. Bring the folder `Aujar Sync` to the phone, for example with Syncthing. The page cannot open the
+   app of a cloud by itself: the files have to be on the phone
+2. Open the page, choose that folder and type the **sync password**
+
+- You can search, read, write, tick, move and delete notes, and add pictures from the camera. They go to
+  the other computers through the folder, encrypted as from a computer
+- *Stay signed in on this phone* keeps the key in the browser. Without it, the password is asked each time
+- Databases and boards can be looked at, not changed. Formulas stand as they were typed, and sums
+  have no answers there. There are no reminders, and the vault is not on the phone
+- **Android**: Chrome, or another browser that lets a page open a folder. **iPhone and iPad**: only
+  reading, as Safari does not let a page write into a folder
+- The page has no server and may not talk to any: everything happens on the phone
 
 #### The vault too
 
@@ -416,16 +436,36 @@ boards as `.excalidraw`, and the pictures.
 
 - The first time, choose a **master password**. You are then shown a **recovery key**, once. Write
   it down: without the password and the key, nobody can open the vault.
-- It keeps logins (user name, password, website, one-time code) and secure notes.
+- It keeps logins (user name, password, website, one-time code), secure notes, payment cards and
+  addresses. The last two are under **Wallet**
+- **One-time codes**: paste the key a website shows, or press **From Picture…** for a picture of its QR
+  code. In a browser, the extension [reads the code on the page](#passwords-in-browsers)
 - **Security Audit** lists passwords that are weak, fair or used twice. It is a rough guess made on
-  this computer; nothing is sent anywhere, and it does not know which passwords have leaked.
+  this computer; nothing is sent anywhere for it.
+- **Leaked passwords** are marked there too when Settings › Vault & Privacy › **Check for leaked
+  passwords** is on. It is off at first. Aujar then asks [Have I Been
+  Pwned](https://haveibeenpwned.com/Passwords) while the window is open, about each password once a
+  week. The service gets the first 5 of the 40 digits of the password's hash, which hundreds of
+  other passwords share, and your internet address; Aujar compares the rest itself
 - While the vault is locked the list cannot show its entries: their names are encrypted too.
 - Secrets are hidden while another window has the focus.
 - **In browsers** it suggests, fills in and saves passwords: see [below](#passwords-in-browsers).
 - **Import**: a CSV exported from a browser or another password manager. Aujar offers to delete that
-  file afterwards, because it is not encrypted. **Export** writes such a file, after asking.
+  file afterwards, because it is not encrypted. **Export** writes such a file, after asking, without
+  cards and addresses.
+- With a synced vault, update Aujar on every computer before you add a card or an address: an older
+  version cannot open a vault that has one.
 
 Lock time and clipboard time are settings: see `[vault]` in [SETTINGS](SETTINGS.md).
+
+#### A PIN
+
+Settings › Vault & Privacy › PIN › **Set…** lets 4 to 7 digits open the vault on this computer.
+
+- It works once the master password was typed since Aujar started. After a restart, of the
+  computer or of Aujar, the master password is needed again
+- After 5 wrong tries too
+- It opens the vault in the window, in the launcher and in browsers. Each computer has its own
 
 ### Passwords in browsers
 
@@ -436,10 +476,17 @@ Aujar works as the password manager of Firefox, Chrome, Chromium, Brave, Edge an
   also when it is a row of boxes with one digit each
 - Where a new password is asked for it suggests a strong one
 - After you sign in with something the vault does not have, it asks whether to save or change it
-- The extension's button lists the logins of the open page
+- **Cards and addresses** stand under the fields of a checkout page; a click fills in the whole form.
+  Fields that cannot be seen are left empty. Cards are only filled in over `https`
+- Many shops have the card fields in a frame of a payment service. There nothing is offered under the
+  field: press the extension's button, choose the card, and look at the name of the website that gets it
+- **One-time codes from a QR code**: when a website shows one to scan, press the extension's button and
+  **Scan a QR code**. Choose the login, and the first code is filled in. Aujar reads the picture on
+  this computer
+- The extension's button lists what fits the open page
 
 Nothing is filled in by itself. While the vault is locked the field offers **Unlock Aujar**: type
-the master password in the extension's own small window, or choose *Unlock in Aujar instead*. Never type
+the master password or the PIN in the extension's own small window, or choose *Unlock in Aujar instead*. Never type
 it into a web page. Aujar has to be running.
 
 **To set it up:**
@@ -456,8 +503,8 @@ it into a web page. Aujar has to be running.
 
 Turn off the browser's own password manager, or both will offer something.
 
-**To keep it in Firefox**, the file has to be signed by Mozilla, and Aujar's is not yet. Until then, load it
-again after a restart, or use Firefox Developer Edition or ESR, which can be told to take unsigned
+**To keep it in Firefox**, the file has to be signed by Mozilla, and Aujar's is not yet ([how it is
+handed in](../integrations/browser/store/README.md)). Until then, load it again after a restart, or use Firefox Developer Edition or ESR, which can be told to take unsigned
 add-ons (`xpinstall.signatures.required` in `about:config`).
 
 A browser from Flatpak cannot start Aujar and so cannot be connected. Firefox from Snap may ask
@@ -484,11 +531,12 @@ another website. How a browser is let in, and what this cannot protect from, is 
 | Where the window was, and its size | `~/.local/share/aujar/notes/window.json` | No |
 | How sync is set up, with its key | `~/.local/share/aujar/notes/sync.json` | No |
 | Vault | `~/.local/share/aujar/vault/vault` | Yes |
+| PIN of this computer | `~/.local/share/aujar/vault/pin` | Yes |
 | Browsers that were let in (hashes, no keys) | `~/.local/share/aujar/vault/browsers.json` | No |
 
 `%APPDATA%\aujar` on Windows. All are readable only by you. Put private text in the vault: a note
 can be moved there with the shield button. Nothing leaves this computer unless you choose a folder
-under Settings › Sync.
+under Settings › Sync or turn on the check for leaked passwords.
 
 Pictures and files put into a document are copied, up to 100 MB each. A copy that no note and no
 earlier version names any more goes when you next delete a note for good, once it is a day old.

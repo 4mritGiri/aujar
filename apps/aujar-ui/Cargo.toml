@@ -20,6 +20,8 @@ anyhow = "1"
 # Copied files on the system clipboard (Files, Explorer and Finder paste them). Already in the
 # build through Mouse Borders; without its picture support nothing new is compiled for it.
 arboard = { version = "3.7", default-features = false }
+# The picture of a page a browser sends to look for a QR code. Already in the build.
+base64 = { version = "0.23", default-features = false, features = ["std"] }
 image.workspace = true
 async-channel = "2"
 aujar-adb = { workspace = true }

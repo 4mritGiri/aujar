@@ -32,6 +32,7 @@ macro_rules! extension_files {
 const FILES: &[(&str, &[u8])] = extension_files![
     "manifest.json",
     "background.js",
+    "fields.js",
     "content.js",
     "popup.html",
     "popup.css",

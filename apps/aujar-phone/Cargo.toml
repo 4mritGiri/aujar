@@ -1,0 +1,23 @@
+[package]
+name = "aujar-phone"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Aujar's notes on a phone: a web page that opens the sync folder"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+aujar-vault = { workspace = true }
+serde_json.workspace = true
+wasm-bindgen = "0.2"
+
+# In a web page random numbers come from the browser.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }

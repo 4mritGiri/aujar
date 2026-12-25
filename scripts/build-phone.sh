@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Build the notes for phones (apps/aujar-phone) into a folder that any web server can give out.
+# Browsers open folders only for https:// pages and for localhost.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="$(realpath -m "${1:-$root/target/phone-page}")"
+want="$(grep -A1 '^name = "wasm-bindgen"$' "$root/Cargo.lock" | sed -n 's/^version = "\(.*\)"$/\1/p')"
+have="$(wasm-bindgen --version 2>/dev/null | awk '{print $2}' || true)"
+
+if [ "$have" != "$want" ]; then
+    echo "wasm-bindgen $want is needed (found: ${have:-none}):" >&2
+    echo "  cargo install wasm-bindgen-cli --version $want --locked" >&2
+    exit 1
+fi
+
+target="${CARGO_TARGET_DIR:-$root/target}"
+
+cargo build --manifest-path "$root/Cargo.toml" --locked -p aujar-phone \
+    --target wasm32-unknown-unknown --profile phone
+mkdir -p "$out"
+cp "$root"/apps/aujar-phone/web/* "$out/"
+wasm-bindgen --target web --no-typescript --out-dir "$out" --out-name notes \
+    "$target/wasm32-unknown-unknown/phone/aujar_phone.wasm"
+
+# A new version only when something changed, so that phones do not load the same again.
+version="$(cd "$out" && find . -maxdepth 1 -type f ! -name sw.js -print0 | sort -z |
+    xargs -0 sha256sum | sha256sum | cut -c1-16)"
+sed "s/'aujar-notes-dev'/'aujar-notes-$version'/" "$root/apps/aujar-phone/web/sw.js" >"$out/sw.js"
+
+echo "Built in $out"

@@ -319,3 +319,53 @@ fn trashed_entries_are_hidden_and_go_after_a_week() {
     assert!(vault.get(&bank).is_none());
     assert!(!disk::backup_path(&path).exists());
 }
+
+#[test]
+fn a_card_changed_on_two_computers_is_not_lost() {
+    use super::apart::{Together, together};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vault");
+    let mut vault = quick(&path);
+    let id = vault
+        .put(
+            Item {
+                kind: Kind::Card,
+                title: "Bank".to_owned(),
+                card: Some(Card::default()),
+                ..Item::default()
+            },
+            1,
+        )
+        .unwrap();
+    let key = vault.key();
+    let base = fs::read(&path).unwrap();
+    let mut with = |until: &str, now| {
+        fs::write(&path, &base).unwrap();
+        vault.refresh().unwrap();
+
+        let mut item = vault.get(&id).unwrap().clone();
+
+        item.card = Some(Card {
+            until: until.to_owned(),
+            ..Card::default()
+        });
+        vault.put(item, now).unwrap();
+        fs::read(&path).unwrap()
+    };
+    let (a, b) = (with("01/30", 2), with("02/31", 3));
+    let Together::File(file) = together(&key, Some(&base), &a, &b).unwrap() else {
+        panic!("they differ")
+    };
+
+    fs::write(&path, file).unwrap();
+
+    let vault = Vault::open(&path, PASSWORD).unwrap();
+    let mut ends: Vec<_> = vault
+        .items()
+        .filter_map(|item| Some(item.card.as_ref()?.until.clone()))
+        .collect();
+
+    ends.sort();
+    assert_eq!(ends, ["01/30", "02/31"]);
+}

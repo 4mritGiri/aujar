@@ -109,7 +109,9 @@ pub fn kind_meta(kind: &str) -> (&'static str, &'static str) {
 pub fn keep_action(id: &str) -> Option<&'static str> {
     match id.split(':').nth(1)? {
         "new" if id.starts_with("keep:") => Some("Save"),
-        "password" | "user" | "code" | "generate" if id.starts_with("vault:") => Some("Copy"),
+        "password" | "number" | "user" | "code" | "generate" if id.starts_with("vault:") => {
+            Some("Copy")
+        }
         "lock" if id.starts_with("vault:") => Some("Lock"),
         "unlock" if id.starts_with("vault:") => Some("Unlock"),
         "reveal" if id.starts_with("vault:") => Some("Show"),

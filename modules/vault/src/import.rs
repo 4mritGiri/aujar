@@ -120,12 +120,17 @@ pub fn from_csv(text: &str) -> Result<Vec<Item>, String> {
     Ok(items)
 }
 
-/// Every entry as CSV, in the columns Google and Chrome import. Not encrypted.
+/// Every login and private note as CSV, in the columns Google and Chrome import. Not encrypted.
+/// These have no place for cards and addresses, so those are left out.
 pub fn to_csv<'a>(items: impl IntoIterator<Item = &'a Item>) -> Secret {
     let quote = |text: &str| format!("\"{}\"", text.replace('"', "\"\""));
     let mut csv = String::from("name,url,username,password,note,totp\n");
 
     for item in items {
+        if matches!(item.kind, Kind::Card | Kind::Address) {
+            continue;
+        }
+
         let fields = [
             quote(&item.title),
             quote(&item.url),

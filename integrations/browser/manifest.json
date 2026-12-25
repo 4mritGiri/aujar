@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Aujar Passwords",
   "short_name": "Aujar",
-  "version": "1.1.1",
-  "description": "Fills in passwords from the Aujar vault on this computer, suggests strong ones and saves new ones.",
+  "version": "1.2.0",
+  "description": "Fills in passwords, one-time codes, cards and addresses from the Aujar vault on this computer.",
   "homepage_url": "https://github.com/4mritGiri/aujar",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzN4Ro1YWtxs8E3cDyl9GoqmQ03wvVMbWVXyuO0y43H+ehWajIJDQ6VG3SF/G9GKhjPAx9TVNgyW8gEL0longStqFH3Xh3qWtWNrYjbSQzw9VFhX7vZHD6d5LQ0gghxdJxsGar53/OBZJw0SKnF1XigwmtgBrSx71sl45AKj5OG5ZqAFpyMAEmDkb7HwqNj2H5cgAz0ym1mamun4r0m51mEkS5b40i/LNYmtiA3SNVgRjqofWHG/53ybUCEBjhKh0Ybu/Ng0r/R9VYCycY4Y+BDjA/9kSEzPiDFm04i+xHEv96duPENaz07MxoiwwLujaqCfKgl7IzXw2kyxb+jQceQIDAQAB",
   "icons": { "48": "icon-48.png", "128": "icon-128.png" },
@@ -13,7 +13,7 @@
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
-      "js": ["content.js"],
+      "js": ["fields.js", "content.js"],
       "all_frames": true,
       "run_at": "document_idle"
     }
@@ -23,7 +23,15 @@
     "gecko": {
       "id": "vault@aujar.dev",
       "strict_min_version": "140.0",
-      "data_collection_permissions": { "required": ["authenticationInfo", "browsingActivity"] }
+      "data_collection_permissions": {
+        "required": [
+          "authenticationInfo",
+          "browsingActivity",
+          "financialAndPaymentInfo",
+          "personallyIdentifyingInfo",
+          "websiteContent"
+        ]
+      }
     }
   }
 }

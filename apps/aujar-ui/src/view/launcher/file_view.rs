@@ -4,6 +4,7 @@
 
 use super::launcher_view::LauncherView;
 use crate::pdf_pages::{self, PAGES_AT_ONCE, Rendered};
+use crate::support::text::thousands;
 use crate::thumbs;
 use gpui::{ClipboardItem, Context};
 use std::{
@@ -249,7 +250,10 @@ impl LauncherView {
 
                         crate::snip::write_clipboard(cx, ClipboardItem::new_string(text));
 
-                        CopyText::Done(format!("Copied {} characters{how}", thousands(count)))
+                        CopyText::Done(format!(
+                            "Copied {} characters{how}",
+                            thousands(count as u64)
+                        ))
                     }
                     Err(reason) => CopyText::Failed(reason),
                 };
@@ -329,22 +333,6 @@ fn read_text(
     };
 
     Ok((parts.join("\n\n"), how))
-}
-
-/// `12,345`.
-fn thousands(count: usize) -> String {
-    let digits = count.to_string();
-    let mut out = String::new();
-
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % 3 == 0 {
-            out.push(',');
-        }
-
-        out.push(digit);
-    }
-
-    out
 }
 
 // region:    --- Tests

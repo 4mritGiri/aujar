@@ -83,6 +83,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   Settings › Vault & Privacy, or with `aujar browser install`; each browser is let in once, by
   comparing a code. The vault can be unlocked from there, in the extension's own window. Codes also go
   into rows of boxes with one digit each. Firefox keeps the extension only until it is closed, unless it is signed by Mozilla.
+- **Notes on your phone.** A web page opens the sync folder on a phone, with the sync password: read,
+  search, write, tick and add pictures, also without a connection. Nothing to install, no server.
+  Android can write, an iPhone can only read. The vault is not on it.
+- **Vault: cards and addresses.** They are kept beside the logins, under Wallet, and filled in on
+  checkout pages, also in the frames of payment services after naming whose they are. `pw card` finds
+  them. Update every computer that syncs the vault before adding one: older versions cannot open it.
+- **Vault: a PIN.** After the master password was typed once, 4 to 7 digits open the vault, in Aujar and in
+  browsers, until Aujar or the computer is started again or 5 tries were wrong.
+- **Vault: one-time codes from a QR code.** The browser extension reads the code a website shows, keeps
+  it in the login you choose and fills in the first one. A picture of a code works in Aujar too.
+- **Vault: leaked passwords.** If you turn it on, the Security Audit also marks passwords that are in known
+  leaks. Have I Been Pwned gets the first 5 of the 40 digits of each password's hash, nothing more.
 - **Notes: graphs of equations.** `/graph` in a document draws `y = x^2`, `x^2 + y^2 = 9`, points and
   more, with names from the sums above. Drag to move, Ctrl+wheel to zoom, and read the values under
   the mouse. Equations and lines like `y = x^2` offer to be drawn.

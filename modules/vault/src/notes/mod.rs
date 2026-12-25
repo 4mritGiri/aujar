@@ -9,6 +9,7 @@ pub mod diff;
 pub mod docx;
 pub mod files;
 pub mod history;
+pub mod html;
 pub mod library;
 mod merge;
 pub mod mermaid;

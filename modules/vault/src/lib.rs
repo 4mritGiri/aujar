@@ -5,20 +5,27 @@
 //! * [`vault`]: passwords, one-time codes and private notes in one file, encrypted with a key
 //!   made from the master password. Nothing in it is readable without that password, and there
 //!   is no way to recover it.
+//! * [`wallet`]: payment cards and addresses, kept in the vault.
+//! * [`pin`]: a short PIN in place of the master password while Aujar runs.
+//! * [`leaks`]: whether a password is in a known leak.
 //! * [`import`]: passwords from a browser's or another manager's CSV export.
 
 pub mod browser;
 pub mod disk;
 pub mod generate;
 pub mod import;
+pub mod leaks;
 pub mod notes;
+pub mod pin;
 pub mod secret;
 pub mod site;
 pub mod totp;
 pub mod vault;
+pub mod wallet;
 
 pub use secret::Secret;
 pub use vault::{Item, Kind, Vault, VaultError, apart::VaultKey};
+pub use wallet::{Address, Card};
 
 /// Where the notes and the vault are kept, each in a folder of its own:
 /// `$XDG_DATA_HOME/aujar` (`~/.local/share/aujar`), `%APPDATA%\aujar` on Windows.

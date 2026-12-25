@@ -110,7 +110,7 @@ impl Overlays {
 type Act = fn(&mut Notebook, &mut Window, &mut Context<Notebook>);
 
 /// What the palette can do: the name, its shortcut, and the thing itself.
-const COMMANDS: [(&str, &str, Act); 46] = [
+const COMMANDS: [(&str, &str, Act); 50] = [
     ("New Quick Note", "Ctrl+N", |this, window, cx| {
         this.create(false, window, cx);
     }),
@@ -154,6 +154,15 @@ const COMMANDS: [(&str, &str, Act); 46] = [
     }),
     ("New Secure Note", "", |this, window, cx| {
         this.new_item(Kind::Note, window, cx);
+    }),
+    ("New Card", "", |this, window, cx| {
+        this.new_item(Kind::Card, window, cx);
+    }),
+    ("New Address", "", |this, window, cx| {
+        this.new_item(Kind::Address, window, cx);
+    }),
+    ("Go to Wallet", "", |this, window, cx| {
+        this.go(super::Page::Cards, window, cx);
     }),
     ("Go to Home", "", |this, window, cx| {
         this.go(super::Page::Folder(String::new()), window, cx);
@@ -270,6 +279,9 @@ const COMMANDS: [(&str, &str, Act); 46] = [
     }),
     ("Change Master Password", "", |this, window, cx| {
         this.change_master(window, cx);
+    }),
+    ("Set a PIN for the Vault", "", |this, window, cx| {
+        this.start_pin(window, cx);
     }),
     ("Settings", "Ctrl+,", |this, window, cx| {
         this.open_prefs(Section::General, window, cx);
@@ -512,11 +524,11 @@ impl Notebook {
             .enumerate()
             .map(|(index, row)| {
                 let (icon, name, about) = match &row {
-                    Row::Thing(kind, _, title) => match kind {
-                        EntryKind::Note => ("icons/note.svg", title.clone(), "note"),
-                        EntryKind::Login => ("icons/key.svg", title.clone(), "login"),
-                        EntryKind::Secure => ("icons/shield.svg", title.clone(), "secure note"),
-                    },
+                    Row::Thing(kind, _, title) => {
+                        let (icon, name, _) = kind.look();
+
+                        (icon, title.clone(), name)
+                    }
                     Row::Command(name, key, _) => {
                         ("icons/chevron-right.svg", (*name).to_owned(), *key)
                     }
@@ -653,11 +665,7 @@ impl Notebook {
             .into_iter()
             .zip(places)
             .map(|((kind, id, title, _), (x, y))| {
-                let color = match kind {
-                    EntryKind::Note => 0x10b981,
-                    EntryKind::Login => 0x4f8cff,
-                    EntryKind::Secure => 0xf59e0b,
-                };
+                let (_, _, color) = kind.look();
 
                 div()
                     .id(SharedString::from(format!("node-{id}")))

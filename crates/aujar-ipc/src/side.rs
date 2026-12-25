@@ -12,8 +12,8 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWrite
 
 /// How long the other side has to say what it wants.
 const PATIENCE: Duration = Duration::from_secs(5);
-/// A line is never longer.
-const LONGEST: u64 = 128 * 1024;
+/// A line is never longer. The longest is a picture of a page with a QR code, about 3 MB.
+const LONGEST: u64 = 4 * 1024 * 1024;
 
 /// Where the window listens for browsers, beside the daemon's `socket`.
 pub fn browser_socket(socket: &Path) -> PathBuf {

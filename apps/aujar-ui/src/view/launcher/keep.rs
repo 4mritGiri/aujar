@@ -75,11 +75,11 @@ impl LauncherView {
                 self.with_secret(Then::Show(id.to_owned()), window, cx);
                 return;
             }
-            (Some("vault"), Some(what @ ("password" | "code"))) => {
-                let part = if what == "code" {
-                    Part::Code
-                } else {
-                    Part::Password
+            (Some("vault"), Some(what @ ("password" | "code" | "number"))) => {
+                let part = match what {
+                    "code" => Part::Code,
+                    "number" => Part::Number,
+                    _ => Part::Password,
                 };
 
                 self.with_secret(

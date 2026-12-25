@@ -2,7 +2,7 @@
 //! tile, the strength meter, a password in colors and the ring of a one-time code.
 
 use crate::theme::{MONO, rounded_px};
-use aujar_vault::generate::Strength;
+use aujar_vault::{Kind, generate::Strength};
 use gpui::{
     AnyElement, Div, FontWeight, PathBuilder, Rgba, canvas, div, point, prelude::*, px, rgb,
 };
@@ -31,6 +31,16 @@ fn tile_color(title: &str) -> u32 {
     });
 
     TILES[sum % TILES.len()]
+}
+
+/// The icon and the name of each kind of entry.
+pub fn kind_look(kind: Kind) -> (&'static str, &'static str) {
+    match kind {
+        Kind::Login => ("icons/key.svg", "Login"),
+        Kind::Note => ("icons/shield.svg", "Secure Note"),
+        Kind::Card => ("icons/card.svg", "Card"),
+        Kind::Address => ("icons/map-pin.svg", "Address"),
+    }
 }
 
 /// The first letter of `title` on a color of its own.

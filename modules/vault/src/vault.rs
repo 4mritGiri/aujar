@@ -14,7 +14,7 @@
 
 pub(crate) mod apart;
 
-use crate::{Secret, disk, new_id, notes::TRASH_DAYS};
+use crate::{Address, Card, Secret, disk, new_id, notes::TRASH_DAYS};
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::{
     KeyInit, XChaCha20Poly1305, XNonce,
@@ -79,6 +79,10 @@ pub enum Kind {
     Login,
     /// A private note.
     Note,
+    /// A payment card, in [`Item::card`].
+    Card,
+    /// In [`Item::address`].
+    Address,
 }
 
 /// A password an entry had before.
@@ -109,13 +113,22 @@ pub struct Item {
     pub labels: Vec<String>,
     /// When it went to the trash; it stays there for [`TRASH_DAYS`].
     pub trashed_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card: Option<Card>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<Address>,
 }
 
 impl Item {
     /// Whether every word of `query` is in the title, the username or the address. Passwords
     /// and notes are never searched, so results cannot hint at them.
     pub fn matches(&self, query: &str) -> bool {
-        let text = format!("{} {} {}", self.title, self.username, self.url).to_lowercase();
+        let kept = match (&self.card, &self.address) {
+            (Some(card), _) => format!("card {}", card.name()),
+            (_, Some(address)) => format!("address {}", address.about()),
+            _ => String::new(),
+        };
+        let text = format!("{} {} {} {kept}", self.title, self.username, self.url).to_lowercase();
 
         query
             .to_lowercase()
@@ -345,6 +358,12 @@ impl Vault {
         let key = open(&recovery, b"recovery", &header.by_recovery)
             .and_then(|key| to_key(&key))
             .ok_or(VaultError::WrongRecoveryKey)?;
+
+        Self::read(path, header, key, &body)
+    }
+
+    pub(crate) fn open_with(path: &Path, key: Key) -> Result<Self> {
+        let (header, body) = Header::read(path)?;
 
         Self::read(path, header, key, &body)
     }
@@ -612,7 +631,7 @@ pub(crate) fn to_key(bytes: &[u8]) -> Option<Key> {
 }
 
 /// Encrypt: a new nonce, then the text with its tag. `context` is authenticated with it.
-fn seal(key: &Key, context: &[u8], plain: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn seal(key: &Key, context: &[u8], plain: &[u8]) -> Result<Vec<u8>> {
     seal_with(random()?, key, context, plain)
 }
 

@@ -3,15 +3,15 @@
 use super::{Confirm, Notebook, look::Look, notes::parse_labels, when};
 use crate::{
     secret_parts::{self, Ink},
-    support::{time::now_secs, vault_session},
+    support::{leaks, text::thousands, time::now_secs, vault_session},
     text_area::TextArea,
     theme::{MONO, rounded_px},
 };
 use aujar_vault::{
-    Item, Kind, Secret, Vault, disk,
+    Card, Item, Kind, Secret, Vault, disk,
     generate::{self, Strength},
     import,
-    totp::Totp,
+    totp::{self, Totp},
 };
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, Focusable, FontWeight,
@@ -30,6 +30,8 @@ enum Auth {
     Reset,
     /// The current master password and a new one.
     Change,
+    /// A PIN for this computer.
+    Pin,
 }
 
 pub(super) struct VaultUi {
@@ -44,14 +46,14 @@ pub(super) struct VaultUi {
     recovery_key: Option<Secret>,
     selected: Option<String>,
     /// The selected entry's password (and private text) is shown.
-    revealed: bool,
+    pub(super) revealed: bool,
     pub(super) form: Option<ItemForm>,
     was_unlocked: bool,
 }
 
 /// The entry being added or changed.
 pub(super) struct ItemForm {
-    old: Item,
+    pub(super) old: Item,
     title: Entity<TextArea>,
     username: Entity<TextArea>,
     password: Entity<TextArea>,
@@ -59,13 +61,22 @@ pub(super) struct ItemForm {
     totp: Entity<TextArea>,
     notes: Entity<TextArea>,
     labels: Entity<TextArea>,
-    revealed: bool,
+    /// The lines of a card or an address. See [`super::wallet::lines`].
+    pub(super) lines: Vec<Entity<TextArea>>,
+    pub(super) revealed: bool,
 }
 
 impl ItemForm {
     fn fields(&self) -> Vec<Entity<TextArea>> {
         match self.old.kind {
             Kind::Note => vec![self.title.clone(), self.notes.clone(), self.labels.clone()],
+            Kind::Card | Kind::Address => {
+                let mut fields = vec![self.title.clone()];
+
+                fields.extend(self.lines.iter().cloned());
+                fields.extend([self.notes.clone(), self.labels.clone()]);
+                fields
+            }
             Kind::Login => vec![
                 self.title.clone(),
                 self.username.clone(),
@@ -80,7 +91,7 @@ impl ItemForm {
 
     /// Every field, those this kind of entry does not show included.
     fn all_fields(&self) -> Vec<Entity<TextArea>> {
-        [
+        let mut fields = [
             &self.title,
             &self.username,
             &self.password,
@@ -90,7 +101,10 @@ impl ItemForm {
             &self.labels,
         ]
         .map(Clone::clone)
-        .to_vec()
+        .to_vec();
+
+        fields.extend(self.lines.iter().cloned());
+        fields
     }
 
     fn item(&self, cx: &App) -> Item {
@@ -105,6 +119,8 @@ impl ItemForm {
             totp: Secret::new(self.totp.read(cx).text().trim()),
             notes: Secret::new(self.notes.read(cx).text()),
             labels: parse_labels(self.labels.read(cx).text()),
+            card: (self.old.kind == Kind::Card).then(|| self.card(cx)),
+            address: (self.old.kind == Kind::Address).then(|| self.address(cx)),
             ..self.old.clone()
         }
     }
@@ -186,7 +202,7 @@ impl VaultUi {
         let [new, again, current] = self.typed.clone();
 
         match (&self.form, self.auth) {
-            (_, Some(Auth::Create | Auth::Reset)) => Some(vec![new, again]),
+            (_, Some(Auth::Create | Auth::Reset | Auth::Pin)) => Some(vec![new, again]),
             (_, Some(Auth::Unlock | Auth::Recover)) => Some(vec![new]),
             (_, Some(Auth::Change)) => Some(vec![current, new, again]),
             (Some(form), None) => Some(form.fields()),
@@ -225,6 +241,10 @@ impl Notebook {
             self.sweep_vault();
         }
 
+        if unlocked && self.settings.vault.check_leaks {
+            leaks::check();
+        }
+
         self.vault.was_unlocked = unlocked;
 
         // Unlocked, the sidebar counts down to when it locks itself.
@@ -247,7 +267,10 @@ impl Notebook {
                 (&form.password, hidden),
                 (&form.totp, hidden),
                 (&form.notes, !active),
-            ] {
+            ]
+            .into_iter()
+            .chain(form.secret_lines().map(|line| (line, hidden)))
+            {
                 area.update(cx, |area, cx| area.set_masked(masked, cx));
             }
         }
@@ -279,6 +302,20 @@ impl Notebook {
         if self.has_vault(window, cx) && self.may_leave(window, cx) {
             self.put_away();
             self.set_auth(Some(Auth::Change), window, cx);
+        }
+    }
+
+    /// Choose a PIN, or another one.
+    pub(super) fn start_pin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_vault(window, cx) && self.may_leave(window, cx) {
+            self.put_away();
+            self.set_auth(Some(Auth::Pin), window, cx);
+        }
+    }
+
+    pub(super) fn remove_pin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_vault(window, cx) && self.report(vault_session::set_pin(None)) {
+            self.say("The PIN is removed. The vault opens with the master password");
         }
     }
 
@@ -344,7 +381,8 @@ impl Notebook {
                 "The same again",
                 "Current master password",
             ],
-            _ => ["Master password", "", ""],
+            Some(Auth::Pin) => ["PIN: 4 to 7 digits", "The same again", ""],
+            _ => [vault_session::password_name(), "", ""],
         };
 
         for (area, name) in self.vault.typed.iter().zip(names) {
@@ -377,7 +415,7 @@ impl Notebook {
         if self.vault.busy {
             auth
         } else if vault_session::is_unlocked() {
-            auth.filter(|auth| matches!(auth, Auth::Change | Auth::Reset))
+            auth.filter(|auth| matches!(auth, Auth::Change | Auth::Reset | Auth::Pin))
         } else if !self.vault.asking {
             None
         } else if !vault_session::exists() {
@@ -403,17 +441,31 @@ impl Notebook {
         let [new, again, current] =
             [0, 1, 2].map(|index| Secret::new(self.vault.typed[index].read(cx).text()));
 
-        if matches!(auth, Auth::Create | Auth::Reset | Auth::Change) {
+        if matches!(auth, Auth::Create | Auth::Reset | Auth::Change | Auth::Pin) {
             if again.is_empty() && !new.is_empty() {
                 window.focus(&self.vault.typed[1].focus_handle(cx), cx);
                 return;
             }
 
             if new != again {
-                self.fail("The two passwords are not the same");
+                self.fail(if auth == Auth::Pin {
+                    "The two PINs are not the same"
+                } else {
+                    "The two passwords are not the same"
+                });
                 cx.notify();
                 return;
             }
+        }
+
+        if auth == Auth::Pin {
+            if self.report(vault_session::set_pin(Some(&new))) {
+                self.set_auth(None, window, cx);
+                self.say("The PIN is set. It opens the vault until Aujar is started again");
+            }
+
+            cx.notify();
+            return;
         }
 
         // Away from the session while its key is changed on the other thread.
@@ -450,9 +502,9 @@ impl Notebook {
 
                     (Some(vault), changed.map(|()| None))
                 }
-                (_, None) => match Vault::open(&path, new.reveal()) {
+                (_, None) => match vault_session::open(&new) {
                     Ok(vault) => (Some(vault), Ok(None)),
-                    Err(error) => (None, Err(error.to_string())),
+                    Err(error) => (None, Err(error)),
                 },
             }
         });
@@ -518,7 +570,7 @@ impl Notebook {
         );
     }
 
-    fn open_item_form(&mut self, old: Item, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_item_form(&mut self, mut old: Item, window: &mut Window, cx: &mut Context<Self>) {
         let private = |text: &str, name: &'static str, hidden: bool, cx: &mut Context<Self>| {
             let style = self.look.text_style(13., FontWeight::NORMAL, cx);
             let area = cx.new(|cx| {
@@ -536,6 +588,17 @@ impl Notebook {
             cx.subscribe_in(&area, window, Self::on_field).detach();
             area
         };
+        // Without these a new one would count as changed.
+        match old.kind {
+            Kind::Card => _ = old.card.get_or_insert_default(),
+            Kind::Address => _ = old.address.get_or_insert_default(),
+            Kind::Login | Kind::Note => {}
+        }
+
+        let lines = super::wallet::lines(&old)
+            .into_iter()
+            .map(|line| private(line.text.reveal(), line.hint, line.secret, cx))
+            .collect();
         let password = private(old.password.reveal(), "Password", true, cx);
         let totp = private(
             old.totp.reveal(),
@@ -544,7 +607,12 @@ impl Notebook {
             cx,
         );
         let notes = private(old.notes.reveal(), "Private text", false, cx);
-        let title = self.field(&old.title, "Name, for example Mail", false, window, cx);
+        let name = match old.kind {
+            Kind::Login | Kind::Note => "Name, for example Mail",
+            Kind::Card => "Name, for example Everyday card",
+            Kind::Address => "Name, for example Home",
+        };
+        let title = self.field(&old.title, name, false, window, cx);
         let username = self.field(&old.username, "Username or email", false, window, cx);
         let url = self.field(&old.url, "Website", false, window, cx);
 
@@ -566,6 +634,7 @@ impl Notebook {
             totp,
             notes,
             labels,
+            lines,
             revealed: false,
         });
         cx.notify();
@@ -583,12 +652,34 @@ impl Notebook {
             return;
         }
 
+        if let Err(error) = super::wallet::check(&item) {
+            self.fail(error);
+            cx.notify();
+            return;
+        }
+
         if item.title.is_empty() {
-            item.title = [item.url.as_str(), item.username.as_str(), "Untitled"]
-                .into_iter()
-                .find(|text| !text.is_empty())
-                .unwrap_or_default()
-                .to_owned();
+            let kept = item.card.as_ref().map(Card::name).or_else(|| {
+                let address = item.address.as_ref()?;
+
+                Some(
+                    [&address.name, &address.city]
+                        .into_iter()
+                        .find(|text| !text.is_empty())?
+                        .clone(),
+                )
+            });
+
+            item.title = [
+                kept.unwrap_or_default().as_str(),
+                item.url.as_str(),
+                item.username.as_str(),
+                "Untitled",
+            ]
+            .into_iter()
+            .find(|text| !text.is_empty())
+            .unwrap_or_default()
+            .to_owned();
         }
 
         match vault_session::change(|vault| vault.put(item, now_secs())) {
@@ -618,6 +709,57 @@ impl Notebook {
 
         self.report(made);
         cx.notify();
+    }
+
+    /// Take the key of one-time codes from a picture of the QR code a website shows.
+    fn choose_key_picture(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let prompt = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Read".into()),
+        });
+
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = match prompt.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Ok(None)) => return,
+                _ => None,
+            };
+            let read = match chosen {
+                Some(path) => {
+                    cx.background_executor()
+                        .spawn(async move {
+                            super::syncing::qr_in(&path, |text| Totp::parse(text).is_some())
+                        })
+                        .await
+                }
+                None => Err("No file dialog on this desktop: paste the key as text".to_owned()),
+            }
+            .and_then(|key| {
+                key.ok_or_else(|| "There is no QR code for one-time codes in this picture".into())
+            });
+            let _ = this.update_in(cx, |this, _, cx| {
+                match (read, &this.vault.form) {
+                    (Ok(key), Some(form)) => {
+                        let account = totp::label(&key).account;
+
+                        if form.username.read(cx).text().trim().is_empty() {
+                            form.username
+                                .update(cx, |area, cx| area.set_text(account, cx));
+                        }
+
+                        form.totp.update(cx, |area, cx| area.set_text(key, cx));
+                        this.say("The key was read. Save keeps it");
+                    }
+                    (Ok(_), None) => {}
+                    (Err(error), _) => this.fail(error),
+                }
+
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn copy_secret(&mut self, secret: &Secret, cx: &mut Context<Self>) {
@@ -791,7 +933,11 @@ impl Notebook {
             ),
             Auth::Unlock => (
                 "The vault is locked",
-                "Type your master password.",
+                if vault_session::takes_pin() {
+                    "Type your PIN or your master password."
+                } else {
+                    "Type your master password."
+                },
                 "Unlock",
             ),
             Auth::Recover => (
@@ -808,6 +954,13 @@ impl Notebook {
                 "Change the master password",
                 "Your recovery key stays the same.",
                 "Change password",
+            ),
+            Auth::Pin => (
+                "Set a PIN",
+                "A few digits that open the vault on this computer, once the master password was \
+                 typed since Aujar started. After 5 wrong tries it wants the master password \
+                 again.",
+                "Set PIN",
             ),
         };
         let fields = self.vault.fields().unwrap_or_default();
@@ -924,7 +1077,7 @@ impl Notebook {
     }
 
     /// One field of an entry: a small label over its value, buttons at the right.
-    fn value_row(
+    pub(super) fn value_row(
         &self,
         label: &'static str,
         value: impl IntoElement,
@@ -951,7 +1104,7 @@ impl Notebook {
                             .text_size(px(10.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(look.ink3))
-                            .child(label),
+                            .child(label.to_uppercase()),
                     )
                     .child(div().text_size(px(14.)).child(value)),
             )
@@ -959,12 +1112,7 @@ impl Notebook {
     }
 
     fn item_head(&self, item: &Item, cx: &mut Context<Self>) -> AnyElement {
-        let login = item.kind == Kind::Login;
-        let (icon, kind) = if login {
-            ("icons/key.svg", "Login")
-        } else {
-            ("icons/shield.svg", "Secure Note")
-        };
+        let (icon, kind) = secret_parts::kind_look(item.kind);
         let head = self.detail_head(icon, kind);
 
         if item.trashed_at.is_some() {
@@ -1082,7 +1230,7 @@ impl Notebook {
             .flex()
             .items_center()
             .gap_4()
-            .child(self.tile(&item.title, item.kind == Kind::Note, 60.))
+            .child(self.tile(&item.title, item.kind, 60.))
             .child(
                 div()
                     .min_w_0()
@@ -1092,7 +1240,7 @@ impl Notebook {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(item.title.clone()),
                     )
-                    .when(item.kind == Kind::Note, |this| {
+                    .when(item.kind != Kind::Login, |this| {
                         this.child(self.dim("Encrypted on this device"))
                     })
                     .children(link),
@@ -1137,9 +1285,26 @@ impl Notebook {
             } else {
                 div().font_family(MONO).child("\u{2022}".repeat(14))
             };
+            let leaked = leaks::count(item);
             let value = div()
                 .child(text)
-                .child(self.strength_meter(generate::strength(item.password.reveal())));
+                .child(self.strength_meter(generate::strength(item.password.reveal())))
+                .when(leaked > 0, |this| {
+                    this.child(
+                        div()
+                            .pt(px(3.))
+                            .text_size(px(12.))
+                            .text_color(rgb(self.look.bad))
+                            .child(format!(
+                                "Found {} in known leaks. Change it on the website",
+                                if leaked == 1 {
+                                    "once".to_owned()
+                                } else {
+                                    format!("{} times", thousands(leaked))
+                                }
+                            )),
+                    )
+                });
             let icon = if shown {
                 "icons/eye-off.svg"
             } else {
@@ -1210,10 +1375,10 @@ impl Notebook {
     fn item_detail(&self, item: &Item, active: bool, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
         let shown = self.vault.revealed && active;
-        let rows = if item.kind == Kind::Login {
-            self.login_rows(item, shown, active, cx)
-        } else {
-            Vec::new()
+        let rows = match item.kind {
+            Kind::Login => self.login_rows(item, shown, active, cx),
+            Kind::Note => Vec::new(),
+            Kind::Card | Kind::Address => self.wallet_rows(item, shown, active, cx),
         };
         let notes = (!item.notes.is_empty()).then(|| {
             let text = if active {
@@ -1360,16 +1525,25 @@ impl Notebook {
             ));
             rows.extend(strength);
             rows.push(row("Website", &form.url, Vec::new()));
-            rows.push(row("One-time code key (optional)", &form.totp, Vec::new()));
+            rows.push(row(
+                "One-time code key (optional)",
+                &form.totp,
+                vec![
+                    self.button("key-picture", "From Picture\u{2026}", false)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.choose_key_picture(window, cx);
+                        }))
+                        .into_any_element(),
+                ],
+            ));
         }
+
+        rows.extend(self.line_editors(form, cx));
 
         rows.push(row("Private text", &form.notes, Vec::new()));
         rows.push(row("Tags", &form.labels, Vec::new()));
 
-        let (icon, kind) = match form.old.kind {
-            Kind::Login => ("icons/key.svg", "Login"),
-            Kind::Note => ("icons/shield.svg", "Secure Note"),
-        };
+        let (icon, kind) = secret_parts::kind_look(form.old.kind);
 
         div()
             .flex_1()

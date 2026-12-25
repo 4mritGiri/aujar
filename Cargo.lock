@@ -882,6 +882,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "aujar-phone"
+version = "0.2.1"
+dependencies = [
+ "aujar-vault",
+ "getrandom 0.4.4",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "aujar-platform"
 version = "0.2.1"
 dependencies = [
@@ -1000,6 +1010,7 @@ dependencies = [
  "aujar-text-extractor",
  "aujar-vault",
  "aujar-weather",
+ "base64",
  "gpui",
  "gpui_platform",
  "image",

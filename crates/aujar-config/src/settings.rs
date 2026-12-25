@@ -742,6 +742,9 @@ pub struct Vault {
     /// The launcher asks for the master password before it shows or copies a secret, once each
     /// time it is opened, even while the vault is unlocked.
     pub ask_in_launcher: bool,
+    /// Ask haveibeenpwned.com whether the passwords are in known leaks. It gets the first five of
+    /// the forty digits of each one's hash.
+    pub check_leaks: bool,
 }
 
 impl Vault {
@@ -755,6 +758,7 @@ impl Default for Vault {
             lock_minutes: 5,
             clear_seconds: 30,
             ask_in_launcher: true,
+            check_leaks: false,
         }
     }
 }

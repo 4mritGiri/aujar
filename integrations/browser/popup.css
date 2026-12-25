@@ -28,3 +28,5 @@ input { box-sizing: border-box; width: 100%; padding: 7px 9px; margin: 0 0 8px; 
 input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .bad { color: #dc2626; }
 .bad:empty { display: none; }
+h2 { font-size: 12px; font-weight: 600; margin: 10px 8px 2px; color: var(--dim); }
+.danger { background: #dc2626; }

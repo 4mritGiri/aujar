@@ -1,0 +1,11 @@
+{
+  "name": "Aujar Notes",
+  "short_name": "Notes",
+  "description": "Your Aujar notes, from your own sync folder",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#101215",
+  "theme_color": "#101215",
+  "icons": [{ "src": "icon.png", "sizes": "512x512", "type": "image/png" }]
+}

@@ -2,12 +2,13 @@
 
 use super::{Confirm, Grab, LIST_WIDTHS, Notebook, Page, library::Import, look::corners, when};
 use crate::{
-    support::{text::first_chars, time::now_secs, vault_session},
+    secret_parts::kind_look,
+    support::{leaks, text::first_chars, time::now_secs, vault_session},
     theme::rounded_px,
 };
 use aujar_config::NotesOrder;
 use aujar_vault::{
-    Item, Kind, Secret,
+    Address, Card, Item, Kind,
     generate::{self, Strength},
     notes::{self, Color, Note, NoteKind, Order, Place},
 };
@@ -116,6 +117,32 @@ pub(super) enum EntryKind {
     Note,
     Login,
     Secure,
+    Card,
+    Address,
+}
+
+impl From<Kind> for EntryKind {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Login => Self::Login,
+            Kind::Note => Self::Secure,
+            Kind::Card => Self::Card,
+            Kind::Address => Self::Address,
+        }
+    }
+}
+
+impl EntryKind {
+    /// Its icon, its name and its color.
+    pub(super) fn look(self) -> (&'static str, &'static str, u32) {
+        match self {
+            Self::Note => ("icons/note.svg", "note", 0x10b981),
+            Self::Login => ("icons/key.svg", "login", 0x4f8cff),
+            Self::Secure => ("icons/shield.svg", "secure note", 0xf59e0b),
+            Self::Card => ("icons/card.svg", "card", 0xec4899),
+            Self::Address => ("icons/map-pin.svg", "address", 0x8b5cf6),
+        }
+    }
 }
 
 /// How many things each view has.
@@ -125,6 +152,7 @@ pub(super) struct Counts {
     pinned: usize,
     logins: usize,
     secure: usize,
+    cards: usize,
     audit: usize,
     reminders: usize,
     archive: usize,
@@ -138,11 +166,12 @@ pub(super) struct Counts {
 impl Counts {
     pub(super) fn of(&self, page: &Page) -> usize {
         match page {
-            Page::All => self.notes + self.logins + self.secure,
+            Page::All => self.notes + self.logins + self.secure + self.cards,
             Page::Pinned => self.pinned,
             Page::Notes => self.notes,
             Page::Logins => self.logins,
             Page::Secure => self.secure,
+            Page::Cards => self.cards,
             Page::Audit => self.audit,
             Page::Reminders => self.reminders,
             Page::Archive => self.archive,
@@ -184,9 +213,13 @@ fn uses<'a>(items: impl Iterator<Item = &'a Item>) -> HashMap<&'a str, usize> {
 }
 
 /// What is wrong with an entry's password.
-fn weakness(password: &Secret, uses: &HashMap<&str, usize>) -> Option<&'static str> {
+fn weakness(item: &Item, uses: &HashMap<&str, usize>) -> Option<&'static str> {
+    let password = &item.password;
+
     if password.is_empty() {
         None
+    } else if leaks::count(item) > 0 {
+        Some("Leaked")
     } else if generate::strength(password.reveal()) == Strength::Weak {
         Some("Weak")
     } else if uses.get(password.reveal()).is_some_and(|count| *count > 1) {
@@ -385,14 +418,11 @@ impl Notebook {
             .collect();
 
         vault_session::read(|vault| {
-            named.extend(vault.items().map(|item| {
-                let kind = match item.kind {
-                    Kind::Login => EntryKind::Login,
-                    Kind::Note => EntryKind::Secure,
-                };
-
-                (kind, item.id.clone(), item.title.clone())
-            }));
+            named.extend(
+                vault
+                    .items()
+                    .map(|item| (item.kind.into(), item.id.clone(), item.title.clone())),
+            );
         });
         named
     }
@@ -482,10 +512,11 @@ impl Notebook {
                 match item.kind {
                     Kind::Login => counts.logins += 1,
                     Kind::Note => counts.secure += 1,
+                    Kind::Card | Kind::Address => counts.cards += 1,
                 }
 
                 counts.pinned += usize::from(item.favorite);
-                counts.audit += usize::from(weakness(&item.password, &uses).is_some());
+                counts.audit += usize::from(weakness(item, &uses).is_some());
                 item.labels.iter().for_each(&mut label);
             }
         });
@@ -534,7 +565,7 @@ impl Notebook {
             Page::Label(label) => kept(&|note| note.labels.contains(label)),
             Page::Archive => self.notes.search(Place::Archive, query),
             Page::Trash => self.notes.search(Place::Trash, query),
-            Page::Logins | Page::Secure | Page::Audit => Vec::new(),
+            Page::Logins | Page::Secure | Page::Cards | Page::Audit => Vec::new(),
         }
     }
 
@@ -585,12 +616,13 @@ impl Notebook {
             };
 
             entries.extend(items.into_iter().filter_map(|item| {
-                let badge = weakness(&item.password, &uses);
+                let badge = weakness(item, &uses);
                 let listed = match &self.page {
                     Page::All | Page::Trash => true,
                     Page::Pinned => item.favorite,
                     Page::Logins => item.kind == Kind::Login,
                     Page::Secure => item.kind == Kind::Note,
+                    Page::Cards => matches!(item.kind, Kind::Card | Kind::Address),
                     Page::Audit => badge.is_some(),
                     Page::Label(label) => item.labels.contains(label),
                     Page::Notes | Page::Folder(_) | Page::Reminders | Page::Archive => false,
@@ -598,14 +630,17 @@ impl Notebook {
 
                 listed.then(|| Entry {
                     id: item.id.clone(),
-                    kind: match item.kind {
-                        Kind::Login => EntryKind::Login,
-                        Kind::Note => EntryKind::Secure,
-                    },
+                    kind: item.kind.into(),
                     title: item.title.clone(),
                     about: match item.kind {
                         Kind::Login => veiled(&item.username),
                         Kind::Note => "Encrypted note".to_owned(),
+                        Kind::Card => item.card.as_ref().map(Card::name).unwrap_or_default(),
+                        Kind::Address => item
+                            .address
+                            .as_ref()
+                            .map(Address::about)
+                            .unwrap_or_default(),
                     },
                     changed: item.updated,
                     created: item.created,
@@ -614,7 +649,7 @@ impl Notebook {
                     color: Color::Default,
                     badge,
                     remind: None,
-                    icon: "icons/shield.svg",
+                    icon: kind_look(item.kind).0,
                     picture: None,
                 })
             }));
@@ -679,8 +714,8 @@ impl Notebook {
     // ---- Drawing ---------------------------------------------------------------------------
 
     /// An entry's tile: its first letter, or what it is.
-    pub(super) fn tile(&self, title: &str, secure: bool, side: f32) -> AnyElement {
-        if !secure {
+    pub(super) fn tile(&self, title: &str, kind: Kind, side: f32) -> AnyElement {
+        if kind == Kind::Login {
             return crate::secret_parts::letter_tile(title, side).into_any_element();
         }
 
@@ -691,7 +726,7 @@ impl Notebook {
             .items_center()
             .justify_center()
             .bg(rgba(self.look.fill2))
-            .child(self.icon("icons/shield.svg", side * 0.48, self.look.ink2))
+            .child(self.icon(kind_look(kind).0, side * 0.48, self.look.ink2))
             .into_any_element()
     }
 
@@ -745,8 +780,10 @@ impl Notebook {
         }
 
         match entry.kind {
-            EntryKind::Login => self.tile(&entry.title, false, 32.),
-            EntryKind::Secure => self.tile(&entry.title, true, 32.),
+            EntryKind::Login => self.tile(&entry.title, Kind::Login, 32.),
+            EntryKind::Secure => self.tile(&entry.title, Kind::Note, 32.),
+            EntryKind::Card => self.tile(&entry.title, Kind::Card, 32.),
+            EntryKind::Address => self.tile(&entry.title, Kind::Address, 32.),
             EntryKind::Note => rounded_px(div(), 9.)
                 .size(px(32.))
                 .flex_shrink_0()
@@ -790,14 +827,20 @@ impl Notebook {
     }
 
     fn badge(&self, text: &'static str) -> gpui::Div {
+        let color = if text == "Leaked" {
+            self.look.bad
+        } else {
+            self.look.warn
+        };
+
         rounded_px(div(), 4.)
             .flex_shrink_0()
             .px(px(5.))
             .text_size(px(10.))
             .line_height(px(15.))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(self.look.warn))
-            .bg(rgba((self.look.warn << 8) | 0x2b))
+            .text_color(rgb(color))
+            .bg(rgba((color << 8) | 0x2b))
             .child(text)
     }
 
@@ -1234,8 +1277,12 @@ impl Notebook {
     /// "New", and beside it the menu with everything else.
     pub(super) fn new_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
-        let login = self.page.is_vault() && self.page != Page::Secure;
-        let secure = self.page == Page::Secure;
+        let login = self.page.is_vault();
+        let kind = match self.page {
+            Page::Secure => Some(Kind::Note),
+            Page::Cards => Some(Kind::Card),
+            _ => None,
+        };
         let gallery = self.in_gallery();
         let part = |id: &'static str, radii: [f32; 4]| {
             corners(div(), radii)
@@ -1263,8 +1310,8 @@ impl Notebook {
                     .child(self.icon("icons/plus.svg", 14., look.on_accent))
                     .child("New")
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        if secure {
-                            this.new_item(Kind::Note, window, cx);
+                        if let Some(kind) = kind {
+                            this.new_item(kind, window, cx);
                         } else if gallery {
                             this.new_note(NoteKind::Document, window, cx);
                         } else {
@@ -1329,7 +1376,7 @@ impl Notebook {
                 this.new_folder(window, cx);
             }))
             .into_any_element();
-        let vault: [(&'static str, &'static str, &'static str, Act); 2] = [
+        let vault: [(&'static str, &'static str, &'static str, Act); 4] = [
             (
                 "Login",
                 "icons/key.svg",
@@ -1338,6 +1385,12 @@ impl Notebook {
             ),
             ("Secure Note", "icons/shield.svg", "", |this, window, cx| {
                 this.new_item(Kind::Note, window, cx)
+            }),
+            ("Card", "icons/card.svg", "", |this, window, cx| {
+                this.new_item(Kind::Card, window, cx)
+            }),
+            ("Address", "icons/map-pin.svg", "", |this, window, cx| {
+                this.new_item(Kind::Address, window, cx)
             }),
         ];
         let vault = vault.map(|(label, icon, key, act)| {
@@ -1606,6 +1659,7 @@ impl Notebook {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aujar_vault::Secret;
 
     #[test]
     fn usernames_are_veiled() {
@@ -1634,10 +1688,7 @@ mod tests {
             item(""),
         ];
         let uses = uses(items.iter());
-        let found: Vec<_> = items
-            .iter()
-            .map(|item| weakness(&item.password, &uses))
-            .collect();
+        let found: Vec<_> = items.iter().map(|item| weakness(item, &uses)).collect();
 
         assert_eq!(
             found,

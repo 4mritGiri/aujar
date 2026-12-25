@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     support::{
+        leaks,
         notes_sync::{self, Last},
         vault_session,
     },
@@ -17,7 +18,10 @@ use aujar_config::{
     MathResults, Notes as Choices, NotesOrder, NotesStart, NotesView, NotesWidth, Settings, Theme,
     Vault,
 };
-use aujar_vault::notes::{NoteKind, Place, Width};
+use aujar_vault::{
+    notes::{NoteKind, Place, Width},
+    pin,
+};
 use gpui::{
     AnyElement, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px, rgb, rgba,
 };
@@ -28,6 +32,8 @@ const CHANGELOG: &str = include_str!("../../../../CHANGELOG.md");
 const VERSIONS: usize = 3;
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 const WEBSITE: &str = "https://4mritgiri.github.io/aujar/";
+/// The notes on a phone: `apps/aujar-phone`, published beside the website.
+pub(super) const PHONE: &str = "https://4mritgiri.github.io/aujar/phone/";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Section {
@@ -1264,9 +1270,66 @@ impl Notebook {
                 |this, window, cx| this.change_master(window, cx),
                 cx,
             ));
+
+            let set = pin::is_set(&aujar_vault::vault_path());
+            let about = if set {
+                "Set. It opens the vault on this computer until Aujar is started again"
+            } else {
+                "A few digits instead of the master password, until Aujar is started again"
+            };
+
+            rows.push(
+                self.pref(
+                    "PIN",
+                    about,
+                    div()
+                        .flex()
+                        .gap_2()
+                        .when(set, |this| {
+                            this.child(self.button("pin-remove", "Remove", false).on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.remove_pin(window, cx);
+                                    cx.notify();
+                                }),
+                            ))
+                        })
+                        .child(
+                            self.button(
+                                "pin-set",
+                                if set { "Change\u{2026}" } else { "Set\u{2026}" },
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.start_pin(window, cx);
+                                },
+                            )),
+                        ),
+                ),
+            );
         }
 
-        let passwords = vec![
+        let mut passwords = vec![self.pref_switch(
+            (
+                "Check for leaked passwords",
+                "Asks haveibeenpwned.com. It gets the first 5 of the 40 digits of each \
+                 password's hash, never the password",
+            ),
+            vault.check_leaks,
+            |settings| {
+                settings.vault.check_leaks = !settings.vault.check_leaks;
+                leaks::forget();
+            },
+            cx,
+        )];
+
+        if vault.check_leaks
+            && let Some(state) = leaks::state()
+        {
+            passwords.push(self.pref("Last check", state, div()));
+        }
+
+        passwords.extend([
             self.pref_button(
                 (
                     "Import passwords",
@@ -1286,7 +1349,7 @@ impl Notebook {
                 },
                 cx,
             ),
-        ];
+        ]);
 
         let mut groups = vec![
             self.dim(

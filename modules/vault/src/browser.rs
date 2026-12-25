@@ -4,9 +4,9 @@
 //! never by the page.
 
 use crate::{
-    Secret, Vault, disk,
+    Address, Secret, Vault, disk,
     site::Site,
-    totp::Totp,
+    totp::{self, Totp},
     vault::{Item, Kind},
 };
 use serde::{Deserialize, Serialize};
@@ -17,8 +17,10 @@ use std::{fs, io, path::Path};
 pub const HOST: &str = "dev.aujar.vault";
 /// The extension, as Firefox and as Chromium browsers call it.
 pub const FIREFOX_ID: &str = "vault@aujar.dev";
-/// A question is never this long.
-pub const LONGEST: usize = 64 * 1024;
+/// A question is never this long. Only a picture ([`Ask::Scan`]) comes near.
+pub const LONGEST: usize = 3 * 1024 * 1024;
+/// Any other question.
+const LONGEST_WORDS: usize = 64 * 1024;
 const TOKEN: std::ops::RangeInclusive<usize> = 32..=128;
 /// So many entries are offered at most.
 const OFFERED: usize = 20;
@@ -28,11 +30,18 @@ const LONG: usize = 1024;
 #[serde(tag = "ask", rename_all = "lowercase")]
 pub enum Ask {
     /// Let me in: `name` is what the browser is called.
-    Hello { name: String },
+    Hello {
+        name: String,
+    },
     /// The entries for this page.
-    Find { page: String },
+    Find {
+        page: String,
+    },
     /// The secrets of one of them.
-    Fill { page: String, id: String },
+    Fill {
+        page: String,
+        id: String,
+    },
     /// A new random password.
     New,
     /// Is this sign-in in the vault?
@@ -48,10 +57,42 @@ pub enum Ask {
         password: Secret,
         id: Option<String>,
     },
+    /// The QR code in a picture of the page, which the person asked for. `pixels` are its shades
+    /// of gray, a byte for each, in Base64.
+    Scan {
+        width: u32,
+        height: u32,
+        pixels: String,
+    },
+    /// Keep the key of one-time codes that was scanned: in the entry `id`, or a new one.
+    KeepCode {
+        page: String,
+        id: Option<String>,
+        key: Secret,
+    },
+    /// The payment cards, without their numbers.
+    Cards {
+        page: String,
+    },
+    /// The whole of one.
+    Card {
+        page: String,
+        id: String,
+    },
+    /// The addresses.
+    Addresses {
+        page: String,
+    },
+    Address {
+        page: String,
+        id: String,
+    },
     /// Show the vault, to unlock it.
     Open,
-    /// Unlock it with the master password, typed in the extension's own window.
-    Unlock { password: Secret },
+    /// Unlock it with the master password or the PIN, typed in the extension's own window.
+    Unlock {
+        password: Secret,
+    },
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -72,6 +113,14 @@ pub struct Login {
     pub codes: bool,
 }
 
+/// A card or an address before one is chosen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Choice {
+    pub id: String,
+    pub title: String,
+    pub about: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
@@ -90,7 +139,10 @@ pub enum Answer {
         code: String,
     },
     Ready,
-    Locked,
+    Locked {
+        /// A PIN will do.
+        pin: bool,
+    },
     /// There is no vault.
     None,
     Logins {
@@ -111,6 +163,31 @@ pub enum Answer {
         title: String,
     },
     Saved,
+    /// What a set-up code says.
+    Scanned {
+        key: Secret,
+        issuer: String,
+        account: String,
+    },
+    /// It was kept, and this is the one-time code now.
+    Code {
+        code: Secret,
+        title: String,
+    },
+    Choices {
+        choices: Vec<Choice>,
+    },
+    Card {
+        holder: String,
+        number: Secret,
+        month: Option<u8>,
+        year: Option<u16>,
+        code: Secret,
+    },
+    Address {
+        #[serde(flatten)]
+        address: Box<Address>,
+    },
     Error {
         message: String,
     },
@@ -133,6 +210,11 @@ pub fn read(line: &str) -> Result<Message, Answer> {
     // The parser's own words could repeat a password.
     let message: Message = serde_json::from_str(line)
         .map_err(|_| Answer::error("Aujar does not know this question: update both"))?;
+
+    if line.len() > LONGEST_WORDS && !matches!(message.ask, Ask::Scan { .. }) {
+        return Err(Answer::error("The question is too long"));
+    }
+
     let token = message.token.reveal();
 
     if TOKEN.contains(&token.len()) && token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -168,18 +250,150 @@ fn same_name(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
-/// Answer what needs the unlocked vault. Only [`Ask::Save`] changes it.
+/// What was read in a QR code: the key of one-time codes, or why it is none.
+pub fn scanned(text: &str) -> Answer {
+    if Totp::parse(text).is_none() || !text.to_ascii_lowercase().starts_with("otpauth://") {
+        return Answer::error(if text.starts_with("otpauth-migration:") {
+            "This code moves many accounts at once. Show the code of one website"
+        } else {
+            "This QR code is not for one-time codes"
+        });
+    }
+
+    let label = totp::label(text);
+
+    Answer::Scanned {
+        key: Secret::new(text),
+        issuer: label.issuer,
+        account: label.account,
+    }
+}
+
+fn choices<'a>(items: impl Iterator<Item = &'a Item>, about: fn(&Item) -> String) -> Answer {
+    Answer::Choices {
+        choices: items
+            .take(OFFERED)
+            .map(|item| Choice {
+                id: item.id.clone(),
+                title: item.title.clone(),
+                about: about(item),
+            })
+            .collect(),
+    }
+}
+
+/// Cards and addresses belong to no website: any page gets the one that was chosen for it, but a
+/// card only where nobody can listen.
+fn wallet(vault: &Vault, page: &Site, ask: &Ask) -> Option<Answer> {
+    let of = |kind| vault.items().filter(move |item| item.kind == kind);
+    let missing = || Answer::error("This entry is not there any more");
+
+    if matches!(ask, Ask::Cards { .. } | Ask::Card { .. }) && !page.is_private() {
+        return Some(Answer::error(
+            "This page is not secure (https): cards are not filled in",
+        ));
+    }
+
+    Some(match ask {
+        Ask::Cards { .. } => choices(of(Kind::Card), |item| {
+            let card = item.card.clone().unwrap_or_default();
+
+            [card.name(), card.until]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" \u{b7} ")
+        }),
+        Ask::Addresses { .. } => choices(of(Kind::Address), |item| {
+            item.address
+                .as_ref()
+                .map(Address::about)
+                .unwrap_or_default()
+        }),
+        Ask::Card { id, .. } => of(Kind::Card)
+            .find(|item| item.id == *id)
+            .and_then(|item| item.card.as_ref())
+            .map_or_else(missing, |card| {
+                let (month, year) = card.ends().unzip();
+
+                Answer::Card {
+                    holder: card.holder.clone(),
+                    number: card.digits(),
+                    month,
+                    year,
+                    code: card.code.clone(),
+                }
+            }),
+        Ask::Address { id, .. } => of(Kind::Address)
+            .find(|item| item.id == *id)
+            .and_then(|item| item.address.clone())
+            .map_or_else(missing, |address| Answer::Address {
+                address: Box::new(address),
+            }),
+        _ => return None,
+    })
+}
+
+/// Keep a scanned key in the entry `id`, or in a new one for `page`.
+fn keep_code(vault: &mut Vault, page: &Site, id: Option<&str>, key: &Secret, now: u64) -> Answer {
+    let Some((code, _)) = Totp::parse(key.reveal()).and_then(|totp| totp.code(now)) else {
+        return Answer::error("This is no key for one-time codes");
+    };
+
+    if key.reveal().len() > LONG {
+        return Answer::error("This key is too long");
+    }
+
+    let item = match id {
+        Some(id) => match fitting(vault, page).into_iter().find(|item| item.id == id) {
+            Some(old) => Item {
+                totp: key.clone(),
+                ..old.clone()
+            },
+            None => return Answer::error("This entry is not for this website"),
+        },
+        None => Item {
+            title: page.name().to_owned(),
+            username: totp::label(key.reveal()).account,
+            url: page.address(),
+            totp: key.clone(),
+            ..Item::default()
+        },
+    };
+    let title = item.title.clone();
+
+    match vault.put(item, now) {
+        Ok(_) => Answer::Code {
+            code: Secret::new(code),
+            title,
+        },
+        Err(error) => Answer::error(error.to_string()),
+    }
+}
+
+/// Answer what needs the unlocked vault. Only [`Ask::Save`] and [`Ask::KeepCode`] change it.
 pub fn answer(vault: &mut Vault, ask: &Ask, now: u64) -> Answer {
     let page = match ask {
         Ask::Find { page }
         | Ask::Fill { page, .. }
         | Ask::Known { page, .. }
-        | Ask::Save { page, .. } => match Site::of(page) {
+        | Ask::Save { page, .. }
+        | Ask::KeepCode { page, .. }
+        | Ask::Cards { page }
+        | Ask::Card { page, .. }
+        | Ask::Addresses { page }
+        | Ask::Address { page, .. } => match Site::of(page) {
             Some(page) => page,
             None => return Answer::error("This is no page of a website"),
         },
-        Ask::Hello { .. } | Ask::New | Ask::Open | Ask::Unlock { .. } => return Answer::Ready,
+        Ask::Hello { .. } | Ask::New | Ask::Open | Ask::Unlock { .. } | Ask::Scan { .. } => {
+            return Answer::Ready;
+        }
     };
+
+    if let Some(answer) = wallet(vault, &page, ask) {
+        return answer;
+    }
 
     match ask {
         Ask::Find { .. } => Answer::Logins {
@@ -252,7 +466,8 @@ pub fn answer(vault: &mut Vault, ask: &Ask, now: u64) -> Answer {
                 Err(error) => Answer::error(error.to_string()),
             }
         }
-        Ask::Hello { .. } | Ask::New | Ask::Open | Ask::Unlock { .. } => Answer::Ready,
+        Ask::KeepCode { id, key, .. } => keep_code(vault, &page, id.as_deref(), key, now),
+        _ => Answer::Ready,
     }
 }
 

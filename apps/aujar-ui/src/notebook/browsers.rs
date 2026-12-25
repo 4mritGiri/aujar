@@ -21,9 +21,9 @@ pub(super) fn let_in_question(name: &str, token: &Secret) -> (String, String) {
     (
         format!("Code {}", code_of(token)),
         format!(
-            "\u{201c}{}\u{201d} wants to fill in passwords from your vault. Allow it only if you just \
+            "\u{201c}{}\u{201d} wants to fill in from your vault. Allow it only if you just \
              chose Connect in that browser and it shows this same code. While the vault is \
-             unlocked it gets the passwords of the websites you choose.",
+             unlocked it gets the passwords, cards and addresses you choose there.",
             clean_name(name)
         ),
     )

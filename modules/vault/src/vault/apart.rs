@@ -16,6 +16,16 @@ use std::{
 #[derive(Clone)]
 pub struct VaultKey(Key);
 
+impl VaultKey {
+    pub(crate) fn new(key: Key) -> Self {
+        Self(key)
+    }
+
+    pub(crate) fn key(&self) -> &Key {
+        &self.0
+    }
+}
+
 impl std::fmt::Debug for VaultKey {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("VaultKey(***)")
@@ -125,6 +135,15 @@ pub(crate) fn together(
     to_file(&header, &key.0, &items).map(Together::File)
 }
 
+/// The card and the address, to put in an order; empty without any.
+fn wallet(item: &Item) -> Secret {
+    if item.card.is_none() && item.address.is_none() {
+        return Secret::default();
+    }
+
+    Secret::new(serde_json::to_string(&(&item.card, &item.address)).unwrap_or_default())
+}
+
 fn newer(a: &Item, b: &Item) -> Ordering {
     fn whole(item: &Item) -> (u64, [&str; 6], bool, Option<u64>) {
         (
@@ -145,6 +164,7 @@ fn newer(a: &Item, b: &Item) -> Ordering {
     whole(a)
         .cmp(&whole(b))
         .then_with(|| a.labels.cmp(&b.labels))
+        .then_with(|| wallet(a).reveal().cmp(wallet(b).reveal()))
 }
 
 /// One entry from two, and the version that could not be put into it.
@@ -189,6 +209,8 @@ fn merge(base: Option<&Item>, one: &Item, two: &Item) -> (Item, Option<Item>) {
         old_passwords,
         labels,
         trashed_at,
+        card,
+        address,
     } = a;
     let mut light = false;
     let mut item = Item {
@@ -226,6 +248,13 @@ fn merge(base: Option<&Item>, one: &Item, two: &Item) -> (Item, Option<Item>) {
         created: (*created).min(b.created),
         updated: (*updated).max(b.updated),
         old_passwords: Vec::new(),
+        card: pick(base.map(|base| &base.card), card, &b.card, &mut lost),
+        address: pick(
+            base.map(|base| &base.address),
+            address,
+            &b.address,
+            &mut lost,
+        ),
     };
 
     // One that was changed on the other computer is still wanted.
@@ -290,6 +319,8 @@ fn beside(item: &Item) -> Item {
         hash.update((part.len() as u64).to_le_bytes());
         hash.update(part);
     }
+
+    hash.update(wallet(item).reveal());
 
     Item {
         id: hash.finalize()[..8]

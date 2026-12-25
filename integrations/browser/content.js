@@ -3,7 +3,8 @@
 'use strict';
 
 (() => {
-    // Not in a frame of another website: the person cannot see whose fields those are.
+    // Not in a frame of another website: the person cannot see whose fields those are. (Card
+    // fields there are filled in from the popup, which says whose they are.)
     try {
         if (window.top.location.origin !== location.origin)
             return;
@@ -12,14 +13,14 @@
     }
 
     const api = globalThis.browser ?? globalThis.chrome;
+    const tools = globalThis.aujarFields;
     const send = message => api.runtime.sendMessage(message).catch(() => null);
     // A click sooner than this after something appeared was meant for what was there before.
     const SETTLE_MS = 350;
 
     // --- Fields ------------------------------------------------------------------------------
 
-    // As it is written: Firefox leaves out of `field.autocomplete` what it does not know itself.
-    const hint = field => (field.getAttribute('autocomplete') ?? '').toLowerCase();
+    const {hint, put} = tools;
     const hasHint = (field, name) => hint(field).split(/\s+/).includes(name);
     const words = field => [hint(field), field.name, field.id, field.placeholder,
         field.getAttribute('aria-label')].join(' ').toLowerCase();
@@ -99,20 +100,6 @@
             boxes.slice(0, code.length).forEach((box, at) => put(box, code[at]));
         else
             put(field, code);
-    }
-
-    // While fields are filled in, going to them is not the person's doing.
-    let filling = false;
-
-    function put(field, value) {
-        const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-
-        filling = true;
-        field.focus();
-        set.call(field, value);
-        field.dispatchEvent(new Event('input', {bubbles: true}));
-        field.dispatchEvent(new Event('change', {bubbles: true}));
-        filling = false;
     }
 
     // --- What is shown over the page -----------------------------------------------------------
@@ -351,15 +338,53 @@
         });
     }
 
+    // Of what kind the field is, when it is one of a card or an address.
+    function walletOf(field) {
+        // Nobody gets a card over a line others can read.
+        const kinds = isSecureContext ? ['card', 'address'] : ['address'];
+
+        return kinds.find(kind => tools.partOf(kind, field) &&
+            [...tools.find(kind, field)?.values() ?? []].flat().includes(field)) ?? null;
+    }
+
+    async function fillWallet(field, kind, choice) {
+        const kept = await send({kind, id: choice.id});
+
+        if (kept?.answer !== kind) {
+            offerFor(field);
+            return;
+        }
+
+        closeList();
+
+        const found = tools.find(kind, field);
+
+        if (found)
+            tools.fill(kind, kept, found);
+    }
+
+    async function walletRows(field, kind) {
+        const found = await send({kind: kind === 'card' ? 'cards' : 'addresses'});
+
+        if (found?.answer !== 'choices' || near !== field)
+            return [];
+
+        return found.choices.map(choice => row(choice.title, choice.about,
+            () => fillWallet(field, kind, choice)));
+    }
+
     // Where the vault was locked: once it is not, its logins are offered there.
     let locked = null;
 
     async function offerFor(field) {
         const parts = group(field);
         const isNew = fresh(parts).includes(field);
-        const code = isCode(field);
+        const wallet = walletOf(field);
+        const code = isCode(field) && wallet !== 'card';
+        const login = wallet !== 'card' && (isNew || code || isPassword(field) ||
+            field === parts.name);
 
-        if (!isNew && !code && !isPassword(field) && field !== parts.name) {
+        if (!login && !wallet) {
             closeList();
             return;
         }
@@ -381,15 +406,18 @@
                 send({kind: 'unlock'});
             }));
 
-        if (isNew && ['logins', 'locked'].includes(found?.answer))
+        if (login && isNew && ['logins', 'locked'].includes(found?.answer))
             rows.push(await suggest(field));
 
-        if (!isNew && found?.answer === 'logins') {
+        if (login && !isNew && found?.answer === 'logins') {
             for (const login of found.logins.filter(login => !code || login.codes)) {
                 rows.push(row(login.title, code ? 'One-time code' : login.username || 'No username',
                     () => fill(field, login)));
             }
         }
+
+        if (wallet && found?.answer === 'logins')
+            rows.push(...await walletRows(field, wallet));
 
         if (near !== field)
             return;
@@ -404,12 +432,13 @@
         follow();
     }
 
-    const isOurs = field => isPassword(field) || isCode(field) || isText(field);
+    const isOurs = field => isPassword(field) || isCode(field) || isText(field) ||
+        field instanceof Element && Boolean(walletOf(field));
 
     document.addEventListener('focusin', event => {
         const field = event.composedPath()[0];
 
-        if (list.has(event) || filling)
+        if (list.has(event) || tools.state.filling)
             return;
 
         if (isOurs(field) && event.isTrusted && isShown(field))
@@ -556,8 +585,21 @@
             return false;
         }
 
-        if (sender.id !== api.runtime.id || sender.tab || message?.kind !== 'choose' ||
-            window.top !== window)
+        if (sender.id !== api.runtime.id || sender.tab || window.top !== window)
+            return false;
+
+        // The first code of a key that was just kept, for the page that wants to see one.
+        if (message?.kind === 'code') {
+            const field = [...document.querySelectorAll('input')].filter(isShown).find(isCode);
+
+            if (field)
+                putCode(field, String(message.code));
+
+            reply(Boolean(field));
+            return false;
+        }
+
+        if (message?.kind !== 'choose')
             return false;
 
         const fields = [...document.querySelectorAll('input')].filter(isShown);

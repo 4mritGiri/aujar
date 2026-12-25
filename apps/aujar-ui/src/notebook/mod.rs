@@ -46,6 +46,7 @@ mod syncing;
 mod tabs;
 mod tree;
 mod viewer;
+mod wallet;
 mod when;
 
 use crate::{
@@ -98,6 +99,7 @@ enum Page {
     Notes,
     Logins,
     Secure,
+    Cards,
     Audit,
     Reminders,
     Archive,
@@ -109,7 +111,10 @@ enum Page {
 impl Page {
     /// Shows only what is in the vault.
     fn is_vault(&self) -> bool {
-        matches!(self, Self::Logins | Self::Secure | Self::Audit)
+        matches!(
+            self,
+            Self::Logins | Self::Secure | Self::Cards | Self::Audit
+        )
     }
 
     fn title(&self) -> String {
@@ -119,6 +124,7 @@ impl Page {
             Self::Notes => "Quick Notes",
             Self::Logins => "Logins & Vault",
             Self::Secure => "Secure Notes",
+            Self::Cards => "Wallet",
             Self::Audit => "Security Audit",
             Self::Reminders => "Reminders",
             Self::Archive => "Archive",
@@ -139,6 +145,7 @@ impl Page {
             Self::Notes => "icons/note.svg",
             Self::Logins => "icons/key.svg",
             Self::Secure => "icons/shield.svg",
+            Self::Cards => "icons/card.svg",
             Self::Audit => "icons/alert.svg",
             Self::Reminders => "icons/clock.svg",
             Self::Archive => "icons/archive.svg",
@@ -150,13 +157,14 @@ impl Page {
     }
 }
 
-const VIEWS: [Page; 10] = [
+const VIEWS: [Page; 11] = [
     Page::Folder(String::new()),
     Page::All,
     Page::Pinned,
     Page::Notes,
     Page::Logins,
     Page::Secure,
+    Page::Cards,
     Page::Audit,
     Page::Reminders,
     Page::Archive,
@@ -240,7 +248,8 @@ impl Confirm {
                 "Discard",
             ),
             Self::ExportCsv => (
-                "Export every password?\nThe file is NOT encrypted: anyone who opens it can read them.",
+                "Export every password?\nThe file is NOT encrypted: anyone who opens it can read them. \
+                 Cards and addresses are left out.",
                 "Export",
             ),
             Self::DropScrap(..) => (

@@ -499,20 +499,27 @@ fn answer_browser(
             };
         }
         _ if !vault_session::exists() => return Answer::None,
-        _ if !vault_session::is_unlocked() => return Answer::Locked,
+        _ if !vault_session::is_unlocked() => {
+            return Answer::Locked {
+                pin: vault_session::takes_pin(),
+            };
+        }
         _ => {}
     }
 
     // Looking whether a page has an entry happens by itself: that is no use of the vault.
-    if !matches!(ask, Ask::Find { .. } | Ask::Known { .. }) {
+    if !matches!(
+        ask,
+        Ask::Find { .. } | Ask::Known { .. } | Ask::Cards { .. } | Ask::Addresses { .. }
+    ) {
         vault_session::touch();
     }
 
     vault_session::refresh();
 
-    let saves = matches!(ask, Ask::Save { .. });
+    let saves = matches!(ask, Ask::Save { .. } | Ask::KeepCode { .. });
     let answer = vault_session::with(|vault| aujar_vault::browser::answer(vault, &ask, now_secs()))
-        .unwrap_or(Answer::Locked);
+        .unwrap_or(Answer::Locked { pin: false });
 
     if saves && let Some(notebook) = &state.notebook {
         let _ = notebook.update(cx, |_, _, cx| cx.notify());
@@ -521,7 +528,78 @@ fn answer_browser(
     answer
 }
 
-/// Unlock with the password someone typed in the browser. Deriving the key is slow on purpose, so
+/// Read the QR code in a picture of a page. It takes a moment, so it is done on another thread, and
+/// one at a time.
+fn scan_for_browser(
+    cx: &mut App,
+    token: &aujar_vault::Secret,
+    size: (u32, u32),
+    pixels: String,
+    reply: async_channel::Sender<aujar_vault::browser::Answer>,
+) {
+    use aujar_vault::browser::{Answer, Browsers, scanned};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static BUSY: AtomicBool = AtomicBool::new(false);
+
+    let known =
+        Browsers::open(&aujar_vault::browsers_path()).is_ok_and(|browsers| browsers.knows(token));
+    let now = if !known {
+        Some(Answer::Stranger)
+    } else if BUSY.swap(true, Ordering::AcqRel) {
+        Some(Answer::error("Aujar is still reading the last picture"))
+    } else {
+        None
+    };
+
+    if let Some(answer) = now {
+        let _ = reply.try_send(answer);
+        return;
+    }
+
+    cx.background_executor()
+        .spawn(async move {
+            let answer = match codes_in(size, &pixels) {
+                None => Answer::error("The picture of the page cannot be read"),
+                Some(codes) => codes
+                    .iter()
+                    .find(|text| text.starts_with("otpauth"))
+                    .or(codes.first())
+                    .map_or_else(
+                        || {
+                            Answer::error(
+                                "There is no QR code in sight. Scroll until all of it is shown",
+                            )
+                        },
+                        |text| scanned(text),
+                    ),
+            };
+
+            BUSY.store(false, Ordering::Release);
+            let _ = reply.try_send(answer);
+        })
+        .detach();
+}
+
+/// The QR codes in a picture of `size`, a byte of gray for each pixel in Base64.
+fn codes_in((width, height): (u32, u32), pixels: &str) -> Option<Vec<String>> {
+    use base64::Engine;
+
+    let gray = base64::engine::general_purpose::STANDARD
+        .decode(pixels)
+        .ok()?;
+    let picture = image::GrayImage::from_raw(width, height, gray)?;
+    let picture = image::DynamicImage::ImageLuma8(picture).into_rgba8();
+
+    Some(
+        aujar_text_extractor::codes::find(&picture)
+            .into_iter()
+            .map(|code| code.text)
+            .collect(),
+    )
+}
+
+/// Unlock with the password or PIN someone typed in the browser. Deriving the key is slow on purpose, so
 /// it is done on another thread, and one at a time: a browser cannot try many at once.
 fn unlock_for_browser(
     cx: &mut App,
@@ -555,9 +633,9 @@ fn unlock_for_browser(
         return;
     }
 
-    let work = cx.background_executor().spawn(async move {
-        aujar_vault::Vault::open(&aujar_vault::vault_path(), password.reveal())
-    });
+    let work = cx
+        .background_executor()
+        .spawn(async move { vault_session::open(&password) });
 
     cx.spawn(async move |cx| {
         let opened = work.await;
@@ -574,7 +652,7 @@ fn unlock_for_browser(
                 });
                 Answer::Ready
             }
-            Err(error) => Answer::error(error.to_string()),
+            Err(error) => Answer::error(error),
         };
         let _ = reply.try_send(answer);
     })
@@ -719,6 +797,22 @@ fn handle_message(
         UiMessage::Browser(asked) => {
             if let aujar_vault::browser::Ask::Unlock { password } = &asked.message.ask {
                 unlock_for_browser(cx, &asked.message.token, password.clone(), asked.answer);
+                return;
+            }
+
+            if let aujar_vault::browser::Ask::Scan {
+                width,
+                height,
+                pixels,
+            } = asked.message.ask
+            {
+                scan_for_browser(
+                    cx,
+                    &asked.message.token,
+                    (width, height),
+                    pixels,
+                    asked.answer,
+                );
                 return;
             }
 

@@ -16,7 +16,7 @@ use crate::{
     theme::{MONO, rounded_px, ui_font},
 };
 use aujar_ipc::SearchHit;
-use aujar_vault::{Item, Kind, Secret, Vault, generate, totp::Totp};
+use aujar_vault::{Address, Card, Item, Kind, Secret, generate, totp::Totp};
 use gpui::{
     AnyElement, AppContext, ClipboardItem, Context, Entity, Focusable, FontWeight, Subscription,
     Window, div, prelude::*, px, rgb, rgba,
@@ -35,6 +35,11 @@ pub(super) enum Part {
     Password,
     Code,
     Notes,
+    /// Of a payment card.
+    Number,
+    CardCode,
+    /// A line of an address, by its place in [`Address::LABELS`].
+    Line(usize),
     /// An earlier password.
     Old(usize),
 }
@@ -98,6 +103,12 @@ fn part_of(item: &Item, part: Part) -> Option<Secret> {
             .and_then(|totp| totp.code(now_secs()))
             .map(|(code, _)| Secret::new(code)),
         Part::Notes => Some(item.notes.clone()),
+        Part::Number => item.card.as_ref().map(Card::digits),
+        Part::CardCode => item.card.as_ref().map(|card| card.code.clone()),
+        Part::Line(index) => item
+            .address
+            .as_ref()
+            .and_then(|address| address.fields().get(index).map(|line| Secret::new(*line))),
         Part::Old(index) => item
             .old_passwords
             .get(index)
@@ -133,7 +144,7 @@ impl LauncherView {
             TextArea::new("", style, cx)
                 .editable(true)
                 .password()
-                .placeholder("Master password")
+                .placeholder(vault_session::password_name())
         });
         let subscription = cx.subscribe_in(&field, window, Self::on_question_event);
 
@@ -227,10 +238,9 @@ impl LauncherView {
         cx.notify();
 
         let number = question.number;
-        let path = aujar_vault::vault_path();
         let check = cx
             .background_executor()
-            .spawn(async move { Vault::open(&path, typed.reveal()) });
+            .spawn(async move { vault_session::open(&typed) });
 
         cx.spawn_in(window, async move |this, cx| {
             let opened = check.await;
@@ -264,7 +274,7 @@ impl LauncherView {
                     }
                     Err(error) => {
                         question.busy = false;
-                        question.error = Some(error.to_string());
+                        question.error = Some(error);
                         question.field.update(cx, |field, cx| field.select_all(cx));
                     }
                 }
@@ -298,6 +308,11 @@ impl LauncherView {
                         Part::Password | Part::Old(_) => "Password",
                         Part::Code => "One-time code",
                         Part::Notes => "Notes",
+                        Part::Number => "Card number",
+                        Part::CardCode => "Security code",
+                        Part::Line(index) => {
+                            Address::LABELS.get(index).copied().unwrap_or_default()
+                        }
                     }),
                     Err(error) => self.status = Some(error),
                 }
@@ -381,10 +396,16 @@ impl LauncherView {
         let question = self.secrets.question.as_ref()?;
         let pal = self.palette;
         let why = match &question.then {
-            Then::List => "Type your master password to see your logins.",
-            Then::Codes | Then::Show(_) => "Type your master password to show it.",
-            Then::Copy { .. } => "Type your master password to copy it.",
+            Then::List => "to see your logins",
+            Then::Codes | Then::Show(_) => "to show it",
+            Then::Copy { .. } => "to copy it",
         };
+        let word = if vault_session::takes_pin() {
+            "PIN or master password"
+        } else {
+            "master password"
+        };
+        let why = format!("Type your {word} {why}.");
         let button = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
@@ -586,7 +607,7 @@ impl LauncherView {
                             .text_size(px(10.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(pal.text_faint))
-                            .child(label),
+                            .child(label.to_uppercase()),
                     )
                     .child(
                         div()
@@ -693,6 +714,25 @@ impl LauncherView {
             }
         }
 
+        if let Some(card) = &item.card {
+            rows.extend(self.card_rows(card, id, shown, cx));
+        }
+
+        for (index, (label, line)) in item
+            .address
+            .iter()
+            .flat_map(|address| Address::LABELS.into_iter().zip(address.fields()))
+            .enumerate()
+            .filter(|(_, (_, line))| !line.is_empty())
+        {
+            rows.push(self.secret_row(
+                label,
+                line.to_owned(),
+                vec![self.copy_button(format!("secret-line-{index}"), id, Part::Line(index), cx)],
+                rows.is_empty(),
+            ));
+        }
+
         if !item.notes.is_empty() {
             let text = if shown {
                 div().children(item.notes.reveal().lines().map(|line| {
@@ -738,6 +778,53 @@ impl LauncherView {
         rows
     }
 
+    fn card_rows(
+        &self,
+        card: &Card,
+        id: &str,
+        shown: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut rows = Vec::new();
+        let secret = |text: String, dots: usize| {
+            div()
+                .font_family(MONO)
+                .child(if shown { text } else { "\u{2022}".repeat(dots) })
+        };
+
+        if !card.number.is_empty() {
+            rows.push(self.secret_row(
+                "Card number",
+                secret(card.grouped(), 16),
+                vec![
+                    self.eye_button("secret-card-eye", id, shown, cx),
+                    self.copy_button("secret-number", id, Part::Number, cx),
+                ],
+                true,
+            ));
+        }
+
+        for (label, text) in [
+            ("Valid until", &card.until),
+            ("Name on the card", &card.holder),
+        ] {
+            if !text.is_empty() {
+                rows.push(self.secret_row(label, text.clone(), Vec::new(), rows.is_empty()));
+            }
+        }
+
+        if !card.code.is_empty() {
+            rows.push(self.secret_row(
+                "Security code",
+                secret(card.code.reveal().to_owned(), 3),
+                vec![self.copy_button("secret-card-code", id, Part::CardCode, cx)],
+                rows.is_empty(),
+            ));
+        }
+
+        rows
+    }
+
     /// The preview pane of a vault entry; `None` for the other vault results.
     pub(super) fn render_secret_pane(
         &self,
@@ -747,7 +834,8 @@ impl LauncherView {
         let id = entry_id(hit)?;
         let item = vault_session::read(|vault| vault.get(id).cloned()).flatten()?;
         let pal = self.palette;
-        let tile = if item.kind == Kind::Note {
+        let (icon, name) = secret_parts::kind_look(item.kind);
+        let tile = if item.kind != Kind::Login {
             rounded_px(div(), 13.)
                 .size(px(48.))
                 .flex_shrink_0()
@@ -755,7 +843,7 @@ impl LauncherView {
                 .items_center()
                 .justify_center()
                 .bg(rgba(pal.pill))
-                .child(self.glyph("icons/shield.svg", 23., pal.text_dim))
+                .child(self.glyph(icon, 23., pal.text_dim))
         } else {
             secret_parts::letter_tile(&item.title, 48.)
         };
@@ -779,11 +867,7 @@ impl LauncherView {
             None => div()
                 .text_xs()
                 .text_color(rgb(pal.text_dim))
-                .child(if item.kind == Kind::Note {
-                    "Secure note"
-                } else {
-                    "Login"
-                })
+                .child(name)
                 .into_any_element(),
         };
         let rows = self.secret_rows(&item, cx);

@@ -235,3 +235,155 @@ fn the_master_password_is_not_shown_when_a_question_is_logged() {
     assert!(matches!(&message.ask, Ask::Unlock { password } if password.reveal() == "apple tree"));
     assert!(!format!("{message:?}").contains("apple tree"));
 }
+
+const KEY: &str =
+    "otpauth://totp/Example:sita%40example.com?secret=GEZDGNBVGY3TQOJQ&issuer=Example";
+
+#[test]
+fn a_scanned_code_goes_into_the_login_of_its_page() {
+    let Answer::Scanned {
+        key,
+        issuer,
+        account,
+    } = scanned(KEY)
+    else {
+        panic!("not read")
+    };
+
+    assert_eq!(
+        (key.reveal(), issuer.as_str(), account.as_str()),
+        (KEY, "Example", "sita@example.com")
+    );
+
+    for other in [
+        "https://example.com",
+        "GEZDGNBVGY3TQOJQ",
+        "otpauth-migration://offline?data=CjEK",
+        "otpauth://totp/a?secret=!",
+    ] {
+        assert!(matches!(scanned(other), Answer::Error { .. }), "{other}");
+    }
+
+    let (_dir, mut vault) = vault();
+    let id = id_of(&vault, "Mail");
+    let keep = |page: &str, id: Option<&str>| Ask::KeepCode {
+        page: page.to_owned(),
+        id: id.map(str::to_owned),
+        key: Secret::new(KEY),
+    };
+
+    // Not into the entry of another website.
+    assert!(matches!(
+        answer(&mut vault, &keep("https://evil.net", Some(&id)), 5),
+        Answer::Error { .. }
+    ));
+
+    let kept = answer(&mut vault, &keep("https://example.com/2fa", Some(&id)), 5);
+
+    assert!(matches!(kept, Answer::Code { ref title, .. } if title == "Mail"));
+
+    let item = vault.get(&id).unwrap();
+
+    assert_eq!(
+        (item.totp.reveal(), item.password.reveal()),
+        (KEY, "mail-1")
+    );
+
+    // Without a login: a new entry.
+    answer(&mut vault, &keep("https://new.example.org/x", None), 5);
+
+    let item = vault
+        .items()
+        .find(|item| item.title == "new.example.org")
+        .unwrap();
+
+    assert_eq!(item.username, "sita@example.com");
+}
+
+#[test]
+fn cards_are_listed_without_their_numbers_and_only_on_secure_pages() {
+    let (_dir, mut vault) = vault();
+    let id = vault
+        .put(
+            Item {
+                kind: Kind::Card,
+                title: "Salary".to_owned(),
+                card: Some(crate::Card {
+                    holder: "Sita Rai".to_owned(),
+                    number: Secret::new("4242 4242 4242 4242"),
+                    until: "08/29".to_owned(),
+                    code: Secret::new("123"),
+                }),
+                ..Item::default()
+            },
+            1,
+        )
+        .unwrap();
+    let list = |page: &str| Ask::Cards {
+        page: page.to_owned(),
+    };
+    let listed = answer(&mut vault, &list("https://shop.example"), 5);
+    let text = serde_json::to_string(&listed).unwrap();
+
+    assert!(
+        text.contains("Visa 4242") && !text.contains("42424") && !text.contains("123"),
+        "{text}"
+    );
+    assert!(matches!(
+        answer(&mut vault, &list("http://shop.example"), 5),
+        Answer::Error { .. }
+    ));
+
+    let ask = |page: &str| Ask::Card {
+        page: page.to_owned(),
+        id: id.clone(),
+    };
+
+    assert!(matches!(
+        answer(&mut vault, &ask("http://shop.example"), 5),
+        Answer::Error { .. }
+    ));
+
+    match answer(&mut vault, &ask("https://shop.example"), 5) {
+        Answer::Card {
+            number,
+            month,
+            year,
+            ..
+        } => assert_eq!(
+            (number.reveal(), month, year),
+            ("4242424242424242", Some(8), Some(2029))
+        ),
+        other => panic!("{other:?}"),
+    }
+
+    // It is no login of any page.
+    assert_eq!(
+        titles(&ask_find(&mut vault, "https://shop.example")),
+        Vec::<&str>::new()
+    );
+}
+
+fn ask_find(vault: &mut Vault, page: &str) -> Answer {
+    answer(
+        vault,
+        &Ask::Find {
+            page: page.to_owned(),
+        },
+        5,
+    )
+}
+
+#[test]
+fn only_a_picture_may_be_long() {
+    let line = |ask: &str| format!("{{\"token\":\"{TOKEN}\",{ask}}}");
+    let long = "A".repeat(LONGEST_WORDS);
+
+    assert!(
+        read(&line(&format!(
+            "\"ask\":\"scan\",\"width\":1,\"height\":1,\"pixels\":\"{long}\""
+        )))
+        .is_ok()
+    );
+    assert!(read(&line(&format!("\"ask\":\"find\",\"page\":\"{long}\""))).is_err());
+}

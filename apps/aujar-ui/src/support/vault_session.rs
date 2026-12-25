@@ -3,8 +3,16 @@
 //! the clipboard again.
 
 use super::time::now_secs;
-use aujar_vault::{Secret, Vault, VaultError, VaultKey};
-use std::{cell::RefCell, time::Duration};
+use aujar_vault::{
+    Secret, Vault, VaultError, VaultKey,
+    pin::{self, PinError, PinLock},
+    vault_path,
+};
+use std::{
+    cell::RefCell,
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 
 struct Session {
     vault: Vault,
@@ -24,17 +32,101 @@ pub fn is_unlocked() -> bool {
     SESSION.with_borrow(|session| session.is_some())
 }
 
+/// What a PIN opens while the vault is locked. It is there once the vault was unlocked since Aujar
+/// started, and only in memory.
+static PIN: Mutex<Option<PinLock>> = Mutex::new(None);
+
+fn pin_lock() -> MutexGuard<'static, Option<PinLock>> {
+    PIN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether the vault can be unlocked with a PIN now.
+pub fn takes_pin() -> bool {
+    // Somebody's PIN is being tried just now.
+    PIN.try_lock().is_ok_and(|lock| lock.is_some()) && pin::is_set(&vault_path())
+}
+
+/// What to ask for.
+pub fn password_name() -> &'static str {
+    if takes_pin() {
+        "PIN or master password"
+    } else {
+        "Master password"
+    }
+}
+
+/// Open the vault with what someone typed, the master password or the PIN. Slow on purpose: keep
+/// it off the UI thread.
+pub fn open(typed: &Secret) -> Result<Vault, String> {
+    let path = vault_path();
+
+    if pin::is_pin(typed.reveal()) {
+        let mut lock = pin_lock();
+
+        if let Some(own) = lock.as_mut().filter(|_| pin::is_set(&path)) {
+            let key = match own.open(typed.reveal()) {
+                Ok(key) => key,
+                Err(error) => {
+                    if error == PinError::TooMany {
+                        *lock = None;
+                    }
+
+                    return Err(error.to_string());
+                }
+            };
+
+            return Vault::open_with_key(&path, &key).map_err(|_| {
+                // Another vault is there now.
+                *lock = None;
+                "The vault was changed. Type the master password".to_owned()
+            });
+        }
+    }
+
+    Vault::open(&path, typed.reveal()).map_err(|error| error.to_string())
+}
+
+/// Let the PIN that is set open this vault again after it is locked.
+fn arm(vault: &Vault) {
+    let key = vault.key();
+
+    std::thread::spawn(move || {
+        let path = vault_path();
+        let mut lock = pin_lock();
+
+        *lock = pin::read(&path, &key).and_then(|pin| PinLock::new(pin.reveal(), &key).ok());
+    });
+}
+
+/// Set a PIN for this computer, or none.
+pub fn set_pin(new: Option<&Secret>) -> Result<(), String> {
+    if let Some(new) = new {
+        pin::check(new.reveal())?;
+    }
+
+    read(|vault| {
+        pin::set(&vault_path(), &vault.key(), new.map(Secret::reveal))
+            .map_err(|error| error.to_string())?;
+        arm(vault);
+        Ok(())
+    })
+    .unwrap_or_else(|| Err("The vault is locked".to_owned()))
+}
+
 /// Keep an unlocked vault for the launcher and the window to use.
 pub fn unlocked(vault: Vault) {
+    arm(&vault);
     SESSION.set(Some(Session {
         vault,
         used: now_secs(),
     }));
 }
 
-/// Lock: the key and every entry are wiped from memory.
+/// Lock: the key and every entry are wiped from memory. With a PIN, the key stays there encrypted
+/// with it.
 pub fn lock() {
     SESSION.set(None);
+    super::leaks::stop();
 }
 
 /// Take the vault out for slow work on another thread; give it back with [`unlocked`].

@@ -94,7 +94,7 @@ async function check(tab, offer) {
     return {...offer, state: known.state, id: known.id ?? null, title: known.title};
 }
 
-// The master password is typed in a window of the extension, never in a page.
+// The master password or the PIN is typed in a window of the extension, never in a page.
 async function askToUnlock(tab) {
     const {unlocking} = await api.storage.session.get('unlocking');
 
@@ -130,6 +130,10 @@ const fromPage = {
     fill: ({page, message}) => aujar({ask: 'fill', page, id: String(message.id)}),
     password: () => aujar({ask: 'new'}),
     unlock: ({tab}) => askToUnlock(tab),
+    cards: ({page}) => aujar({ask: 'cards', page}),
+    card: ({page, message}) => aujar({ask: 'card', page, id: String(message.id)}),
+    addresses: ({page}) => aujar({ask: 'addresses', page}),
+    address: ({page, message}) => aujar({ask: 'address', page, id: String(message.id)}),
 
     // Someone signs in. Asked about once the next page is there.
     async seen({tab, page, message}) {
@@ -205,6 +209,13 @@ const fromPopup = {
     find: ({message}) => aujar({ask: 'find', page: String(message.page)}),
     open: () => aujar({ask: 'open'}),
     unlock,
+    cards: ({message}) => aujar({ask: 'cards', page: String(message.page)}),
+    card: ({message}) => aujar({ask: 'card', page: String(message.page), id: String(message.id)}),
+    addresses: ({message}) => aujar({ask: 'addresses', page: String(message.page)}),
+    address: ({message}) =>
+        aujar({ask: 'address', page: String(message.page), id: String(message.id)}),
+    scan: ({message: {width, height, pixels}}) => aujar({ask: 'scan', width, height, pixels}),
+    keepcode: ({message: {page, id, key}}) => aujar({ask: 'keepcode', page, id: id ?? null, key}),
 };
 
 api.runtime.onMessage.addListener((message, sender, reply) => {

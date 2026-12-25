@@ -95,6 +95,11 @@ impl Site {
         format!("{scheme}://{}{port}", self.host)
     }
 
+    /// Whether nobody between can read what is sent there: `https`, or this computer itself.
+    pub fn is_private(&self) -> bool {
+        self.secure || matches!(self.host.as_str(), "localhost" | "127.0.0.1" | "[::1]")
+    }
+
     fn is_number(&self) -> bool {
         self.host.starts_with('[') || self.host.split('.').all(|part| part.parse::<u8>().is_ok())
     }

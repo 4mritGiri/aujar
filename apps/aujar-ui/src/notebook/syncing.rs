@@ -67,19 +67,23 @@ pub(super) struct Connect {
 
 /// The connect code in a picture: a photo of the other screen, or a snip.
 fn code_in(path: &Path) -> Result<String, String> {
+    qr_in(path, |text| text.starts_with(sync::CODE))?
+        .ok_or_else(|| "There is no Aujar connect code in this picture".to_owned())
+}
+
+/// The text of the QR code in a picture that `fits`.
+pub(super) fn qr_in(path: &Path, fits: fn(&str) -> bool) -> Result<Option<String>, String> {
     let picture =
         image::open(path).map_err(|error| format!("This picture could not be read: {error}"))?;
     let read = |picture: image::DynamicImage| {
         aujar_text_extractor::codes::find(&picture.to_rgba8())
             .into_iter()
             .map(|code| code.text)
-            .find(|text| text.starts_with(sync::CODE))
+            .find(|text| fits(text))
     };
 
     // Smaller, the grain of a photo does not matter.
-    read(picture.thumbnail(1200, 1200))
-        .or_else(|| read(picture))
-        .ok_or_else(|| "There is no Aujar connect code in this picture".to_owned())
+    Ok(read(picture.thumbnail(1200, 1200)).or_else(|| read(picture)))
 }
 
 impl Notebook {
@@ -705,6 +709,23 @@ impl Notebook {
         .collect();
 
         groups.push(self.pref_group("Computers", computers));
+
+        if let Ok(matrix) = aujar_adb::QrMatrix::encode(super::prefs::PHONE) {
+            groups.push(self.pref_group(
+                "Phone",
+                vec![self.pref(
+                    "Notes on your phone",
+                    format!(
+                        "Bring the sync folder to it, for example with Syncthing. Then open {} there, \
+                         choose the folder and type the sync password. Chrome on Android can also \
+                         change notes; an iPhone can only read them.",
+                        super::prefs::PHONE
+                    ),
+                    qr_view(&matrix, 3.),
+                )],
+            ));
+        }
+
         groups
     }
 

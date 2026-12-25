@@ -82,6 +82,73 @@ impl Totp {
     }
 }
 
+/// What a set-up code says about itself: who made it and for which account.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Label {
+    pub issuer: String,
+    pub account: String,
+}
+
+/// `Example:sita@example.com` and `issuer=Example` of an `otpauth://` address.
+pub fn label(address: &str) -> Label {
+    let Some((_, rest)) = address.split_once("://totp/") else {
+        return Label::default();
+    };
+    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let path = unescape(path);
+    let (before, account) = path.split_once(':').unwrap_or(("", &path));
+    let issuer = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("issuer="))
+        .map(unescape)
+        .unwrap_or_default();
+
+    Label {
+        issuer: clean(if issuer.trim().is_empty() {
+            before
+        } else {
+            &issuer
+        }),
+        account: clean(account),
+    }
+}
+
+/// A page can write anything here: one short line of it.
+fn clean(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control())
+        .take(100)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn unescape(text: &str) -> String {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+
+    while let [first, after @ ..] = rest {
+        let escaped = (*first == b'%')
+            .then(|| after.get(..2))
+            .flatten()
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+
+        bytes.push(match (escaped, first) {
+            (Some(byte), _) => byte,
+            (None, b'+') => b' ',
+            (None, byte) => *byte,
+        });
+        rest = if escaped.is_some() {
+            &after[2..]
+        } else {
+            after
+        };
+    }
+
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 fn sign<M: Mac + KeyInit>(key: &[u8], message: &[u8]) -> Option<Vec<u8>> {
     let mut mac = <M as KeyInit>::new_from_slice(key).ok()?;
 
