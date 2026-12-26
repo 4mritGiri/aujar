@@ -49,7 +49,7 @@ async function words(language, picture) {
 }
 
 // The strips of the page where the words are the least sure: some of it may be in other letters. At most
-// three, each as high as its line and a little more.
+// two, each as high as its line and a little more.
 function unsure(found, high) {
     const lines = [];
 
@@ -77,7 +77,7 @@ function unsure(found, high) {
         const strip = [Math.max(0, Math.floor(top - more)), Math.min(high, Math.ceil(bottom + more))];
 
         // Not the same line again, and nothing that is as high as a drawing.
-        if (strips.length < 3 && strip[1] - strip[0] < high / 8
+        if (strips.length < 2 && strip[1] - strip[0] < high / 8
             && strips.every(([from, to]) => strip[1] <= from || strip[0] >= to))
             strips.push(strip);
     }

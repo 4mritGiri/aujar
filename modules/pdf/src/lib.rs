@@ -4,6 +4,7 @@
 
 pub mod code;
 pub mod edit;
+mod level;
 pub mod read;
 pub mod scan;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]

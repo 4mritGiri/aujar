@@ -124,11 +124,12 @@ impl Photo {
         let &[a, b, c, d, e, f, g, h] = corners else {
             return Err(failed(Fault::Picture));
         };
-        let mut page = scan::straighten(&self.0, [(a, b), (c, d), (e, f), (g, h)], largest);
+        let mut corners = [(a, b), (c, d), (e, f), (g, h)];
 
-        for _ in 0..turns % 4 {
-            page = scan::turn(&page);
-        }
+        // A quarter to the right: what was at the bottom left is at the top left.
+        corners.rotate_right(turns % 4);
+
+        let mut page = scan::flatten(&self.0, corners, largest);
 
         scan::clean(
             &mut page,
@@ -165,12 +166,16 @@ impl Reading {
     }
 }
 
-/// Both are lists of [`words::Word`] as JSON: read with Latin letters, and with Devanagari.
-/// `wide` is the page.
+/// Both have a list of [`words::Word`] for each part of the page, from above, as JSON: read with Latin letters,
+/// and with Devanagari. `wide` is the page.
 #[wasm_bindgen]
 pub fn put_together(latin: &str, devanagari: &str, wide: f32) -> Result<Reading, JsError> {
-    let list = |json: &str| serde_json::from_str::<Vec<Word>>(json).map_err(failed);
-    let words = words::merge(list(latin)?, list(devanagari)?);
+    let parts = |json: &str| serde_json::from_str::<Vec<Vec<Word>>>(json).map_err(failed);
+    let words: Vec<Word> = parts(latin)?
+        .into_iter()
+        .zip(parts(devanagari)?)
+        .flat_map(|(latin, devanagari)| words::merge(latin, devanagari))
+        .collect();
 
     Ok(Reading {
         text: words::text_of(&words, wide),

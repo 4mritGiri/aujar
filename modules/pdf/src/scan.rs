@@ -1,6 +1,6 @@
 //! Photos of paper: where the paper is, made straight, and made clean.
 
-use crate::Picture;
+use crate::{Picture, level};
 
 pub type Point = (f32, f32);
 
@@ -132,7 +132,18 @@ fn seek(photo: &Picture) -> Option<[Point; 4]> {
         }
     }
 
-    let (_, four, weakest) = best?;
+    let (_, mut four, weakest) = best?;
+    let gray = blur(&shrink(photo, step, wide, high, weakest), wide, high);
+
+    // One shadow, or one from each side.
+    for _ in 0..2 {
+        let Some(more) = past_shadow(&gray, wide, high, &four) else {
+            break;
+        };
+
+        four = more;
+    }
+
     let four = four.map(|(x, y)| ((x + 0.5) / wide as f32, (y + 0.5) / high as f32));
     let four = settle(photo, four, weakest);
     let middle = four.iter().fold((0.0, 0.0), |sum, at| {
@@ -231,6 +242,125 @@ fn calm(edges: &[u8], wide: usize, high: usize, most: u8) -> Vec<u8> {
     }
 
     out
+}
+
+/// When one side is the edge of a hard shadow on the paper: the paper with what is beyond it. The sides
+/// beside it run on there, which they do not where the paper ends.
+fn past_shadow(gray: &[u8], wide: usize, high: usize, four: &[Point; 4]) -> Option<[Point; 4]> {
+    const PLACES: usize = 9;
+    const LEAST_LONG: f32 = 8.0;
+
+    let seen = |x: f32, y: f32| {
+        let inside = x >= 0.0 && y >= 0.0 && x < wide as f32 && y < high as f32;
+
+        inside.then(|| f32::from(gray[y as usize * wide + x as usize]))
+    };
+    let way = |from: Point, to: Point| {
+        let long = (to.0 - from.0).hypot(to.1 - from.1).max(1.0);
+
+        ((to.0 - from.0) / long, (to.1 - from.1) / long)
+    };
+    let known = sharpness(gray, wide, high, four);
+
+    (0..4).find_map(|side| {
+        let (from, to) = (four[side], four[(side + 1) % 4]);
+        let along = way(from, to);
+        // Clockwise: away from the paper.
+        let out = (along.1, -along.0);
+        let dimmed = (1..=PLACES)
+            .filter(|place| {
+                let part = *place as f32 / (PLACES + 1) as f32;
+                let at = (
+                    from.0 + (to.0 - from.0) * part,
+                    from.1 + (to.1 - from.1) * part,
+                );
+                let beside = |far: f32| seen(at.0 + out.0 * far, at.1 + out.1 * far);
+
+                matches!((beside(-7.0), beside(7.0)), (Some(one), Some(two))
+                    if one.min(two) > 24.0 && (0.25..0.85).contains(&(one.min(two) / one.max(two))))
+            })
+            .count();
+
+        if dimmed * 3 < PLACES * 2 {
+            return None;
+        }
+
+        // Along the edge of the paper from a corner on, as far as there is paper on one side only.
+        let run = |corner: Point, before: Point, inward: Point| {
+            let ahead = way(before, corner);
+            let (mut off, mut level, mut missed) = (0.0_f32, None::<f32>, 0);
+            let mut end = None;
+
+            for far in 3.. {
+                let far = far as f32;
+                let at = |off: f32| {
+                    seen(
+                        corner.0 + ahead.0 * far + inward.0 * off,
+                        corner.1 + ahead.1 * far + inward.1 * off,
+                    )
+                };
+                let step = (-2..=2)
+                    .filter_map(|by| {
+                        let off = off + by as f32;
+
+                        Some((at(off + 2.0)?, at(off - 2.0)?, at(off + 4.0)?, off))
+                    })
+                    .max_by(|one, two| (one.0 - one.1).total_cmp(&(two.0 - two.1)));
+                let Some((paper, table, inside, now)) = step else {
+                    break;
+                };
+                let is_alike = level.is_none_or(|level| (0.72..1.4).contains(&(inside / level)));
+
+                if paper - table > 4.0 + 0.1 * paper && is_alike {
+                    off += (now - off).clamp(-1.0, 1.0);
+                    // The first of it is where the shadow begins.
+                    if far > 6.0 {
+                        level = Some(level.map_or(inside, |level| level * 0.8 + inside * 0.2));
+                    }
+
+                    missed = 0;
+                    end = Some((
+                        far,
+                        (
+                            corner.0 + ahead.0 * far + inward.0 * off,
+                            corner.1 + ahead.1 * far + inward.1 * off,
+                        ),
+                    ));
+                } else {
+                    missed += 1;
+
+                    if missed > 4 {
+                        break;
+                    }
+                }
+            }
+
+            end.filter(|(far, _)| *far >= LEAST_LONG)
+        };
+        // The corner at a shadow may be a little too high or too low.
+        let longest = |corner: Point, before: Point, inward: Point| {
+            [0.0, 5.0, -5.0, 10.0, -10.0, 15.0, -15.0, 20.0]
+                .into_iter()
+                .filter_map(|by| {
+                    let corner = (corner.0 - inward.0 * by, corner.1 - inward.1 * by);
+
+                    run(corner, before, inward)
+                })
+                .reduce(|best, now| if now.0 > best.0 + 2.0 { now } else { best })
+        };
+        let (long, one) = longest(from, four[(side + 3) % 4], along)?;
+        let (other, two) = longest(to, four[(side + 2) % 4], (-along.0, -along.1))?;
+
+        if long.min(other) < 0.4 * long.max(other) {
+            return None;
+        }
+
+        let mut more = *four;
+
+        more[side] = one;
+        more[(side + 1) % 4] = two;
+        (sharpness(gray, wide, high, &more) > known * 0.6).then_some(more)
+    })
 }
 
 /// How much of the sides is as sharp as the edge of paper. That of a shadow is soft.
@@ -497,7 +627,7 @@ fn shrink(photo: &Picture, step: usize, wide: usize, high: usize, weakest: bool)
     out
 }
 
-fn luma(dot: &[u8]) -> u32 {
+pub(crate) fn luma(dot: &[u8]) -> u32 {
     (u32::from(dot[0]) * 77 + u32::from(dot[1]) * 151 + u32::from(dot[2]) * 28) >> 8
 }
 
@@ -761,6 +891,23 @@ fn in_order(mut four: [Point; 4]) -> [Point; 4] {
 
 /// What is between `corners` as a straight page. Its longer side has at most `largest` dots.
 pub fn straighten(photo: &Picture, corners: [Point; 4], largest: usize) -> Picture {
+    drawn(photo, corners, largest, None)
+}
+
+/// The same with its lines level, if they are not.
+pub fn flatten(photo: &Picture, corners: [Point; 4], largest: usize) -> Picture {
+    // A small one is enough to see how they slope. Then it is drawn once: twice would make it soft.
+    let slopes = level::slopes(&straighten(photo, corners, level::LOOK));
+
+    drawn(photo, corners, largest, slopes.as_ref())
+}
+
+fn drawn(
+    photo: &Picture,
+    corners: [Point; 4],
+    largest: usize,
+    slopes: Option<&level::Slopes>,
+) -> Picture {
     let (wide, high) = (photo.wide as f32, photo.high as f32);
     let [a, b, c, d] = corners.map(|(x, y)| (x * wide, y * high));
     let far = |one: Point, two: Point| (one.0 - two.0).hypot(one.1 - two.1);
@@ -798,14 +945,29 @@ pub fn straighten(photo: &Picture, corners: [Point; 4], largest: usize) -> Pictu
     };
     let right = (b.0 - a.0 + g * b.0, b.1 - a.1 + g * b.1);
     let down = (d.0 - a.0 + h * d.0, d.1 - a.1 + h * d.1);
+    let lines = slopes.map(|slopes| level::Lines::new(slopes, out_wide, out_high));
     let mut dots = vec![255; out_wide * out_high * 4];
 
     for (row, line) in dots.chunks_exact_mut(out_wide * 4).enumerate() {
-        let v = (row as f32 + 0.5) / out_high as f32;
-        let start = (down.0 * v + a.0, down.1 * v + a.1, h * v + 1.0);
+        let start = |v: f32| (down.0 * v + a.0, down.1 * v + a.1, h * v + 1.0);
+        let level = lines.as_ref().map(|lines| lines.row(row));
+        let mut start_here = start((row as f32 + 0.5) / out_high as f32);
 
         for (column, dot) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let u = (column as f32 + 0.5) / out_wide as f32;
+
+            if let Some(level) = &level {
+                let y = level.at(column);
+
+                // Nothing of the photo comes here: it stays white.
+                if !(-1.0..out_high as f32).contains(&y) {
+                    continue;
+                }
+
+                start_here = start((y + 0.5) / out_high as f32);
+            }
+
+            let start = start_here;
             let less = 1.0 / (g * u + start.2);
             let x = (right.0 * u + start.0) * less - 0.5;
             let y = (right.1 * u + start.1) * less - 0.5;
@@ -822,7 +984,7 @@ pub fn straighten(photo: &Picture, corners: [Point; 4], largest: usize) -> Pictu
 }
 
 /// The color at a place between dots.
-fn between_dots(photo: &Picture, x: f32, y: f32, into: &mut [u8]) {
+pub(crate) fn between_dots(photo: &Picture, x: f32, y: f32, into: &mut [u8]) {
     let x = x.clamp(0.0, (photo.wide - 1) as f32);
     let y = y.clamp(0.0, (photo.high - 1) as f32);
     let (left, top) = (x as usize, y as usize);
@@ -1254,25 +1416,6 @@ fn smooth(mut light: Vec<[f32; 3]>, across: usize, down: usize) -> Vec<[f32; 3]>
     light
 }
 
-/// A quarter to the right.
-pub fn turn(page: &Picture) -> Picture {
-    let mut dots = Vec::with_capacity(page.dots.len());
-
-    for x in 0..page.wide {
-        for y in (0..page.high).rev() {
-            let at = (y * page.wide + x) * 4;
-
-            dots.extend(&page.dots[at..at + 4]);
-        }
-    }
-
-    Picture {
-        wide: page.high,
-        high: page.wide,
-        dots,
-    }
-}
-
 // endregion: --- Making it straight and clean
 
 // region:    --- Tests
@@ -1374,6 +1517,38 @@ mod tests {
             let off = (found.0 * 600.0 - real.0).hypot(found.1 * 800.0 - real.1);
 
             assert!(off < 9.0, "{found:?} is {off} away from {real:?}");
+        }
+    }
+
+    #[test]
+    fn a_hard_shadow_is_not_the_edge_of_the_paper() {
+        // -- Setup & Fixtures
+        let paper = [(0.2, 0.1), (0.8, 0.12), (0.82, 0.9), (0.18, 0.88)];
+
+        for (from, to) in [(0.0, 0.4), (0.0, 0.62), (0.55, 1.0)] {
+            let mut photo = photo(paper.map(|(x, y)| (x * 600.0, y * 800.0)), [70, 48, 30]);
+            let wide = photo.wide;
+
+            for (at, dot) in photo.dots.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let x = (at % wide) as f32 / wide as f32;
+
+                if (from..to).contains(&x) {
+                    for value in &mut dot[..3] {
+                        *value /= 2;
+                    }
+                }
+            }
+
+            // -- Exec
+            let found = find(&photo).expect("the paper");
+
+            // -- Check
+            for (one, two) in found.iter().zip(paper) {
+                assert!(
+                    (one.0 - two.0).hypot(one.1 - two.1) < 0.035,
+                    "{from} to {to}: {found:?}"
+                );
+            }
         }
     }
 
@@ -1518,14 +1693,19 @@ mod tests {
     }
 
     #[test]
-    fn four_turns_are_none() {
-        let page = Picture::new(2, 3, (0..24).collect()).unwrap();
-        let once = turn(&page);
+    fn corners_the_other_way_turn_the_page() {
+        let page =
+            Picture::new(200, 360, (0..288_000).map(|at| (at / 1600) as u8).collect()).unwrap();
+        let mut corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
 
-        assert_eq!((once.wide, once.high), (3, 2));
+        corners.rotate_right(1);
+
+        let once = straighten(&page, corners, 360);
+
+        assert_eq!((once.wide, once.high), (360, 200));
         // What was at the bottom left is at the top left.
-        assert_eq!(once.dots[..4], page.dots[16..20]);
-        assert_eq!(turn(&turn(&turn(&once))), page);
+        assert!(once.dots[0].abs_diff(page.dots[359 * 800]) < 2);
+        assert!(once.dots[359 * 4] < 2);
     }
 }
 

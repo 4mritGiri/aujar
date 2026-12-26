@@ -23,6 +23,9 @@ const SHOWN = 1200;
 const SHEET = [2480, 3508];
 const CARD = 1011;
 
+// What was on paper stays as it is: a sum with this sign, which nobody sees, gets no answer.
+const printed = text => text.replaceAll('=', '\u2060=');
+
 const whole = [0, 0, 1, 0, 1, 1, 0, 1];
 
 // Two or three choices beside each other, one of them on.
@@ -205,7 +208,7 @@ export function scan({folder = '', done = null} = {}) {
 
         const words = make('div', 'text');
 
-        for (const {html} of JSON.parse(page_of(page.read.text, ...places()))) {
+        for (const {html} of JSON.parse(page_of(printed(page.read.text), ...places()))) {
             const part = make('div', 'block');
 
             // Only tags that `aujar_vault::notes::html` writes.
@@ -623,7 +626,7 @@ export function scan({folder = '', done = null} = {}) {
             if (!box.isConnected)
                 return;
 
-            const text = kind === 'pdf' ? '' : textFor(title);
+            const text = kind === 'pdf' ? '' : printed(textFor(title));
 
             if (bytes) {
                 // First, as the note is shown when it is made.

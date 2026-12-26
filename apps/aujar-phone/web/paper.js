@@ -46,18 +46,75 @@ function helper(file) {
 }
 
 const papers = helper('pdf-work.js');
-const reader = helper('read-work.js');
+const readers = [helper('read-work.js'), helper('read-work.js')];
+// Each of them needs memory and a processor of its own.
+const isTwice = (navigator.hardwareConcurrency ?? 1) >= 4 && (navigator.deviceMemory ?? 4) >= 2;
 
 // Have `pdf-work.js` do something.
 export const work = papers.ask;
 
+// A row between two lines near the middle of a page, to read what is above and below at the same time. `0` when
+// there is none, and when there are columns: they are read one after the other.
+export function halfway(dots, wide, high) {
+    const rows = new Uint16Array(high);
+    const columns = new Uint16Array(wide);
+    const each = act => {
+        for (let y = 0; y < high; y += 1) {
+            for (let x = 0; x < wide; x += 2) {
+                if (dots[(y * wide + x) * 4 + 1] < 150)
+                    act(x, y);
+            }
+        }
+    };
+
+    each(x => columns[x] += 1);
+    // What is dark nearly all the way down is the edge of the paper or the table beside it.
+    each((x, y) => rows[y] += columns[x] < high * 0.2);
+
+    const longest = (from, to, isFree) => {
+        let [start, best, at] = [from, 0, 0];
+
+        for (let on = from; on <= to; on += 1) {
+            if (on < to && isFree(on))
+                continue;
+
+            if (on - start > best)
+                [best, at] = [on - start, Math.round((start + on) / 2)];
+
+            start = on + 1;
+        }
+
+        return [best, at];
+    };
+    const [apart] = longest(Math.round(wide * 0.3), Math.round(wide * 0.7), x => x % 2 || columns[x] < high * 0.004);
+
+    if (apart > wide * 0.015)
+        return 0;
+
+    const [free, at] = longest(Math.round(high * 0.35), Math.round(high * 0.65), y => rows[y] <= wide * 0.002);
+
+    return free >= high * 0.006 ? at : 0;
+}
+
 // The words on a page as `{text, words, wide, high}`: a text as Markdown, and each word with its place.
 export async function readWords({dots, wide, high}) {
-    return {...await work('text', ...await reader.ask(dots, wide, high), wide), wide, high};
+    const middle = isTwice ? halfway(dots, wide, high) : 0;
+    const parts = middle ? [[0, middle], [middle, high]] : [[0, high]];
+    const read = await Promise.all(parts.map(async ([from, to], at) => {
+        const found = await readers[at].ask(dots.slice(from * wide * 4, to * wide * 4), wide, to - from);
+
+        return found.map(words => words.map(word => {
+            const [left, top, right, bottom] = word.at;
+
+            return {...word, at: [left, top + from, right, bottom + from]};
+        }));
+    }));
+
+    return {...await work('text', read.map(([latin]) => latin), read.map(([, other]) => other), wide), wide, high};
 }
 
 // It needs much memory: not longer than the scanner is open.
-export const stopReading = () => reader.stop('stopped');
+export const stopReading = () => readers.forEach(({stop}) => stop('stopped'));
 
 export const newKey = () => crypto.randomUUID();
 

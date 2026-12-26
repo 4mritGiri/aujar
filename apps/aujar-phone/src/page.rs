@@ -426,6 +426,25 @@ mod tests {
     }
 
     #[test]
+    fn what_was_printed_gets_no_answers() {
+        // As `printed` in `scan.js` writes it.
+        for text in [
+            "g(2) = 2.2 - 4 = 0",
+            "3 + 4 =",
+            "a = 5\na * 2 =",
+            "| a | b |\n| --- | --- |\n| 2 | =1+1 |",
+        ] {
+            let mut blocks = blocks::parse(&text.replace('=', "\u{2060}="));
+            let html = page(&mut blocks, Options::default(), false)
+                .iter()
+                .map(|part| part["html"].to_string())
+                .collect::<String>();
+
+            assert!(!html.contains("sum"), "{html}");
+        }
+    }
+
+    #[test]
     fn answers_are_offered_where_they_go() {
         // One sign in JavaScript is two units here and there.
         let mut blocks = vec![Block::new(
