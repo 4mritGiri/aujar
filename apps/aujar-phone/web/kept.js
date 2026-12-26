@@ -54,8 +54,11 @@ export async function seal(key) {
 
 export const putKey = async key => put('key', await seal(key));
 
-export async function getKey() {
-    const kept = await get('key');
+export const getKey = () => unseal('key');
+
+// What `seal` made, kept as `name`; `null` when it is not there or cannot be read.
+export async function unseal(name) {
+    const kept = await get(name);
 
     if (!kept)
         return null;

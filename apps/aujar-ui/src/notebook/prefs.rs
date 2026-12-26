@@ -223,6 +223,7 @@ impl Notebook {
         self.manage = None;
         self.focus = false;
         self.over.close();
+        self.drawer = false;
         self.prefs = Some(section);
         window.focus(&self.focus_handle, cx);
         cx.notify();
@@ -437,8 +438,10 @@ impl Notebook {
 
         div()
             .flex()
+            // The control goes under its name.
+            .when(self.is_small(), |this| this.flex_wrap().gap_y_2())
             .items_center()
-            .gap_4()
+            .gap_x_4()
             .px(px(14.))
             .py(px(10.))
             .child(
@@ -605,12 +608,7 @@ impl Notebook {
 
     // ---- The pages -------------------------------------------------------------------------
 
-    pub(super) fn prefs_page(
-        &self,
-        section: Section,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn prefs_page(&self, section: Section, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
         let groups = match section {
             Section::General => self.general_prefs(cx),
@@ -625,10 +623,14 @@ impl Notebook {
             Section::About => self.about_prefs(cx),
         };
         // Without the sidebar the parts are listed here.
-        let parts = (!self.shows_sidebar(window)).then(|| {
+        let parts = (!self.shows_sidebar()).then(|| {
             div()
+                .id("parts")
                 .flex()
-                .flex_wrap()
+                .map(|this| match self.is_small() {
+                    true => this.overflow_x_scroll(),
+                    false => this.flex_wrap(),
+                })
                 .items_center()
                 .gap_1()
                 .flex_shrink_0()
@@ -636,7 +638,7 @@ impl Notebook {
                 .py_2()
                 .border_b_1()
                 .border_color(rgba(look.line))
-                .child(self.prefs_back(cx))
+                .when(!self.is_small(), |this| this.child(self.prefs_back(cx)))
                 .children(Section::ALL.map(|part| {
                     self.chip(
                         format!("part-{}", part.title()),
@@ -666,8 +668,8 @@ impl Notebook {
                             .w_full()
                             .max_w(px(700.))
                             .mx_auto()
-                            .px(px(28.))
-                            .py(px(28.))
+                            .px(px(if self.is_small() { 16. } else { 28. }))
+                            .py(px(if self.is_small() { 18. } else { 28. }))
                             .flex()
                             .flex_col()
                             .gap(px(20.))

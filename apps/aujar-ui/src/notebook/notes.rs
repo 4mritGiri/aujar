@@ -12,8 +12,10 @@ use crate::{
 use aujar_vault::{
     Item, Kind, Secret,
     notes::{
-        Check, Color, Note, NoteKind, Notes, Paper, Place, Width, clean_folder, library,
+        Check, Color, Note, NoteKind, Notes, Paper, Place, Width, clean_folder, epub, files, html,
+        library,
         takeout::{self, Brought},
+        zip,
     },
 };
 use gpui::{
@@ -279,6 +281,8 @@ impl Notebook {
         }
 
         self.put_away();
+        // Not as far down as the one before it was.
+        self.note_scroll.set_offset(gpui::Point::default());
 
         match self.notes.get(id).cloned() {
             Some(note) => self.open_form(Some(id.to_owned()), note, window, cx),
@@ -738,6 +742,41 @@ impl Notebook {
         self.save_as(name, move || Ok(text.into_bytes()), cx);
     }
 
+    /// The open note as an e-book, with its pictures.
+    pub(super) fn export_book(&mut self, cx: &mut Context<Self>) {
+        let Some(note) = self.form.as_ref().map(|form| form.note(cx)) else {
+            return;
+        };
+        let title = note.heading().to_owned();
+        let name = file_name(&title, "note", "epub");
+        let notes_file = self.notes.path().to_owned();
+
+        self.save_as(
+            name,
+            move || {
+                let mut pictures: Vec<(String, Vec<u8>)> = Vec::new();
+
+                for shot in super::viewer::shots(&note.id, &note.text) {
+                    let is_new = !pictures.iter().any(|(path, _)| *path == shot.path);
+
+                    if let Some(bytes) = files::find(&notes_file, &shot.path)
+                        .filter(|_| is_new)
+                        .and_then(|file| std::fs::read(file).ok())
+                    {
+                        pictures.push((shot.path, bytes));
+                    }
+                }
+
+                let chapter = (title.clone(), html::note(&note));
+                let id = format!("urn:aujar:{}", note.id);
+
+                zip::pack(&epub::files_of(&title, &id, &[chapter], pictures))
+                    .ok_or_else(|| "it is too large".to_owned())
+            },
+            cx,
+        );
+    }
+
     /// Plain, ruled, dotted.
     pub(super) fn next_paper(&mut self, cx: &mut Context<Self>) {
         let Some(form) = self.form.as_mut() else {
@@ -877,13 +916,18 @@ impl Notebook {
 
     // ---- Drawing ---------------------------------------------------------------------------
 
-    fn note_head(&self, form: &NoteForm, cx: &mut Context<Self>) -> AnyElement {
+    /// The bar over an open note; none where the window's own has its buttons.
+    fn note_head(&self, form: &NoteForm, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.is_small() && !self.has_own_head(form) {
+            return None;
+        }
+
         let look = self.look;
         let place = form.note.place;
-        let mut head = if form.note.kind == NoteKind::Board {
+        let head = if form.note.kind == NoteKind::Board {
             let bar = self.head_bar();
 
-            if self.in_gallery() {
+            if self.in_gallery() && !self.is_small() {
                 bar.child(self.crumbs(Some(String::new()), cx))
                     .child(self.icon("icons/chevron-right.svg", 12., look.ink3))
             } else {
@@ -918,8 +962,8 @@ impl Notebook {
         if let (Place::Trash, Some(id)) = (place, form.id.clone()) {
             let gone = id.clone();
 
-            return head
-                .child(
+            return Some(
+                head.child(
                     self.button("note-restore", "Restore", false)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.move_note(&id, Place::Notes, cx);
@@ -931,38 +975,56 @@ impl Notebook {
                             this.ask(Confirm::DeleteNote(gone.clone()), window, cx);
                         })),
                 )
-                .into_any_element();
-        }
-
-        if self.view.reading && form.writes() {
-            head = head.child(
-                self.button("note-write", "Reading", false)
-                    .h(px(26.))
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_reading(window, cx))),
+                .into_any_element(),
             );
         }
 
-        head = head.child(
-            self.icon_button("note-new", "icons/plus.svg", "New\u{2026}", self.menu)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.menu = !this.menu;
-                    cx.notify();
-                })),
-        );
+        Some(
+            head.children(self.note_buttons(form, cx))
+                .text_color(rgb(look.ink))
+                .into_any_element(),
+        )
+    }
+
+    /// What can be done with an open note.
+    pub(super) fn note_buttons(&self, form: &NoteForm, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut head = Vec::new();
+
+        if self.view.reading && form.writes() {
+            head.push(
+                self.button("note-write", "Reading", false)
+                    .h(px(26.))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_reading(window, cx)))
+                    .into_any_element(),
+            );
+        }
+
+        // A small window has little room, and this elsewhere.
+        if !self.is_small() {
+            head.push(
+                self.icon_button("note-new", "icons/plus.svg", "New\u{2026}", self.menu)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.menu = !this.menu;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
 
         if form.sums() {
-            head = head.child(self.math_button(cx));
+            head.push(self.math_button(cx).into_any_element());
         }
 
         if form.writes() {
-            head = head.child(
+            head.push(
                 self.icon_button(
                     "note-find",
                     "icons/search.svg",
                     "Find and replace   Ctrl+F",
                     form.find.is_some(),
                 )
-                .on_click(cx.listener(|this, _, window, cx| this.toggle_find(window, cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_find(window, cx)))
+                .into_any_element(),
             );
         }
 
@@ -974,7 +1036,7 @@ impl Notebook {
                 .filter(|comment| !comment.done)
                 .count();
 
-            head = head.child(
+            head.push(
                 self.icon_button(
                     "note-comments",
                     "icons/comment.svg",
@@ -990,20 +1052,21 @@ impl Notebook {
                     }
 
                     cx.notify();
-                })),
+                }))
+                .into_any_element(),
             );
         }
 
         if form.note.kind == NoteKind::Board {
-            head = head.child(
+            head.push(
                 self.icon_button("board-find", "icons/search.svg", "Find   Ctrl+F", false)
-                    .on_click(cx.listener(|this, _, window, cx| this.find_on_board(window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.find_on_board(window, cx)))
+                    .into_any_element(),
             );
         }
 
-        head.child(self.note_menu(form, cx))
-            .text_color(rgb(look.ink))
-            .into_any_element()
+        head.push(self.note_menu(form, cx).into_any_element());
+        head
     }
 
     fn head_bar(&self) -> gpui::Div {
@@ -1430,25 +1493,28 @@ impl Notebook {
             return foot.into_any_element();
         }
 
-        foot.child(div().flex().gap(px(6.)).children(tints))
-            .child(
-                self.icon_button(
-                    "note-clock",
-                    "icons/clock.svg",
-                    clock,
-                    form.note.has_reminder(),
-                )
-                .on_click(toggle(Tray::Reminder)),
+        // They are in the note's menu too.
+        foot.when(!self.is_small(), |this| {
+            this.child(div().flex().gap(px(6.)).children(tints))
+        })
+        .child(
+            self.icon_button(
+                "note-clock",
+                "icons/clock.svg",
+                clock,
+                form.note.has_reminder(),
             )
-            .child(
-                self.chip("note-folder", form.tray == Some(Tray::Folder), folder)
-                    .on_click(toggle(Tray::Folder)),
-            )
-            .child(
-                self.chip("note-tags", form.tray == Some(Tray::Labels), tag)
-                    .on_click(toggle(Tray::Labels)),
-            )
-            .into_any_element()
+            .on_click(toggle(Tray::Reminder)),
+        )
+        .child(
+            self.chip("note-folder", form.tray == Some(Tray::Folder), folder)
+                .on_click(toggle(Tray::Folder)),
+        )
+        .child(
+            self.chip("note-tags", form.tray == Some(Tray::Labels), tag)
+                .on_click(toggle(Tray::Labels)),
+        )
+        .into_any_element()
     }
 
     /// The text, on lines when the paper is ruled: one under each of its rows.
@@ -1539,7 +1605,7 @@ impl Notebook {
             .flex()
             .flex_col()
             .when_some(look.tint(form.note.color), |this, tint| this.bg(tint))
-            .child(self.note_head(form, cx))
+            .children(self.note_head(form, cx))
             .child(
                 div()
                     .relative()

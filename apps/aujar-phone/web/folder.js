@@ -1,5 +1,5 @@
 // The sync folder on the phone. Where the browser can write into folders both ways work; elsewhere
-// the files are only read. The Android app opens folders itself.
+// the files are only read. The Android app opens folders itself, or uses that of a computer (`wifi.js`).
 
 import * as kept from './kept.js';
 import * as native from './native.js';

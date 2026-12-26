@@ -15,6 +15,7 @@ pub mod network_native;
 pub mod notes_sync;
 pub(crate) mod on_top;
 pub mod open_with;
+pub mod phones;
 pub mod snippets;
 pub mod terminal;
 pub mod text;

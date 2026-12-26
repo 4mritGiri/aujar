@@ -36,12 +36,36 @@ export function base64(bytes) {
     return btoa(text);
 }
 
+export const unbase64 = text => Uint8Array.from(atob(text), letter => letter.charCodeAt(0));
+
 const text = value => new TextEncoder().encode(value);
 
 export const pickFolder = () => call('pickFolder');
 export const forgetFolder = () => phone?.forgetFolder();
 export const hasFolder = () => phone.hasFolder();
 export const writeFile = (path, bytes) => call('write', path, base64(bytes));
+
+// Calls to a computer on the same Wi-Fi: see `wifi.js`.
+export const canCall = Boolean(phone?.wifiOpen);
+export const called = () => phone?.called?.() ?? '';
+export const wifiOpen = (addresses, port) => call('wifiOpen', addresses.join('/'), port);
+
+export async function wifiAsk(bytes) {
+    const answer = await fetch(await call('wifiAsk', base64(bytes)));
+
+    if (!answer.ok)
+        throw new Error('the answer was lost');
+
+    return new Uint8Array(await answer.arrayBuffer());
+}
+
+// Where it is now and what it said, or `null`.
+export async function wifiFind(bytes, port) {
+    const [address, words] = (await call('wifiFind', base64(bytes), port)).split(' ');
+
+    return words ? [address, unbase64(words)] : null;
+}
+
 export const askToNotify = () => call('askToNotify');
 export const mayNotify = () => phone?.mayNotify() ?? false;
 export const remind = rows => phone?.remind(JSON.stringify(rows));
@@ -64,6 +88,40 @@ export async function save(name, mime, content) {
     setTimeout(() => URL.revokeObjectURL(address), 60_000);
     return true;
 }
+
+const asFile = (name, mime, bytes) => new File([bytes], name, {type: mime});
+
+export const canShareFiles = (name, mime) => isApp ? Boolean(phone.shareFile)
+    : navigator.canShare?.({files: [asFile(name, mime, new Uint8Array(1))]}) ?? false;
+
+export async function shareFile(name, mime, bytes) {
+    if (isApp)
+        return call('shareFile', name, mime, base64(bytes));
+
+    try {
+        await navigator.share({title: name, files: [asFile(name, mime, bytes)]});
+    } catch (fault) {
+        if (fault.name !== 'AbortError')
+            throw fault;
+    }
+
+    return true;
+}
+
+// Paper, or a PDF: the phone and the browser ask which.
+export const print = name => {
+    if (phone?.print) {
+        phone.print(name);
+        return;
+    }
+
+    const title = document.title;
+
+    // It becomes the name of the file.
+    document.title = name;
+    window.print();
+    document.title = title;
+};
 
 // Give words to another app; `false` when that cannot be done here.
 export async function share(title, words) {

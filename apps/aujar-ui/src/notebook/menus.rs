@@ -67,7 +67,8 @@ impl Notebook {
 
     /// Whether the open note is only read now.
     pub(super) fn is_fixed(&self) -> bool {
-        self.is_open_locked()
+        self.reader.is_some()
+            || self.is_open_locked()
             || self.view.reading && self.form.as_ref().is_some_and(NoteForm::writes)
     }
 
@@ -205,6 +206,12 @@ impl Notebook {
             return;
         }
 
+        if self.reader.is_some() {
+            self.show_piece(window, cx);
+            self.fail("This is only read. Make a note of it in the \u{2026} menu to change it");
+            return;
+        }
+
         let Some(id) = self.form.as_ref().and_then(|form| form.id()) else {
             return;
         };
@@ -327,7 +334,7 @@ impl Notebook {
     // ---- The menu --------------------------------------------------------------------------
 
     /// A row that does `act` and closes the menu.
-    fn note_row(
+    pub(super) fn note_row(
         &self,
         (label, icon, keys): (&'static str, &'static str, &'static str),
         act: Do,
@@ -755,6 +762,11 @@ impl Notebook {
 
                     this.save_as(name, move || Ok(text.into_bytes()), cx);
                 },
+                cx,
+            ),
+            self.note_row(
+                ("E-book (.epub)\u{2026}", "icons/book.svg", ""),
+                |this, _, cx| this.export_book(cx),
                 cx,
             ),
             self.note_row(

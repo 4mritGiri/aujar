@@ -64,8 +64,8 @@ fn followed(path: &str, from: &str, to: &str) -> Option<String> {
 impl Notebook {
     /// Note where the tab shown is, before another one is shown.
     pub(super) fn keep_tab(&mut self, cx: &mut Context<Self>) {
-        // It was noted when they opened.
-        if self.prefs.is_some() {
+        // It was noted when they, or the file, opened.
+        if self.prefs.is_some() || self.reader.is_some() {
             return;
         }
 
@@ -101,9 +101,10 @@ impl Notebook {
         }
     }
 
-    fn switch_tab(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn switch_tab(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         if at == self.tab {
             self.close_prefs(window, cx);
+            self.close_reader(window, cx);
             return;
         }
 
@@ -267,7 +268,7 @@ impl Notebook {
     }
 
     /// What a tab is called, and its icon.
-    fn tab_name(&self, at: usize, cx: &Context<Self>) -> (String, &'static str) {
+    pub(super) fn tab_name(&self, at: usize, cx: &Context<Self>) -> (String, &'static str) {
         let page = |page: &Page| (page.title(), page.icon());
         let named = |title: &str, kind: NoteKind| {
             let title = title.trim();
@@ -286,6 +287,10 @@ impl Notebook {
         if at == self.tab {
             if self.prefs.is_some() {
                 return ("Settings".to_owned(), "icons/settings.svg");
+            }
+
+            if let Some(name) = self.reader_name() {
+                return (name.to_string(), "icons/file.svg");
             }
 
             return match &self.form {

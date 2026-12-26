@@ -24,6 +24,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   Typewriter mode keeps the written line in the middle. `aujar notes` can now read, search, edit,
   move and restore notes, for scripts and AI agents: it does not overwrite a note that changed
   since it was read, given its revision.
+- **Notes: read PDFs, e-books and office files, and edit PDFs, on the computer too.** Open them from a note, the **New**
+  menu, by dropping them on the window, or with *Read in Notes* in the launcher. PDFs can be drawn and written on, marked,
+  and their pages turned, moved, deleted and put together; e-books keep the place where you stopped. Notes can be saved as
+  an e-book.
+- **Notes: a window as small as a phone.** In a narrow window there is one thing at a time, and the sidebar lies over it.
+- **Notes on the phone: folders like on the computer**, with their newest notes looking out.
+- **Notes: select many at once, on the cards and in the sidebar.** *Select* (or Shift+click on a card) puts a box on
+  every folder and note, with the count at the top and Duplicate, Move to, Pin and Delete for all of them. A button for a
+  new folder is beside the one for the sidebar.
+- **Notes: sync a phone over the same Wi-Fi.** *Settings › Sync › Connect a phone* shows a QR code; the Android app scans it,
+  and from then on both have the same notes, without an account, a cloud or another program. The code works once, all of
+  it is encrypted, and each phone can be disconnected. Aujar listens on the network only while there is such a phone.
+  What is written away from the computer goes along later. The Android app has the internet permission for this, and
+  uses it for addresses on the same network only.
+- **Notes on the phone: PDFs, e-books, office files and a scanner.** The phone app and page open PDF, EPUB, Word, Excel,
+  PowerPoint, OpenDocument, Markdown, CSV and pictures. PDFs can be drawn and written on, marked, and their pages turned,
+  moved, deleted and put together from several files. *Scan paper* finds the paper in photos, makes it straight and clean,
+  and makes one PDF of the pages. Notes can be printed and saved as PDF or e-book. The Android app opens files that other
+  apps share.
 - **Notes: documents, databases, boards and a Home.** Beside Markdown notes there are now
   documents (pages of blocks with a `/` menu, tables, callouts, colored code, pictures, an outline
   and drag to reorder), databases (table, columns and gallery views with filters, sorting,
@@ -86,7 +105,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Notes on your phone.** An Android app (`just android`) and a web page with the notes in full: documents
   with tables, sums, equations, graphs and comments, databases, boards, drawings, pictures from the
   camera, folders, templates, earlier versions and reminders. They sync through the folder of your
-  computers, or stay on the phone alone. No server, and the Android app cannot use the internet at all.
+  computers, or stay on the phone alone. No server.
   An iPhone can only read. The vault is not on it. Four designs to choose from (Aujar,
   Colorful, Paper, Glass), each in light and dark.
 - **Vault: cards and addresses.** They are kept beside the logins, under Wallet, and filled in on

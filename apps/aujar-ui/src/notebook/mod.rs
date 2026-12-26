@@ -4,10 +4,10 @@
 //! list, `library` folders, versions and Markdown files, `find` find and replace, `notes` and
 //! `pad` the open note and its drawing, `document`, `page`, `handle`, `grid` and `picture` a note
 //! shown as a page, `tabs`, `panes` and `layout` the tabs, the parts of the window and those of their own,
-//! `moving` the dialog that asks where to, `sticky` a note alone on the desktop,
-//! `reminders` what comes of them, `syncing` the same notes on several computers,
+//! `narrow` the window as small as a phone, `moving` the dialog that asks where to, `sticky` a note alone on the desktop,
+//! `picking` many things at once, `reminders` what comes of them, `syncing` the same notes on several computers,
 //! `board` the boards, `passwords` the vault, `tree` the folders in the sidebar, `prefs` the
-//! settings, `overlays` what opens above everything, `when` the times.
+//! settings, `reader` files opened to read, `overlays` what opens above everything, `when` the times.
 
 mod board;
 mod browsers;
@@ -28,15 +28,18 @@ mod library;
 mod look;
 mod menus;
 mod moving;
+mod narrow;
 mod notes;
 mod overlays;
 mod pad;
 mod page;
 mod panes;
 mod passwords;
+mod picking;
 mod picture;
 mod plot;
 mod prefs;
+mod reader;
 mod remarks;
 pub(crate) mod reminders;
 mod shell_place;
@@ -63,6 +66,7 @@ use gpui::{
     WindowHandle, WindowOptions, div, fill, point, prelude::*, px, rgb, rgba, size,
 };
 use look::{Look, corners};
+pub(crate) use reader::is_document;
 use std::{
     collections::BTreeSet,
     path::PathBuf,
@@ -87,6 +91,8 @@ pub enum Target {
     Note(String),
     Vault,
     VaultItem(String),
+    /// To read it.
+    File(PathBuf),
     /// A browser with this name and token wants to use the vault.
     Browser(String, aujar_vault::Secret),
 }
@@ -184,6 +190,9 @@ enum Confirm {
     ExportCsv,
     DeleteCsv(PathBuf),
     CloseWithKey,
+    /// Close a PDF whose changes are not saved, or put the changed one in the place of the file.
+    LeaveReader,
+    ReplaceFile(PathBuf),
     DropScrap(usize, String),
     DropFolder(String),
     TrashFolder(String),
@@ -207,6 +216,9 @@ enum Confirm {
     /// Send the vault along, and show the code that connects another computer.
     SyncVault,
     ShowCode,
+    /// Let a phone in over Wi-Fi, or one not any more: its id and name.
+    InvitePhone,
+    ForgetPhone(String, String),
     /// Take everything off the open board.
     ClearBoard,
     /// Of the boards' library: one thing, or all.
@@ -342,7 +354,8 @@ impl Confirm {
             }
             Self::LeaveSync => (
                 "Stop syncing on this computer?\nThe notes stay, here and on the others. If you \
-                 start again later, notes you deleted meanwhile can come back.",
+                 start again later, notes you deleted meanwhile can come back. Phones have to be \
+                 connected again.",
                 "Stop",
             ),
             Self::ForgetComputer(_, name) => {
@@ -372,6 +385,35 @@ impl Confirm {
                  the sync folder can read your notes. Your master password is not in it.",
                 "Show Code",
             ),
+            Self::InvitePhone => (
+                "Connect a phone over Wi-Fi?\nThe phone that scans the code gets all your notes, but not the \
+                 vault. From then on Aujar listens on your network for the phones you connected, and for no \
+                 others. What goes over the air is encrypted.",
+                "Show Code",
+            ),
+            Self::ForgetPhone(_, name) => {
+                return (
+                    format!(
+                        "Disconnect \u{201c}{name}\u{201d}?\nIt cannot sync with this computer any more. The \
+                         notes that are on it stay there; what it has not synced yet stays only there."
+                    ),
+                    "Disconnect",
+                );
+            }
+            Self::LeaveReader => (
+                "Close without saving?\nWhat you changed in this file is lost.",
+                "Discard",
+            ),
+            Self::ReplaceFile(path) => {
+                return (
+                    format!(
+                        "Replace the file with the changed one?\n{} becomes what you see here. What it \
+                         was before cannot be brought back; Save a Copy in the \u{2026} menu keeps both.",
+                        path.display()
+                    ),
+                    "Replace",
+                );
+            }
             Self::CloseWithKey => (
                 "Close without writing down the recovery key?\nIt is never shown again.",
                 "Close",
@@ -390,6 +432,7 @@ impl Confirm {
                 | Self::Mirror(_)
                 | Self::SyncVault
                 | Self::ShowCode
+                | Self::InvitePhone
         )
     }
 }
@@ -459,8 +502,18 @@ pub struct Notebook {
     /// Cards instead of rows.
     grid: bool,
     sidebar: bool,
+    /// The sidebar lies over the rest, where there is no room beside it.
+    drawer: bool,
+    /// How wide the window, or this part of it, is.
+    wide: f32,
+    /// How far the cards are scrolled.
+    home_scroll: ScrollHandle,
     /// The settings, in place of everything else.
     prefs: Option<prefs::Section>,
+    /// A file that is read, in place of a note.
+    reader: Option<reader::Reader>,
+    /// Its pictures that are not drawn any more: they leave the graphics memory.
+    spent: Vec<std::sync::Arc<gpui::RenderImage>>,
     /// The folders whose notes and folders are seen in the sidebar.
     unfolded: BTreeSet<String>,
     /// The folder or note in the sidebar under the mouse.
@@ -597,7 +650,12 @@ impl Notebook {
             gallery,
             grid,
             sidebar: settings.notes.sidebar,
+            drawer: false,
+            wide: f32::INFINITY,
+            home_scroll: ScrollHandle::new(),
             prefs: None,
+            reader: None,
+            spent: Vec::new(),
             unfolded: BTreeSet::new(),
             pointed: None,
             lifted: None,
@@ -757,6 +815,10 @@ impl Notebook {
                 self.go(Page::Logins, window, cx);
                 self.open_item(&id, window, cx);
             }
+            Target::File(path) => {
+                self.go(Page::Folder(String::new()), window, cx);
+                self.open_file(path, window, cx);
+            }
             Target::Browser(name, token) => self.browser_asks(name, token, window, cx),
         }
 
@@ -769,11 +831,19 @@ impl Notebook {
         if self.vault_form_changed(cx) {
             self.ask(Confirm::DiscardItem, window, cx);
             false
+        } else if self.is_reader_saving() {
+            self.fail("The file is still being saved");
+            cx.notify();
+            false
+        } else if self.reader_changed(cx) {
+            self.ask(Confirm::LeaveReader, window, cx);
+            false
         } else if self.vault.shows_recovery_key() {
             self.fail("Write down the recovery key first");
             cx.notify();
             false
         } else {
+            self.keep_reading(cx);
             self.keep_words(cx);
             self.close_note(cx)
         }
@@ -781,6 +851,7 @@ impl Notebook {
 
     /// Close what is open: a note is saved, an entry not. Ask [`Notebook::may_leave`] first.
     fn put_away(&mut self) {
+        self.drop_reader();
         self.prefs = None;
         self.viewer = None;
         self.remarks = None;
@@ -796,6 +867,15 @@ impl Notebook {
         self.menu = false;
         self.pop = None;
         self.prefs = None;
+        self.drawer = false;
+
+        if self.reader.is_some() {
+            if !self.may_leave(window, cx) {
+                return;
+            }
+
+            self.put_away();
+        }
 
         if self.gallery
             && matches!(page, Page::Folder(_))
@@ -817,6 +897,7 @@ impl Notebook {
             // Its card goes without the mouse leaving it.
             self.lifted = None;
             self.search.update(cx, |search, cx| search.set_text("", cx));
+            self.home_scroll.set_offset(point(px(0.), px(0.)));
         }
 
         // A vault view with a locked vault asks for the password beside it.
@@ -1014,6 +1095,10 @@ impl Notebook {
             .and_then(|form| form.pad.as_ref())
             .is_some_and(|pad| pad.is_typing_in(area));
 
+        if self.reader_field(area, event, window, cx) {
+            return;
+        }
+
         if self.is_remark(area) {
             match event {
                 TextAreaEvent::Submit => self.add_remark(window, cx),
@@ -1093,6 +1178,12 @@ impl Notebook {
             }
             TextAreaEvent::Step { back } if self.is_finding(area) => self.step_match(*back, cx),
             TextAreaEvent::Link(title) => self.follow(&title.clone(), window, cx),
+            TextAreaEvent::Url(address)
+                if self.reader.is_some()
+                    && address.starts_with(aujar_vault::notes::epub::INSIDE) =>
+            {
+                self.follow_inside(&address.clone(), window, cx);
+            }
             TextAreaEvent::Url(address) => self.open_address(&address.clone(), cx),
             _ => {}
         }
@@ -1180,6 +1271,7 @@ impl Notebook {
                 self.slash_key(key, window, cx);
                 true
             }
+            _ if free && self.reader_key(event, window, cx) => true,
             _ if free && self.sum_key(event, window, cx) => true,
             _ if free
                 && (self.doc_key(event, window, cx)
@@ -1188,17 +1280,18 @@ impl Notebook {
             {
                 true
             }
+            _ if free && self.picking_key(key, command, window, cx) => true,
             _ if free && self.view_key(event, window, cx) => true,
             "k" if command => {
                 self.open_palette(window, cx);
                 true
             }
             "\\" if command => {
-                self.sidebar = !self.sidebar;
+                self.toggle_sidebar();
                 true
             }
             "b" if command && modifiers.alt => {
-                self.sidebar = !self.sidebar;
+                self.toggle_sidebar();
                 true
             }
             "," if command => {
@@ -1306,6 +1399,7 @@ impl Notebook {
     /// the window.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let closed = self.confirm.take().is_some()
+            || std::mem::take(&mut self.drawer)
             || self.moving.take().is_some()
             || self.connect.take().is_some()
             || self.joining.take().is_some()
@@ -1333,6 +1427,8 @@ impl Notebook {
             window.focus(&self.focus_handle, cx);
         } else if self.prefs.is_some() {
             self.close_prefs(window, cx);
+        } else if self.reader.is_some() {
+            self.reader_escape(window, cx);
         } else if self.close_find(window, cx) {
             // Back in the text.
         } else if self.vault_escape(window, cx) {
@@ -1370,8 +1466,17 @@ impl Notebook {
     /// Ctrl+F: the filter is in the sidebar.
     fn start_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_prefs(window, cx);
-        self.sidebar = true;
         self.focus = false;
+
+        if self.is_small() {
+            // It is under the bar there.
+            self.drawer = false;
+        } else if self.has_room_for_sidebar() {
+            self.sidebar = true;
+        } else {
+            self.drawer = true;
+        }
+
         window.focus(&self.search.focus_handle(cx), cx);
         cx.notify();
     }
@@ -1553,6 +1658,8 @@ impl Notebook {
             Confirm::LeaveSync => self.leave_sync(),
             Confirm::SyncVault => self.switch_vault_sync(true),
             Confirm::ShowCode => self.show_connect_code(),
+            Confirm::InvitePhone => self.invite_phone(window, cx),
+            Confirm::ForgetPhone(id, _) => self.forget_phone(&id),
             Confirm::ForgetComputer(id, _) => self.forget_computer(&id),
             Confirm::DeleteEverywhere => {
                 self.sync_computers_now(aujar_vault::notes::sync::Gone::Delete, cx);
@@ -1562,6 +1669,11 @@ impl Notebook {
             Confirm::ClearStock => self.drop_stock(None, cx),
             Confirm::LetIn(name, token) => self.let_in(&name, &token),
             Confirm::ForgetBrowser(browser) => self.forget_browser(&browser),
+            Confirm::LeaveReader => {
+                self.drop_reader();
+                self.show_tab(self.tab, window, cx);
+            }
+            Confirm::ReplaceFile(_) => self.write_pdf(None, window, cx),
             Confirm::CloseWithKey if self.host.is_some() => self.drop_part(window, cx),
             Confirm::CloseWithKey => window.remove_window(),
         }
@@ -1588,13 +1700,14 @@ impl Notebook {
         let guest = self.host.is_some();
         let lights = self.settings.appearance.traffic_lights && !guest;
         let narrow = f32::from(self.room(window).width) < ROOM_FOR_BUTTONS;
+        let small = self.is_small();
 
         corners(div(), self.round([self.corner, self.corner, 0., 0.]))
             .flex()
             .items_center()
             .gap(px(4.))
             .flex_shrink_0()
-            .h(px(46.))
+            .h(px(narrow::BAR))
             .pl_4()
             .pr_3()
             .bg(rgba(look.side))
@@ -1626,8 +1739,16 @@ impl Notebook {
                         ),
                 )
             })
-            .when(!guest, |this| {
+            .when(small, |this| this.children(self.small_bar(cx)))
+            .when(!guest && !small, |this| {
                 this.child(
+                    self.icon_button("folder-new", "icons/folder-plus.svg", "New folder", false)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.gallery = true;
+                            this.new_folder(window, cx);
+                        })),
+                )
+                .child(
                     self.icon_button(
                         "sidebar-toggle",
                         "icons/sidebar.svg",
@@ -1635,21 +1756,22 @@ impl Notebook {
                         false,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.sidebar = !this.sidebar;
+                        this.toggle_sidebar();
                         cx.notify();
                     })),
                 )
             })
-            .child(self.tab_bar(cx))
-            .child(
-                self.icon_button(
-                    "palette-open",
-                    "icons/search.svg",
-                    "Search everything, or run a command   Ctrl+K",
-                    false,
+            .when(!small, |this| {
+                this.child(self.tab_bar(cx)).child(
+                    self.icon_button(
+                        "palette-open",
+                        "icons/search.svg",
+                        "Search everything, or run a command   Ctrl+K",
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx))),
                 )
-                .on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx))),
-            )
+            })
             .when(!guest && !narrow, |this| {
                 this.children(self.topbar_actions(cx))
             })
@@ -1806,6 +1928,11 @@ impl Notebook {
                 .into_any_element()
         };
         let counts = self.counts();
+
+        if let Some(side) = self.pick_side(&counts.folders, cx) {
+            return side;
+        }
+
         let views: Vec<AnyElement> = VIEWS
             .into_iter()
             .map(|page| {
@@ -1897,11 +2024,12 @@ impl Notebook {
     }
 
     /// The sidebar, sliding in and out.
-    fn side(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let shown = self.shows_sidebar(window);
+    fn side(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let shown = self.shows_sidebar();
         let moves = self.settings.appearance.animations;
 
-        if !shown && !moves {
+        // Not twice, when it lies over the rest.
+        if !shown && (!moves || self.drawer || self.is_small()) {
             return None;
         }
 
@@ -1990,7 +2118,8 @@ impl Notebook {
             .into_any_element()
     }
 
-    fn shows_sidebar(&self, window: &Window) -> bool {
+    /// Whether the sidebar fits beside the rest.
+    fn has_room_for_sidebar(&self) -> bool {
         // In a part of the window it is only there when it was asked for.
         let least = if self.is_part() && self.in_gallery() {
             ROOM_IN_PART
@@ -1998,11 +2127,15 @@ impl Notebook {
             ROOM_FOR_SIDEBAR
         };
 
-        self.sidebar && !self.focus && f32::from(self.room(window).width) >= least
+        self.wide >= least
+    }
+
+    fn shows_sidebar(&self) -> bool {
+        self.sidebar && !self.focus && self.has_room_for_sidebar()
     }
 
     fn detail_corners(&self) -> [f32; 4] {
-        let left = if self.focus || (self.in_gallery() && !self.sidebar) {
+        let left = if self.focus || self.is_small() || (self.in_gallery() && !self.sidebar) {
             self.corner
         } else {
             0.
@@ -2012,12 +2145,8 @@ impl Notebook {
     }
 
     /// Where the list starts.
-    fn list_left(&self, window: &Window) -> f32 {
-        if self.shows_sidebar(window) {
-            SIDEBAR
-        } else {
-            0.
-        }
+    fn list_left(&self) -> f32 {
+        if self.shows_sidebar() { SIDEBAR } else { 0. }
     }
 
     /// What is open: a note, an entry, the vault's password, or nothing.
@@ -2064,7 +2193,10 @@ impl Notebook {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pen_moved(event, cx) || self.board_moved(event, window, cx) {
+        if self.sheet_moved(event, cx)
+            || self.pen_moved(event, cx)
+            || self.board_moved(event, window, cx)
+        {
             return;
         }
 
@@ -2107,6 +2239,7 @@ impl Notebook {
     }
 
     fn let_go(&mut self, cx: &mut Context<Self>) {
+        self.sheet_up(cx);
         self.pen_up(cx);
         self.board_up(cx);
 
@@ -2192,6 +2325,8 @@ impl Render for Notebook {
             self.menu_side = None;
         }
 
+        self.measure(window);
+        self.tend_reader(window, cx);
         self.note_words(cx);
         self.tidy_plots();
         self.tall = (f32::from(self.room(window).height) - 76.).max(200.);
@@ -2219,10 +2354,14 @@ impl Render for Notebook {
         }
 
         let detail = match self.prefs {
-            Some(section) => self.prefs_page(section, window, cx),
+            Some(section) => self.prefs_page(section, cx),
+            None if self.reader.is_some() => {
+                self.undo_locked(window, cx);
+                self.reader_page(window, cx)
+            }
             None => self.detail(window, cx),
         };
-        let remarks = (self.form.is_some() || self.in_gallery())
+        let remarks = (self.form.is_some() || self.in_gallery() && self.reader.is_none())
             .then(|| self.remarks_panel(cx))
             .flatten();
         let root = div()
@@ -2244,6 +2383,16 @@ impl Render for Notebook {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.let_go(cx)),
+            )
+            // On anything that does not take files itself.
+            .on_drop(
+                cx.listener(|this, dropped: &gpui::ExternalPaths, window, cx| {
+                    if this.form.is_none()
+                        && let Some(path) = dropped.paths().first()
+                    {
+                        this.open_file(path.clone(), window, cx);
+                    }
+                }),
             )
             .relative()
             .size_full()
@@ -2281,34 +2430,49 @@ impl Render for Notebook {
                     return this.child(detail);
                 }
 
-                this.child(self.topbar(window, cx)).child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .children(self.side(window, cx))
-                        .when(
-                            !self.focus && !self.in_gallery() && self.prefs.is_none(),
-                            |this| this.child(self.feed(window, cx)),
-                        )
-                        .child(
-                            corners(div(), self.detail_corners())
-                                .flex_1()
-                                .min_w_0()
-                                .h_full()
-                                .flex()
-                                .flex_col()
-                                .bg(rgb(look.canvas))
-                                .child(detail),
-                        )
-                        .children(remarks),
-                )
+                // One of them at a time.
+                let small = self.is_small();
+                let remarked = small && remarks.is_some();
+                let listed = !self.in_gallery()
+                    && self.prefs.is_none()
+                    && self.reader.is_none()
+                    && if small {
+                        !self.is_inside()
+                    } else {
+                        !self.focus
+                    };
+
+                this.child(self.topbar(window, cx))
+                    .children(self.small_filter(window, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .children(self.side(cx))
+                            .when(listed, |this| this.child(self.feed(cx)))
+                            .when(!(remarked || small && listed), |this| {
+                                this.child(
+                                    corners(div(), self.detail_corners())
+                                        .flex_1()
+                                        .min_w_0()
+                                        .h_full()
+                                        .flex()
+                                        .flex_col()
+                                        .bg(rgb(look.canvas))
+                                        .child(detail),
+                                )
+                            })
+                            .children(remarks),
+                    )
             });
 
         let own = root
             .child(self.keep_place())
             .child(frame)
             .children(self.drop_zone(cx))
+            .children(self.small_plus(cx))
+            .children(self.small_side(cx))
             .children(self.overlays(window, cx))
             .into_any_element();
         let edges = (!filled && self.host.is_none()).then(|| self.resize_edges());

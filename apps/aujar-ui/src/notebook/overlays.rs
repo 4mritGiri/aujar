@@ -87,6 +87,11 @@ impl Overlays {
         }
     }
 
+    /// Whether a dialog, the stash or the commands lie over everything.
+    pub(super) fn is_open(&self) -> bool {
+        self.dialog.is_some() || self.stash
+    }
+
     pub(super) fn fields(&self) -> [Entity<TextArea>; 2] {
         [self.command.clone(), self.scrap.clone()]
     }
@@ -110,7 +115,7 @@ impl Overlays {
 type Act = fn(&mut Notebook, &mut Window, &mut Context<Notebook>);
 
 /// What the palette can do: the name, its shortcut, and the thing itself.
-const COMMANDS: [(&str, &str, Act); 50] = [
+const COMMANDS: [(&str, &str, Act); 52] = [
     ("New Quick Note", "Ctrl+N", |this, window, cx| {
         this.create(false, window, cx);
     }),
@@ -138,6 +143,16 @@ const COMMANDS: [(&str, &str, Act); 50] = [
     }),
     ("New Board", "", |this, window, cx| {
         this.new_note(NoteKind::Board, window, cx);
+    }),
+    (
+        "Open a File (PDF, E-book, Word\u{2026})",
+        "",
+        |this, window, cx| {
+            this.choose_file(window, cx);
+        },
+    ),
+    ("New PDF", "", |this, window, cx| {
+        this.new_pdf(window, cx);
     }),
     ("New Folder", "", |this, window, cx| {
         this.new_folder(window, cx);
@@ -183,7 +198,7 @@ const COMMANDS: [(&str, &str, Act); 50] = [
         this.go(super::Page::Trash, window, cx);
     }),
     ("Toggle Sidebar", "Ctrl+Alt+B", |this, _, _| {
-        this.sidebar = !this.sidebar;
+        this.toggle_sidebar();
     }),
     ("Toggle Focus Mode", "Ctrl+Shift+Enter", |this, _, _| {
         this.focus = !this.focus;
@@ -937,35 +952,39 @@ impl Notebook {
     ) -> gpui::Div {
         let look = self.look;
 
-        self.raised(14.).w(px(width)).overflow_hidden().child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .h(px(46.))
-                .pl_4()
-                .pr(px(10.))
-                .border_b_1()
-                .border_color(rgba(look.line))
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
-                )
-                .child(self.dim(about).flex_1().min_w_0().truncate())
-                .child(
-                    self.icon_button("dialog-close", "icons/x.svg", "Close   Esc", false)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            if !this.close_row() {
-                                this.over.close();
-                            }
+        self.raised(14.)
+            .w(px(width))
+            .max_w_full()
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(46.))
+                    .pl_4()
+                    .pr(px(10.))
+                    .border_b_1()
+                    .border_color(rgba(look.line))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(self.dim(about).flex_1().min_w_0().truncate())
+                    .child(
+                        self.icon_button("dialog-close", "icons/x.svg", "Close   Esc", false)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if !this.close_row() {
+                                    this.over.close();
+                                }
 
-                            window.focus(&this.focus_handle, cx);
-                            cx.notify();
-                        })),
-                ),
-        )
+                                window.focus(&this.focus_handle, cx);
+                                cx.notify();
+                            })),
+                    ),
+            )
     }
 
     // ---- The stash -------------------------------------------------------------------------
@@ -1536,7 +1555,7 @@ impl Notebook {
             let right = if self.in_gallery() {
                 f32::from(self.room(window).width) - 10.
             } else {
-                self.list_left(window) + self.list_px()
+                self.list_left() + self.list_px()
             };
 
             layers.push(self.new_menu(right, cx));

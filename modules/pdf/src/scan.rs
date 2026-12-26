@@ -1,0 +1,727 @@
+//! Photos of paper: where the paper is, made straight, and made clean.
+
+use crate::Picture;
+
+pub type Point = (f32, f32);
+
+/// The photo is looked at this small: enough for edges, and quick on an old phone.
+const LOOK: usize = 256;
+/// Paper is at least this part of the photo.
+const LEAST: f32 = 0.12;
+/// What is black and white on a clean page, as parts of the paper's light.
+const BLACK: f32 = 0.12;
+const WHITE: f32 = 0.9;
+const LESS: f32 = 255.0 * BLACK / (WHITE - BLACK) - 0.5;
+const INSIDE: f32 = 0.015;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    /// As it was taken.
+    Photo,
+    /// White paper without shadows, in color.
+    Clean,
+    Gray,
+    /// Black on white.
+    Ink,
+}
+
+// region:    --- Finding the paper
+
+/// The corners of the paper, as parts of the width and height: at the top left, then clockwise.
+/// When none is seen, a little inside the photo.
+pub fn corners(photo: &Picture) -> [Point; 4] {
+    let step = photo.wide.max(photo.high).div_ceil(LOOK).max(1);
+    let (wide, high) = (photo.wide / step, photo.high / step);
+    let none = [(0.05, 0.05), (0.95, 0.05), (0.95, 0.95), (0.05, 0.95)];
+
+    if wide < 16 || high < 16 {
+        return none;
+    }
+
+    let mut best: Option<(f32, [Point; 4])> = None;
+
+    // White paper on a colored table is seen best in the weakest color, on a gray one in all.
+    for weakest in [false, true] {
+        let gray = blur(&shrink(photo, step, wide, high, weakest), wide, high);
+        let middle = i32::from(parting(&gray));
+
+        for by in [-24, -12, 0, 12, 24, 40] {
+            let from = (middle + by).clamp(1, 254) as u8;
+
+            if let Some((worth, found)) = paper(&gray, wide, high, from)
+                && best.as_ref().is_none_or(|(known, _)| worth > *known)
+            {
+                best = Some((worth, found));
+            }
+        }
+    }
+
+    best.map_or(none, |(_, found)| {
+        let middle = found.iter().fold((0.0, 0.0), |sum, at| {
+            (sum.0 + at.0 / 4.0, sum.1 + at.1 / 4.0)
+        });
+
+        found.map(|(x, y)| {
+            // A little inside, so that nothing of the table is on the page.
+            let x = x + (middle.0 - x) * INSIDE;
+            let y = y + (middle.1 - y) * INSIDE;
+
+            (
+                ((x + 0.5) / wide as f32).clamp(0.0, 1.0),
+                ((y + 0.5) / high as f32).clamp(0.0, 1.0),
+            )
+        })
+    })
+}
+
+/// `step` dots become one.
+fn shrink(photo: &Picture, step: usize, wide: usize, high: usize, weakest: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(wide * high);
+
+    for y in 0..high {
+        for x in 0..wide {
+            let (mut sum, mut count) = (0, 0);
+
+            for row in (y * step..(y + 1) * step).step_by(step.div_ceil(4)) {
+                for column in (x * step..(x + 1) * step).step_by(step.div_ceil(4)) {
+                    let at = (row * photo.wide + column) * 4;
+                    let dot = &photo.dots[at..at + 3];
+
+                    sum += if weakest {
+                        u32::from(dot[0].min(dot[1]).min(dot[2]))
+                    } else {
+                        luma(dot)
+                    };
+                    count += 1;
+                }
+            }
+
+            out.push((sum / count) as u8);
+        }
+    }
+
+    out
+}
+
+fn luma(dot: &[u8]) -> u32 {
+    (u32::from(dot[0]) * 77 + u32::from(dot[1]) * 151 + u32::from(dot[2]) * 28) >> 8
+}
+
+/// Writing on the paper should not cut it.
+fn blur(gray: &[u8], wide: usize, high: usize) -> Vec<u8> {
+    let mut out = gray.to_vec();
+
+    for y in 1..high - 1 {
+        for x in 1..wide - 1 {
+            let sum: u32 = (y - 1..=y + 1)
+                .flat_map(|row| gray[row * wide + x - 1..=row * wide + x + 1].iter())
+                .map(|dot| u32::from(*dot))
+                .sum();
+
+            out[y * wide + x] = (sum / 9) as u8;
+        }
+    }
+
+    out
+}
+
+/// The brightness that parts the dots best into dark and bright ones (Otsu).
+fn parting(gray: &[u8]) -> u8 {
+    let mut many = [0_u32; 256];
+
+    for dot in gray {
+        many[usize::from(*dot)] += 1;
+    }
+
+    let all = gray.len() as f64;
+    let sum: f64 = (0_u32..).zip(many).map(|(at, n)| f64::from(at * n)).sum();
+    let (mut under, mut under_sum) = (0.0, 0.0);
+    let (mut best, mut found) = (0.0, 127);
+
+    for (at, n) in (0_u8..=255).zip(many) {
+        under += f64::from(n);
+        under_sum += f64::from(at) * f64::from(n);
+
+        let over = all - under;
+
+        if under == 0.0 || over == 0.0 {
+            continue;
+        }
+
+        let apart = under_sum / under - (sum - under_sum) / over;
+        let worth = under * over * apart * apart;
+
+        if worth > best {
+            best = worth;
+            found = at;
+        }
+    }
+
+    found
+}
+
+/// The largest bright part as a shape of four corners, and how much it looks like paper.
+fn paper(gray: &[u8], wide: usize, high: usize, from: u8) -> Option<(f32, [Point; 4])> {
+    let mut seen = vec![false; gray.len()];
+    let mut largest: Vec<usize> = Vec::new();
+
+    for start in 0..gray.len() {
+        if seen[start] || gray[start] <= from {
+            continue;
+        }
+
+        let mut part = vec![start];
+        let mut at = 0;
+
+        seen[start] = true;
+
+        while let Some(&dot) = part.get(at) {
+            let (x, y) = (dot % wide, dot / wide);
+
+            at += 1;
+
+            for next in [
+                (x > 0).then(|| dot - 1),
+                (x + 1 < wide).then(|| dot + 1),
+                (y > 0).then(|| dot - wide),
+                (y + 1 < high).then(|| dot + wide),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if !seen[next] && gray[next] > from {
+                    seen[next] = true;
+                    part.push(next);
+                }
+            }
+        }
+
+        if part.len() > largest.len() {
+            largest = part;
+        }
+    }
+
+    // The outline has all that matters.
+    let mut ends = vec![(usize::MAX, 0); high];
+
+    for dot in &largest {
+        let (x, y) = (dot % wide, dot / wide);
+
+        ends[y] = (ends[y].0.min(x), ends[y].1.max(x));
+    }
+
+    let points = ends
+        .iter()
+        .enumerate()
+        .filter(|(_, (left, _))| *left != usize::MAX)
+        .flat_map(|(y, (left, right))| [(*left as f32, y as f32), (*right as f32, y as f32)])
+        .collect();
+    let four = to_four(hull(points))?;
+    let whole = (wide * high) as f32;
+    let share = area(&four) / whole;
+
+    if share < LEAST {
+        return None;
+    }
+
+    // Writing leaves holes in it. The rest should fill its four corners, and not much more.
+    let row_filled: f32 = ends
+        .iter()
+        .filter(|(left, _)| *left != usize::MAX)
+        .map(|(left, right)| (right - left + 1) as f32)
+        .sum();
+    let filled = (row_filled / area(&four).max(1.0)).min(1.0);
+    let solid = largest.len() as f32 / row_filled.max(1.0);
+    let margin = 1.5;
+    let sides = [
+        four.iter().filter(|p| p.0 < margin).count(),
+        four.iter().filter(|p| p.1 < margin).count(),
+        four.iter()
+            .filter(|p| p.0 > wide as f32 - 1.0 - margin)
+            .count(),
+        four.iter()
+            .filter(|p| p.1 > high as f32 - 1.0 - margin)
+            .count(),
+    ]
+    .iter()
+    .filter(|count| **count >= 2)
+    .count();
+    // One that ends where the photo ends is more likely the table.
+    let whole_photo = 0.6_f32.powi(i32::try_from(sides).unwrap_or(4));
+
+    (filled > 0.75).then(|| {
+        (
+            filled.powi(4) * solid * share.sqrt() * whole_photo,
+            in_order(four),
+        )
+    })
+}
+
+fn cross(a: Point, b: Point, c: Point) -> f32 {
+    (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+}
+
+fn hull(mut points: Vec<Point>) -> Vec<Point> {
+    points.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    points.dedup();
+
+    let half = |points: &mut dyn Iterator<Item = Point>| {
+        let mut out: Vec<Point> = Vec::new();
+
+        for point in points {
+            while out.len() > 1 && cross(out[out.len() - 2], out[out.len() - 1], point) <= 0.0 {
+                out.pop();
+            }
+
+            out.push(point);
+        }
+
+        out.pop();
+        out
+    };
+    let mut out = half(&mut points.iter().copied());
+
+    out.extend(half(&mut points.iter().rev().copied()));
+    out
+}
+
+fn area(shape: &[Point]) -> f32 {
+    let mut sum = 0.0;
+
+    for (at, a) in shape.iter().enumerate() {
+        let b = shape[(at + 1) % shape.len()];
+
+        sum += a.0 * b.1 - b.0 * a.1;
+    }
+
+    sum.abs() / 2.0
+}
+
+/// Take sides away, each time the one that adds the least, until four are left. So a round or
+/// folded corner becomes the corner it was.
+fn to_four(mut shape: Vec<Point>) -> Option<[Point; 4]> {
+    while shape.len() > 4 {
+        let many = shape.len();
+        let mut best: Option<(f32, usize, Point)> = None;
+
+        for at in 0..many {
+            let (before, a) = (shape[(at + many - 1) % many], shape[at]);
+            let (b, after) = (shape[(at + 1) % many], shape[(at + 2) % many]);
+
+            // Where its neighbors meet.
+            let (one, two) = (
+                (a.0 - before.0, a.1 - before.1),
+                (b.0 - after.0, b.1 - after.1),
+            );
+            let across = one.0 * two.1 - one.1 * two.0;
+
+            if across.abs() < 1e-4 {
+                continue;
+            }
+
+            let along = ((b.0 - a.0) * two.1 - (b.1 - a.1) * two.0) / across;
+            let back = ((b.0 - a.0) * one.1 - (b.1 - a.1) * one.0) / across;
+
+            if along < 0.0 || back < 0.0 {
+                continue;
+            }
+
+            let meet = (a.0 + along * one.0, a.1 + along * one.1);
+            let more = cross(a, b, meet).abs() / 2.0;
+
+            if best.as_ref().is_none_or(|(least, ..)| more < *least) {
+                best = Some((more, at, meet));
+            }
+        }
+
+        let (_, at, meet) = best?;
+
+        shape[at] = meet;
+        shape.remove((at + 1) % many);
+    }
+
+    shape.try_into().ok()
+}
+
+/// At the top left first, then clockwise.
+fn in_order(mut four: [Point; 4]) -> [Point; 4] {
+    let middle = (
+        four.iter().map(|p| p.0).sum::<f32>() / 4.0,
+        four.iter().map(|p| p.1).sum::<f32>() / 4.0,
+    );
+    let turn = |p: &Point| (p.1 - middle.1).atan2(p.0 - middle.0);
+
+    four.sort_by(|a, b| turn(a).total_cmp(&turn(b)));
+
+    let first = (0..4)
+        .min_by(|a, b| (four[*a].0 + four[*a].1).total_cmp(&(four[*b].0 + four[*b].1)))
+        .unwrap_or(0);
+
+    four.rotate_left(first);
+    four
+}
+
+// endregion: --- Finding the paper
+
+// region:    --- Making it straight and clean
+
+/// What is between `corners` as a straight page. Its longer side has at most `largest` dots.
+pub fn straighten(photo: &Picture, corners: [Point; 4], largest: usize) -> Picture {
+    let (wide, high) = (photo.wide as f32, photo.high as f32);
+    let [a, b, c, d] = corners.map(|(x, y)| (x * wide, y * high));
+    let far = |one: Point, two: Point| (one.0 - two.0).hypot(one.1 - two.1);
+    let mut width = far(a, b).max(far(d, c)).max(8.0);
+    let mut height = far(a, d).max(far(b, c)).max(8.0);
+
+    // Seen from the side a sheet looks shorter: when it is nearly one of the usual, it is one.
+    for sheet in [2_f32.sqrt(), 11.0 / 8.5] {
+        if (height / width / sheet - 1.0).abs() < 0.06 {
+            height = width * sheet;
+            break;
+        }
+
+        if (width / height / sheet - 1.0).abs() < 0.06 {
+            width = height * sheet;
+            break;
+        }
+    }
+
+    let less = (largest as f32 / width.max(height)).min(1.0);
+    let out_wide = (width * less).round().max(1.0) as usize;
+    let out_high = (height * less).round().max(1.0) as usize;
+
+    // From the page to the photo, seen in perspective.
+    let (one, two) = ((b.0 - c.0, b.1 - c.1), (d.0 - c.0, d.1 - c.1));
+    let sum = (a.0 - b.0 + c.0 - d.0, a.1 - b.1 + c.1 - d.1);
+    let across = one.0 * two.1 - two.0 * one.1;
+    let (g, h) = if across.abs() < 1e-3 {
+        (0.0, 0.0)
+    } else {
+        (
+            (sum.0 * two.1 - two.0 * sum.1) / across,
+            (one.0 * sum.1 - sum.0 * one.1) / across,
+        )
+    };
+    let right = (b.0 - a.0 + g * b.0, b.1 - a.1 + g * b.1);
+    let down = (d.0 - a.0 + h * d.0, d.1 - a.1 + h * d.1);
+    let mut dots = vec![255; out_wide * out_high * 4];
+
+    for (row, line) in dots.chunks_exact_mut(out_wide * 4).enumerate() {
+        let v = (row as f32 + 0.5) / out_high as f32;
+        let start = (down.0 * v + a.0, down.1 * v + a.1, h * v + 1.0);
+
+        for (column, dot) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let u = (column as f32 + 0.5) / out_wide as f32;
+            let less = 1.0 / (g * u + start.2);
+            let x = (right.0 * u + start.0) * less - 0.5;
+            let y = (right.1 * u + start.1) * less - 0.5;
+
+            between_dots(photo, x, y, dot);
+        }
+    }
+
+    Picture {
+        wide: out_wide,
+        high: out_high,
+        dots,
+    }
+}
+
+/// The color at a place between dots.
+fn between_dots(photo: &Picture, x: f32, y: f32, into: &mut [u8]) {
+    let x = x.clamp(0.0, (photo.wide - 1) as f32);
+    let y = y.clamp(0.0, (photo.high - 1) as f32);
+    let (left, top) = (x as usize, y as usize);
+    let (right, under) = (
+        (left + 1).min(photo.wide - 1),
+        (top + 1).min(photo.high - 1),
+    );
+    // Whole numbers, of 256 parts: a phone has millions of these to do.
+    let part_x = ((x - left as f32) * 256.0) as u32;
+    let part_y = ((y - top as f32) * 256.0) as u32;
+    let dot = |x: usize, y: usize| {
+        let at = (y * photo.wide + x) * 4;
+
+        &photo.dots[at..at + 4]
+    };
+    let (one, two) = (dot(left, top), dot(right, top));
+    let (three, four) = (dot(left, under), dot(right, under));
+
+    for (color, value) in into[..3].iter_mut().enumerate() {
+        let over = u32::from(one[color]) * (256 - part_x) + u32::from(two[color]) * part_x;
+        let below = u32::from(three[color]) * (256 - part_x) + u32::from(four[color]) * part_x;
+
+        *value = ((over * (256 - part_y) + below * part_y + 32_768) >> 16) as u8;
+    }
+}
+
+/// Give the page the look. Shadows go, as the paper is made white everywhere.
+pub fn clean(page: &mut Picture, look: Look) {
+    if look == Look::Photo {
+        return;
+    }
+
+    let cell = (page.wide.max(page.high) / 40).max(8);
+    let (across, down) = (page.wide.div_ceil(cell), page.high.div_ceil(cell));
+    let light = paper_light(page, cell, across, down);
+    let place = |at: usize, many: usize| {
+        let at = ((at as f32 + 0.5) / cell as f32 - 0.5).clamp(0.0, (many - 1) as f32);
+        let low = at as usize;
+
+        (low, (low + 1).min(many - 1), at - low as f32)
+    };
+    let columns: Vec<_> = (0..page.wide).map(|x| place(x, across)).collect();
+
+    for (y, row) in page.dots.chunks_exact_mut(page.wide * 4).enumerate() {
+        let (top, under, part_y) = place(y, down);
+        // How much brighter it has to be along this row, once for all of its dots.
+        let along: Vec<[f32; 3]> = (0..across)
+            .map(|x| {
+                let (over, below) = (light[top * across + x], light[under * across + x]);
+
+                std::array::from_fn(|color| {
+                    255.0 / (WHITE - BLACK) / (over[color] * (1.0 - part_y) + below[color] * part_y)
+                })
+            })
+            .collect();
+
+        for (dot, (left, right, part_x)) in row.as_chunks_mut::<4>().0.iter_mut().zip(&columns) {
+            let dot = &mut dot[..3];
+            let (from, to) = (along[*left], along[*right]);
+
+            for (color, value) in dot.iter_mut().enumerate() {
+                let by = from[color] + (to[color] - from[color]) * part_x;
+
+                // Ends at 0 and 255 by itself.
+                *value = (f32::from(*value) * by - LESS) as u8;
+            }
+
+            if look != Look::Clean {
+                let mut gray = luma(dot) as f32 / 255.0;
+
+                if look == Look::Ink {
+                    gray = f32::from(curve(gray, 0.42, 0.72)) / 255.0;
+                }
+
+                dot.fill((gray * 255.0) as u8);
+            }
+        }
+    }
+}
+
+/// `from` and less is black, `to` and more is white.
+fn curve(value: f32, from: f32, to: f32) -> u8 {
+    (((value - from) / (to - from)).clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+}
+
+/// How bright the bare paper is in each part of the page.
+fn paper_light(page: &Picture, cell: usize, across: usize, down: usize) -> Vec<[f32; 3]> {
+    let mut light = Vec::with_capacity(across * down);
+
+    for row in 0..down {
+        for column in 0..across {
+            let mut many = [[0_u32; 32]; 3];
+            let mut all = 0;
+
+            for y in (row * cell..((row + 1) * cell).min(page.high)).step_by(2) {
+                for x in (column * cell..((column + 1) * cell).min(page.wide)).step_by(2) {
+                    let at = (y * page.wide + x) * 4;
+
+                    for (count, value) in many.iter_mut().zip(&page.dots[at..at + 3]) {
+                        count[usize::from(*value >> 3)] += 1;
+                    }
+
+                    all += 1;
+                }
+            }
+
+            // Brighter than most of it: not the writing, and not a single bright dot.
+            light.push(many.map(|count| {
+                let mut left = all / 8;
+
+                for (at, n) in count.iter().enumerate().rev() {
+                    if *n > left {
+                        return at as f32 * 8.0 + 4.0;
+                    }
+
+                    left -= n;
+                }
+
+                255.0
+            }));
+        }
+    }
+
+    // A dark picture on the page is no shadow: paper around it says how bright it would be.
+    let around = |light: &[[f32; 3]], most: bool| -> Vec<[f32; 3]> {
+        (0..light.len())
+            .map(|at| {
+                let (x, y) = (at % across, at / across);
+                let near: Vec<[f32; 3]> = (y.saturating_sub(1)..=(y + 1).min(down - 1))
+                    .flat_map(|y| {
+                        (x.saturating_sub(1)..=(x + 1).min(across - 1)).map(move |x| (x, y))
+                    })
+                    .map(|(x, y)| light[y * across + x])
+                    .collect();
+
+                std::array::from_fn(|color| {
+                    let values = near.iter().map(|cell| cell[color]);
+
+                    if most {
+                        values.fold(0.0, f32::max)
+                    } else {
+                        values.sum::<f32>() / near.len() as f32
+                    }
+                })
+            })
+            .collect()
+    };
+    let light = around(&around(&around(&light, true), true), false);
+
+    light
+        .into_iter()
+        .map(|cell| cell.map(|value| value.max(48.0)))
+        .collect()
+}
+
+/// A quarter to the right.
+pub fn turn(page: &Picture) -> Picture {
+    let mut dots = Vec::with_capacity(page.dots.len());
+
+    for x in 0..page.wide {
+        for y in (0..page.high).rev() {
+            let at = (y * page.wide + x) * 4;
+
+            dots.extend(&page.dots[at..at + 4]);
+        }
+    }
+
+    Picture {
+        wide: page.high,
+        high: page.wide,
+        dots,
+    }
+}
+
+// endregion: --- Making it straight and clean
+
+// region:    --- Tests
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Is the point inside the shape, which goes clockwise?
+    fn inside(shape: &[Point; 4], point: Point) -> bool {
+        (0..4).all(|at| cross(shape[at], shape[(at + 1) % 4], point) >= 0.0)
+    }
+
+    /// Paper with lines of writing on a table, darker to one side.
+    fn photo(paper: [Point; 4], table: [u8; 3]) -> Picture {
+        let (wide, high) = (600, 800);
+        let mut dots = Vec::new();
+
+        for y in 0..high {
+            for x in 0..wide {
+                let (x, y) = (x as f32, y as f32);
+                let shade = 1.0 - 0.45 * x / wide as f32;
+                let writing =
+                    (y as usize / 9).is_multiple_of(4) && !(x as usize / 5).is_multiple_of(3);
+                let noise = ((x as usize * 7 + y as usize * 13) % 9) as f32;
+                let color = if !inside(&paper, (x, y)) {
+                    table.map(f32::from)
+                } else if writing && inside(&paper, (x - 40.0, y - 40.0)) {
+                    [50.0; 3]
+                } else {
+                    [236.0, 232.0, 224.0]
+                };
+
+                dots.extend(color.map(|value| (value * shade + noise) as u8));
+                dots.push(255);
+            }
+        }
+
+        Picture::new(wide, high, dots).unwrap()
+    }
+
+    #[test]
+    fn paper_is_found() {
+        let paper = [(110.0, 90.0), (520.0, 130.0), (560.0, 700.0), (60.0, 660.0)];
+
+        for table in [[70, 60, 50], [30, 60, 120], [120, 120, 118]] {
+            let found = corners(&photo(paper, table));
+
+            for (found, real) in found.iter().zip(paper) {
+                let off = (found.0 * 600.0 - real.0).hypot(found.1 * 800.0 - real.1);
+
+                assert!(
+                    off < 12.0,
+                    "{found:?} is {off} away from {real:?} on {table:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_to_find_is_nearly_everything() {
+        let gray = Picture::new(300, 300, [120, 120, 120, 255].repeat(300 * 300)).unwrap();
+        let [first, _, third, _] = corners(&gray);
+
+        assert!(first.0 <= 0.06 && first.1 <= 0.06, "{first:?}");
+        assert!(third.0 >= 0.94 && third.1 >= 0.94, "{third:?}");
+        assert_eq!(
+            corners(&Picture::new(2, 2, vec![0; 16]).unwrap())[0],
+            (0.05, 0.05)
+        );
+    }
+
+    #[test]
+    fn pages_become_straight_and_white() {
+        let paper = [(110.0, 90.0), (520.0, 130.0), (560.0, 700.0), (60.0, 660.0)];
+        let photo = photo(paper, [70, 60, 50]);
+        let part = paper.map(|(x, y)| (x / 600.0, y / 800.0));
+        let mut page = straighten(&photo, part, 400);
+
+        assert_eq!(page.wide.max(page.high), 400);
+        clean(&mut page, Look::Ink);
+
+        // The margin has no writing: it is white from the bright side to the dark one.
+        let row = &page.dots[page.wide * 6 * 4..page.wide * 7 * 4];
+        let white = row.chunks(4).filter(|dot| dot[0] > 240).count();
+
+        assert!(white * 100 > page.wide * 95, "{white} of {}", page.wide);
+
+        let black = page.dots.chunks(4).filter(|dot| dot[0] < 60).count();
+
+        assert!(black * 20 > page.wide * page.high, "the writing is there");
+    }
+
+    #[test]
+    fn a_whole_photo_stays() {
+        let dots: Vec<u8> = (0..20 * 10 * 4).map(|at| (at % 251) as u8 | 1).collect();
+        let photo = Picture::new(20, 10, dots).unwrap();
+        let whole = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+        let same = straighten(&photo, whole, 1000);
+
+        assert_eq!((same.wide, same.high), (20, 10));
+        assert!(
+            same.dots
+                .chunks(4)
+                .zip(photo.dots.chunks(4))
+                .all(|(a, b)| a[..3] == b[..3])
+        );
+    }
+
+    #[test]
+    fn four_turns_are_none() {
+        let page = Picture::new(2, 3, (0..24).collect()).unwrap();
+        let once = turn(&page);
+
+        assert_eq!((once.wide, once.high), (3, 2));
+        // What was at the bottom left is at the top left.
+        assert_eq!(once.dots[..4], page.dots[16..20]);
+        assert_eq!(turn(&turn(&turn(&once))), page);
+    }
+}
+
+// endregion: --- Tests

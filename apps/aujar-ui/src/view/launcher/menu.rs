@@ -4,7 +4,10 @@ use super::folders::file_path;
 use super::grid::{APPS_AS_LIST, apps_as_list};
 use super::launcher_view::{LauncherView, WINDOW_H};
 use super::scope::Quick;
+use crate::bridge::UiMessage;
+use crate::color_picker::send_to_ui;
 use crate::model::{Action, MenuItem, menu_items_in};
+use crate::notebook::Target;
 use crate::support::files::open_path;
 use crate::support::open_with::{self, OpenWithApp};
 use crate::support::web::is_web_url;
@@ -195,6 +198,12 @@ impl LauncherView {
             Action::RemoveClip => self.ask_remove_clip(&hit, cx),
             Action::PinClip => self.toggle_pin(&hit, cx),
             Action::EditPicture => self.edit_picture(&hit, window, cx),
+            Action::ReadInNotes => {
+                if let Some(path) = file_path(&hit) {
+                    send_to_ui(UiMessage::Notebook(Target::File(path)));
+                    self.close(window, cx);
+                }
+            }
             Action::OpenClip => {
                 if let Some(path) = self.clip_path(&hit) {
                     open_path(&path);

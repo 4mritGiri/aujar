@@ -1307,7 +1307,9 @@ impl Notebook {
         let total: f32 = heights.iter().map(|height| height + GAP).sum();
         let page = self.note_scroll.max_offset().y.abs();
         // Beside their words, unless some could not be reached there.
-        let beside = !self.noted_fields().is_empty() && (page > px(1.) || total < high - 12.);
+        let beside = !self.is_small()
+            && !self.noted_fields().is_empty()
+            && (page > px(1.) || total < high - 12.);
         let none = cards.is_empty();
         let body = if beside {
             let start = f32::from(self.note_scroll.bounds().top() + self.note_scroll.offset().y);
@@ -1371,9 +1373,11 @@ impl Notebook {
 
         Some(
             div()
-                .w(px(WIDE))
+                .map(|this| match self.is_small() {
+                    true => this.flex_1().min_w_0(),
+                    false => this.w(px(WIDE)).flex_shrink_0(),
+                })
                 .h_full()
-                .flex_shrink_0()
                 .flex()
                 .flex_col()
                 .bg(rgb(look.canvas))

@@ -2583,7 +2583,8 @@ fn inline_spans(text: &str) -> Vec<Span> {
 fn named_link(text: &str) -> Option<(usize, usize)> {
     let (name, rest) = text.strip_prefix('[')?.split_once("](")?;
     let (address, _) = rest.split_once(')')?;
-    let web = ["http://", "https://", "mailto:"]
+    // `book:` leads to another place in the e-book that is open.
+    let web = ["http://", "https://", "mailto:", "book:"]
         .iter()
         .any(|start| address.starts_with(start));
 

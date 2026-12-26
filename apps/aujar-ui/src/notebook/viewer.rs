@@ -157,6 +157,10 @@ impl Notebook {
             let shots = shots(form.id().unwrap_or_default(), &note.text);
 
             self.view_picture(shots, path, window, cx);
+        } else if let Some(doc) = self.doc() {
+            let shots = shots("", &doc.text(cx));
+
+            self.view_picture(shots, path, window, cx);
         }
     }
 
@@ -206,7 +210,7 @@ impl Notebook {
     }
 
     fn file_of(&self, path: &str) -> Option<PathBuf> {
-        files::find(self.notes.path(), path).filter(|file| file.is_file())
+        self.picture_file(path).filter(|file| file.is_file())
     }
 
     fn shot(&self) -> Option<(&Viewer, &Shot, PathBuf)> {

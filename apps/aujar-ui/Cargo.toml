@@ -33,6 +33,7 @@ aujar-nepali-date = { workspace = true }
 aujar-settings-model = { workspace = true }
 aujar-weather = { workspace = true }
 aujar-math = { workspace = true }
+aujar-pdf = { workspace = true }
 aujar-vault = { workspace = true }
 regex.workspace = true
 aujar-platform = { workspace = true }

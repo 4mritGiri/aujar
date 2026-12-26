@@ -282,10 +282,17 @@ fn next_kind(kind: &Kind) -> Kind {
 
 impl Notebook {
     pub(super) fn doc(&self) -> Option<&Doc> {
-        self.form.as_ref()?.doc.as_ref()
+        match &self.form {
+            Some(form) => form.doc.as_ref(),
+            None => self.reading_doc(),
+        }
     }
 
     pub(super) fn doc_mut(&mut self) -> Option<&mut Doc> {
+        if self.form.is_none() {
+            return self.reading_doc_mut();
+        }
+
         self.form.as_mut()?.doc.as_mut()
     }
 
@@ -301,6 +308,7 @@ impl Notebook {
             _ if cell => (14., FontWeight::NORMAL),
             _ => (15.5, FontWeight::NORMAL),
         };
+        let size = size * self.letters();
         let mut style = self.look.text_style(size, weight, cx);
 
         if let Kind::Code(_) | Kind::Math = kind {
@@ -357,7 +365,7 @@ impl Notebook {
             let align = cell.map_or(Align::Auto, |(_, align)| align);
 
             if let Some((header, _)) = cell {
-                style.line_height = px(21.);
+                style.line_height = px((21. * self.letters()).round());
 
                 if header {
                     style.font_weight = FontWeight::SEMIBOLD;
@@ -409,6 +417,31 @@ impl Notebook {
         piece
     }
 
+    /// Letters of another size in all blocks.
+    pub(super) fn dress_all(&self, cx: &mut Context<Self>) {
+        for piece in self.doc().into_iter().flat_map(|doc| &doc.pieces) {
+            self.dress(piece, false, cx);
+
+            let mut style = self.look_of(&piece.kind, true, cx);
+
+            style.line_height = px((21. * self.letters()).round());
+
+            for (row, cells) in piece.cells.iter().enumerate() {
+                let mut style = style.clone();
+
+                if row == 0 && !piece.shape.no_header {
+                    style.font_weight = FontWeight::SEMIBOLD;
+                }
+
+                for area in cells {
+                    area.update(cx, |area, cx| {
+                        area.set_look(style.clone(), "", None, false, true, cx);
+                    });
+                }
+            }
+        }
+    }
+
     /// The document of a note's text. Its checklist becomes to-dos in it.
     pub(super) fn make_doc(
         &self,
@@ -428,6 +461,16 @@ impl Notebook {
                 .map(|check| Block::new(Kind::Todo(check.done), check.text.as_str())),
         );
 
+        self.doc_of(blocks, window, cx)
+    }
+
+    /// The document of these blocks.
+    pub(super) fn doc_of(
+        &self,
+        mut blocks: Vec<Block>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Doc> {
         if blocks.is_empty() {
             blocks.push(Block::default());
         }
@@ -546,6 +589,13 @@ impl Notebook {
     /// field are one step.
     pub(super) fn doc_changed(&mut self, typed: Option<EntityId>, cx: &mut Context<Self>) {
         if self.doc().is_none() {
+            return;
+        }
+
+        // Drawn next, it is as it was: see `undo_locked`.
+        if self.reader.is_some() {
+            self.untouched = true;
+            cx.notify();
             return;
         }
 
@@ -1618,7 +1668,21 @@ impl Notebook {
         }
     }
 
-    pub(super) fn open_attachment(&mut self, path: &str, cx: &mut Context<Self>) {
+    /// Open a file of the note: here when it can be read here.
+    pub(super) fn open_attachment(
+        &mut self,
+        path: &str,
+        // What it is called, and its note when that is not the open one.
+        (name, note): (&str, Option<String>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let there = files::find(self.notes.path(), path).is_some_and(|file| file.is_file());
+
+        if there && self.open_kept(path, (name, note), window, cx) {
+            return;
+        }
+
         match files::find(self.notes.path(), path) {
             Some(file) => crate::support::files::open_path(&file),
             None => {

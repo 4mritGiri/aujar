@@ -37,6 +37,12 @@ pub(super) enum Popup {
     Tab(usize),
     /// How sums in the open note are answered.
     Math,
+    /// The tabs, in a small window.
+    Tabs,
+    /// Of a file that is read: what to do with it, its chapters, and a page of a PDF.
+    Reader,
+    Chapters,
+    Sheet(usize),
     /// Of a note on the desktop.
     Sticky,
     /// Of a right click in a note that is one text, there.
@@ -134,7 +140,7 @@ impl Notebook {
         } else {
             ("Lock", "icons/lock.svg")
         };
-        let acts: [(&'static str, &'static str, Act); 10] = [
+        let acts: [(&'static str, &'static str, Act); 11] = [
             (
                 "Open in New Tab",
                 "icons/plus.svg",
@@ -154,6 +160,13 @@ impl Notebook {
                 "icons/comment.svg",
                 |this, thing, window, cx| {
                     this.show_remarks(thing, window, cx);
+                },
+            ),
+            (
+                "Select",
+                "icons/checklist.svg",
+                |this, thing, window, cx| {
+                    this.start_picking(Some(thing.clone()), window, cx);
                 },
             ),
             ("Rename", "icons/pen.svg", |this, thing, window, cx| {
@@ -432,8 +445,21 @@ impl Notebook {
 
     /// A copy beside it, or among the templates.
     pub(super) fn copy_thing(&mut self, thing: &Thing, template: bool) {
+        let copied = self.make_copy(thing, template);
+
+        if self.report(copied) {
+            self.say(if template {
+                "Saved in Templates. The + menu offers it"
+            } else {
+                "Duplicated"
+            });
+        }
+    }
+
+    pub(super) fn make_copy(&mut self, thing: &Thing, template: bool) -> Result<(), String> {
         let now = now_secs();
-        let copied = match thing {
+
+        match thing {
             Thing::Folder(path) => {
                 let to = if template {
                     joined(TEMPLATES, last(path))
@@ -446,7 +472,7 @@ impl Notebook {
             }
             Thing::Note(id) => {
                 let Some(note) = self.notes.get(id).cloned() else {
-                    return;
+                    return Ok(());
                 };
                 let mut copy = Note {
                     pinned: false,
@@ -466,15 +492,8 @@ impl Notebook {
 
                 self.notes.add(copy, now).map(drop)
             }
-        };
-
-        if self.report(copied.map_err(|error| error.to_string())) {
-            self.say(if template {
-                "Saved in Templates. The + menu offers it"
-            } else {
-                "Duplicated"
-            });
         }
+        .map_err(|error| error.to_string())
     }
 
     /// A new folder like the template `path`, in the folder shown.

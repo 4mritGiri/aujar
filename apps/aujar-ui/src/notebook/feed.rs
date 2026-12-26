@@ -1042,8 +1042,9 @@ impl Notebook {
         self.list_width.clamp(least, *LIST_WIDTHS.end())
     }
 
-    pub(super) fn feed(&self, window: &gpui::Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn feed(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
+        let small = self.is_small();
         let now = now_secs();
         let entries = self.entries(cx);
         let count = entries.len();
@@ -1092,21 +1093,25 @@ impl Notebook {
         };
         let width = self.list_px();
 
-        let left = if self.shows_sidebar(window) {
+        let left = if self.shows_sidebar() {
             0.
         } else {
             self.corner
         };
+        // All of a small window is the list's.
+        let right = if small { self.corner } else { 0. };
 
-        corners(div(), self.round([0., 0., 0., left]))
+        corners(div(), self.round([0., 0., right, left]))
             .relative()
-            .w(px(width))
+            .map(|this| match small {
+                true => this.flex_1().min_w_0(),
+                false => this.w(px(width)).flex_shrink_0(),
+            })
             .h_full()
-            .flex_shrink_0()
             .flex()
             .flex_col()
             .bg(rgb(look.pane))
-            .border_r_1()
+            .when(!small, |this| this.border_r_1())
             .border_color(rgba(look.line))
             .child(self.feed_head(count, cx))
             .children(self.folder_bar(cx))
@@ -1135,28 +1140,32 @@ impl Notebook {
                                 )),
                             ),
                         )
-                    }),
+                    })
+                    // Under the round button.
+                    .when(small, |this| this.pb(px(84.))),
             )
-            .child(
-                div()
-                    .id("feed-grab")
-                    .absolute()
-                    .right(px(-4.))
-                    .top_0()
-                    .bottom_0()
-                    .w(px(8.))
-                    .cursor(CursorStyle::ResizeLeftRight)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            this.grab = Some(Grab::List {
-                                from: event.position.x,
-                                width,
-                            });
-                            cx.stop_propagation();
-                        }),
-                    ),
-            )
+            .when(!small, |this| {
+                this.child(
+                    div()
+                        .id("feed-grab")
+                        .absolute()
+                        .right(px(-4.))
+                        .top_0()
+                        .bottom_0()
+                        .w(px(8.))
+                        .cursor(CursorStyle::ResizeLeftRight)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                this.grab = Some(Grab::List {
+                                    from: event.position.x,
+                                    width,
+                                });
+                                cx.stop_propagation();
+                            }),
+                        ),
+                )
+            })
             .into_any_element()
     }
 
@@ -1185,7 +1194,8 @@ impl Notebook {
             .children(self.head_buttons(cx))
             .map(|this| {
                 if self.page != Page::Trash {
-                    return this.child(self.new_button(cx));
+                    // A small window has a round one.
+                    return this.when(!self.is_small(), |this| this.child(self.new_button(cx)));
                 }
 
                 this.when(count > 0, |this| {
@@ -1376,6 +1386,26 @@ impl Notebook {
                 this.new_folder(window, cx);
             }))
             .into_any_element();
+        let files: [(&'static str, &'static str, u32, Act); 2] = [
+            ("PDF", "icons/pdf.svg", 0xe05252, |this, window, cx| {
+                this.new_pdf(window, cx);
+            }),
+            (
+                "Open a File\u{2026}",
+                "icons/book.svg",
+                look.ink2,
+                |this, window, cx| this.choose_file(window, cx),
+            ),
+        ];
+        let files = files.map(|(label, icon, color, act)| {
+            row(label.into(), icon, color, "")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.menu = false;
+                    act(this, window, cx);
+                    cx.notify();
+                }))
+                .into_any_element()
+        });
         let vault: [(&'static str, &'static str, &'static str, Act); 4] = [
             (
                 "Login",
@@ -1446,8 +1476,10 @@ impl Notebook {
             .raised(12.)
             .id("new-menu")
             .absolute()
-            .top(px(88.))
-            .left(px(left))
+            .map(|this| match self.is_small() {
+                true => this.right(px(20.)).bottom(px(84.)),
+                false => this.top(px(88.)).left(px(left)),
+            })
             .w(px(260.))
             .max_h(gpui::relative(0.85))
             .overflow_y_scroll()
@@ -1457,6 +1489,8 @@ impl Notebook {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .children(kinds)
             .child(folder)
+            .child(self.menu_line())
+            .children(files)
             .child(self.menu_line())
             .children(vault)
             .child(self.menu_line())

@@ -71,7 +71,9 @@ its notes in the Trash for 7 days.
 
 Over the cards are **+** for something new, the view (folders, list or cards) and its order, the filter, and **…**:
 
-- **Manage** picks many things at once, to move, pin or delete them
+- **Select** picks many things at once, to duplicate, move, pin or delete them. It is also in the menu of each card,
+  and Shift+click on a card begins with that one. Cards and the folders in the sidebar have a box then; the box at the
+  top or Ctrl+A picks everything here, Delete asks and moves it to the Trash, and Esc ends it
 - **Comments** lists those of all the notes in the folder
 - **Pictures & Files** shows every one in it; click a picture to look at it
 - **Lock** keeps the folder and what is in it from being changed or deleted by mistake
@@ -97,6 +99,10 @@ would get smaller than 250 × 170, it is not split further.
 Left: the views, your folders and tags. A folder there shows an arrow under the mouse, which opens
 it to the folders and notes in it, **…** with its menu, and **+** to make something in it. The other views, such as All Items, have the list in the
 middle (drag its edge to resize it) and what is open on the right.
+
+**In a narrow window** (less than 640 wide) it shows one thing at a time, like on a phone: the sidebar lies over the page
+and closes when you choose something, **←** leads back, and **+** is at the bottom right. Nothing is lost when you make
+the window narrow or wide while you write.
 
 | Key | What it does |
 | --- | --- |
@@ -329,6 +335,24 @@ the note's checklist. Pictures in the folder are copied too; your files are not 
 **Export All Notes** (Ctrl+K) writes a new folder of Markdown files, and never replaces one. Drawings,
 colors and reminders are not in them.
 
+### PDFs, e-books and office files
+
+*New ▾ › Open a File*, a click on a file in a note, a file dropped on the window, or *Read in Notes* in the launcher's menu
+of a file shows it in the window. Esc goes back to the note you were in.
+
+- **PDF**: also with a password. Ctrl and the wheel, or Ctrl+Plus and Ctrl+Minus, make it larger and smaller. The pencil has
+  a pen, a highlighter, words (also Nepali), moving, an eraser and pictures. The dots on a page turn it, move it, copy it,
+  delete it, and add an empty page, a picture or the pages of another PDF after it. Ctrl+Z undoes. The text that is in a
+  PDF already cannot be changed. *New ▾ › PDF* starts an empty one
+- **E-books** (EPUB without copy protection): chapters, links, pictures, larger letters, and the place where you stopped
+- **Word, Excel, PowerPoint, OpenDocument, Markdown, CSV and text**: their words and tables, not their layout, to read and
+  copy. *Make a note of it* makes them yours to change; the file itself stays as it is
+
+Ctrl+S saves a changed PDF. For a file on your computer it asks before it replaces it, and does not when another program
+changed it meanwhile; *Save a copy* (Ctrl+Shift+S) keeps both. A PDF with a password is saved without one.
+
+A note, or several chosen ones, can also be saved as an e-book: *Export › E-book*.
+
 ### Word, CSV and single files
 
 New ▾ › Import also has:
@@ -385,16 +409,18 @@ this folder.
 The notes come to a phone in two ways. Both are the same app inside, and neither has a server:
 
 - **The Android app** (Android 8 or later). `just android` makes `target/android/aujar-notes-<version>.apk`,
-  which is opened on the phone to install it. It has no permission for the internet, so it cannot send your
-  notes anywhere
+  which is opened on the phone to install it. Android has one permission for every kind of network, called
+  *internet*: the app has it to reach your computer over Wi-Fi, and refuses every address that is not on the
+  same network
 - **The web page** <https://4mritgiri.github.io/aujar/phone/>, with nothing to install; *Add to Home screen*
   makes it look like an app, and it then also opens without a connection. On Android, Chrome or another
   browser that lets a page open a folder is needed. An **iPhone or iPad** can only read the sync folder this
   way, as Safari does not let a page write into one
 
-Begin in one of two ways:
+Begin in one of three ways:
 
-- **With your computers**: bring the folder `Aujar Sync` to the phone, for example with Syncthing, choose it, and
+- **Over the same Wi-Fi**, with the Android app: see [below](#a-phone-over-wi-fi)
+- **Through a sync folder**: bring the folder `Aujar Sync` to the phone, for example with Syncthing, choose it, and
   type the **sync password** or scan the code from *Settings › Sync › Show Code*. The app of a cloud can only
   be used when it lets other apps open its folders
 - **On this phone only**: no computer is needed. *Settings › Connect your computers* later puts these notes together with
@@ -423,6 +449,53 @@ What you can do there:
 - **Reminders**, also repeated ones. The Android app shows them while it is closed, with *Done* and *In 1 hour*. The
   web page shows them only while it is open
 - In the Android app you can also share text to it, and hold its icon for a new note
+
+##### A phone over Wi-Fi
+
+The Android app and your computer sync directly when both are on the same Wi-Fi. No account, no cloud and no other
+program is needed.
+
+1. On the computer: Settings › Sync › Connect a phone › **Connect…**. It shows a QR code for two minutes
+2. On the phone: **Scan the Code**, or for a phone that has notes already, *Settings › Connect your computers › Over
+   the same Wi-Fi*; its notes are put together with those of the computer. Without a camera, *Copy as Text* on the
+   computer and *Type it* on the phone do the same
+
+While the app is open and Aujar runs on the computer, what you write on the phone is on the computer after a few seconds,
+and the other way round after about ten. The app does not sync while it is closed. Away from the computer
+everything works as before, and is synced the next time; pictures that you have not looked at on the phone are only
+there when the computer is near.
+
+- **The code works once**, for one phone. A photo of it is of no use afterwards. The vault does not go to the phone
+- **Aujar listens on your network** (port 15110, TCP and UDP) only while a phone is connected to it or a code is shown, and
+  answers only the phones on its list. Everything is encrypted
+- **Disconnect…** beside a phone lets it in no more. It keeps the notes it has: Aujar cannot delete them there
+- If sync was off, it is turned on with a folder of its own on this computer (`~/.local/share/aujar/phone-sync`), which goes
+  when you turn sync off. With a sync folder for your computers, phones use that one
+- **The phone cannot reach the computer?** Both have to be on the same Wi-Fi; a guest network often keeps its devices
+  apart. A firewall has to let the port through: with `ufw`, `sudo ufw allow 15110`; Aujar shows the command when a
+  firewall is on. If the Wi-Fi has no internet, turn off mobile data on the phone
+
+An iPhone, and the web page on any phone, cannot do this: browsers let no page talk to a computer in this way.
+
+##### Files and scans on the phone
+
+*+ › Open a file* shows a file without keeping it, and files in a note open with a tap:
+
+- **PDF**: also with a password. *Edit* has a pen, a highlighter, words (also Nepali), pictures and
+  signatures, an eraser and undo. The dots on a page turn it, move it, copy it, delete it, and add an empty page, a
+  scan or the pages of another PDF after it. What you delete is really gone from the saved file. A PDF with a
+  password is saved without one. The text that is in a PDF already cannot be changed.
+- **E-books** (EPUB without copy protection): chapters, larger letters, and the place where you stopped.
+- **Word, Excel, PowerPoint, OpenDocument, Markdown, CSV and text**: their words and tables, not their layout. *Make a note
+  of it* makes them yours to change; the file itself stays as it is.
+
+*+ › Scan paper* takes photos from the camera or the gallery, finds the paper, makes it straight and clean, and makes one PDF
+of all pages. Tap a page to move its corners, turn it or choose another look. A scan is a picture: its words cannot be
+searched.
+
+In the menu of a note, *Print or save as PDF* and *Save as an e-book* make files of it; choose several notes for a book with
+a chapter each. In the Android app, files also come from other apps with *Open with* and *Share*. All of this happens on
+the phone.
 
 Not on the phone: the vault, the map of links, the stash, the picture editor and import from Google Keep. *Stay
 signed in on this phone* keeps the key there; without it the password is asked each time.
@@ -566,13 +639,15 @@ another website. How a browser is let in, and what this cannot protect from, is 
 | Which notes are on the desktop, and where | `~/.local/share/aujar/notes/stickies.json` | No |
 | Where the window was, and its size | `~/.local/share/aujar/notes/window.json` | No |
 | How sync is set up, with its key | `~/.local/share/aujar/notes/sync.json` | No |
+| Phones that sync over Wi-Fi, with their keys | `~/.local/share/aujar/notes/wifi.json` | No |
+| The sync folder for phones alone | `~/.local/share/aujar/phone-sync/` | Yes |
 | Vault | `~/.local/share/aujar/vault/vault` | Yes |
 | PIN of this computer | `~/.local/share/aujar/vault/pin` | Yes |
 | Browsers that were let in (hashes, no keys) | `~/.local/share/aujar/vault/browsers.json` | No |
 
 `%APPDATA%\aujar` on Windows. All are readable only by you. Put private text in the vault: a note
 can be moved there with the shield button. Nothing leaves this computer unless you choose a folder
-under Settings › Sync or turn on the check for leaked passwords.
+or connect a phone under Settings › Sync, or turn on the check for leaked passwords.
 
 Pictures and files put into a document are copied, up to 100 MB each. A copy that no note and no
 earlier version names any more goes when you next delete a note for good, once it is a day old.

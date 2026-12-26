@@ -336,6 +336,8 @@ pub enum Action {
     OpenClip,
     /// Open a picture (a file or a copied one) in the Snip editor.
     EditPicture,
+    /// Show a PDF, an e-book or an office document in the notes window.
+    ReadInNotes,
     /// "Open With ›": the applications that can open the file, in place of the menu.
     OpenWith,
     /// One application of the "Open With" list (its position in it).
@@ -430,6 +432,15 @@ pub fn is_picture_file(hit: &SearchHit) -> bool {
             .is_some_and(crate::support::files::is_image_name)
 }
 
+/// A file result the notes window shows as pages.
+fn is_document(hit: &SearchHit) -> bool {
+    hit.kind == "file"
+        && hit
+            .id
+            .strip_prefix("files:open:")
+            .is_some_and(crate::notebook::is_document)
+}
+
 /// Whether an address opens in a terminal with `ssh`.
 fn is_ssh_address(hit: &SearchHit) -> bool {
     crate::support::network::address_of(hit)
@@ -482,6 +493,10 @@ pub fn menu_items_in(hit: &SearchHit, can_look_up: bool, in_folder: bool) -> Vec
 
             if HAS_OPEN_WITH {
                 items.push(item(Action::OpenWith, "Open With", ""));
+            }
+
+            if is_document(hit) {
+                items.push(item(Action::ReadInNotes, "Read in Notes", ""));
             }
 
             items.push(item(Action::OpenInTerminal, "Open in Terminal", "Ctrl+."));
@@ -804,6 +819,11 @@ mod tests {
             "Delete Permanently",
         ]);
         assert_eq!(labels, expected);
+        assert!(
+            menu_items(&hit("file", "files:open:/x/A.PDF"), true)
+                .iter()
+                .any(|item| item.action == Action::ReadInNotes)
+        );
         assert!(file.last().unwrap().action.is_destructive());
 
         // A folder opens here; the file manager is offered right after.

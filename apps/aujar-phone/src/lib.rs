@@ -1,11 +1,12 @@
 //! Aujar's notes on a phone. The page (`web/`) reads and writes the files of the sync folder;
 //! what is in them is only understood here, by the same code as on the computers
-//! (`aujar_vault::notes::sync::phone`). Nothing is sent anywhere.
+//! (`aujar_vault::notes::sync::phone`). It goes nowhere but to a computer that the phone was connected
+//! with (`wifi`).
 
 mod canvas;
 mod ops;
 mod page;
-mod zip;
+mod wifi;
 
 pub use canvas::Canvas;
 
@@ -15,15 +16,18 @@ use aujar_vault::notes::{
     blocks::{self, Block},
     board::Board,
     database::{Database, FieldKind, Layout, Test},
-    docx, html, library,
+    docx, epub, html, library, office,
     sketch::Sketch,
     sync::phone,
+    zip,
 };
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
 /// Longer notes are cut in the list.
 const PREVIEW: usize = 160;
+/// The pages that look out of a folder.
+const PEEKS: usize = 3;
 
 fn failed(error: impl ToString) -> JsError {
     JsError::new(&error.to_string())
@@ -199,27 +203,39 @@ impl Notes {
     pub fn folders_in(&self, parent: &str) -> String {
         let notes = self.0.notes();
 
+        let folders = self.0.folders();
+
         self.0.look(|marks| {
-            let mut found: Vec<Value> = self
-                .0
-                .folders()
-                .into_iter()
+            let mut found: Vec<Value> = folders
+                .iter()
                 .filter(|folder| folder.rsplit_once('/').map_or("", |(around, _)| around) == parent)
                 .map(|folder| {
-                    let inside = || {
-                        notes
-                            .iter()
-                            .filter(|note| note.place == Place::Notes && note.is_in(&folder))
-                    };
+                    let mut inside: Vec<&Note> = notes
+                        .iter()
+                        .copied()
+                        .filter(|note| note.place == Place::Notes && note.is_in(folder))
+                        .collect();
+                    let around =
+                        |path: &str| path.rsplit_once('/').is_some_and(|(at, _)| at == folder);
+                    let direct = inside.iter().filter(|note| note.folder == *folder).count()
+                        + folders.iter().filter(|other| around(other)).count();
+
+                    inside.sort_by_key(|note| std::cmp::Reverse((note.pinned, note.updated)));
 
                     json!({
                         "path": folder,
                         "name": folder.rsplit('/').next(),
-                        "count": inside().count(),
-                        "newest": inside().max_by_key(|note| note.updated).map(|note| note.heading()),
-                        "pinned": marks.is_pinned(&folder),
-                        "locked": marks.is_locked_folder(&folder),
-                        "ownLock": marks.has_lock(&folder),
+                        // What is seen when it is opened.
+                        "count": direct,
+                        // The ones that look out of it.
+                        "pages": inside
+                            .iter()
+                            .take(PEEKS)
+                            .map(|note| row(&self.0, note))
+                            .collect::<Vec<_>>(),
+                        "pinned": marks.is_pinned(folder),
+                        "locked": marks.is_locked_folder(folder),
+                        "ownLock": marks.has_lock(folder),
                     })
                 })
                 .collect();
@@ -419,11 +435,15 @@ impl Notes {
             text,
             ..Note::default()
         };
-        let mut note = match ending.to_ascii_lowercase().as_str() {
+        let ending = ending.to_ascii_lowercase();
+        let mut note = match ending.as_str() {
             "docx" => of(
                 NoteKind::Document,
                 docx::to_markdown(bytes).map_err(failed)?,
             ),
+            "xlsx" | "xlsm" | "pptx" | "odt" | "ods" | "odp" => {
+                of(NoteKind::Document, words_of(&ending, bytes)?)
+            }
             "csv" => of(
                 NoteKind::Database,
                 Database::from_csv(&text()?)
@@ -500,6 +520,22 @@ impl Notes {
         }
 
         zip::pack(&files)
+    }
+
+    /// Notes as an e-book, one chapter each. `pictures` as in [`Notes::pack`].
+    pub fn book(&self, ids: Vec<String>, title: &str, pictures: Vec<JsValue>) -> Option<Vec<u8>> {
+        let chapters: Vec<_> = ids
+            .iter()
+            .filter_map(|id| self.0.get(id))
+            .map(|note| (note.heading().to_owned(), html::note(note)))
+            .collect();
+        let pictures = pictures
+            .chunks_exact(2)
+            .filter_map(|two| Some((two[0].as_string()?, js_bytes(&two[1]))))
+            .collect();
+        let id = format!("urn:aujar:{}", ids.first()?);
+
+        zip::pack(&epub::files_of(title, &id, &chapters, pictures))
     }
 
     // ---- Databases -----------------------------------------------------------------------------
@@ -792,6 +828,57 @@ pub fn changes(old: &str, new: &str) -> String {
         .collect();
 
     Value::Array(lines).to_string()
+}
+
+/// An office document as the text of a note.
+#[wasm_bindgen]
+pub fn words_of(ending: &str, bytes: &[u8]) -> Result<String, JsError> {
+    if ending == "docx" {
+        return docx::to_markdown(bytes).map_err(failed);
+    }
+
+    office::to_markdown(ending, bytes)
+        .ok_or_else(|| JsError::new("Files of this kind cannot be read"))?
+        .map_err(failed)
+}
+
+/// An e-book.
+#[wasm_bindgen]
+pub struct Epub(epub::Book);
+
+#[wasm_bindgen]
+impl Epub {
+    #[wasm_bindgen(constructor)]
+    pub fn new(bytes: Vec<u8>) -> Result<Epub, JsError> {
+        epub::Book::open(bytes).map(Self).map_err(failed)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn title(&self) -> String {
+        self.0.title.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn author(&self) -> String {
+        self.0.author.clone()
+    }
+
+    /// The names of the chapters; those without one are empty.
+    pub fn chapters(&self) -> Vec<String> {
+        self.0
+            .chapters
+            .iter()
+            .map(|chapter| chapter.title.clone())
+            .collect()
+    }
+
+    pub fn chapter(&self, at: usize) -> Result<String, JsError> {
+        self.0.chapter(at).map_err(failed)
+    }
+
+    pub fn picture(&self, path: &str) -> Option<Vec<u8>> {
+        self.0.picture(path)
+    }
 }
 
 /// The words of a QR code in a picture of gray dots.

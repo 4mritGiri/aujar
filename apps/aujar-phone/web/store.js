@@ -3,6 +3,7 @@
 import * as kept from './kept.js';
 import * as remind from './remind.js';
 import {make, say} from './ui.js';
+import {Away} from './wifi.js';
 
 export const now = () => Math.floor(Date.now() / 1000);
 
@@ -13,6 +14,9 @@ export const app = {
     alone: false,
     // Changed here and not in the folder yet.
     waiting: false,
+    // The computer did not answer the last time, and when all was the same.
+    away: false,
+    synced: 0,
     // How the page is to look.
     prefs: {layout: '', cards: false, order: 'edited', places: 2, lakh: false},
     // Draw again what is shown, and write down what is being typed. Set by `app.js`.
@@ -42,6 +46,21 @@ export async function keepCopy() {
     await kept.put('waiting', app.waiting);
 }
 
+// Read files of the folder: together where that is possible, else one by one.
+async function readAll(folder, paths, tell) {
+    if (folder.readMany)
+        return folder.readMany(paths, tell);
+
+    const files = [];
+
+    for (const path of paths) {
+        files.push(await folder.read(path));
+        tell(files.length);
+    }
+
+    return files;
+}
+
 async function syncOnce() {
     const {folder, notes} = app;
 
@@ -51,17 +70,25 @@ async function syncOnce() {
     // From before anything is read: what a computer writes meanwhile is seen the next time.
     const seen = await folder.stamp(notes.device());
 
-    if (seen === stamp && !app.waiting)
+    app.away = false;
+
+    if (seen === stamp && !app.waiting) {
+        app.synced = now();
         return false;
+    }
+
+    await folder.sendKept?.();
 
     notes.lookAgain();
 
-    for (const name of await folder.names('devices')) {
-        const bytes = await folder.read(`devices/${name}`);
+    const take = async (paths, tell = () => {}) => {
+        for (const [at, bytes] of (await readAll(folder, paths, tell)).entries()) {
+            if (bytes)
+                notes.handOver(paths[at], bytes);
+        }
+    };
 
-        if (bytes)
-            notes.handOver(`devices/${name}`, bytes);
-    }
+    await take((await folder.names('devices')).map(name => `devices/${name}`));
 
     const asked = new Set();
 
@@ -72,17 +99,11 @@ async function syncOnce() {
         if (!wanted.length)
             break;
 
-        for (const [at, path] of wanted.entries()) {
-            asked.add(path);
-
-            if (at % 25 === 24)
-                tell(`Reading ${at + 1} of ${wanted.length}\u2026`);
-
-            const bytes = await folder.read(path);
-
-            if (bytes)
-                notes.handOver(path, bytes);
-        }
+        wanted.forEach(path => asked.add(path));
+        await take(wanted, count => {
+            if (count % 25 === 0)
+                tell(`Reading ${count} of ${wanted.length}\u2026`);
+        });
     }
 
     // What is typed until here goes along, and what comes later waits for the next round.
@@ -95,8 +116,12 @@ async function syncOnce() {
     if (folder.writes) {
         const out = notes.outgoing(await folder.names('objects'), now());
 
-        for (let at = 0; at < out.length; at += 2)
+        for (let at = 0; at < out.length; at += 2) {
             await folder.write(out[at], out[at + 1]);
+
+            if (at % 50 === 48)
+                tell(`Writing ${at / 2 + 1} of ${out.length / 2}\u2026`);
+        }
 
         notes.sent();
     }
@@ -105,6 +130,7 @@ async function syncOnce() {
         await keepCopy();
 
     stamp = seen;
+    app.synced = now();
     return true;
 }
 
@@ -118,8 +144,22 @@ export function sync() {
 
         return true;
     }, error => {
-        console.error(error);
         app.waiting = true;
+
+        // It is not always near: what is written here goes along the next time.
+        if (error instanceof Away) {
+            app.away = true;
+            return false;
+        }
+
+        console.error(error);
+
+        // Said at the top of the lists.
+        if (app.folder?.stranger) {
+            app.refresh();
+            return false;
+        }
+
         say(`Not synced: ${error.message}`, 'Try again', sync);
         return false;
     }).finally(() => {
@@ -173,14 +213,22 @@ export async function setPrefs(set) {
 // ---- Pictures ----------------------------------------------------------------------------------
 
 const TYPES = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
-    svg: 'image/svg+xml', bmp: 'image/bmp', avif: 'image/avif'};
+    svg: 'image/svg+xml', bmp: 'image/bmp', avif: 'image/avif', pdf: 'application/pdf',
+    epub: 'application/epub+zip', csv: 'text/csv', txt: 'text/plain', md: 'text/markdown',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    odt: 'application/vnd.oasis.opendocument.text', ods: 'application/vnd.oasis.opendocument.spreadsheet',
+    odp: 'application/vnd.oasis.opendocument.presentation'};
 const known = new Map();
 
 export const typeOf = name => TYPES[name.split('.').at(-1).toLowerCase()] ?? 'application/octet-stream';
 
 export async function bytesOf(name) {
     const path = app.notes.pictureFile(name);
-    const sealed = path && app.folder && await app.folder.allowed() && await app.folder.read(path);
+    const {folder} = app;
+    const sealed = path && folder && await folder.allowed()
+        && await (folder.file ? folder.file(path) : folder.read(path));
 
     return sealed ? app.notes.picture(name, sealed) ?? null : null;
 }
@@ -224,7 +272,7 @@ export async function showPicture(image) {
 // Keep a file of the phone with the notes; what a note calls it, or `null`.
 export async function keepFile(file) {
     if (!app.folder?.writes || !await app.folder.allowed()) {
-        say('Pictures need the sync folder: allow it first');
+        say('Files need the sync folder: allow it first');
         return null;
     }
 
@@ -233,7 +281,7 @@ export async function keepFile(file) {
         const [name, path, bytes] = app.notes.addPicture(ending.toLowerCase(),
             new Uint8Array(await file.arrayBuffer()));
 
-        await app.folder.write(path, bytes);
+        await (app.folder.keep ? app.folder.keep(path, bytes) : app.folder.write(path, bytes));
         return name;
     } catch (fault) {
         say(`Not added: ${fault.message}`);

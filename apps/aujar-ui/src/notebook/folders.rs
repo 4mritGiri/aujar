@@ -1,13 +1,8 @@
 //! What the `…` over a folder has: many things managed at once, its pictures and files, the
 //! lock, its place in the sidebar, and the copy in a cloud folder.
 
-use super::{
-    Confirm, Notebook, Page,
-    cards::{Thing, joined, last},
-    document::is_picture,
-    viewer::Shot,
-};
-use crate::{support::time::now_secs, theme::rounded_px};
+use super::{Confirm, Notebook, Page, cards::Thing, document::is_picture, viewer::Shot};
+use crate::theme::rounded_px;
 use aujar_vault::notes::{Note, Place, blocks, files, mirror};
 use gpui::{
     AnyElement, Context, ObjectFit, PathPromptOptions, SharedString, Window, div, img, prelude::*,
@@ -93,38 +88,8 @@ fn files_in(note: &Note) -> Vec<Kept> {
         .collect()
 }
 
-/// Without what goes along with a picked folder anyway.
-fn outermost(things: &[Thing], folder_of: impl Fn(&str) -> String) -> Vec<Thing> {
-    let folders: Vec<&str> = things
-        .iter()
-        .filter_map(|thing| match thing {
-            Thing::Folder(path) => Some(path.as_str()),
-            Thing::Note(_) => None,
-        })
-        .collect();
-    let under = |path: &str, folder: &str| {
-        path.strip_prefix(folder)
-            .is_some_and(|rest| rest.starts_with('/'))
-    };
-
-    things
-        .iter()
-        .filter(|thing| match thing {
-            Thing::Folder(path) => !folders.iter().any(|folder| under(path, folder)),
-            Thing::Note(id) => {
-                let at = folder_of(id);
-
-                !folders
-                    .iter()
-                    .any(|folder| at == *folder || under(&at, folder))
-            }
-        })
-        .cloned()
-        .collect()
-}
-
 impl Notebook {
-    fn here(&self) -> String {
+    pub(super) fn here(&self) -> String {
         match &self.page {
             Page::Folder(folder) => folder.clone(),
             _ => String::new(),
@@ -157,12 +122,9 @@ impl Notebook {
                 cx,
             ),
             row(
-                "Manage",
+                "Select",
                 "icons/checklist.svg",
-                |this, _, _| {
-                    this.shelf = None;
-                    this.manage = Some(Vec::new());
-                },
+                |this, window, cx| this.start_picking(None, window, cx),
                 cx,
             ),
             row(
@@ -291,239 +253,6 @@ impl Notebook {
         rows
     }
 
-    // ---- Many at once ----------------------------------------------------------------------
-
-    pub(super) fn toggle_picked(&mut self, thing: &Thing) {
-        if let Some(picked) = &mut self.manage {
-            match picked.iter().position(|other| other == thing) {
-                Some(at) => {
-                    picked.remove(at);
-                }
-                None => picked.push(thing.clone()),
-            }
-        }
-    }
-
-    /// The circle on a card while things are picked.
-    pub(super) fn manage_tick(&self, thing: &Thing) -> Option<AnyElement> {
-        let look = self.look;
-        let on = self.manage.as_ref()?.contains(thing);
-
-        Some(
-            div()
-                .absolute()
-                .top(px(9.))
-                .right(px(9.))
-                .size(px(22.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .border_2()
-                .border_color(rgb(if on { look.accent } else { look.ink3 }))
-                .bg(rgb(if on { look.accent } else { look.raise }))
-                .when(on, |this| {
-                    this.child(self.icon("icons/check.svg", 13., look.on_accent))
-                })
-                .into_any_element(),
-        )
-    }
-
-    fn picked(&self) -> Vec<Thing> {
-        self.manage.clone().unwrap_or_default()
-    }
-
-    /// Everything on the cards, or nothing when all of it is picked.
-    fn pick_all(&mut self, cx: &mut Context<Self>) {
-        let here = self.here();
-        let folders = self.notes.folders();
-        let query = self.search.read(cx).text().trim().to_lowercase();
-        let mut all: Vec<Thing> = super::home::inside(&folders, &here)
-            .into_iter()
-            .filter(|path| last(path).to_lowercase().contains(&query))
-            .map(|path| Thing::Folder(path.to_owned()))
-            .collect();
-
-        all.extend(
-            self.entries(cx)
-                .into_iter()
-                .map(|entry| Thing::Note(entry.id)),
-        );
-
-        if self
-            .manage
-            .as_ref()
-            .is_some_and(|picked| picked.len() == all.len())
-        {
-            all.clear();
-        }
-
-        self.manage = Some(all);
-    }
-
-    /// Do `act` with everything picked, and say what went wrong first.
-    fn each(
-        &mut self,
-        things: &[Thing],
-        done: &str,
-        mut act: impl FnMut(&mut Self, &Thing) -> Result<(), String>,
-    ) {
-        let mut wrong = None;
-        let mut count = 0;
-
-        for thing in things {
-            match act(self, thing) {
-                Ok(()) => count += 1,
-                Err(error) => {
-                    let name = match thing {
-                        Thing::Folder(path) => last(path).to_owned(),
-                        Thing::Note(id) => self
-                            .notes
-                            .get(id)
-                            .map(|note| note.heading().to_owned())
-                            .unwrap_or_default(),
-                    };
-
-                    wrong.get_or_insert(format!("\u{201c}{name}\u{201d}: {error}"));
-                }
-            }
-        }
-
-        self.manage = Some(Vec::new());
-
-        match wrong {
-            Some(wrong) => self.fail(format!("{count} of {} {done}. {wrong}", things.len())),
-            None => self.say(format!("{count} {done}")),
-        }
-    }
-
-    pub(super) fn trash_many(&mut self, things: &[Thing], cx: &mut Context<Self>) {
-        let things = outermost(things, |id| self.folder_of(id));
-
-        self.each(&things, "moved to the Trash", |this, thing| {
-            match thing {
-                Thing::Folder(path) => this.notes.trash_folder(path, now_secs()),
-                Thing::Note(id) => this.notes.move_to(id, Place::Trash, now_secs()).map(drop),
-            }
-            .map_err(|error| error.to_string())
-        });
-        cx.notify();
-    }
-
-    fn folder_of(&self, id: &str) -> String {
-        self.notes
-            .get(id)
-            .map(|note| note.folder.clone())
-            .unwrap_or_default()
-    }
-
-    pub(super) fn move_many(&mut self, to: &str, cx: &mut Context<Self>) {
-        let things = outermost(&self.picked(), |id| self.folder_of(id));
-
-        self.each(&things, "moved", |this, thing| match thing {
-            Thing::Folder(path) => {
-                let new = joined(to, last(path));
-
-                if new == *path {
-                    return Ok(());
-                }
-
-                if this.notes.folders().contains(&new) {
-                    return Err("there is a folder of that name already".to_owned());
-                }
-
-                this.notes
-                    .move_folder(path, &new)
-                    .map_err(|error| error.to_string())?;
-                this.follow_folder(path, &new);
-                Ok(())
-            }
-            Thing::Note(id) => this
-                .notes
-                .file_under(id, to)
-                .map(drop)
-                .map_err(|error| error.to_string()),
-        });
-        cx.notify();
-    }
-
-    fn pin_many(&mut self, cx: &mut Context<Self>) {
-        let things = self.picked();
-        let on = !things.iter().all(|thing| self.is_pinned_thing(thing));
-
-        self.each(
-            &things,
-            if on { "pinned" } else { "unpinned" },
-            |this, thing| {
-                match thing {
-                    Thing::Folder(path) => this.notes.pin_folder(path, on),
-                    Thing::Note(id) => this.notes.edit(id, None, |note| note.pinned = on).map(drop),
-                }
-                .map_err(|error| error.to_string())
-            },
-        );
-        cx.notify();
-    }
-
-    pub(super) fn manage_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let look = self.look;
-        let picked = self.manage.as_ref()?;
-        let any = !picked.is_empty();
-
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .flex_shrink_0()
-                .h(px(46.))
-                .px(px(20.))
-                .border_b_1()
-                .border_color(rgba(look.line))
-                .bg(rgba(look.fill))
-                .text_size(px(13.))
-                .child(div().flex_1().child(match picked.len() {
-                    0 => "Click what you want to pick".to_owned(),
-                    count => format!("{count} selected"),
-                }))
-                .child(
-                    self.button("many-all", "Select All", false)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.pick_all(cx);
-                            cx.notify();
-                        })),
-                )
-                .when(any, |this| {
-                    this.child(self.button("many-move", "Move to\u{2026}", false).on_click(
-                        cx.listener(|this, _, window, cx| {
-                            let picked = this.picked();
-
-                            this.ask_where(picked, true, window, cx);
-                        }),
-                    ))
-                    .child(
-                        self.button("many-pin", "Pin or Unpin", false)
-                            .on_click(cx.listener(|this, _, _, cx| this.pin_many(cx))),
-                    )
-                    .child(
-                        self.danger_button("many-trash", "Delete\u{2026}")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let picked = this.picked();
-
-                                this.ask(Confirm::TrashMany(picked), window, cx);
-                            })),
-                    )
-                })
-                .child(self.button("many-done", "Done", true).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.manage = None;
-                        cx.notify();
-                    },
-                )))
-                .into_any_element(),
-        )
-    }
-
     // ---- Pictures and files ----------------------------------------------------------------
 
     pub(super) fn open_shelf(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -575,7 +304,8 @@ impl Notebook {
                     files::find(self.notes.path(), &kept.shot.path).filter(|file| file.is_file());
                 let there = file.is_some();
                 let (path, picture) = (kept.shot.path.clone(), kept.picture);
-                let note = kept.shot.note.clone();
+                let (note, name) = (kept.shot.note.clone(), kept.name.clone());
+                let of = note.clone();
                 let front = match file.filter(|_| picture) {
                     Some(file) => img(file)
                         .size_full()
@@ -617,7 +347,12 @@ impl Notebook {
 
                                     this.view_picture(shots, &path, window, cx);
                                 } else {
-                                    this.open_attachment(&path, cx);
+                                    this.open_attachment(
+                                        &path,
+                                        (&name, Some(of.clone())),
+                                        window,
+                                        cx,
+                                    );
                                 }
                             })),
                     )
@@ -838,30 +573,6 @@ impl Notebook {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn what_goes_along_with_its_folder_is_not_moved_twice() {
-        let folder = |path: &str| Thing::Folder(path.to_owned());
-        let note = |id: &str| Thing::Note(id.to_owned());
-        let of = |id: &str| match id {
-            "a" => "Work/Trips".to_owned(),
-            "b" => "Workshop".to_owned(),
-            _ => String::new(),
-        };
-        let all = [
-            folder("Work"),
-            folder("Work/Trips"),
-            folder("Workshop2"),
-            note("a"),
-            note("b"),
-            note("c"),
-        ];
-
-        assert_eq!(
-            outermost(&all, of),
-            [folder("Work"), folder("Workshop2"), note("b"), note("c")]
-        );
-    }
 
     #[test]
     fn the_files_of_a_note_are_found_and_those_on_the_web_not() {

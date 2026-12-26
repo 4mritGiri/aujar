@@ -9,6 +9,7 @@ on:
     paths:
       - "site/**"
       - "apps/aujar-phone/**"
+      - "modules/pdf/**"
       - "modules/vault/**"
       - "modules/math/**"
       - "scripts/build-phone.sh"

@@ -900,7 +900,7 @@ impl Notebook {
 
     /// A narrow centered column.
     fn column(&self) -> gpui::Div {
-        div().w(px(380.)).flex().flex_col().gap_3()
+        div().w(px(380.)).max_w_full().flex().flex_col().gap_3()
     }
 
     fn centered(&self, column: gpui::Div) -> AnyElement {

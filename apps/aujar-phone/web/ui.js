@@ -9,6 +9,7 @@ const ICONS = {
     pen: 'M4 20l1-4L16 5l3 3L8 19z',
     more: 'M5 12h.01M12 12h.01M19 12h.01',
     sync: 'M4 11a8 8 0 0 1 14-4l2 2M20 5v4h-4M20 13a8 8 0 0 1-14 4l-2-2M4 19v-4h4',
+    wifi: 'M4 10a12 12 0 0 1 16 0M7 13.5a7.5 7.5 0 0 1 10 0M10 17a3 3 0 0 1 4 0M12 19.5h.01',
     lock: 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3',
     unlock: 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 7.5-2',
     trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',
@@ -70,6 +71,7 @@ const ICONS = {
     sticky: 'M5 5h14v9l-5 5H5zM14 19v-5h5',
     frame: 'M7 3v18M17 3v18M3 7h18M3 17h18',
     erase: 'M9 19l-5-5L14 4l6 6-9 9zM9 19h11',
+    scan: 'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M7 9h10v6H7z',
     ring: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16',
     calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
     all: 'M5 4h14v4H5zM5 10h14v4H5zM5 16h14v4H5z',
@@ -97,6 +99,14 @@ export function icon(name) {
     const made = svg('svg', {viewBox: '0 0 24 24', class: 'i', 'aria-hidden': 'true'});
 
     made.append(svg('path', {d: ICONS[name]}));
+    return made;
+}
+
+// A folder with its tab, as large as what it is in: only its left end has a form of its own.
+export function folderShape() {
+    const made = svg('svg', {class: 'shape', 'aria-hidden': 'true'});
+
+    made.append(svg('path', {d: 'M0 40V14A14 14 0 0 1 14 0H62C75 0 77 13 90 13V40Z'}), svg('rect', {y: 13, width: '100%', rx: 14}));
     return made;
 }
 
@@ -132,8 +142,11 @@ export function round(name, label, act, on = false) {
 const says = document.getElementById('says');
 let saying = 0;
 
-export function say(text, verb = '', act = null) {
+// `stay`: until something else is said.
+export function say(text, verb = '', act = null, stay = false) {
     clearTimeout(saying);
+    // Nothing outside of a dialog that fills the page can be seen or tapped.
+    ([...document.querySelectorAll('dialog.large[open]')].at(-1) ?? document.body).append(says);
     says.replaceChildren(make('span', '', text));
 
     if (act) {
@@ -143,15 +156,42 @@ export function say(text, verb = '', act = null) {
         }));
     }
 
-    saying = setTimeout(() => says.replaceChildren(), act ? 7000 : 4000);
+    if (!stay)
+        saying = setTimeout(() => says.replaceChildren(), act ? 7000 : 4000);
+}
+
+let busy = false;
+
+// Say what is being done for as long as it takes. `act` may say how far it is. Not twice at once.
+export async function during(text, act) {
+    if (busy)
+        return;
+
+    const tell = text => say(text, '', null, true);
+
+    busy = true;
+    tell(text);
+
+    try {
+        await act(tell);
+    } finally {
+        busy = false;
+
+        // Nothing else was said in the end.
+        if (says.textContent.endsWith('\u2026'))
+            says.replaceChildren();
+    }
 }
 
 // A sheet over the page. `close` is called once, however it goes away.
 export function sheet(title, children, close = null) {
     const box = make('dialog', 'sheet', title ? make('h2', '', title) : null, children);
 
-    box.addEventListener('click', event => event.target === box && box.close());
+    box.addEventListener('click', event => event.target === box && !box.classList.contains('paper') && box.close());
     box.addEventListener('close', () => {
+        if (box.contains(says))
+            document.body.append(says);
+
         box.remove();
         close?.();
     });
@@ -164,7 +204,11 @@ export function sheet(title, children, close = null) {
 export function closeTop() {
     const box = [...document.querySelectorAll('dialog[open]')].at(-1);
 
-    box?.close();
+    if (box?.leave)
+        box.leave();
+    else
+        box?.close();
+
     return Boolean(box);
 }
 

@@ -14,10 +14,14 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.print.PrintAttributes
+import android.print.PrintManager
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.util.Base64
 import android.view.WindowInsets
 import android.webkit.JavascriptInterface
+import android.webkit.MimeTypeMap
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
@@ -27,18 +31,30 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
  * The page of `web/` in a window, with what a page cannot do itself: the sync folder, saving and
- * sharing, and reminders. The page comes from the app's own files; no address on the web is loaded.
+ * sharing, reminders, and calls to a computer on the same Wi-Fi. The page comes from the app's own files; no
+ * address on the web is loaded.
  */
 class Main : Activity() {
     /** Writes go one after the other, beside the page. */
     private val work = Executors.newSingleThreadExecutor()
+
+    /** Calls to a computer wait for it, and nothing else should wait with them. */
+    private val calls = Executors.newSingleThreadExecutor()
+    private val wifi = Wifi()
+
+    /** What a computer said, until the page takes it. */
+    private val said = ConcurrentHashMap<String, ByteArray>()
     private lateinit var page: WebView
     private lateinit var around: FrameLayout
 
@@ -47,6 +63,10 @@ class Main : Activity() {
 
     /** What was sent here, until the page takes it. */
     private var come = "null"
+
+    /** The file that was sent here, for as long as the page may ask for it. */
+    @Volatile
+    private var comeFile: Uri? = null
 
     private var folderAsked = 0
     private var saveAsked = 0
@@ -122,6 +142,8 @@ class Main : Activity() {
 
     override fun onDestroy() {
         work.shutdown()
+        calls.execute { wifi.close() }
+        calls.shutdown()
         page.destroy()
         super.onDestroy()
     }
@@ -156,7 +178,8 @@ class Main : Activity() {
     @Synchronized
     private fun take(intent: Intent): Boolean {
         val sent = when (intent.action) {
-            Intent.ACTION_SEND -> mapOf("text" to (intent.getStringExtra(Intent.EXTRA_TEXT) ?: ""),
+            Intent.ACTION_VIEW -> mapOf("file" to (file(intent.data) ?: return false))
+            Intent.ACTION_SEND -> file(streamOf(intent))?.let { mapOf("file" to it) } ?: mapOf("text" to (intent.getStringExtra(Intent.EXTRA_TEXT) ?: ""),
                 "title" to (intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: ""))
             "dev.aujar.notes.NEW" -> mapOf("text" to "", "title" to "")
             OPEN -> mapOf("id" to (intent.data?.schemeSpecificPart ?: return false))
@@ -165,6 +188,49 @@ class Main : Activity() {
 
         come = JSONObject(sent).toString()
         return true
+    }
+
+    @Suppress("DEPRECATION")
+    private fun streamOf(intent: Intent) = if (Build.VERSION.SDK_INT >= 33) {
+        intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+    } else {
+        intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+    }
+
+    /** Take a file of another app. What it is called, or null when there is none. */
+    private fun file(at: Uri?): String? {
+        // Never one of this app's own, which another app cannot read either.
+        if (at?.scheme != "content" || at.authority?.substringAfter('@')?.startsWith(packageName) == true) {
+            return null
+        }
+
+        val (name, mime) = try {
+            val columns = arrayOf(OpenableColumns.DISPLAY_NAME)
+
+            contentResolver.query(at, columns, null, null, null).use {
+                if (it?.moveToFirst() == true) it.getString(0) else null
+            } to contentResolver.getType(at)
+        } catch (_: RuntimeException) {
+            null to null
+        }
+        val called = name ?: at.lastPathSegment?.substringAfterLast('/') ?: "File"
+        val ending = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+
+        comeFile = at
+        return if ('.' in called || ending == null) called else "$called.$ending"
+    }
+
+    /** What was sent, if it is no larger than a file of a note may be. */
+    private fun sent(): ByteArray? {
+        val from = comeFile ?: return null
+        val bytes = try {
+            contentResolver.openInputStream(from)?.use { it.readUpTo(LARGEST) }
+        } catch (_: SecurityException) {
+            null
+        }
+
+        comeFile = null
+        return bytes
     }
 
     // ---- The page's files ------------------------------------------------------------------------
@@ -201,6 +267,16 @@ class Main : Activity() {
                 val rows = from.look(name).values.map { JSONArray(listOf(it.name, it.size, it.changed)) }
 
                 return answer(200, "application/json", JSONArray(rows).toString().toByteArray())
+            }
+
+            if (path.startsWith("said/")) {
+                val bytes = said.remove(path.removePrefix("said/")) ?: return missing()
+
+                return answer(200, "application/octet-stream", bytes)
+            }
+
+            if (path == "come") {
+                return answer(200, "application/octet-stream", sent() ?: return missing())
             }
 
             val name = path.ifEmpty { "index.html" }
@@ -255,7 +331,7 @@ class Main : Activity() {
     }
 
     /** Do it beside the page, which is told what came out or what went wrong. */
-    private fun later(id: Int, act: () -> String) = work.execute {
+    private fun later(id: Int, on: ExecutorService = work, act: () -> String) = on.execute {
         try {
             tell(id, act())
         } catch (fault: Exception) {
@@ -317,6 +393,53 @@ class Main : Activity() {
                 .putExtra(Intent.EXTRA_TEXT, text)
 
             runOnUiThread { start(Intent.createChooser(send, null)) }
+        }
+
+        /** Give a file to another app. */
+        @JavascriptInterface
+        fun shareFile(id: Int, name: String, mime: String, content: String) = later(id) {
+            val at = Shots.give(this@Main, name, Base64.decode(content, Base64.DEFAULT))
+            val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, at)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+
+            send.clipData = ClipData.newRawUri(null, at)
+            runOnUiThread { start(Intent.createChooser(send, null)) }
+            "yes"
+        }
+
+        /** What this phone is called. */
+        @JavascriptInterface
+        fun called(): String = if (Build.MODEL.startsWith(Build.MANUFACTURER, ignoreCase = true)) {
+            Build.MODEL
+        } else {
+            "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
+        }
+
+        /** Call a computer; `addresses` have a slash between them. */
+        @JavascriptInterface
+        fun wifiOpen(id: Int, addresses: String, port: Int) = later(id, calls) {
+            wifi.open(addresses.split('/'), port)
+        }
+
+        /** The page takes the answer from `said/<id>`: it can be long. */
+        @JavascriptInterface
+        fun wifiAsk(id: Int, content: String) = later(id, calls) {
+            said["$id"] = wifi.ask(Base64.decode(content, Base64.DEFAULT))
+            "said/$id"
+        }
+
+        /** Look for a computer that moved: its address and what it said, or nothing. */
+        @JavascriptInterface
+        fun wifiFind(id: Int, content: String, port: Int) = later(id, calls) {
+            wifi.find(Base64.decode(content, Base64.DEFAULT), port)
+                ?.let { (address, words) -> "$address ${Base64.encodeToString(words, Base64.NO_WRAP)}" }.orEmpty()
+        }
+
+        /** On paper, or as a PDF: Android asks which. */
+        @JavascriptInterface
+        fun print(name: String) = runOnUiThread {
+            getSystemService(PrintManager::class.java)
+                ?.print(name, page.createPrintDocumentAdapter(name), PrintAttributes.Builder().build())
         }
 
         @JavascriptInterface
@@ -481,6 +604,9 @@ class Main : Activity() {
         /** Android keeps this name for the files of apps: it leads nowhere on the web. */
         private const val HOST = "appassets.androidplatform.net"
 
+        /** As in `files.rs`. */
+        private const val LARGEST = 100 * 1024 * 1024
+
         private const val FOLDER = 1
         private const val SAVE = 2
         private const val FILES = 3
@@ -491,6 +617,26 @@ class Main : Activity() {
         private fun answer(code: Int, mime: String, bytes: ByteArray) = WebResourceResponse(mime,
             if (mime.startsWith("text/")) "utf-8" else null, code, if (code == 200) "OK" else "Not Found",
             mapOf("Cache-Control" to "no-store"), bytes.inputStream())
+
+        /** All of it, or null when it is longer than that. */
+        private fun InputStream.readUpTo(most: Int): ByteArray? {
+            val all = ByteArrayOutputStream()
+            val part = ByteArray(64 * 1024)
+
+            while (true) {
+                val count = read(part)
+
+                if (count < 0) {
+                    return all.toByteArray()
+                }
+
+                if (all.size() + count > most) {
+                    return null
+                }
+
+                all.write(part, 0, count)
+            }
+        }
 
         private fun missing() = answer(404, "text/plain", ByteArray(0))
 

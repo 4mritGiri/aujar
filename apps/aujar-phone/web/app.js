@@ -9,11 +9,15 @@ import * as looks from './looks.js';
 import * as native from './native.js';
 import * as pad from './pad.js';
 import * as remind from './remind.js';
-import {begin, connect, phoneName, pickAgain, signOut} from './start.js';
+import {sendOrSave} from './paper.js';
+import {openFile, openFiles} from './reader.js';
+import {scan} from './scan.js';
+import {begin, callAgain, connect, phoneName, pickAgain, signOut} from './start.js';
 import {act, app, bytesOf, changed, dark, forgetStamp, keepFile, noteOf, now, pickFiles, setPrefs, showPicture, sync,
-    writable} from './store.js';
-import {ask, askFor, button, chip, choose, closeTop, dot, field, icon, make, round, say, sheet, titled, when}
+    typeOf, writable} from './store.js';
+import {ask, askFor, button, chip, choose, closeTop, dot, field, folderShape, icon, make, round, say, sheet, titled, when}
     from './ui.js';
+import {Away} from './wifi.js';
 
 const main = document.getElementById('main');
 const HOME = {view: 'home', folder: ''};
@@ -173,6 +177,8 @@ function create(folder) {
             if (text)
                 app.make({kind: 'document', folder, text});
         }],
+        ['scan', 'Scan paper', () => scan({folder})],
+        ['file', 'Open a file', () => openFiles(folder)],
         ['folder', 'Folder', async () => {
             const name = (await askFor('New folder'))?.replaceAll('/', ' ').trim();
 
@@ -336,11 +342,31 @@ function rowsOf(to) {
 }
 
 function folderCard(folder) {
-    const made = button('folder', [icon(folder.locked ? 'lock' : 'folder'), make('div', 'grow', make('b', '', folder.name),
-        make('small', '', [`${folder.count}`, folder.newest?.replace(/^([#>\s]|- |\[[ xX]\])+/, '')].filter(Boolean).join(' \u00b7 '))),
-    folder.pinned ? icon('pin') : null].filter(Boolean), () => go({view: 'home', folder: folder.path}));
+    const {count, name, path} = folder;
+    const open = button('open', [], () => go({view: 'home', folder: path}));
+    const plus = round('plus', `New in ${name}`, () => create(path));
+    const more = round('more', `Folder ${name}`, () => folderMenu(path));
+    // The first one is in front.
+    const pages = folder.pages.map(({title, about, picture, color}) => {
+        const image = picture && Object.assign(make('img'), {alt: '', loading: 'lazy'});
+        const sheet = make('div', 'leaf', image, make('b', '', title), image ? null : make('p', '', about));
 
-    hold(made, () => folderMenu(folder.path));
+        if (image) {
+            image.dataset.file = picture;
+            showPicture(image);
+        }
+
+        if (color)
+            sheet.style.setProperty('--tint', color);
+
+        return sheet;
+    });
+    const made = make('div', 'folder', folderShape(), ...pages.reverse(), make('div', 'front', folderShape(),
+        make('b', '', make('span', '', name), folder.pinned ? icon('pin') : null, folder.locked ? icon('lock') : null),
+        make('small', '', count === 0 ? 'Empty' : count === 1 ? '1 item' : `${count} items`)), open, plus, more);
+
+    open.setAttribute('aria-label', `${name}, ${count === 1 ? '1 item' : `${count} items`}`);
+    hold(made, () => folderMenu(path));
     return made;
 }
 
@@ -420,6 +446,9 @@ function banner() {
     if (!folder)
         return bar('These are your notes as they were the last time.', 'Choose the folder', pickAgain);
 
+    if (folder.stranger)
+        return bar(`This phone was taken off the list on ${folder.name || 'your computer'}.`, 'Connect again', callAgain);
+
     if (!folder.writes)
         return bar('Reading only: this browser cannot write into folders.');
 
@@ -487,6 +516,14 @@ function pickBar() {
         make('div', 'tools', round('folder', 'Move', () => some.length && pickFolder('Move to', '', folder =>
             all(id => ({do: 'folder', id, folder}), 'moved'))),
         round('color', 'Color', () => some.length && colors('', color => all(id => ({do: 'color', id, color}), 'colored'))),
+        round('notes', 'Save as an e-book', async () => {
+            const texts = some.filter(id => noteOf(id)?.isText);
+
+            if (!texts.length)
+                say('Only notes with text can be in a book');
+            else
+                saveBook(texts, texts.length === 1 ? noteOf(texts[0]).heading : 'My Notes');
+        }),
         round('archive', 'Archive', () => some.length && trash('archive')),
         round('trash', 'Move to Trash', () => some.length && trash('trash'))),
         round('done', 'Done', () => {
@@ -612,6 +649,26 @@ async function copyNote(id) {
     say('Copied');
 }
 
+// The pictures in these notes, by name, as `notes.js` takes them.
+async function saveBook(ids, title) {
+    const pictures = [];
+    const texts = ids.map(id => noteOf(id).text).join('\n');
+
+    for (const name of app.notes.pictures().filter(name => texts.includes(name))) {
+        const bytes = await bytesOf(name);
+
+        if (bytes)
+            pictures.push(name, bytes);
+    }
+
+    const book = app.notes.book(ids, title, pictures);
+
+    if (book)
+        sendOrSave(`${title.replace(/[\\/:*?"<>|]/g, ' ').trim() || 'Notes'}.epub`, typeOf('a.epub'), book);
+    else
+        say('This is too much for one file');
+}
+
 const saveNote = id => native.save(...app.notes.file(id)).catch(fault => say(fault.message));
 
 function noteMenu(id, listed = false) {
@@ -661,6 +718,11 @@ function noteMenu(id, listed = false) {
         ['copy', 'Copy as text', () => copyNote(id)],
         ['save', note.kind === 'Database' ? 'Save as CSV' : note.kind === 'Board' ? 'Save for Excalidraw'
             : 'Save as Markdown', () => saveNote(id)],
+        !listed && note.isText && ['file', 'Print or save as PDF', () => {
+            doc.done();
+            native.print(note.heading);
+        }],
+        note.isText && ['notes', 'Save as an e-book', () => saveBook([id], note.heading)],
         writable() && ['copy', 'Duplicate', () => run({do: 'duplicate', id})],
         writable() && there && ['copy', 'Save as a template', () => {
             const made = act({do: 'duplicate', id});
@@ -678,7 +740,7 @@ function noteMenu(id, listed = false) {
         editable && there && ['archive', 'Archive', () => move(note, 'archive', 'Archived')],
         editable && note.place !== 'trash' && ['trash', 'Move to Trash', () => move(note, 'trash', 'Moved to the Trash'), 'loss'],
         editable && note.place === 'trash' && ['trash', 'Delete for good', async () => {
-            if (await ask('Delete for good?', 'It cannot be brought back, on your computers neither.', 'Delete', true)) {
+            if (await ask('Delete for good?', 'It cannot be brought back, here or on your computers.', 'Delete', true)) {
                 act({do: 'remove', id});
 
                 if (shown.view === 'note')
@@ -910,26 +972,41 @@ function showSettings() {
         line('trash', 'Trash', () => go({view: 'list', place: 'trash'})),
         make('h2', '', 'Sync'),
         app.alone ? make('p', 'dim', 'Your notes are only on this phone. Connect your computers, or save a copy now and then.')
-            : make('p', 'dim', others.length ? `With ${others.join(', ')}` : 'Through the sync folder'),
+            : make('p', 'dim', app.folder?.wifi ? callState()
+                : others.length ? `With ${others.join(', ')}` : 'Through the sync folder'),
         app.alone ? line('sync', 'Connect your computers', connect) : line('sync', 'Sync now', async () => {
+            if (app.folder?.stranger) {
+                callAgain();
+                return;
+            }
+
             if (!app.folder || !await app.folder.allow().catch(() => false)) {
                 pickAgain();
                 return;
             }
 
             forgetStamp();
+            app.folder.hurry?.();
 
-            if (await sync())
+            if (await sync()) {
                 say(app.folder.writes ? 'Everything is synced' : 'Read again');
+                again();
+            } else if (app.away) {
+                say(new Away().message);
+                again();
+            }
         }),
-        app.alone ? null : line('folder', 'Choose the folder again', pickAgain),
+        app.alone || !native.canCall ? null
+            : line('wifi', app.folder?.wifi ? 'Connect with a new code' : 'Connect over Wi-Fi instead', callAgain),
+        app.alone ? null
+            : line('folder', app.folder?.wifi ? 'Use a sync folder instead' : 'Choose the folder again', pickAgain),
         make('h2', '', 'Sums'),
         line('sum', 'Decimals', () => choose('Decimals', [0, 1, 2, 3, 4, 6].map(places => [places, String(places)]),
             prefs.places, places => setPrefs({places}).then(again)), String(prefs.places)),
         line('sum', 'Grouping', () => choose('Grouping', [[false, '1,250,000'], [true, '12,50,000']], prefs.lakh,
             lakh => setPrefs({lakh}).then(again)), prefs.lakh ? '12,50,000' : '1,250,000'),
         make('h2', '', 'Your notes'),
-        writable() ? line('open', 'Import files', () => importFiles(''), 'Markdown, Word, CSV') : null,
+        writable() ? line('open', 'Import files', () => importFiles(''), 'Markdown, Office, CSV') : null,
         line('save', 'Save all notes', saveAll, 'Zip'),
         native.isApp && !native.mayNotify() ? line('bell', 'Allow reminders', () => native.askToNotify().then(again)) : null,
         line('out', app.alone ? 'Delete everything on this phone' : 'Sign out', signOut),
@@ -937,18 +1014,36 @@ function showSettings() {
             : 'In a browser, reminders come only while this page is open. The Android app shows them always.')].filter(Boolean));
 }
 
+// How it is with the computer on the same Wi-Fi.
+function callState() {
+    const {name} = app.folder;
+    const last = app.synced ? `Synced ${when(app.synced, true)}` : '';
+
+    if (app.away)
+        return `${name} cannot be reached now. What you write goes along later. ${last}`;
+
+    return `With ${name}, over Wi-Fi. ${last}`;
+}
+
 async function saveAll() {
     if (!await ask('Save all notes?', 'They are saved as readable files, not encrypted.', 'Save'))
         return;
 
     const pictures = [];
+    let away = 0;
 
     for (const name of app.notes.pictures()) {
         const bytes = await bytesOf(name);
 
         if (bytes)
             pictures.push(name, bytes);
+        else
+            away += 1;
     }
+
+    if (away && !await ask(`${away} pictures or files are missing`, 'They are not on this phone, and your computer cannot ' +
+        'be reached now or does not have them.', 'Save Without Them'))
+        return;
 
     const zip = app.notes.pack(pictures);
 
@@ -972,6 +1067,13 @@ window.aujarCome = () => {
 
     if (come.id && noteOf(come.id)) {
         go({view: 'note', id: come.id});
+    } else if (come.file) {
+        fetch('come').then(async found => {
+            if (!found.ok)
+                throw new Error('the file cannot be read');
+
+            await openFile(come.file, new Uint8Array(await found.arrayBuffer()));
+        }).catch(fault => say(`${come.file}: ${fault.message}`));
     } else if (come.text !== undefined) {
         app.make({kind: 'document', title: come.title ?? '', text: come.text});
     }
@@ -983,6 +1085,7 @@ document.addEventListener('visibilitychange', () => {
 
     app.flush();
     remind.takeAnswers();
+    app.folder?.hurry?.();
     sync();
 });
 addEventListener('pagehide', () => app.notes && app.flush());
@@ -993,6 +1096,8 @@ setInterval(() => {
         sync();
     }
 }, 20_000);
+// Asking a computer costs little, and one is waiting for what it says.
+setInterval(() => app.folder?.wifi && document.visibilityState === 'visible' && app.notes && sync(), 5000);
 
 if (!native.isApp && 'serviceWorker' in navigator)
     navigator.serviceWorker.register('sw.js').catch(error => console.warn(error));

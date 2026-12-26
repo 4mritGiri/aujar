@@ -6,6 +6,7 @@ use crate::{
     qr_view::qr_view,
     support::{
         notes_sync::{self, Last, Status},
+        phones,
         time::now_secs,
         vault_session,
     },
@@ -63,6 +64,41 @@ pub(super) struct Connect {
     code: Secret,
     matrix: aujar_adb::QrMatrix,
     until: Instant,
+    phone: Option<Inviting>,
+}
+
+/// A phone may come in for as long as this is there.
+struct Inviting {
+    port: u16,
+}
+
+impl Drop for Inviting {
+    fn drop(&mut self) {
+        phones::uninvite();
+    }
+}
+
+/// What to do with the code for a phone.
+fn phone_steps(port: u16) -> Vec<gpui::SharedString> {
+    let mut steps: Vec<gpui::SharedString> = vec![
+        "1. Open Aujar Notes on the phone. It has to be on the same Wi-Fi as this computer.".into(),
+        "2. Tap Scan the Code there. If the phone has notes already: Settings \u{203a} Connect your \
+         computers. They are put together."
+            .into(),
+        "The code lets one phone in, within two minutes. It is of no use afterwards.".into(),
+    ];
+
+    if let Some(command) = phones::firewall(port) {
+        steps.push(
+            format!(
+                "This computer has a firewall. If the phone cannot connect, run this in a terminal: \
+                 {command}"
+            )
+            .into(),
+        );
+    }
+
+    steps
 }
 
 /// The connect code in a picture: a photo of the other screen, or a snip.
@@ -322,9 +358,52 @@ impl Notebook {
                     code,
                     matrix,
                     until: Instant::now() + CODE_SHOWN,
+                    phone: None,
                 });
             }
             Err(error) => self.fail(error),
+        }
+    }
+
+    /// Show the code that lets a phone in.
+    pub(super) fn invite_phone(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // The one before ends here, not after the new one began.
+        self.connect = None;
+        self.save_note(cx);
+
+        let made = cx.background_executor().spawn(async {
+            let (code, port) = phones::invite()?;
+            let inviting = Inviting { port };
+            // Shorter in capitals, which it is.
+            let matrix = aujar_adb::QrMatrix::encode(code.reveal())?;
+
+            Ok::<_, String>((code, matrix, inviting))
+        });
+
+        cx.spawn_in(window, async move |this, cx| {
+            let made = made.await;
+            let _ = this.update(cx, |this, cx| {
+                match made {
+                    Ok((code, matrix, inviting)) => {
+                        this.connect = Some(Connect {
+                            code,
+                            matrix,
+                            until: Instant::now() + CODE_SHOWN,
+                            phone: Some(inviting),
+                        });
+                    }
+                    Err(error) => this.fail(error),
+                }
+
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn forget_phone(&mut self, id: &str) {
+        if self.report(phones::remove(id)) {
+            notes_sync::start(Gone::Ask, vault_session::key());
         }
     }
 
@@ -334,7 +413,24 @@ impl Notebook {
         let module = (CODE_WIDTH / (connect.matrix.width() + 8) as f32)
             .floor()
             .max(2.);
-        let step = |text: &'static str| self.dim(text).line_height(px(18.));
+        let step = |text: gpui::SharedString| self.dim(text).line_height(px(18.));
+        let (title, steps) = match &connect.phone {
+            Some(phone) => ("Connect a phone", phone_steps(phone.port)),
+            None => (
+                "Connect another computer",
+                vec![
+                    "1. Wait until the sync folder has arrived there, and choose it in Settings \
+                     \u{203a} Sync."
+                        .into(),
+                    "2. Take a photo of this code and open it there with Read QR Code. Or copy the \
+                     code as text and paste it in place of the password."
+                        .into(),
+                    "Whoever has this code and the folder can read your notes. Delete the photo \
+                     afterwards."
+                        .into(),
+                ],
+            ),
+        };
 
         Some(
             self.raised(14.)
@@ -348,7 +444,7 @@ impl Notebook {
                     div()
                         .text_size(px(15.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("Connect another computer"),
+                        .child(title),
                 )
                 .child(
                     div()
@@ -356,18 +452,7 @@ impl Notebook {
                         .justify_center()
                         .child(qr_view(&connect.matrix, module)),
                 )
-                .child(step(
-                    "1. Wait until the sync folder has arrived there, and choose it in Settings \
-                     \u{203a} Sync.",
-                ))
-                .child(step(
-                    "2. Take a photo of this code and open it there with Read QR Code. Or copy the \
-                     code as text and paste it in place of the password.",
-                ))
-                .child(step(
-                    "Whoever has this code and the folder can read your notes. Delete the photo \
-                     afterwards.",
-                ))
+                .children(steps.into_iter().map(step))
                 .child(
                     div()
                         .flex()
@@ -450,7 +535,10 @@ impl Notebook {
     pub(super) fn leave_sync(&mut self) {
         if self.report(sync::stop(&notes_path()).map_err(|error| error.to_string())) {
             notes_sync::reset();
-            self.say("Not synced any more. Your notes stay");
+
+            if self.report(phones::stopped()) {
+                self.say("Not synced any more. Your notes stay");
+            }
         }
     }
 
@@ -466,13 +554,24 @@ impl Notebook {
             self.fail(news);
         }
 
+        let phone = self
+            .connect
+            .as_ref()
+            .and_then(|connect| connect.phone.as_ref())
+            .and_then(|_| phones::joined());
+
+        if let Some(name) = &phone {
+            self.connect = None;
+            self.say(format!("{name} is connected"));
+        }
+
         let old = self
             .connect
             .take_if(|connect| connect.until <= Instant::now())
             .is_some();
         let changes = notes_sync::changes();
 
-        std::mem::replace(&mut self.sync_seen, changes) != changes || old
+        std::mem::replace(&mut self.sync_seen, changes) != changes || old || phone.is_some()
     }
 
     /// Settings › Sync, between computers.
@@ -522,6 +621,7 @@ impl Notebook {
                     .on_click(cx.listener(move |this, _, window, cx| choose(this, window, cx))),
                 Some(other),
             ),
+            self.pref_group("Phone", vec![self.connect_phone(cx)]),
         ]
     }
 
@@ -648,8 +748,14 @@ impl Notebook {
             ));
         }
 
+        let own = folder == phones::own_folder();
+
         groups.push(self.pref_group(
-            "Between your computers",
+            if own {
+                "With your phone"
+            } else {
+                "Between your computers"
+            },
             vec![
                 self.pref_button(
                     ("Synced", state),
@@ -657,11 +763,20 @@ impl Notebook {
                     |this, _, cx| this.sync_computers_now(Gone::Ask, cx),
                     cx,
                 ),
-                self.pref(
-                    "Sync folder",
-                    folder.join(sync::NAME).display().to_string(),
-                    div(),
-                ),
+                if own {
+                    self.pref(
+                        "Other computers",
+                        "To sync with them too, turn sync off, choose a folder they share, and connect \
+                         the phone again",
+                        div(),
+                    )
+                } else {
+                    self.pref(
+                        "Sync folder",
+                        folder.join(sync::NAME).display().to_string(),
+                        div(),
+                    )
+                },
             ],
         ));
 
@@ -669,64 +784,105 @@ impl Notebook {
             groups.push(self.joining_prefs(joining, cx));
         }
 
-        groups.push(self.pref_group(
-            "Passwords",
-            self.vault_rows(status.vault, status.vault_waits, cx),
-        ));
-
-        let computers: Vec<AnyElement> = std::iter::once(self.pref_button(
-            (
-                "Connect another computer",
-                "With a QR code, without typing the sync password",
-            ),
-            "Show Code\u{2026}",
-            |this, window, cx| this.ask(Confirm::ShowCode, window, cx),
-            cx,
-        ))
-        .chain(status.devices.into_iter().map(|device| {
-            let about = format!("Last change {}", when::text(device.at, now));
-
-            if device.here {
-                return self.pref(device.name, format!("This computer. {about}"), div());
-            }
-
-            let button = self
-                .button(format!("forget-{}", device.id), "Remove\u{2026}", false)
-                .on_click(cx.listener({
-                    let name = device.name.clone();
-
-                    move |this, _, window, cx| {
-                        this.ask(
-                            Confirm::ForgetComputer(device.id.clone(), name.clone()),
-                            window,
-                            cx,
-                        );
-                    }
-                }));
-
-            self.pref(device.name, about, button)
-        }))
-        .collect();
-
-        groups.push(self.pref_group("Computers", computers));
-
-        if let Ok(matrix) = aujar_adb::QrMatrix::encode(super::prefs::PHONE) {
+        // A phone does not take the vault.
+        if !own {
             groups.push(self.pref_group(
-                "Phone",
-                vec![self.pref(
-                    "Notes on your phone",
-                    format!(
-                        "Bring the sync folder to it, for example with Syncthing. Then open {} there, \
-                         choose the folder and type the sync password. Chrome on Android can also \
-                         change notes; an iPhone can only read them.",
-                        super::prefs::PHONE
-                    ),
-                    qr_view(&matrix, 3.),
-                )],
+                "Passwords",
+                self.vault_rows(status.vault, status.vault_waits, cx),
             ));
         }
 
+        let phones = phones::known();
+        let another = (!own).then(|| {
+            self.pref_button(
+                (
+                    "Connect another computer",
+                    "With a QR code, without typing the sync password",
+                ),
+                "Show Code\u{2026}",
+                |this, window, cx| this.ask(Confirm::ShowCode, window, cx),
+                cx,
+            )
+        });
+        // Phones over Wi-Fi are listed on their own.
+        let devices = status
+            .devices
+            .into_iter()
+            .filter(|device| phones.iter().all(|phone| phone.device != device.id));
+        let computers: Vec<AnyElement> = another
+            .into_iter()
+            .chain(devices.map(|device| {
+                let about = format!("Last change {}", when::text(device.at, now));
+
+                if device.here {
+                    return self.pref(device.name, format!("This computer. {about}"), div());
+                }
+
+                let button = self
+                    .button(format!("forget-{}", device.id), "Remove\u{2026}", false)
+                    .on_click(cx.listener({
+                        let name = device.name.clone();
+
+                        move |this, _, window, cx| {
+                            this.ask(
+                                Confirm::ForgetComputer(device.id.clone(), name.clone()),
+                                window,
+                                cx,
+                            );
+                        }
+                    }));
+
+                self.pref(device.name, about, button)
+            }))
+            .collect();
+
+        groups.push(self.pref_group("Computers", computers));
+
+        let mut rows = vec![self.connect_phone(cx)];
+
+        rows.extend(phones.into_iter().map(|phone| {
+            let about = format!("Over Wi-Fi. Last here {}", when::text(phone.seen, now));
+            let name = phone.name.clone();
+            let button = self
+                .button(format!("phone-{}", phone.id), "Disconnect\u{2026}", false)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.ask(
+                        Confirm::ForgetPhone(phone.id.clone(), name.clone()),
+                        window,
+                        cx,
+                    );
+                }));
+
+            self.pref(phone.name, about, button)
+        }));
+
+        if !own && let Ok(matrix) = aujar_adb::QrMatrix::encode(super::prefs::PHONE) {
+            rows.push(self.pref(
+                "In a browser, without the app",
+                format!(
+                    "Bring the sync folder to the phone, for example with Syncthing. Then open {} there, \
+                     choose the folder and type the sync password. Chrome on Android can also \
+                     change notes; an iPhone can only read them.",
+                    super::prefs::PHONE
+                ),
+                qr_view(&matrix, 3.),
+            ));
+        }
+
+        groups.push(self.pref_group("Phone", rows));
         groups
+    }
+
+    fn connect_phone(&self, cx: &mut Context<Self>) -> AnyElement {
+        self.pref_button(
+            (
+                "Connect a phone",
+                "With Aujar\u{2019}s Android app, over the same Wi-Fi. No account and no cloud",
+            ),
+            "Connect\u{2026}",
+            |this, window, cx| this.ask(Confirm::InvitePhone, window, cx),
+            cx,
+        )
     }
 
     fn vault_rows(

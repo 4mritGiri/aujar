@@ -25,6 +25,10 @@ const HIGH: f32 = 236.;
 const FLAP: f32 = 116.;
 const GAP: f32 = 18.;
 const EDGE: f32 = 26.;
+/// The same in a small window, where two cards are beside each other.
+const SMALL_EDGE: f32 = 16.;
+const SMALL_CARD: f32 = 146.;
+const SMALL_GAP: f32 = 12.;
 /// How far its pages come out of a folder under the mouse, and its front goes down.
 const LIFT: f32 = 24.;
 const OPENS: f32 = 8.;
@@ -62,12 +66,12 @@ pub(super) fn inside<'a>(folders: &'a [String], folder: &str) -> Vec<&'a str> {
 }
 
 /// How many cards are in a row of `room`, and how wide each is.
-fn fitted(room: f32) -> (usize, f32) {
-    let count = ((room + GAP) / (CARD + GAP)).floor().max(1.);
+fn fitted(room: f32, least: f32, gap: f32) -> (usize, f32) {
+    let count = ((room + gap) / (least + gap)).floor().max(1.);
 
     (
         count as usize,
-        ((room - GAP * (count - 1.)) / count).floor().max(80.),
+        ((room - gap * (count - 1.)) / count).floor().max(80.),
     )
 }
 
@@ -456,7 +460,9 @@ impl Notebook {
                 .into_any_element(),
         };
         let thing = Thing::Folder(path.to_owned());
-        let tick = self.manage_tick(&thing);
+        let tick = self
+            .pick_box(&thing)
+            .map(|tick| tick.absolute().left(px(12.)).top(px(28.)));
 
         let ghost = SharedString::from(last(path).to_owned());
         let under = path.to_owned();
@@ -501,6 +507,8 @@ impl Notebook {
                 if this.manage.is_some() {
                     this.toggle_picked(&thing);
                     cx.notify();
+                } else if event.modifiers().shift {
+                    this.start_picking(Some(thing.clone()), window, cx);
                 } else if event.modifiers().secondary(cx) {
                     this.open_in_tab(&Thing::Folder(open.clone()), window, cx);
                 } else {
@@ -667,14 +675,15 @@ impl Notebook {
             cx,
         );
 
-        let tick = self.manage_tick(&Thing::Note(id.clone()));
+        let tick = self
+            .pick_box(&Thing::Note(id.clone()))
+            .map(|tick| tick.absolute().right(px(10.)).top(px(10.)));
         let locked = self.is_locked_thing(&Thing::Note(id.clone()));
 
         rounded_px(div(), 12.)
             .id(SharedString::from(format!("home-{id}")))
             .group(group)
             .relative()
-            .children(tick)
             .w(px(wide))
             .h(px(HIGH))
             .p(px(15.))
@@ -712,10 +721,13 @@ impl Notebook {
                     })
                     .child(menu),
             )
+            .children(tick)
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if this.manage.is_some() {
                     this.toggle_picked(&Thing::Note(id.clone()));
                     cx.notify();
+                } else if event.modifiers().shift {
+                    this.start_picking(Some(Thing::Note(id.clone())), window, cx);
                 } else if event.modifiers().secondary(cx) {
                     this.open_in_tab(&Thing::Note(id.clone()), window, cx);
                 } else {
@@ -790,9 +802,16 @@ impl Notebook {
         };
         let now = now_secs();
         let query = self.search.read(cx).text().trim().to_lowercase();
+        let small = self.is_small();
+        let edge = if small { SMALL_EDGE } else { EDGE };
         // The window's border takes a pixel at each side.
-        let room = f32::from(self.room(window).width) - self.list_left(window) - EDGE * 2. - 2.;
-        let (_, wide) = fitted(room);
+        let room = f32::from(self.room(window).width) - self.list_left() - edge * 2. - 2.;
+        let (least, gap) = if small {
+            (SMALL_CARD, SMALL_GAP)
+        } else {
+            (CARD, GAP)
+        };
+        let (_, wide) = fitted(room, least, gap);
         let all = self.notes.folders();
         let mut folders: Vec<&str> = if query.is_empty() {
             inside(&all, folder)
@@ -833,34 +852,44 @@ impl Notebook {
             .size_full()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .flex_shrink_0()
-                    .h(px(48.))
-                    .pl(px(EDGE - 6.))
-                    .pr(px(10.))
-                    .border_b_1()
-                    .border_color(rgba(look.line))
-                    .child(self.crumbs(None, cx))
-                    .children(self.home_buttons(cx)),
-            )
+            // The bar of a small window has these.
+            .when(!small || self.manage.is_some(), |this| {
+                this.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .flex_shrink_0()
+                        .h(px(48.))
+                        .pl(px(edge - 6.))
+                        .pr(px(10.))
+                        .border_b_1()
+                        .border_color(rgba(look.line))
+                        .map(|this| match self.pick_head(room, cx) {
+                            Some(head) => this.child(head),
+                            None => this
+                                .child(self.crumbs(None, cx))
+                                .children(self.home_buttons(cx)),
+                        }),
+                )
+            })
             .children(self.folder_bar(cx))
-            .children(self.manage_bar(cx))
             .child(
                 div()
                     .id("home")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .px(px(EDGE))
-                    .py(px(22.))
+                    .track_scroll(&self.home_scroll)
+                    .px(px(edge))
+                    .py(px(if small { 12. } else { 22. }))
+                    // Under the round button.
+                    .when(small, |this| this.pb(px(90.)))
+                    .children(self.small_name())
                     .map(|this| match nothing {
                         true if query.is_empty() => this.child(self.first_things(cx)),
                         true => this.child(self.dim("Nothing matches").py_12().text_center()),
-                        false => this.child(div().flex().flex_wrap().gap(px(GAP)).children(cards)),
+                        false => this.child(div().flex().flex_wrap().gap(px(gap)).children(cards)),
                     })
                     .when(left > 0, |this| {
                         this.child(
@@ -911,12 +940,16 @@ mod tests {
     #[test]
     fn cards_fill_the_row() {
         for room in [120., 196., 500., 908., 1600.] {
-            let (count, wide) = fitted(room);
+            let (count, wide) = fitted(room, CARD, GAP);
 
             assert!(count as f32 * wide + (count - 1) as f32 * GAP <= room);
         }
 
-        assert_eq!(fitted(500.).0, 2);
+        assert_eq!(fitted(500., CARD, GAP).0, 2);
+        // As narrow as the window gets, two are beside each other.
+        let least = super::super::shell_place::LEAST.0 - SMALL_EDGE * 2. - 2.;
+
+        assert_eq!(fitted(least, SMALL_CARD, SMALL_GAP).0, 2);
     }
 }
 

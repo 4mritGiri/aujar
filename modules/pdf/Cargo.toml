@@ -1,0 +1,29 @@
+[package]
+name = "aujar-pdf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+# What the reader needs.
+rust-version = "1.92"
+description = "Aujar's PDF files: shown, changed, and made from pictures of paper"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+flate2 = "1"
+hayro = "0.10"
+lopdf = { version = "0.48", default-features = false }
+serde.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+serde_json.workspace = true
+wasm-bindgen = "0.2"
+
+[dev-dependencies]
+serde_json.workspace = true

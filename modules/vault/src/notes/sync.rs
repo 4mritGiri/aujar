@@ -20,6 +20,7 @@
 //! unlocked, because only then can they be put together.
 
 pub mod phone;
+pub mod wifi;
 
 use super::{Marks, Note, Notes, Place, files, history, merge, set};
 use crate::{
@@ -91,6 +92,8 @@ pub enum SyncError {
     Busy,
     #[error("The sync folder is damaged")]
     Damaged,
+    #[error("The computer does not know this phone any more. Connect it again")]
+    Stranger,
     #[error("Could not encrypt the notes")]
     Crypto,
     #[error("{0}")]

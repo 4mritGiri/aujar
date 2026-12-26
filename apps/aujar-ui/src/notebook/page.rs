@@ -10,7 +10,6 @@ use crate::theme::rounded_px;
 use aujar_vault::notes::{
     Place, Width,
     blocks::{self, Block, Kind, Tone},
-    files,
 };
 use gpui::{
     AnyElement, ClipboardItem, Context, ExternalPaths, Focusable, FontWeight, MouseButton,
@@ -22,6 +21,8 @@ use gpui::{
 const PAGE: f32 = 780.;
 const WIDE: f32 = 1040.;
 const GUTTER: f32 = 58.;
+/// In a small window, which has no room for them: their menu opens with the right button.
+const SMALL_GUTTER: f32 = 20.;
 const INDENT: f32 = 26.;
 const LANGUAGES: [&str; 20] = [
     "",
@@ -219,7 +220,7 @@ impl Notebook {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = self.look;
-        let here = files::find(self.notes.path(), path);
+        let here = self.picture_file(path);
 
         if picture && let Some(file) = here {
             return self.picture_block(at, (piece, doc), (file, path), cx);
@@ -227,11 +228,12 @@ impl Notebook {
 
         let web = path.starts_with("https://") || path.starts_with("http://");
         let link = path.to_owned();
-        let open = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+        let title = piece.area.read(cx).text().to_owned();
+        let open = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
             if web {
                 this.open_address(&link, cx);
             } else {
-                this.open_attachment(&link, cx);
+                this.open_attachment(&link, (&title, None), window, cx);
             }
         });
 
@@ -655,8 +657,11 @@ impl Notebook {
     pub(super) fn page(&self, doc: &Doc, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
         let sticky = self.sticky.is_some();
+        let small = self.is_small();
         let gutter = if sticky {
             super::sticky::GUTTER
+        } else if small {
+            SMALL_GUTTER
         } else {
             GUTTER
         };
@@ -774,7 +779,7 @@ impl Notebook {
                             .when(bright.is_some_and(|bright| bright != at), |this| {
                                 this.opacity(0.32)
                             })
-                            .when(!fixed && !sticky, |this| {
+                            .when(!fixed && !sticky && !small, |this| {
                                 this.child(self.handle(at, (piece, &group), doc, window, cx))
                             })
                             .when(marked == Some(at), |this| {
@@ -935,6 +940,7 @@ impl Notebook {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let small = self.is_small();
         let title = form.title.read(cx).text().to_owned();
         let sketch = self.sketch_of(form, cx);
         let references = self
@@ -952,8 +958,8 @@ impl Notebook {
             .min_h_full()
             .flex()
             .flex_col()
-            .px(px(GUTTER))
-            .pt(px(34.))
+            .px(px(if small { SMALL_GUTTER } else { GUTTER }))
+            .pt(px(if small { 18. } else { 34. }))
             .pb_8()
             .child(div().flex_shrink_0().pb(px(14.)).child(form.title.clone()))
             .children(sketch.map(|sketch| div().pb_3().child(sketch)))
@@ -974,7 +980,10 @@ impl Notebook {
             .min_h_0()
             .relative()
             .flex()
-            .children(self.outline(form, doc, cx).filter(|_| self.outlined))
+            .children(
+                self.outline(form, doc, cx)
+                    .filter(|_| self.outlined && !small),
+            )
             .child(
                 div()
                     .id("page-body")
@@ -996,7 +1005,10 @@ impl Notebook {
                     }),
             )
             // Over the page, which goes under it.
-            .children(self.outline(form, doc, cx).filter(|_| !self.outlined))
+            .children(
+                self.outline(form, doc, cx)
+                    .filter(|_| !self.outlined && !small),
+            )
             .into_any_element()
     }
 

@@ -26,7 +26,7 @@
 /* ---- Alike in all ---- */
 ::placeholder { color: var(--dim); opacity: 1; }
 h1.title, textarea.title, .text h1, .text h2, .text h3, .row b, .tile b { font-family: var(--head); }
-.row, .folder, .tile, .due, .field, .note-bar, .remark { border-radius: var(--round); }
+.row, .tile, .due, .field, .note-bar, .remark { border-radius: var(--round); }
 .top h1.title { margin-left: 6px; font-size: 26px; letter-spacing: -.3px; }
 .part, .day { display: flex; }
 main .part, main .day { margin: 20px 2px 8px; font-size: 14px; }
@@ -105,7 +105,7 @@ dialog.new form { margin: 4px 0 2px; }
 [data-look=colorful] .row p, [data-look=colorful] .row small { color: var(--ink); opacity: .82; } [data-look=colorful] .row b svg { color: inherit; }
 [data-look=colorful] .cards-of .row b span { white-space: normal; font-size: 17px; line-height: 1.25; }
 [data-look=colorful] .cards-of { display: block; columns: 2 165px; column-gap: 10px; } [data-look=colorful] .cards-of .row { break-inside: avoid; margin-bottom: 10px; }
-[data-look=colorful] .thumb { border-radius: 14px; } [data-look=colorful] .folder { border: 0; background: var(--soft); }
+[data-look=colorful] .thumb { border-radius: 14px; }
 [data-look=colorful] nav { left: 16px; right: auto; bottom: calc(18px + env(safe-area-inset-bottom)); padding: 6px; gap: 2px; border: 0; border-radius: 32px; box-shadow: 0 6px 18px #0003; background: var(--bar); }
 [data-look=colorful] nav .tab { width: 60px; height: 50px; padding: 0; place-content: center; border-radius: 26px; } [data-look=colorful] nav .tab span { display: none; }
 [data-look=colorful] nav .tab.on { background: var(--accent); color: var(--onacc); }
@@ -130,7 +130,7 @@ dialog.new form { margin: 4px 0 2px; }
 [data-look=paper] .text { font: 17px/1.65 var(--head); } [data-look=paper] .text button { font-family: var(--font); } [data-look=paper] .thumb { border-radius: 6px; }
 [data-look=paper] .strip, [data-look=paper] .chips, [data-look=paper] .columns, [data-look=paper] .canvas { margin-inline: -22px; } [data-look=paper] .strip, [data-look=paper] .chips { padding-inline: 22px; }
 [data-look=paper] .wrap.chips { margin-inline: 0; padding-inline: 0; }
-[data-look=paper] .folder, [data-look=paper] .field { border-radius: 10px; }
+[data-look=paper] .field { border-radius: 10px; }
 [data-look=paper] .add { right: max(22px, calc(50vw - 338px)); bottom: calc(24px + env(safe-area-inset-bottom)); width: 58px; height: 58px; border-radius: 50%; box-shadow: 0 4px 14px #0003; }
 [data-look=paper] .bar:not(.flat) { left: 0; translate: none; width: 100%; bottom: 0; border-width: 1px 0 0; border-radius: 0; box-shadow: none; padding-bottom: max(3px, env(safe-area-inset-bottom)); }
 [data-look=paper] dialog.menu .pick { border-bottom: 1px solid var(--line); border-radius: 0; } [data-look=paper] dialog.menu .pick:last-child { border: 0; } [data-look=paper] dialog.menu .pick svg { color: var(--accent); }
@@ -147,7 +147,7 @@ dialog.new form { margin: 4px 0 2px; }
 [data-look=glass] .under { position: fixed; z-index: 2; left: 50%; translate: -50% 0; width: min(calc(100vw - 36px), 560px); bottom: calc(18px + env(safe-area-inset-bottom)); display: flex; gap: 10px; align-items: center; }
 [data-look=glass] .under .field { flex: 1; min-width: 0; height: 54px; padding: 0 20px; border-radius: 27px; background: var(--bar); box-shadow: 0 6px 24px #0002; }
 [data-look=glass] .under .add { position: static; width: 54px; height: 54px; border-radius: 50%; background: var(--bar); color: var(--accent); border: 1px solid var(--line); box-shadow: 0 6px 24px #0002; flex: none; }
-[data-look=glass] .bar:not(.flat) { border-radius: 27px; } [data-look=glass] .due, [data-look=glass] .folder { border: 0; }
+[data-look=glass] .bar:not(.flat) { border-radius: 27px; } [data-look=glass] .due { border: 0; }
 [data-look=glass] dialog.new { width: 250px; margin: auto max(18px, calc(50vw - 280px)) calc(84px + env(safe-area-inset-bottom)) auto; border-radius: 28px; padding: 10px 18px; }
 [data-look=glass] dialog.new > h2 { display: none; } [data-look=glass] dialog.new .pick { flex-direction: row-reverse; padding: 11px 0; }
 [data-look=glass] dialog.new::backdrop { background: #0003; }
@@ -157,5 +157,5 @@ body:has(.bar:not(.flat)) #says { bottom: calc(76px + env(safe-area-inset-bottom
 @media (prefers-reduced-motion: no-preference) {
     dialog.menu[open] { animation: up .22s cubic-bezier(.22, 1, .36, 1); }
     @keyframes up { from { transform: translateY(40px); opacity: 0; } }
-    .row, .tile, .folder, .add, .look { transition: scale .12s; } .row:active, .tile:active, .folder:active, .add:active, .look:active { scale: .97; }
+    .row, .tile, .add, .look { transition: scale .12s; } .row:active, .tile:active, .add:active, .look:active { scale: .97; }
 }

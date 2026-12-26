@@ -2,9 +2,10 @@
 // looks comes from `notes.js`; the text is kept as Markdown there.
 
 import {blocks_of, changes, graph, page_from, reshape, text_from, typed} from './notes.js';
-import * as native from './native.js';
+import {canRead, openFile as openOther, read} from './reader.js';
 import {act, app, bytesOf, changed, dark, address, keepFile, noteOf, now, pickFiles, places, showPicture,
     typeOf} from './store.js';
+import {sendOrSave} from './paper.js';
 import {ask, askFor, button, chip, choose, drawn, field, icon, make, menu, round, say, sheet, titled, when}
     from './ui.js';
 
@@ -159,12 +160,54 @@ async function tapped(event, at) {
 }
 
 async function openFile(name, title) {
+    const [bytes, called] = [await bytesOf(name), fileName(name, title)];
+    const id = doc?.id;
+
+    if (!bytes)
+        say('This file is not here yet');
+    else if (canRead(called))
+        await read({name: called, bytes, keep: doc?.editable ? made => replaceFile(id, name, called, made) : null,
+            inNote: true});
+    else
+        await openOther(called, bytes);
+}
+
+// What the user calls a file, with the ending that says what it is.
+function fileName(path, title) {
+    const ending = `.${path.split('.').at(-1)}`;
+    const name = (title || path.split('/').at(-1)).trim();
+
+    return name.toLowerCase().endsWith(ending.toLowerCase()) ? name : name + ending;
+}
+
+async function saveFile(name, title) {
     const bytes = await bytesOf(name);
 
     if (bytes)
-        native.save(title || name.split('/').at(-1), typeOf(name), bytes).catch(fault => say(fault.message));
+        sendOrSave(fileName(name, title), typeOf(name), bytes);
     else
         say('This file is not here yet');
+}
+
+// A changed file in the place of the old one. Undo and earlier versions still have that.
+async function replaceFile(id, old, called, bytes) {
+    const path = await keepFile(new File([bytes], called, {type: typeOf(old)}));
+
+    if (!path || doc?.id !== id)
+        return false;
+
+    step();
+
+    for (const block of doc.blocks) {
+        if (block.kind.file?.path === old)
+            block.kind.file.path = path;
+
+        block.text = block.text.replaceAll(`](${old})`, `](${path})`);
+    }
+
+    save();
+    draw();
+    return true;
 }
 
 // ---- Keeping -----------------------------------------------------------------------------------
@@ -860,7 +903,7 @@ async function picture(at) {
             box.close();
             picture(all[place - 1]);
         }) : null,
-        round('save', 'Save a copy', () => openFile(path, block.text || path.split('/').at(-1))),
+        round('save', 'Share or save', () => saveFile(path, block.text || path.split('/').at(-1))),
         doc.editable && seen ? round('cards', 'Size', () => choose('How wide', [[0, 'Its own size'], [25, '25%'],
             [50, '50%'], [75, '75%'], [100, '100%']], block.shape.share ?? 0, share => edit(block => {
             block.shape = {...block.shape, share};
@@ -869,6 +912,10 @@ async function picture(at) {
             ['right', 'Right']], block.shape.align, align => edit(block => {
             block.shape = {...block.shape, align};
         }))) : null,
+        seen ? null : button('on', 'Open', () => {
+            box.close();
+            openFile(path, block.text);
+        }),
         doc.editable ? round('pen', seen ? 'Caption' : 'Name', async () => {
             const text = await askFor(seen ? 'Caption' : 'Name', block.text);
 

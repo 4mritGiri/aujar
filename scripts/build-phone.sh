@@ -16,12 +16,15 @@ fi
 
 target="${CARGO_TARGET_DIR:-$root/target}"
 
-cargo build --manifest-path "$root/Cargo.toml" --locked -p aujar-phone \
+cargo build --manifest-path "$root/Cargo.toml" --locked -p aujar-phone -p aujar-pdf \
     --target wasm32-unknown-unknown --profile phone
 mkdir -p "$out"
 cp "$root"/apps/aujar-phone/web/* "$out/"
 wasm-bindgen --target web --no-typescript --out-dir "$out" --out-name notes \
     "$target/wasm32-unknown-unknown/phone/aujar_phone.wasm"
+# PDFs and scans have a file of their own: it is large, and loaded when it is needed.
+wasm-bindgen --target web --no-typescript --out-dir "$out" --out-name pdf \
+    "$target/wasm32-unknown-unknown/phone/aujar_pdf.wasm"
 
 # A new version only when something changed, so that phones do not load the same again.
 version="$(cd "$out" && find . -maxdepth 1 -type f ! -name sw.js -print0 | sort -z |

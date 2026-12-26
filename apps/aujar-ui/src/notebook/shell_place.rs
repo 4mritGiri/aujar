@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub(super) const TITLE: &str = "Aujar Notes & Vault";
-pub(super) const LEAST: (f32, f32) = (680., 440.);
+/// As small as a phone.
+pub(super) const LEAST: (f32, f32) = (340., 420.);
 const SIZE: (f32, f32) = (1180., 760.);
 /// GNOME is asked where the window is every so many seconds, while it is used.
 const LOOK: u32 = 3;

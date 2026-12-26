@@ -15,6 +15,8 @@ use std::{
 
 /// Notes changed less than this long ago are likely still being written, ...
 const REST: Duration = Duration::from_secs(8);
+/// ... for a folder that no cloud carries a little less, ...
+const SHORT_REST: Duration = Duration::from_secs(3);
 /// ... but what is written for longer goes out now and then.
 const LONGEST: Duration = Duration::from_secs(60);
 /// Look again although nothing changed: something has not arrived, or it did not work.
@@ -121,11 +123,16 @@ pub fn look(key: Option<VaultKey>) {
     let Some(stamp) = sync::stamp(&file, &vault_path()) else {
         return;
     };
+    let rest = if now.0.as_deref() == Some(super::phones::own_folder().as_path()) {
+        SHORT_REST
+    } else {
+        REST
+    };
     let resting = std::fs::metadata(&file)
         .and_then(|meta| meta.modified())
         .ok()
         .and_then(|time| SystemTime::now().duration_since(time).ok())
-        .is_none_or(|age| age >= REST);
+        .is_none_or(|age| age >= rest);
     let due = {
         let shared = shared();
         let since = shared.ran.map(|ran| ran.elapsed());

@@ -1,0 +1,136 @@
+//! What the page of the phone calls.
+
+use crate::{Fault, Picture, edit, read, scan};
+use wasm_bindgen::prelude::*;
+
+fn failed(fault: impl std::fmt::Display) -> JsError {
+    JsError::new(&fault.to_string())
+}
+
+/// Dots for a canvas.
+#[wasm_bindgen]
+pub struct Dots(Picture);
+
+#[wasm_bindgen]
+impl Dots {
+    #[wasm_bindgen(getter)]
+    pub fn wide(&self) -> usize {
+        self.0.wide
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn high(&self) -> usize {
+        self.0.high
+    }
+
+    pub fn take(self) -> Vec<u8> {
+        self.0.dots
+    }
+}
+
+#[wasm_bindgen]
+pub struct Book(read::Book);
+
+#[wasm_bindgen]
+impl Book {
+    #[wasm_bindgen(constructor)]
+    pub fn new(bytes: Vec<u8>, password: &str) -> Result<Book, JsError> {
+        read::Book::open(bytes, password).map(Self).map_err(failed)
+    }
+
+    /// Width and height of each page, one after the other.
+    pub fn sizes(&self) -> Vec<f32> {
+        self.0
+            .sizes()
+            .into_iter()
+            .flat_map(|(wide, high)| [wide, high])
+            .collect()
+    }
+
+    pub fn draw(&self, at: usize, wide: f32) -> Result<Dots, JsError> {
+        self.0.draw(at, wide).map(Dots).map_err(failed)
+    }
+}
+
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct Making(edit::Making);
+
+#[wasm_bindgen]
+impl Making {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Making {
+        Self::default()
+    }
+
+    pub fn file(&mut self, bytes: &[u8], password: &str) -> Result<usize, JsError> {
+        self.0.add_file(bytes, password).map_err(failed)
+    }
+
+    pub fn jpeg(&mut self, bytes: Vec<u8>) -> Result<usize, JsError> {
+        self.0.add_jpeg(bytes).map_err(failed)
+    }
+
+    pub fn dots(&mut self, dots: Vec<u8>, wide: usize, high: usize) -> Result<usize, JsError> {
+        let picture = Picture::new(wide, high, dots).ok_or_else(|| failed(Fault::Picture))?;
+
+        self.0.add_picture(&picture).map_err(failed)
+    }
+
+    /// `plan` is an [`edit::Plan`] as JSON.
+    pub fn finish(self, plan: &str) -> Result<Vec<u8>, JsError> {
+        let plan = serde_json::from_str(plan).map_err(failed)?;
+
+        self.0.finish(&plan).map_err(failed)
+    }
+}
+
+/// A photo of paper.
+#[wasm_bindgen]
+pub struct Photo(Picture);
+
+#[wasm_bindgen]
+impl Photo {
+    #[wasm_bindgen(constructor)]
+    pub fn new(dots: Vec<u8>, wide: usize, high: usize) -> Result<Photo, JsError> {
+        Picture::new(wide, high, dots)
+            .map(Self)
+            .ok_or_else(|| failed(Fault::Picture))
+    }
+
+    /// Four times left and top, as parts of the photo.
+    pub fn corners(&self) -> Vec<f32> {
+        scan::corners(&self.0)
+            .into_iter()
+            .flat_map(|(x, y)| [x, y])
+            .collect()
+    }
+
+    pub fn page(
+        &self,
+        corners: &[f32],
+        look: &str,
+        turns: usize,
+        largest: usize,
+    ) -> Result<Dots, JsError> {
+        let &[a, b, c, d, e, f, g, h] = corners else {
+            return Err(failed(Fault::Picture));
+        };
+        let mut page = scan::straighten(&self.0, [(a, b), (c, d), (e, f), (g, h)], largest);
+
+        for _ in 0..turns % 4 {
+            page = scan::turn(&page);
+        }
+
+        scan::clean(
+            &mut page,
+            match look {
+                "clean" => scan::Look::Clean,
+                "gray" => scan::Look::Gray,
+                "ink" => scan::Look::Ink,
+                _ => scan::Look::Photo,
+            },
+        );
+        Ok(Dots(page))
+    }
+}

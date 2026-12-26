@@ -159,9 +159,15 @@ impl Notebook {
     ) -> AnyElement {
         let look = self.look;
         let page = Page::Folder(path.to_owned());
-        let on = self.page == page && self.form.is_none();
+        let tick = self.pick_box(&Thing::Folder(path.to_owned()));
+        let picking = tick.is_some();
+        let on = self.is_marked(
+            &Thing::Folder(path.to_owned()),
+            self.page == page && self.form.is_none(),
+        );
         let group = SharedString::from(format!("side-{path}"));
         let thing = Thing::Folder(path.to_owned());
+        let picks = thing.clone();
         let (fold, add) = (path.to_owned(), path.to_owned());
         let new_menu = (self.pop == Some(Popup::AsideNew(path.to_owned()))).then(|| {
             let rows = self.new_rows(path, cx);
@@ -171,7 +177,7 @@ impl Notebook {
         let more_menu = self.aside_menu(&thing, cx);
         let busy = new_menu.is_some() || more_menu.is_some();
         // Under the mouse the icon opens and closes it.
-        let pointed = busy || self.pointed.as_deref() == Some(path);
+        let pointed = busy || (!picking && self.pointed.as_deref() == Some(path));
         let icon = div()
             .id(SharedString::from(format!("side-fold-{path}")))
             .relative()
@@ -251,6 +257,7 @@ impl Notebook {
         self.side_row_box(format!("side-folder-{path}"), depth(path), on)
             .group(group)
             .on_hover(self.points_at(path, cx))
+            .children(tick)
             .child(icon)
             .child(
                 div()
@@ -269,28 +276,43 @@ impl Notebook {
                         .child(count.to_string()),
                 )
             })
-            .child(buttons)
+            .when(!picking, |this| this.child(buttons))
             .on_mouse_down(
                 MouseButton::Right,
                 self.opens_menu(Popup::Aside(Thing::Folder(path.to_owned())), cx),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.go(page.clone(), window, cx);
+                if this.manage.is_some() {
+                    this.toggle_picked(&picks);
+                    cx.notify();
+                } else {
+                    this.go(page.clone(), window, cx);
+                }
             }))
             .into_any_element()
     }
 
+    /// The row that is lit: what is open, or while things are picked those.
+    fn is_marked(&self, thing: &Thing, open: bool) -> bool {
+        self.manage
+            .as_ref()
+            .map_or(open, |picked| picked.contains(thing))
+    }
+
     fn note_line(&self, note: &Note, depth: f32, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
-        let on = self
+        let thing = Thing::Note(note.id.clone());
+        let open = self
             .form
             .as_ref()
             .is_some_and(|form| form.id() == Some(note.id.as_str()));
+        let on = self.is_marked(&thing, open);
+        let (tick, picks) = (self.pick_box(&thing), thing.clone());
+        let picking = tick.is_some();
         let group = SharedString::from(format!("side-{}", note.id));
-        let thing = Thing::Note(note.id.clone());
         let menu = self.aside_menu(&thing, cx);
         let busy = menu.is_some();
-        let pointed = busy || self.pointed.as_deref() == Some(note.id.as_str());
+        let pointed = busy || (!picking && self.pointed.as_deref() == Some(note.id.as_str()));
         let (id, folder) = (note.id.clone(), note.folder.clone());
 
         self.side_row_box(format!("side-note-{}", note.id), depth, on)
@@ -300,6 +322,7 @@ impl Notebook {
                 MouseButton::Right,
                 self.opens_menu(Popup::Aside(Thing::Note(note.id.clone())), cx),
             )
+            .children(tick)
             .child(self.icon(
                 kind_icon(note.kind),
                 14.,
@@ -314,20 +337,28 @@ impl Notebook {
                     .when(pointed, |this| this.pr(px(20.)))
                     .child(note_name(note)),
             )
-            .child(
-                div()
-                    .absolute()
-                    .right(px(3.))
-                    .top_0()
-                    .bottom_0()
-                    .flex()
-                    .items_center()
-                    .when(!busy, |this| {
-                        this.invisible().group_hover(group, |style| style.visible())
-                    })
-                    .child(self.more_button(thing, menu, cx)),
-            )
+            .when(!picking, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .right(px(3.))
+                        .top_0()
+                        .bottom_0()
+                        .flex()
+                        .items_center()
+                        .when(!busy, |this| {
+                            this.invisible().group_hover(group, |style| style.visible())
+                        })
+                        .child(self.more_button(thing, menu, cx)),
+                )
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
+                if this.manage.is_some() {
+                    this.toggle_picked(&picks);
+                    cx.notify();
+                    return;
+                }
+
                 this.go(Page::Folder(folder.clone()), window, cx);
                 this.open_note(&id, window, cx);
             }))

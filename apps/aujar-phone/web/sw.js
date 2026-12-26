@@ -4,8 +4,11 @@
 // Written by `just phone`: another version, other files.
 const VERSION = 'aujar-notes-dev';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'board.js', 'data.js', 'doc.js', 'folder.js',
-    'kept.js', 'looks.css', 'looks.js', 'native.js', 'pad.js', 'remind.js', 'start.js', 'store.js', 'ui.js', 'icon.png',
+    'kept.js', 'looks.css', 'looks.js', 'native.js', 'pad.js', 'paper.js', 'reader.js', 'remind.js', 'scan.js', 'start.js', 'store.js', 'ui.js', 'wifi.js',
+    'icon.png',
     'app.webmanifest', 'notes.js', 'notes_bg.wasm'];
+// Large, and only for who opens a PDF or scans: kept from then on.
+const LATER = ['pdf-work.js', 'pdf.js', 'pdf_bg.wasm'];
 
 addEventListener('install', event => {
     event.waitUntil(caches.open(VERSION)
@@ -25,10 +28,23 @@ addEventListener('fetch', event => {
     if (event.request.method !== 'GET' || !event.request.url.startsWith(registration.scope))
         return;
 
-    event.respondWith(caches.open(VERSION)
-        .then(cache => cache.match(event.request, {ignoreSearch: true}))
-        .then(kept => kept ?? fetch(event.request)));
+    event.respondWith(answer(event.request));
 });
+
+async function answer(request) {
+    const cache = await caches.open(VERSION);
+    const kept = await cache.match(request, {ignoreSearch: true});
+
+    if (kept)
+        return kept;
+
+    const found = await fetch(request);
+
+    if (found.ok && LATER.includes(new URL(request.url).pathname.split('/').at(-1)))
+        await cache.put(request, found.clone());
+
+    return found;
+}
 
 // A reminder was tapped.
 addEventListener('notificationclick', event => {

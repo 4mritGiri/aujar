@@ -44,6 +44,7 @@ members = [
     "modules/adb",
     "modules/vault",
     "modules/math",
+    "modules/pdf",
 ]
 
 default-members = [
@@ -79,6 +80,7 @@ default-members = [
     "modules/adb",
     "modules/vault",
     "modules/math",
+    "modules/pdf",
 ]
 
 [workspace.package]
@@ -158,6 +160,7 @@ aujar-platform = { path = "crates/aujar-platform", version = "0.2.1" }
 aujar-rename = { path = "modules/rename", version = "0.2.1" }
 aujar-vault = { path = "modules/vault", version = "0.2.1" }
 aujar-math = { path = "modules/math", version = "0.2.1" }
+aujar-pdf = { path = "modules/pdf", version = "0.2.1" }
 aujar-runtime = { path = "crates/aujar-runtime", version = "0.2.1" }
 aujar-settings-model = { path = "crates/aujar-settings-model", version = "0.2.1" }
 aujar-market = { path = "crates/aujar-market", version = "0.2.1" }
@@ -217,6 +220,16 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.tiny-skia]
 opt-level = 2
+[profile.dev.package.vello_cpu]
+opt-level = 2
+[profile.dev.package.vello_common]
+opt-level = 2
+[profile.dev.package.hayro]
+opt-level = 2
+[profile.dev.package.hayro-interpret]
+opt-level = 2
+[profile.dev.package.hayro-syntax]
+opt-level = 2
 [profile.dev.package.snow]
 opt-level = 2
 [profile.dev.package.chacha20]
@@ -248,3 +261,6 @@ codegen-units = 1
 panic = "abort"
 # Not all of it: wasm-bindgen reads which features the browser needs.
 strip = "debuginfo"
+# Drawing pages and scans goes over millions of dots: there speed counts more.
+[profile.phone.package.aujar-pdf]
+opt-level = 3

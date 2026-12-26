@@ -66,6 +66,11 @@ pub fn window_path() -> std::path::PathBuf {
     data_dir().join("notes").join("window.json")
 }
 
+/// Where one was in the books that were read.
+pub fn reading_path() -> std::path::PathBuf {
+    data_dir().join("notes").join("reading.json")
+}
+
 /// The browsers that may fill in passwords.
 pub fn browsers_path() -> std::path::PathBuf {
     data_dir().join("vault").join("browsers.json")
