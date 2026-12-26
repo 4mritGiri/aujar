@@ -23,7 +23,7 @@ tracing.workspace = true
 ashpd = { workspace = true, features = ["inhibit"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Power"] }
+windows-sys = { version = "0.101", features = ["Win32_System_Power"] }
 
 [dev-dependencies]
 serde_json.workspace = true
