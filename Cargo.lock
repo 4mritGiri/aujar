@@ -377,6 +377,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "serde",
+ "serde_repr",
  "zbus 6.8.0",
 ]
 
@@ -597,7 +598,7 @@ dependencies = [
 name = "aujar-awake"
 version = "0.2.1"
 dependencies = [
- "ashpd 0.13.13",
+ "ashpd 0.14.3",
  "async-trait",
  "aujar-config",
  "aujar-runtime",
@@ -638,7 +639,7 @@ name = "aujar-color"
 version = "0.2.1"
 dependencies = [
  "anyhow",
- "ashpd 0.13.13",
+ "ashpd 0.14.3",
  "tokio",
 ]
 
@@ -695,7 +696,7 @@ name = "aujar-hotkeys"
 version = "0.2.1"
 dependencies = [
  "anyhow",
- "ashpd 0.13.13",
+ "ashpd 0.14.3",
  "core-foundation",
  "core-graphics 0.25.0",
  "futures-util",
@@ -810,7 +811,7 @@ name = "aujar-mouse-borders"
 version = "0.2.1"
 dependencies = [
  "arboard",
- "ashpd 0.13.13",
+ "ashpd 0.14.3",
  "async-trait",
  "aujar-config",
  "aujar-core",
@@ -966,7 +967,7 @@ name = "aujar-screen"
 version = "0.2.1"
 dependencies = [
  "anyhow",
- "ashpd 0.13.13",
+ "ashpd 0.14.3",
  "block2 0.6.2",
  "core-foundation",
  "core-graphics 0.25.0",
@@ -6176,7 +6177,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
