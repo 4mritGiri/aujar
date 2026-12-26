@@ -44,6 +44,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   sharp by itself when it is not, uses the largest photo the phone can bear, and shows the page becoming straight.
 - **Notes on the phone: an eraser and all pages of a scan.** Draw over a finger or a stain and it becomes paper. A tap on
   "1 of 3" shows all pages; hold one to move it.
+  Swiping between pages and scrolling their text no longer stops or jumps back while other pages are still being read.
+  The outline follows the next page at once while the last photo is still being made, and one page is not taken twice.
+- **Notes on the phone: scans that are sorted.** A receipt, invoice, bill, certificate, ID, assignment or contract gets a
+  label. The shop, day and sum of a receipt go into a database *Expenses*. Before it is saved, a scan that you
+  have already is named, and *Settings › Find duplicates* shows notes that say the same.
+- **Notes on the phone: a calendar and templates.** The calendar shows what was made, changed or is to be remembered on a day,
+  with a journal for each day. *From a template* has a meeting, study notes and the daily journal, beside your own.
+- **Notes for Android: a lock.** *Settings › Lock the app* asks for the fingerprint or the PIN of the phone when Aujar opens or was
+  away for half a minute. A quick note can lie on the home screen, and a note or scan can be handed to a translation app.
 - **Notes on the web, on a computer.** In a wide window the page has a sidebar with the folders, a command palette (Ctrl+K),
   shortcuts, menus at the mouse, and notes and files to drag. The demo folders can be added there and on the phone.
   Two tabs no longer write over each other's notes.

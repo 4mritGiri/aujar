@@ -53,6 +53,7 @@ const list = wanted => JSON.parse(app.notes.list(JSON.stringify({place: 'notes',
 
 const HOME = {view: 'home', folder: ''};
 const REMINDERS = {view: 'list', place: 'notes', only: 'reminders'};
+const CALENDAR = {view: 'calendar'};
 const FOLDERS = {view: 'folders', folder: ''};
 
 // How many reminders have come and wait.
@@ -67,6 +68,7 @@ function places() {
     titled('', ['notes', 'All notes', () => app.go(HOME)],
         ['bell', count ? `Reminders (${count})` : 'Reminders', () => app.go(REMINDERS)],
         ['folder', 'Folders', () => app.go(FOLDERS)],
+        ['calendar', 'Calendar', () => app.go(CALENDAR)],
         ...app.notes.labels().map(label => ['label', `#${label}`, () => app.go({view: 'list', place: 'notes', label})]),
         ['archive', 'Archive', () => app.go({view: 'list', place: 'archive'})],
         ['trash', 'Trash', () => app.go({view: 'list', place: 'trash'})],
@@ -129,7 +131,8 @@ export function above({root, title, back, search, view, more, count}) {
         const hour = new Date().getHours();
 
         return [make('div', 'top', make('h1', 'title grow', hour < 5 ? 'Good night' : hour < 12 ? 'Good morning'
-            : hour < 18 ? 'Good afternoon' : 'Good evening'), round('settings', 'Settings', settings)), search()];
+            : hour < 18 ? 'Good afternoon' : 'Good evening'), round('calendar', 'Calendar', () => app.go(CALENDAR)),
+            round('settings', 'Settings', settings)), search()];
     }
 
     if (look() === 'paper') {
@@ -161,6 +164,7 @@ export function above({root, title, back, search, view, more, count}) {
     }
 
     return [make('div', 'top', title ? back : null, make('div', 'grow', search()), view, more,
+        root ? round('calendar', 'Calendar', () => app.go(CALENDAR)) : null,
         root ? round('settings', 'Settings', settings) : null), name];
 }
 

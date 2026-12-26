@@ -75,6 +75,15 @@ export const remind = rows => phone?.remind(JSON.stringify(rows));
 // The color around the page: behind the clock, and at the next start.
 export const paint = color => phone?.paint?.(color);
 export const clear = id => phone?.clear(id);
+// The lock of the phone in front of the app: `on`, `off`, or nothing where the phone has none.
+export const appLock = () => phone?.appLock?.() ?? '';
+export const setAppLock = on => call('setAppLock', on);
+// An icon on the home screen that begins a note.
+export const canPin = Boolean(phone?.pinNew);
+export const pinNew = () => phone.pinNew();
+// Another app translates it; `false` when there is none.
+export const canTranslate = Boolean(phone?.translate);
+export const translate = text => phone.translate(text);
 // A small tap that the hand feels.
 export const tick = () => phone ? phone.tick?.() : navigator.vibrate?.(12);
 export const answers = () => JSON.parse(phone?.answers() ?? '[]');

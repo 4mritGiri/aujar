@@ -491,6 +491,18 @@ there when the computer is near.
 
 An iPhone, and the web page on any phone, cannot do this: browsers let no page talk to a computer in this way.
 
+##### Calendar, templates and the lock
+
+- **Calendar** (on Home, or in the places): a dot for notes made or changed on a day, an orange one for reminders. Each day can
+  have a journal, kept in the folder *Journal*
+- **+ › From a template**: a meeting, study notes, the daily journal, and what is in your folder *Templates*
+- **Settings › Find duplicates** lists notes that say nearly the same; nothing is deleted by itself
+- **Settings › Lock the app** (Android): the fingerprint or PIN of the phone opens Aujar, and again after 30 seconds away. It is
+  the lock of your phone, so there is no other PIN to forget. It hides the notes from someone who holds your open phone; it
+  does not encrypt them once more. Reminders still show their titles
+- **Settings › Quick note on the home screen** (Android) puts an icon there that begins a note
+- **… › Translate** (Android) hands the text to a translation app, such as Google Translate, after asking you
+
 ##### Files and scans on the phone
 
 *+ › Open a file* shows a file without keeping it, and files in a note open with a tap:
@@ -528,6 +540,11 @@ After *Done* the pages lie side by side, straight and clean; swipe from one to t
 - **Save** suggests the heading of the paper as the name. *PDF and text* puts both in a note, and the text can be changed like
   any note; or take only one of them. *Share or Save a File* makes a file instead. The words in the PDF can be searched
   and selected, also in other programs
+
+When you save, Aujar says what it is by its words: *#Receipt*, *#Invoice*, *#Bill*, *#Certificate*, *#ID*, *#Assignment* or
+*#Contract* becomes a label. For a receipt, invoice or bill, *Add … to Expenses* puts the shop, the day and the sum in a database
+called **Expenses**; look over the sum, as reading can be wrong. A tap takes either back. If a note says about the same,
+it is named there. Dates of the Nepali calendar stay in the text only.
 
 The words are read on the phone itself and the pictures are sent nowhere; the camera is off as soon as you leave it. The web
 page loads what it needs for reading (about 7 MB) from its own address the first time, and then works without internet; the

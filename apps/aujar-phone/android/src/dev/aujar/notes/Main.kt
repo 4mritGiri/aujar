@@ -3,24 +3,31 @@ package dev.aujar.notes
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
+import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.View
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
 import android.webkit.PermissionRequest
@@ -31,6 +38,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.FrameLayout
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -118,6 +126,11 @@ class Main : Activity() {
         }
 
         setContentView(around)
+
+        if (lock.getBoolean(ON, false)) {
+            cover()
+        }
+
         WebView.setWebContentsDebuggingEnabled(applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
         page.loadUrl("https://$HOST/")
 
@@ -158,6 +171,103 @@ class Main : Activity() {
     override fun onResume() {
         super.onResume()
         page.onResume()
+
+        if (door != null && !proving && !refused) {
+            prove()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+
+        // Short enough to look something up in another app.
+        if (left > 0 && !proving && lock.getBoolean(ON, false) && SystemClock.elapsedRealtime() - left > AWAY) {
+            cover()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+
+        if (door == null) {
+            left = SystemClock.elapsedRealtime()
+        }
+    }
+
+    // ---- The lock ------------------------------------------------------------------------------
+
+    private val lock get() = getSharedPreferences("lock", Context.MODE_PRIVATE)
+    private val keyguard get() = getSystemService(KeyguardManager::class.java)
+
+    /** What lies over the notes until the user is known. */
+    private var door: View? = null
+    private var proving = false
+
+    /** Then only the button asks again, else there would be no way out. */
+    private var refused = false
+    private var left = 0L
+
+    /** The page asked to turn the lock on or off: its question and what it wants. */
+    private var lockAsked: Pair<Int, Boolean>? = null
+
+    private fun cover() {
+        // Without a lock on the phone nobody could be let in.
+        if (door != null || keyguard?.isDeviceSecure != true) {
+            return
+        }
+
+        refused = false
+        page.visibility = View.INVISIBLE
+        // Also not to be seen among the last apps.
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+
+        val open = Button(this).apply {
+            setText(R.string.unlock)
+            setOnClickListener { prove() }
+        }
+
+        door = open
+        around.addView(open, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER))
+    }
+
+    private fun uncover() {
+        door?.let { around.removeView(it) }
+        door = null
+        left = 0
+        page.visibility = View.VISIBLE
+    }
+
+    /** Android asks for the finger, the face or the PIN, and says in `onActivityResult` how it went. */
+    @Suppress("DEPRECATION")
+    private fun prove(): Boolean {
+        val ask = keyguard?.createConfirmDeviceCredentialIntent(getString(R.string.app), null) ?: return false
+
+        proving = start(ask, LOCK)
+        return proving
+    }
+
+    private fun proved(yes: Boolean) {
+        val asked = lockAsked
+
+        proving = false
+        refused = !yes
+        lockAsked = null
+
+        if (yes) {
+            uncover()
+        }
+
+        if (asked != null) {
+            val (id, on) = asked
+
+            if (yes) {
+                lock.edit().putBoolean(ON, on).apply()
+                window.setFlags(if (on) WindowManager.LayoutParams.FLAG_SECURE else 0, WindowManager.LayoutParams.FLAG_SECURE)
+            }
+
+            tell(id, if (yes) "yes" else "no")
+        }
     }
 
     @Deprecated("Asked by Android before 13")
@@ -389,6 +499,43 @@ class Main : Activity() {
             }
         }
 
+        @JavascriptInterface
+        fun appLock() = when {
+            keyguard?.isDeviceSecure != true -> ""
+            lock.getBoolean(ON, false) -> "on"
+            else -> "off"
+        }
+
+        /** Only who can open the phone may turn it on or off. */
+        @JavascriptInterface
+        fun setAppLock(id: Int, on: Boolean) = runOnUiThread {
+            lockAsked = id to on
+
+            if (!prove()) {
+                lockAsked = null
+                tell(id, "", "This phone has no PIN and no fingerprint")
+            }
+        }
+
+        /** An icon on the home screen that begins a note, as the one under a long press on the app. */
+        @JavascriptInterface
+        fun pinNew(): Boolean {
+            val shortcuts = getSystemService(ShortcutManager::class.java) ?: return false
+
+            return shortcuts.isRequestPinShortcutSupported
+                && shortcuts.requestPinShortcut(ShortcutInfo.Builder(this@Main, "new").build(), null)
+        }
+
+        /** Hand the words to an app for translating. Whether there is one. */
+        @JavascriptInterface
+        fun translate(text: String): Boolean {
+            val words = Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain").putExtra(Intent.EXTRA_PROCESS_TEXT, text)
+                .putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+
+            return start(Intent(words).setPackage("com.google.android.apps.translate"))
+                || Build.VERSION.SDK_INT >= 29 && start(Intent(Intent.ACTION_TRANSLATE).putExtra(Intent.EXTRA_TEXT, text))
+        }
+
         /** A small tap that the hand feels, if the phone is set to do that. */
         @JavascriptInterface
         fun tick() = runOnUiThread { page.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK) }
@@ -573,6 +720,7 @@ class Main : Activity() {
                     if (now == null) "no" else "yes"
                 }
             }
+            LOCK -> proved(result == RESULT_OK)
             SAVE -> {
                 val bytes = toSave
 
@@ -621,6 +769,10 @@ class Main : Activity() {
         private const val NOTIFY = 4
         private const val SCAN = 5
         private const val PHOTO = 6
+        private const val LOCK = 7
+
+        private const val ON = "on"
+        private const val AWAY = 30_000L
 
         private fun answer(code: Int, mime: String, bytes: ByteArray) = WebResourceResponse(mime,
             if (mime.startsWith("text/")) "utf-8" else null, code, if (code == 200) "OK" else "Not Found",

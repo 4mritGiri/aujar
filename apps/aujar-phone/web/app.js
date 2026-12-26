@@ -3,20 +3,23 @@
 
 import init from './notes.js';
 import * as board from './board.js';
+import {calendar} from './calendar.js';
 import * as data from './data.js';
 import * as doc from './doc.js';
 import * as looks from './looks.js';
 import * as native from './native.js';
 import * as pad from './pad.js';
 import * as remind from './remind.js';
-import {sendOrSave} from './paper.js';
+import {sendOrSave, translate} from './paper.js';
 import {openFile, openFiles} from './reader.js';
 import {scan} from './scan.js';
+import {doubles, wordsOf} from './smart.js';
 import {alone, begin, callAgain, connect, phoneName, pickAgain, signOut} from './start.js';
 import {act, app, bytesOf, changed, dark, forgetStamp, keepFile, noteOf, now, pickFiles, setPrefs, showPicture, sync,
     typeOf, writable} from './store.js';
-import {ask, askFor, button, chip, choose, closeTop, dot, field, folderShape, icon, make, round, say, sheet, titled, when}
-    from './ui.js';
+import {journal, journalOf, meeting, study} from './templates.js';
+import {ask, askFor, button, chip, choose, closeTop, dot, during, field, folderShape, icon, make, round, say, sheet, titled,
+    when} from './ui.js';
 import {Away} from './wifi.js';
 import * as wide from './wide.js';
 
@@ -53,7 +56,8 @@ function show(to) {
     document.body.dataset.view = to.view;
     document.body.style.removeProperty('--tint');
 
-    ({home: showFolder, list: showList, folders: showFolder, note: showNote, settings: showSettings}[to.view] ?? showFolder)(to);
+    ({home: showFolder, list: showList, folders: showFolder, note: showNote, settings: showSettings,
+        calendar: showCalendar}[to.view] ?? showFolder)(to);
     wide.draw(shown);
 }
 
@@ -183,7 +187,7 @@ function create(folder) {
         ['scan', 'Scan paper or a QR code', () => scan({folder})],
         ['file', 'Open a file', () => openFiles(folder)],
         ['folder', 'Folder', () => newFolder(folder)],
-        templates.length > 0 && ['copy', 'From a template', () => titled('Templates', ...templates.map(note =>
+        ['copy', 'From a template', () => titled('Templates', ...ready(folder), ...templates.map(note =>
             ['notes', note.title, () => {
                 const old = noteOf(note.id);
                 const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
@@ -198,6 +202,17 @@ function create(folder) {
 
     if (looks.look() === 'aujar')
         box.querySelector('h2').after(quick(folder, box));
+}
+
+// Those that come with the app.
+function ready(folder) {
+    const today = new Date();
+    const written = app.notes.find(journalOf(today));
+
+    return [['task', 'Meeting', () => app.make({...meeting(today), folder})],
+        ['notes', 'Study notes', () => app.make({...study(today), folder})],
+        ['calendar', written ? 'Journal of today' : 'Daily journal', () => written ? go({view: 'note', id: written})
+            : app.make(journal(today))]];
 }
 
 // A thought that needs no page of its own.
@@ -456,6 +471,50 @@ function showList(to) {
                 app.refresh();
             }
         })) : null);
+}
+
+function showCalendar(to) {
+    main.replaceChildren(make('div', 'top', round('back', 'Back', back), make('h1', 'title grow', 'Calendar')),
+        ...calendar(to, notes => looks.rows(notes, note => row(note, null))), looks.below('', plus(), null) ?? '');
+}
+
+// Notes that say the same: which to keep is up to the user.
+async function showDoubles() {
+    let groups = [];
+    let notes = new Map();
+
+    await during('Comparing your notes\u2026', async () => {
+        const all = JSON.parse(app.notes.list(JSON.stringify({place: 'notes', deep: true, order: 'edited'})));
+
+        // Let the words be seen first.
+        await new Promise(done => setTimeout(done, 60));
+        notes = new Map(all.map(note => [note.id, note]));
+        groups = doubles(all.map(note => [note.id, wordsOf(app.notes.plainText(note.id) ?? '')]));
+    });
+
+    if (!groups.length) {
+        say('No notes say the same');
+        return;
+    }
+
+    const box = sheet('Notes that say the same', groups.map(group => make('div', 'rows-of', group.map(id => {
+        const note = notes.get(id);
+        const line = make('div', 'line', button('grow', [make('b', '', note.title), make('small', 'dim',
+            [note.folder, when(note.updated)].filter(Boolean).join(' \u00b7 '))], () => {
+            box.close();
+            go({view: 'note', id});
+        }), writable() && !note.locked ? round('trash', `Move ${note.title} to the Trash`, () => {
+            if (app.notes.moveTo(id, 'trash', now())) {
+                changed();
+                line.remove();
+                say('Moved to the Trash');
+            }
+        }) : null);
+
+        return line;
+    }))));
+
+    box.classList.add('doubles');
 }
 
 // Why this is not all there could be.
@@ -735,6 +794,7 @@ function noteMenu(id, listed = false) {
         ],
         ['share', 'Share', () => shareNote(id)],
         ['copy', 'Copy as text', () => copyNote(id)],
+        native.canTranslate && note.isText && ['translate', 'Translate', () => translate(app.notes.plainText(id) ?? '')],
         ['save', note.kind === 'Database' ? 'Save as CSV' : note.kind === 'Board' ? 'Save for Excalidraw'
             : 'Save as Markdown', () => saveNote(id)],
         !listed && note.isText && ['file', 'Print or save as PDF', () => {
@@ -1040,7 +1100,14 @@ function showSettings() {
             prefs.places, places => setPrefs({places}).then(again)), String(prefs.places)),
         line('sum', 'Grouping', () => choose('Grouping', [[false, '1,250,000'], [true, '12,50,000']], prefs.lakh,
             lakh => setPrefs({lakh}).then(again)), prefs.lakh ? '12,50,000' : '1,250,000'),
+        native.appLock() ? make('h2', '', 'Privacy') : null,
+        native.appLock() ? line('lock', 'Lock the app', () => native.setAppLock(native.appLock() !== 'on').then(again)
+            .catch(fault => say(fault.message)), native.appLock() === 'on' ? 'On' : 'Off') : null,
+        native.appLock() ? make('p', 'dim', 'Opens with your fingerprint, or the PIN of the phone. Reminders still show the title of a note.') : null,
         make('h2', '', 'Your notes'),
+        line('calendar', 'Calendar', () => go({view: 'calendar'})),
+        line('copy', 'Find duplicates', showDoubles),
+        native.canPin && writable() ? line('plus', 'Quick note on the home screen', () => native.pinNew() || say('The home screen does not allow it')) : null,
         writable() ? line('open', 'Import files', () => importFiles(''), 'Markdown, Office, CSV') : null,
         writable() && app.folder?.writes ? line('cards', 'Add the demo folders', addDemo) : null,
         line('save', 'Save all notes', saveAll, 'Zip'),
@@ -1150,6 +1217,7 @@ wide.begin({create, folderMenu, newFolder, dropped, noteMenu: id => noteMenu(id,
     ['scan', 'Scan paper or a QR code', '', () => scan({folder: shown.folder ?? ''})],
     ['home', 'Home', '', () => go(HOME)],
     ['bell', 'Reminders', '', () => go({view: 'list', place: 'notes', only: 'reminders'})],
+    ['calendar', 'Calendar', '', () => go({view: 'calendar'})],
     ['archive', 'Archive', '', () => go({view: 'list', place: 'archive'})],
     ['trash', 'Trash', '', () => go({view: 'list', place: 'trash'})],
     ['settings', 'Settings', 'Ctrl+,', () => go({view: 'settings'})],

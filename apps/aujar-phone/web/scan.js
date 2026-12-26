@@ -7,12 +7,14 @@ import {showCode} from './code.js';
 import {erase, mend, turnMarks} from './erase.js';
 import {page_of} from './notes.js';
 import {canvasOf, jpegOf, mayLeave, newKey, noteOfFile, photoOf, prepareReading, readWords, readsBeside, sendOrSave,
-    stopReading, today, wholePage, work} from './paper.js';
+    stopReading, today, translate, wholePage, work} from './paper.js';
 import * as native from './native.js';
-import {app, pickFiles, places, writable} from './store.js';
+import {alike, dateOf, kindOf, shopOf, sumOf, wordsOf} from './smart.js';
+import {app, changed, now, pickFiles, places, writable} from './store.js';
 import {ask, button, during, field, icon, make, round, say, sheet, svg, titled} from './ui.js';
 
 const PDF = 'application/pdf';
+const EXPENSES = 'Expenses';
 // Not `image/*`: with that the phone offers its own camera too.
 const PICTURES = 'image/jpeg,image/png,image/webp,image/avif,image/gif';
 const LOOKS = [['clean', 'Clean'], ['photo', 'Original'], ['gray', 'Gray'], ['ink', 'Ink']];
@@ -273,18 +275,39 @@ export function scan({folder = '', done = null} = {}) {
         return words;
     }
 
+    // Each page keeps its place on the screen while others change: a new one under the finger would end the
+    // swipe, and a text would jump to its start.
+    const leaves = new Map();
+
+    function leafOf(page) {
+        const leaf = leaves.get(page) ?? make('div');
+        const has = shown === 'text' ? page.fault ?? page.read : page.small;
+
+        if (!leaves.has(page))
+            leaf.setAttribute('role', 'group');
+        else if (leaf.shows === shown && leaf.has === has)
+            return leaf;
+
+        leaves.set(page, leaf);
+        Object.assign(leaf, {shows: shown, has, className: `one-page ${shown}`});
+        leaf.replaceChildren(shown === 'text' ? make('div', 'sheet-of', textOf(page))
+            : has ?? make('div', 'page-says busy', make('i', 'spinner')));
+        return leaf;
+    }
+
     function draw() {
         const old = row.scrollLeft;
+        const now = pages.map(leafOf);
+        const isSame = now.length === row.children.length && now.every((leaf, at) => leaf === row.children[at]);
 
-        row.replaceChildren(...pages.map((page, at) => {
-            const leaf = make('div', `one-page ${shown}`, shown === 'text' ? make('div', 'sheet-of', textOf(page))
-                : page.small ?? make('div', 'page-says busy', make('i', 'spinner')));
+        now.forEach((leaf, at) => leaf.setAttribute('aria-label', `Page ${at + 1}`));
+        [...leaves.keys()].filter(page => !pages.includes(page)).forEach(page => leaves.delete(page));
 
-            leaf.setAttribute('role', 'group');
-            leaf.setAttribute('aria-label', `Page ${at + 1}`);
-            return leaf;
-        }));
-        row.scrollLeft = old;
+        if (!isSame) {
+            row.replaceChildren(...now);
+            row.scrollLeft = old;
+        }
+
         save.disabled = !pages.length;
         drawCount();
         drawTools();
@@ -307,8 +330,17 @@ export function scan({folder = '', done = null} = {}) {
     function drawTools() {
         const page = here();
         const isReady = Boolean(page?.small);
+        const now = [shown, page?.key, isReady, isFiltering, pages.some(page => page.read?.text)].join();
 
-        tools.replaceChildren(...shown === 'text' ? [tool('copy', 'Copy', copy), tool('share', 'Share', () => shareText())] : [
+        // A button that is pressed right now has to stay.
+        if (tools.dataset.now === now) {
+            drawFilters(page);
+            return;
+        }
+
+        tools.dataset.now = now;
+        tools.replaceChildren(...shown === 'text' ? [tool('copy', 'Copy', copy), tool('share', 'Share', () => shareText()),
+            ...native.canTranslate ? [tool('translate', 'Translate', () => translate(allText()))] : []] : [
             tool('plus', 'Add', add), tool('looks', 'Filter', () => {
                 isFiltering = !isFiltering;
                 drawTools();
@@ -665,6 +697,50 @@ export function scan({folder = '', done = null} = {}) {
         let kind = 'both';
         const name = field({value: nameOfIt(), maxLength: 80, enterKeyHint: 'done'});
         const about = make('p', 'dim');
+        // What it is, by its words, once they are read. A tap on it takes it back.
+        const seen = make('div', 'chips known');
+        const known = {};
+        const understand = async () => {
+            await readAll(() => {});
+
+            const text = allText();
+
+            if (!asked.open || !text)
+                return;
+
+            const kindIs = kindOf(text);
+            const paid = ['Receipt', 'Invoice', 'Bill'].includes(kindIs) && sumOf(text);
+            const row = (name, act) => {
+                const one = button('chip on', name, () => {
+                    const on = one.classList.toggle('on');
+
+                    one.setAttribute('aria-pressed', on);
+                    act(on);
+                });
+
+                one.setAttribute('aria-pressed', true);
+                act(true);
+                return one;
+            };
+            const twin = likeThese(text);
+            const shop = paid && shopOf(text);
+
+            // Not when the user or the paper named it.
+            if (shop && name.value === `Scan ${today()}`)
+                name.value = `${shop} ${kindIs.toLowerCase()}`;
+
+            seen.replaceChildren(...[
+                kindIs && row(`#${kindIs}`, on => known.label = on && kindIs),
+                paid && row(`Add ${paid[1]} ${paid[0].toLocaleString([], {minimumFractionDigits: paid[0] % 1 ? 2 : 0})} to ${EXPENSES}`.replace('  ', ' '), on => known.paid = on
+                    && {shop: shopOf(text), date: dateOf(text) ?? '', sum: paid[0], kind: kindIs}),
+                twin && make('p', 'dim', 'You may have this already: ', button('plain', twin.title, async () => {
+                    if (await mayLeave(() => true)()) {
+                        asked.close();
+                        box.close();
+                        app.go({view: 'note', id: twin.id});
+                    }
+                }))].filter(Boolean));
+        };
         const tell = () => {
             about.textContent = {both: 'The scan as a PDF, and its words under it as text you can change.',
                 pdf: 'Looks like the paper. Its words can be searched and copied.',
@@ -696,16 +772,20 @@ export function scan({folder = '', done = null} = {}) {
                 return;
 
             const text = kind === 'pdf' ? '' : printed(textFor(title));
+            const labels = known.label ? [known.label] : [];
+
+            if (known.paid)
+                addExpense(title, known.paid);
 
             if (bytes) {
                 // First, as the note is shown when it is made.
                 changed = false;
                 box.close();
-                await noteOfFile(`${title}.pdf`, PDF, bytes, folder, text);
+                await noteOfFile(`${title}.pdf`, PDF, bytes, folder, text, labels);
             } else {
                 changed = false;
                 box.close();
-                app.make({kind: 'document', folder, title, text});
+                app.make({kind: 'document', folder, title, text, labels});
                 say('Kept in a new note');
             }
         });
@@ -721,7 +801,7 @@ export function scan({folder = '', done = null} = {}) {
             kind, id => {
                 kind = id;
                 tell();
-            }), about, writable() ? button('big', 'Save in Notes', toNotes) : null,
+            }), about, seen, writable() ? button('big', 'Save in Notes', toNotes) : null,
         button('big soft', 'Share or Save a File', asFile)]);
 
         asked.classList.add('keeping');
@@ -731,10 +811,62 @@ export function scan({folder = '', done = null} = {}) {
         name.setAttribute('aria-label', 'Name');
         name.addEventListener('keydown', event => event.key === 'Enter' && name.blur());
         tell();
+        understand().catch(console.warn);
     }
 
     draw();
     add();
+}
+
+// The note that says the same, if there is one. What is read from paper has mistakes, so it need not be all.
+function likeThese(text) {
+    const words = wordsOf(text);
+    let best = [0.6, null];
+
+    for (const note of JSON.parse(app.notes.list(JSON.stringify({place: 'notes', deep: true, order: 'edited'})))) {
+        const same = alike(words, wordsOf(app.notes.plainText(note.id) ?? ''));
+
+        if (same > best[0])
+            best = [same, note];
+    }
+
+    return best[1];
+}
+
+// A row in the database for them, which is made with the first one.
+function addExpense(title, {shop, date, sum, kind}) {
+    const id = app.notes.find(EXPENSES);
+    const values = [shop || title, date, String(sum), kind, title];
+    const names = ['From', 'Date', 'Amount', 'Kind', 'Scan'];
+    const quoted = cells => cells.map(cell => `"${cell.replaceAll('"', '""')}"`).join();
+
+    try {
+        if (!id) {
+            const made = app.notes.takeFile(`${EXPENSES}.csv`, new TextEncoder().encode(`${quoted(names)}\n${quoted(values)}\n`), '', now());
+            const {fields} = JSON.parse(app.notes.table(made, 0));
+
+            // Also when the first one has no day.
+            for (const [at, kind] of [[1, 'date'], [2, 'number'], [3, 'select']]) {
+                if (fields[at].kind !== kind)
+                    app.notes.actTable(made, JSON.stringify({do: 'kindField', field: fields[at].id, kind}), now());
+            }
+        } else {
+            const {fields} = JSON.parse(app.notes.table(id, 0));
+            const row = app.notes.actTable(id, JSON.stringify({do: 'addRow', view: 0, group: ''}), now());
+
+            // By their names: the user may have moved or renamed some.
+            names.forEach((name, at) => {
+                const field = fields.find(field => field.name === name) ?? (at ? null : fields[0]);
+
+                if (field && values[at])
+                    app.notes.actTable(id, JSON.stringify({do: 'set', row, field: field.id, value: values[at]}), now());
+            });
+        }
+
+        changed();
+    } catch (fault) {
+        say(`Not added to ${EXPENSES}: ${fault.message}`);
+    }
 }
 
 // The sides of a card under each other on white paper, and where each is as parts of it.

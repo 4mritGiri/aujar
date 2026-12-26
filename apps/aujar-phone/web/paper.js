@@ -46,12 +46,16 @@ function helper(file) {
 }
 
 const papers = helper('pdf-work.js');
+// Of its own: what the camera sees does not wait until the last photo is clean.
+const eyes = helper('pdf-work.js');
 const readers = [helper('read-work.js'), helper('read-work.js')];
 // Each of them needs memory and a processor of its own.
 const isTwice = (navigator.hardwareConcurrency ?? 1) >= 4 && (navigator.deviceMemory ?? 4) >= 2;
 
 // Have `pdf-work.js` do something.
 export const work = papers.ask;
+export const see = eyes.ask;
+export const stopSeeing = () => eyes.stop('stopped');
 
 // A row between two lines near the middle of a page, to read what is above and below at the same time. `0` when
 // there is none, and when there are columns: they are read one after the other.
@@ -113,8 +117,9 @@ export async function readWords({dots, wide, high}) {
     return {...await work('text', read.map(([latin]) => latin), read.map(([, other]) => other), wide), wide, high};
 }
 
-// What reads is large: loaded before there is a page, it does not keep anyone waiting.
-export const prepareReading = () => readers.slice(0, isTwice ? 2 : 1).forEach(({ask}) => ask(null).catch(() => {}));
+// What reads is large: loaded before there is a page, it does not keep anyone waiting. A phone with little
+// memory needs it for the camera.
+export const prepareReading = () => (navigator.deviceMemory ?? 4) >= 4 && readers[0].ask(null).catch(() => {});
 
 // Enough processors to read while the camera is on.
 export const readsBeside = isTwice && navigator.hardwareConcurrency >= 8;
@@ -204,7 +209,7 @@ export const mayLeave = changed => () => !changed() || ask('Leave without saving
 export const NO_NOTE = 'Your notes cannot be changed here';
 
 // A file in a new note of its own.
-export async function noteOfFile(name, mime, bytes, folder = '', more = '') {
+export async function noteOfFile(name, mime, bytes, folder = '', more = '', labels = []) {
     if (!writable()) {
         say(NO_NOTE);
         return false;
@@ -218,9 +223,18 @@ export async function noteOfFile(name, mime, bytes, folder = '', more = '') {
     // Nothing in the name may end the link.
     const words = name.replace(/[[\]\n]/g, ' ');
 
-    app.make({kind: 'document', folder, title: name.replace(/\.\w+$/, ''), text: [`[${words}](${path})`, more].filter(Boolean).join('\n\n')});
+    app.make({kind: 'document', folder, labels, title: name.replace(/\.\w+$/, ''), text: [`[${words}](${path})`, more].filter(Boolean).join('\n\n')});
     say('Kept in a new note');
     return true;
+}
+
+// Another app does it: what it gets leaves this one, so it is asked.
+export async function translate(text) {
+    if (!text.trim())
+        say('There are no words to translate');
+    else if (await ask('Translate in another app?', 'The text is handed to the app for translating on this phone, '
+        + 'for example Google Translate. It may send it to its maker.', 'Translate') && !native.translate(text.slice(0, 50_000)))
+        say('This phone has no app for translating');
 }
 
 export const sendOrSave = (name, mime, bytes) => titled(name,

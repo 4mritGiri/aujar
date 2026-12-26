@@ -3,7 +3,7 @@
 
 import {understand} from './code.js';
 import * as native from './native.js';
-import {wholePage, work} from './paper.js';
+import {see, stopSeeing, wholePage} from './paper.js';
 import {SHARP, steady} from './steady.js';
 import {app, setPrefs} from './store.js';
 import {button, chip, make, round, svg, icon} from './ui.js';
@@ -15,8 +15,9 @@ const FINE = 960;
 // Looks for codes beside the paper, not at every look.
 const CODES_EACH = 450;
 const DARK = 42;
-// More alike than that: the same page. Another one has to be there this long.
-const SAME = 0.45;
+// More alike than that: the same page. Measured on pages of books: blurred and with a shaking outline the
+// same one is mostly over 0.35, others are under 0.25. Another one has to be there this long.
+const SAME = 0.28;
 const OTHER = 400;
 const GONE = 120;
 // Not sharp after so long: the camera is told where the paper is.
@@ -254,6 +255,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         ? button('', 'Type it', () => type(box)) : last))], {closed() {
         document.removeEventListener('visibilitychange', away);
         stop();
+        stopSeeing();
         closed?.(count);
     }});
 
@@ -475,7 +477,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
                 lens.style.setProperty('--shape', video.videoWidth / video.videoHeight);
 
                 if (mode !== 'code') {
-                    const [bright, corners, shade] = await work('look', ...grab(SMALL));
+                    const [bright, corners, shade] = await see('look', ...grab(SMALL));
 
                     if (stream === mine && mode !== 'code' && !busy)
                         judge(bright, corners.length ? pairs(corners) : null);
@@ -485,7 +487,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
 
                 if (found && (mode === 'code' || now - codes > CODES_EACH)) {
                     codes = now;
-                    read(await work('code', ...grab(FINE)), mine);
+                    read(await see('code', ...grab(FINE)), mine);
                 }
 
                 // It can rest a little: the phone stays cool.
@@ -502,7 +504,14 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
     function isOther() {
         const now = pen.getImageData(0, 0, glass.width, glass.height);
 
-        return !before || sameness(paper ? before.page : before.all, printOf(now, paper ?? ALL)) < SAME;
+        if (!before)
+            return true;
+
+        const print = printOf(now, paper ?? ALL);
+
+        // The outline can be another one on the same page: then the last photo is the same there too.
+        return sameness(paper ? before.page : before.all, print) < SAME
+            && (!paper || sameness(printOf(before.view, paper), print) < SAME);
     }
 
     function lighten([wide, high, share, ...dots]) {
@@ -698,7 +707,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
             count += 1;
             fresh = false;
             changed = 0;
-            before = view && {page: printOf(view, four), all: printOf(view, ALL)};
+            before = view && {view, page: printOf(view, four), all: printOf(view, ALL)};
             drawLast(now, four);
             taken(photo ?? now, corners, mode);
 

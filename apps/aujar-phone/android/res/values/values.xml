@@ -2,6 +2,7 @@
 <resources>
     <string name="app">Aujar Notes</string>
     <string name="new_note">New note</string>
+    <string name="unlock">Unlock</string>
     <string name="reminders">Reminders</string>
     <color name="back">#f6f7fa</color>
     <color name="icon_back">#101215</color>

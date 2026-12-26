@@ -80,6 +80,8 @@ const ICONS = {
     erase: 'M9 19l-5-5L14 4l6 6-9 9zM9 19h11',
     scan: 'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M7 9h10v6H7z',
     ring: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16',
+    translate: 'M4 6h10M9 4v2M12 6c-1 4-4 7-8 9M6 9c1 3 4 5 7 6M12 20l4-10 4 10M13.500 17h5',
+    coins: 'M6 4h12v16l-2-1.500-2 1.500-2-1.500-2 1.500-2-1.500-2 1.500zM9 9h6M9 13h6',
     calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
     all: 'M5 4h14v4H5zM5 10h14v4H5zM5 16h14v4H5z',
 };
