@@ -507,7 +507,7 @@ An iPhone, and the web page on any phone, cannot do this: browsers let no page t
 phone over it:
 
 - **Paper**: when the paper is held still, the photo is taken by itself; *Auto* turns that off, and the round button takes one
-  at any time. The same page is not taken twice by itself. Take page after page, then *Done*. Pictures you have already can be chosen too
+  at any time. It waits until the writing is sharp, and says so when a photo is not. The same page is not taken twice by itself. Take page after page, then *Done*. Pictures you have already can be chosen too
 - **Card**: the front and the back of an ID card come on one page, in their real size
 - **QR code**: a link, a Wi-Fi network, a contact and other codes are read and shown first; nothing is opened by itself
 - **Shadows**: that of your hand or the phone is taken off the paper while you look, and the photo is saved without it

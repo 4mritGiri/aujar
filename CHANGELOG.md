@@ -37,7 +37,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   paper for a database and dotted paper for a board, in the color of the note, with a pin when it is pinned. They lie close
   together, and the title is beside the buttons, so more notes are in sight.
 - **Notes on the phone: a camera of its own for scans.** It shows the edges and corners of the paper live, takes the photo by
-  itself when the paper is held still, puts both sides of an ID card on one page, and reads QR codes: links, Wi-Fi, contacts.
+  itself when the paper is held still and the writing is sharp, puts both sides of an ID card on one page, and reads QR codes: links, Wi-Fi, contacts.
 - **Notes on the web, on a computer.** In a wide window the page has a sidebar with the folders, a command palette (Ctrl+K),
   shortcuts, menus at the mouse, and notes and files to drag. The demo folders can be added there and on the phone.
   Two tabs no longer write over each other's notes.

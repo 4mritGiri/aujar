@@ -19,6 +19,11 @@ const DARK = 42;
 const SAME = 0.45;
 const OTHER = 400;
 const GONE = 120;
+// So sharp it has to be to be taken by itself, unless it does not get better for so long.
+const SHARP = 0.25;
+const PATIENCE = 3500;
+// The same for paper without any writing to see: it is empty, or very blurred.
+const BLANK = 1500;
 const ALL = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
 const CAMERA = {ideal: 1920};
@@ -84,6 +89,51 @@ function sameness(one, two) {
     return one.reduce((sum, cell, at) => sum + cell * two[at], 0) / (long(one) * long(two) || 1);
 }
 
+// How sharp the writing on the paper is: the largest step from dot to dot beside the whole way from light to
+// dark, in three places of it. About 0.4 and more is sharp, under 0.2 is not. `null` when nothing is written there.
+// `by` is how many dots of the source one of the camera's is.
+const PATCH = 224;
+const patch = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+
+function sharpness(source, wide, high, four, by = 1) {
+    const [a, b, c, d] = four;
+    const size = PATCH * by;
+    let [sum, many] = [0, 0];
+
+    Object.assign(patch.canvas, {width: PATCH, height: PATCH});
+
+    for (const [u, v] of [[0.35, 0.25], [0.42, 0.5], [0.35, 0.72]]) {
+        const at = side => (a[side] * (1 - u) + b[side] * u) * (1 - v) + (d[side] * (1 - u) + c[side] * u) * v;
+
+        patch.drawImage(source, Math.max(0, Math.min(wide - size, at(0) * wide - size / 2)),
+            Math.max(0, Math.min(high - size, at(1) * high - size / 2)), size, size, 0, 0, PATCH, PATCH);
+
+        const {data} = patch.getImageData(0, 0, PATCH, PATCH);
+
+        for (let y = 1; y < PATCH; y += 3) {
+            for (let x = 0; x + 16 < PATCH; x += 6) {
+                let [least, most, step, last] = [255, 0, 0, -1];
+
+                for (let on = x; on <= x + 16; on += 1) {
+                    const value = data[(y * PATCH + on) * 4 + 1];
+
+                    least = Math.min(least, value);
+                    most = Math.max(most, value);
+                    step = last < 0 ? 0 : Math.max(step, Math.abs(value - last));
+                    last = value;
+                }
+
+                if (most - least > 24) {
+                    sum += step / (most - least);
+                    many += 1;
+                }
+            }
+        }
+    }
+
+    return many < 40 ? null : sum / many;
+}
+
 // What the button for a code says.
 function nameOf(words) {
     const {title, text} = understand(words);
@@ -127,6 +177,9 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
     let fresh = true;
     let before = null;
     let changed = 0;
+    // How sharp it was lately, and whether the last photo was not.
+    let sharps = [];
+    let blurred = false;
     let code = null;
     let zoom = null;
 
@@ -388,6 +441,25 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         sun.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(dots), wide, high), 0, 0);
     }
 
+    // Sharp enough, and no longer changing.
+    function getsSharp(now) {
+        const sharp = sharpness(video, video.videoWidth, video.videoHeight, paper);
+
+        if (now - since > STILL + (sharp === null ? BLANK : PATIENCE))
+            return true;
+
+        if (sharp === null) {
+            sharps = [];
+            return false;
+        }
+
+        sharps = [...sharps.filter(({at}) => now - at < 500), {at: now, sharp}];
+
+        const all = sharps.map(one => one.sharp);
+
+        return all.length > 2 && sharp >= SHARP && Math.min(...all) > Math.max(...all) * 0.85;
+    }
+
     function judge(bright, four) {
         const now = performance.now();
         const old = paper;
@@ -412,7 +484,10 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         const ready = paper && !small && fresh && bright >= DARK;
         const share = app.prefs.autoShot && ready ? Math.min(1, (now - since) / STILL) : 0;
 
-        shutter.style.setProperty('--share', share);
+        // The camera may still be looking for the right distance.
+        const isSharp = share > 0.35 && getsSharp(now);
+
+        shutter.style.setProperty('--share', isSharp ? share : Math.min(share, 0.9));
         shape.classList.toggle('ready', Boolean(ready));
 
         if (bright < DARK)
@@ -422,11 +497,13 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         else if (small)
             tell('Closer');
         else if (!fresh)
-            tell(mode === 'card' ? about?.(mode) ?? '' : 'Taken. Show the next page');
+            tell(mode === 'card' ? about?.(mode) ?? '' : blurred ? 'Not sharp. Tap to take it again' : 'Taken. Show the next page');
+        else if (share === 1 && !isSharp)
+            tell('Getting sharp');
         else
             tell(app.prefs.autoShot ? 'Hold still' : 'Tap to take it');
 
-        if (share === 1)
+        if (share === 1 && isSharp)
             shoot();
     }
 
@@ -524,10 +601,27 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
             Object.assign(now, {width: video.videoWidth, height: video.videoHeight});
             now.getContext('2d').drawImage(video, 0, 0);
 
-            const photo = await photograph();
+            let photo = await photograph();
 
             if (!box.open)
                 return;
+
+            const live = four && sharpness(now, now.width, now.height, four);
+
+            blurred = live !== null && live < SHARP * 0.8;
+
+            // Taking the photo can move the lens or the hand: then what was seen is better.
+            if (photo && live) {
+                const picture = await createImageBitmap(photo);
+                const took = sharpness(picture, picture.width, picture.height, four, picture.width / now.width);
+
+                picture.close();
+
+                if (took !== null && took < live * 0.8 && Math.min(now.width, now.height) >= 1000)
+                    photo = null;
+                else if (took !== null)
+                    blurred = took < SHARP * 0.8;
+            }
 
             count += 1;
             fresh = false;

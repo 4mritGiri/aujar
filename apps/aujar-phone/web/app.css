@@ -306,7 +306,7 @@ body:has(.add) #says { bottom: calc(148px + env(safe-area-inset-bottom)); }
 #says button { color: #9cc4ff; font-weight: 600; }
 
 /* Files and scans */
-dialog.paper { padding: 0; background: var(--back); gap: 0; overflow: hidden; }
+dialog.paper { touch-action: auto; padding: 0; background: var(--back); gap: 0; overflow: hidden; }
 dialog.paper[open] { gap: 0; }
 dialog.paper > .top { position: static; margin: 0; flex: none; padding: max(10px, env(safe-area-inset-top)) 10px 8px; }
 .paper .title { font-size: 18px; margin: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -339,7 +339,7 @@ dialog.scan > .top { padding-inline: 8px 14px; } dialog.scan .top .grow { displa
 @media (prefers-color-scheme: dark) { .segments [aria-checked=true] { background: color-mix(in srgb, var(--ink) 24%, var(--back)); } }
 .save { padding: 7px 16px; border-radius: 17px; background: var(--accent); color: var(--onacc); font-weight: 600; font-size: 15px; }
 .scan-pages { flex: 1; min-height: 0; display: flex; overflow: auto hidden; scroll-snap-type: x mandatory; scrollbar-width: none; background: color-mix(in srgb, var(--ink) 4%, var(--back)); }
-.one-page { flex: 0 0 100%; min-width: 0; scroll-snap-align: center; scroll-snap-stop: always; display: grid; place-items: center; padding: 22px 26px; container-type: size; }
+.one-page { touch-action: auto; flex: 0 0 100%; min-width: 0; scroll-snap-align: center; scroll-snap-stop: always; display: grid; place-items: center; padding: 22px 26px; container-type: size; }
 .one-page > canvas { max-width: 100cqw; max-height: 100cqh; border-radius: 4px; background: #fff; box-shadow: 0 1px 2px #0002, 0 10px 34px #00000026; animation: shown .25s ease-out; }
 @keyframes shown { from { opacity: 0; transform: scale(.98); } }
 .one-page.text { padding: 0; } .sheet-of { width: 100%; height: 100%; overflow-y: auto; }
@@ -384,8 +384,8 @@ dialog.camera > .top { gap: 10px; background: none; backdrop-filter: none; paddi
 .lens { isolation: isolate; } .sun { position: absolute; inset: 0; width: 100%; height: 100%; mix-blend-mode: color-dodge; opacity: 0; transition: opacity .25s; }
 .lens.on.shaded .sun { opacity: 1; }
 .camera .clear { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); margin: 0; display: flex; align-items: center; gap: 6px; padding: 5px 13px 5px 9px; border-radius: 15px;
-    background: #000000a6; color: #ffd60a; font-size: 13px; font-weight: 500; white-space: nowrap; opacity: 0; transition: opacity .3s .15s; pointer-events: none; }
-.camera .clear svg { width: 17px; height: 17px; } .finder.shaded .clear { opacity: 1; } .without .clear { display: none; }
+    background: #000000a6; color: #ffd60a; font-size: 13px; font-weight: 500; white-space: nowrap; opacity: 0; visibility: hidden; transition: opacity .3s .15s; pointer-events: none; }
+.camera .clear svg { width: 17px; height: 17px; } .finder.shaded .clear { opacity: 1; visibility: visible; } .without .clear { display: none; }
 .lens svg { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .2s; } .lens.on svg { opacity: 1; }
 .lens polygon { fill: #ffffff1f; stroke: #ffffffd9; stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; transition: fill .2s, stroke .2s; }
 .lens polygon.ready { fill: #ffd60a33; stroke: #ffd60a; }
