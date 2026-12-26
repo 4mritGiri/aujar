@@ -21,7 +21,7 @@ const OTHER = 400;
 const GONE = 120;
 // So sharp it has to be to be taken by itself, unless it does not get better for so long.
 const SHARP = 0.25;
-const PATIENCE = 3500;
+const PATIENCE = 6000;
 // The same for paper without any writing to see: it is empty, or very blurred.
 const BLANK = 1500;
 const ALL = [[0, 0], [1, 0], [1, 1], [0, 1]];

@@ -26,6 +26,15 @@ const SHADOW_LEAST: f32 = 0.04;
 const SHADOW_MOST: f32 = 0.9;
 /// What a shape is worth that has no sharp side.
 const SOFT: f32 = 0.35;
+/// How bright paper is while it is cleaned, before the last step makes it white.
+const PAPER: f32 = 235.0;
+/// So much darker than the paper writing becomes, and at most so many times darker than it was.
+const DEEP: f32 = 130.0;
+const DEEPER: f32 = 5.0;
+/// Writing is at least so dark, and so many times darker than the grain of the paper.
+const WRITTEN: f32 = 12.0;
+const GRAIN: f32 = 4.0;
+const BROAD: f32 = 2.2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
@@ -848,12 +857,12 @@ pub fn clean(page: &mut Picture, look: Look) {
 
     let cell = (page.wide.max(page.high) / 64).max(8);
     let (across, down) = (page.wide.div_ceil(cell), page.high.div_ceil(cell));
-    let mut light = paper_light(page, cell, across, down);
+    let light = paper_light(page, cell, across, down);
+
+    divide(page, cell, &light, PAPER, 0.0);
 
     // Where a shadow ends the light changes inside of a cell too: what is left goes the second time.
     if (SHADOW_LEAST..SHADOW_MOST).contains(&shadow(&light, across, |_| true).0) {
-        divide(page, cell, &light, 235.0, 0.0);
-
         let fine = (cell / 2).max(6);
         let (across, down) = (page.wide.div_ceil(fine), page.high.div_ceil(fine));
         // Only a little darker: what is darker than that now is a picture and no shadow.
@@ -866,13 +875,18 @@ pub fn clean(page: &mut Picture, look: Look) {
             page,
             fine,
             &step(left, across, down, Near::Middle),
-            235.0,
+            PAPER,
             0.0,
         );
-        light = vec![[235.0; 3]; light.len()];
     }
 
-    divide(page, cell, &light, 255.0 / (WHITE - BLACK), LESS);
+    deepen(page, cell);
+
+    for dot in page.dots.as_chunks_mut::<4>().0 {
+        for value in &mut dot[..3] {
+            *value = (f32::from(*value) * (255.0 / PAPER / (WHITE - BLACK)) - LESS) as u8;
+        }
+    }
 
     if look != Look::Clean {
         for dot in page.dots.as_chunks_mut::<4>().0 {
@@ -887,20 +901,135 @@ pub fn clean(page: &mut Picture, look: Look) {
     }
 }
 
+/// What a cell has on it.
+#[derive(Clone, Copy)]
+enum On {
+    Paper,
+    Picture,
+    /// How much darker than the paper, and how much of that is only grain.
+    Writing(f32, f32),
+}
+
+/// Writing that much light or a soft photo made pale becomes dark, as it is elsewhere on the page. Only
+/// where nearly all is paper: a gray picture stays gray.
+fn deepen(page: &mut Picture, cell: usize) {
+    let (across, down) = (page.wide.div_ceil(cell), page.high.div_ceil(cell));
+    let cells: Vec<On> = (0..across * down)
+        .map(|at| what_is_on(page, cell, at % across, at / across))
+        .collect();
+    // How many times darker, and from where on. The darkest writing near says how pale it is here: a thin
+    // line beside a word is no other light.
+    let by = (0..cells.len())
+        .map(|at| {
+            let near = around(at, across, down).try_fold((0.0_f32, 0.0_f32), |most, near| {
+                match cells[near] {
+                    On::Paper => Some(most),
+                    On::Picture => None,
+                    On::Writing(deep, grain) => Some((most.0.max(deep), most.1.max(grain))),
+                }
+            });
+
+            match near {
+                Some((deep, grain)) if deep > 0.0 => [(DEEP / deep).clamp(1.0, DEEPER), grain, 0.0],
+                _ => [1.0, WRITTEN, 0.0],
+            }
+        })
+        .collect();
+    let by = step(by, across, down, Near::Middle);
+
+    for (y, row) in page.dots.chunks_exact_mut(page.wide * 4).enumerate() {
+        let (top, under, part_y) = place(y, cell, down);
+
+        for (x, dot) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let dark = PAPER - luma(dot) as f32;
+
+            // Most of a page is paper.
+            if dark < WRITTEN / 3.0 {
+                continue;
+            }
+
+            let (left, right, part_x) = place(x, cell, across);
+            let [more, grain] = std::array::from_fn(|which| {
+                let along = |row: usize| {
+                    let (from, to) = (
+                        by[row * across + left][which],
+                        by[row * across + right][which],
+                    );
+
+                    from + (to - from) * part_x
+                };
+
+                along(top) * (1.0 - part_y) + along(under) * part_y
+            });
+            // The grain of the paper stays as pale as it is.
+            let sure = ((dark / grain - 0.4) / 0.6).clamp(0.0, 1.0);
+            let more = 1.0 + (more - 1.0) * sure;
+
+            for value in &mut dot[..3] {
+                *value = (PAPER - (PAPER - f32::from(*value)) * more) as u8;
+            }
+        }
+    }
+}
+
+fn what_is_on(page: &Picture, cell: usize, column: usize, row: usize) -> On {
+    let mut many = [0_u32; 256];
+    let mut all = 0;
+
+    for y in (row * cell..((row + 1) * cell).min(page.high)).step_by(2) {
+        for x in (column * cell..((column + 1) * cell).min(page.wide)).step_by(2) {
+            let at = (y * page.wide + x) * 4;
+
+            many[luma(&page.dots[at..at + 4]) as usize] += 1;
+            all += 1;
+        }
+    }
+
+    // As dark as the darkest `share` of it.
+    let darkest = |share: u32| {
+        let mut left = all * share / 100;
+
+        for (at, n) in many.iter().enumerate() {
+            if *n > left {
+                return (PAPER - at as f32).max(0.0);
+            }
+
+            left -= n;
+        }
+
+        0.0
+    };
+    let (deep, half) = (darkest(3), darkest(45));
+    // Writing leaves most of the paper free. What is left of a shadow's edge is broad and soft.
+    let grain = (half * GRAIN).max(darkest(22) * BROAD).max(WRITTEN);
+
+    if deep < grain.min(WRITTEN * 3.0) {
+        On::Paper
+    } else if half > deep * 0.5 {
+        On::Picture
+    } else if deep < grain {
+        On::Paper
+    } else {
+        On::Writing(deep, grain)
+    }
+}
+
+/// Between which two cells of `many` a dot lies, and how far on the way to the second.
+fn place(at: usize, cell: usize, many: usize) -> (usize, usize, f32) {
+    let at = ((at as f32 + 0.5) / cell as f32 - 0.5).clamp(0.0, (many - 1) as f32);
+    let low = at as usize;
+
+    (low, (low + 1).min(many - 1), at - low as f32)
+}
+
 /// Each dot by the light there, which is known for the middle of each cell. Paper becomes `white`, and
 /// then all is darker by `less`.
 fn divide(page: &mut Picture, cell: usize, light: &[[f32; 3]], white: f32, less: f32) {
     let (across, down) = (page.wide.div_ceil(cell), page.high.div_ceil(cell));
-    let place = |at: usize, many: usize| {
-        let at = ((at as f32 + 0.5) / cell as f32 - 0.5).clamp(0.0, (many - 1) as f32);
-        let low = at as usize;
-
-        (low, (low + 1).min(many - 1), at - low as f32)
-    };
-    let columns: Vec<_> = (0..page.wide).map(|x| place(x, across)).collect();
+    let columns: Vec<_> = (0..page.wide).map(|x| place(x, cell, across)).collect();
 
     for (y, row) in page.dots.chunks_exact_mut(page.wide * 4).enumerate() {
-        let (top, under, part_y) = place(y, down);
+        let (top, under, part_y) = place(y, cell, down);
         // How much brighter it has to be along this row, once for all of its dots.
         let along: Vec<[f32; 3]> = (0..across)
             .map(|x| {
@@ -1297,6 +1426,43 @@ mod tests {
         let gray = bare.iter().filter(|value| **value < 225).count();
 
         assert!(gray * 100 < bare.len() * 3, "{gray} of {}", bare.len());
+    }
+
+    #[test]
+    fn pale_writing_becomes_dark_and_a_gray_picture_stays() {
+        // -- Setup & Fixtures
+        let (wide, high) = (640, 640);
+        let mut page = Picture {
+            wide,
+            high,
+            dots: vec![250; wide * high * 4],
+        };
+
+        for y in 0..high {
+            for x in 0..wide {
+                // Lines of writing, dark on the left and pale on the right; below a gray picture.
+                let value = if y >= 400 {
+                    if (205..440).contains(&x) { 190 } else { 250 }
+                } else if y % 20 < 2 && x % 12 < 4 {
+                    if x < 320 { 40 } else { 228 }
+                } else {
+                    250
+                };
+
+                page.dots[(y * wide + x) * 4..][..3].fill(value);
+            }
+        }
+
+        // -- Exec
+        clean(&mut page, Look::Clean);
+
+        // -- Check
+        let at = |x: usize, y: usize| page.dots[(y * wide + x) * 4];
+
+        assert!(at(98, 201) < 40, "{}", at(98, 201));
+        assert!(at(578, 201) < 150, "{}", at(578, 201));
+        assert!(at(578, 210) > 245, "{}", at(578, 210));
+        assert!((207..438).all(|x| at(x, 520) > 140), "{}", at(210, 520));
     }
 
     #[test]

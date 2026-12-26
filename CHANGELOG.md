@@ -32,7 +32,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   on the phone, in English and Nepali, to copy, change and search; the words in the PDF can be searched too. The scanner has a
   new, calmer design: pages side by side, filters with a preview, a magnifying glass for the corners, and a name
   taken from the paper. The shadow of the phone on the page is not taken for its edge: it goes
-  away while you look through the camera, and in the scan.
+  away while you look through the camera, and in the scan. Writing that strong light made pale becomes dark again.
 - **Notes on the phone: cards are sheets of paper.** An index card for a document, a notebook page for Markdown, squared
   paper for a database and dotted paper for a board, in the color of the note, with a pin when it is pinned. They lie close
   together, and the title is beside the buttons, so more notes are in sight.
