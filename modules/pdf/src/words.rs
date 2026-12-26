@@ -12,6 +12,9 @@ const CELL: f32 = 1.6;
 /// Larger than the rest by this much: a heading, and the title.
 const HEADING: f32 = 1.2;
 const TITLE: f32 = 1.55;
+/// A row of cells is read well when it is as sure as that, and a table has so many of its cells.
+const CELLS_SURE: f32 = 0.72;
+const CELLS_THERE: f32 = 0.6;
 /// What the reading makes of the dot before a list item.
 const DOTS: &str = "\u{2022}\u{25cf}\u{25aa}\u{25e6}\u{b7}*-\u{2013}\u{2014}\u{a2}\u{ae}\u{a9}\u{b0}\u{ab}\u{bb}+\u{2666}\u{bf}\u{a4}";
 
@@ -96,9 +99,28 @@ impl Spot {
     }
 }
 
+/// Strokes of a formula look like some letter of Devanagari too. A page that has such words has one
+/// that is long and sure.
+fn has_devanagari(words: &[Word]) -> bool {
+    words.iter().any(|word| {
+        word.sure >= 0.8
+            && word
+                .text
+                .chars()
+                .filter(|c| is_devanagari(&c.to_string()))
+                .count()
+                > 2
+    })
+}
+
 /// Put both readings together, word by word. Either may be empty.
-pub fn merge(latin: Vec<Word>, devanagari: Vec<Word>) -> Vec<Word> {
-    if devanagari.is_empty() {
+pub fn merge(mut latin: Vec<Word>, mut devanagari: Vec<Word>) -> Vec<Word> {
+    // A picture or a line on the page is a word without letters.
+    for words in [&mut latin, &mut devanagari] {
+        words.retain(|word| !word.text.trim().is_empty());
+    }
+
+    if !has_devanagari(&devanagari) {
         return latin;
     }
 
@@ -163,22 +185,35 @@ pub fn merge(latin: Vec<Word>, devanagari: Vec<Word>) -> Vec<Word> {
     let mut out = Vec::new();
 
     for (at, spot) in spots.into_iter().enumerate() {
+        let beside = |to: usize| {
+            (line_of.get(to) == Some(&line_of[at]))
+                .then(|| known[to])
+                .flatten()
+        };
+        // A short word among Devanagari is that too, when both are nearly as sure.
+        let mut near = [
+            (0..at).rev().find_map(&beside),
+            (at + 1..known.len()).find_map(&beside),
+        ]
+        .into_iter()
+        .flatten()
+        .peekable();
+        let is_among = near.peek().is_some()
+            && near.all(|is_devanagari| is_devanagari)
+            && spot.latin.iter().all(|word| word.text.chars().count() < 4)
+            && spot.devanagari.iter().any(|word| is_devanagari(&word.text))
+            && sureness(spot.devanagari.iter()) > sureness(spot.latin.iter()) - 0.3;
         // Digits are as the words beside them.
-        let is_devanagari = known[at].unwrap_or_else(|| {
-            let beside = |to: usize| {
-                (line_of.get(to) == Some(&line_of[at]))
-                    .then(|| known[to])
-                    .flatten()
-            };
-
-            (1..known.len())
-                .find_map(|by| {
-                    at.checked_sub(by)
-                        .and_then(beside)
-                        .or_else(|| beside(at + by))
-                })
-                .unwrap_or(false)
-        });
+        let is_devanagari = is_among
+            || known[at].unwrap_or_else(|| {
+                (1..known.len())
+                    .find_map(|by| {
+                        at.checked_sub(by)
+                            .and_then(beside)
+                            .or_else(|| beside(at + by))
+                    })
+                    .unwrap_or(false)
+            });
         let words = if is_devanagari {
             spot.devanagari
         } else {
@@ -237,6 +272,28 @@ impl Piece {
 
     fn middle(&self) -> f32 {
         f32::midpoint(self.at[1], self.at[3])
+    }
+
+    /// How many letters and digits its longest word has.
+    fn longest(&self) -> usize {
+        self.words
+            .iter()
+            .map(|word| word.text.chars().filter(|c| c.is_alphanumeric()).count())
+            .max()
+            .unwrap_or_default()
+    }
+
+    /// What is left of a formula or of a drawing: strokes, and letters that are not sure.
+    fn is_scrap(&self) -> bool {
+        let long = self.longest();
+
+        long < 4 && sureness(self.words.iter()) < 0.65
+            || long < 2
+                && self
+                    .words
+                    .iter()
+                    .any(|word| word.text.chars().any(|c| !c.is_alphanumeric()))
+            || long == 0
     }
 }
 
@@ -389,8 +446,20 @@ fn tables_of(pieces: &[Piece]) -> Vec<Table> {
         let cells: usize = run.iter().map(Vec::len).sum();
         let columns = columns_of(run, pieces);
 
-        // Two columns of running text have more words beside each other.
-        if run.len() > 1 && columns.len() > 1 && words <= cells * 4 {
+        // Two columns of running text have more words beside each other, and the numbers of a formula
+        // stand here and there.
+        if run.len() > 1
+            && columns.len() > 1
+            && words <= cells * 4
+            && cells as f32 >= CELLS_THERE * (run.len() * columns.len()) as f32
+            && run
+                .iter()
+                .flatten()
+                .all(|&at| !pieces[at].is_scrap() && !pieces[at].text().ends_with('='))
+            && sureness(run.iter().flatten().flat_map(|&at| &pieces[at].words)) >= CELLS_SURE
+            // Words or numbers, and not only the letters of a formula.
+            && run.iter().flatten().filter(|&&at| pieces[at].longest() > 2).count() * 2 >= cells
+        {
             let mut rows = run.to_vec();
 
             for row in &mut rows {
@@ -467,6 +536,7 @@ struct Part {
     text: String,
     lines: usize,
     size: f32,
+    sure: f32,
 }
 
 impl Part {
@@ -476,8 +546,13 @@ impl Part {
             && self.lines <= 2
             && words <= 12
             && self.size >= HEADING * body
+            && self.sure >= CELLS_SURE
+            && !self.text.contains(['=', '|', '\\'])
             && !self.text.ends_with(['.', ',', '\u{964}'])
-            && self.text.chars().any(char::is_alphabetic);
+            && self
+                .text
+                .split_whitespace()
+                .any(|word| word.chars().filter(|c| c.is_alphabetic()).count() > 2);
 
         if is_heading {
             let mark = if self.size >= TITLE * body { "#" } else { "##" };
@@ -503,7 +578,13 @@ pub fn text_of(words: &[Word], wide: f32) -> String {
         word.text = word.text.replace('$', "\\$").replace('`', "\\`");
     }
 
-    let pieces = pieces_of(&words);
+    let mut pieces = pieces_of(&words);
+
+    pieces.retain(|piece| {
+        !piece.is_scrap()
+            || piece.words.iter().any(|word| is_dot(&word.text)) && piece.words.len() > 1
+    });
+
     let tables = tables_of(&pieces);
     let table_of = |at: usize| {
         tables
@@ -606,6 +687,7 @@ pub fn text_of(words: &[Word], wide: f32) -> String {
                     text,
                     lines: 1,
                     size: piece.size,
+                    sure: sureness(piece.words.iter()),
                 });
             }
         }
@@ -789,6 +871,56 @@ mod tests {
             text.starts_with("Sita Rai\nWard 5, Lalitpur\n\nA line"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_formula_is_no_table_and_no_heading() {
+        let mut words = page(&[
+            (
+                "The cofactor of the element is the number that is found here",
+                100.0,
+                100.0,
+                28.0,
+            ),
+            ("A = minor of the element", 100.0, 190.0, 40.0),
+        ]);
+
+        // What is read of two determinants beside each other.
+        for (base, text) in [
+            (260.0, "a,   ay,   |   2"),
+            (300.0, "a,   |   4"),
+            (340.0, "::   i)"),
+        ] {
+            words.extend(line(text, (140.0, base), 28.0, 0.55));
+        }
+
+        let text = read(&words);
+
+        assert!(!text.contains("---") && !text.contains('#'), "{text}");
+        assert!(text.contains("A = minor of the element"), "{text}");
+        assert!(!text.contains("::"), "{text}");
+    }
+
+    #[test]
+    fn strokes_are_no_devanagari() {
+        let latin = line("The minor of a, is", (100.0, 100.0), 28.0, 0.6);
+        let mut other = line(
+            "\u{928} \u{92a}\u{94d}\u{930} \u{917}\u{93e}",
+            (100.0, 100.0),
+            28.0,
+            0.76,
+        );
+
+        assert_eq!(merge(latin.clone(), other.clone()), latin);
+
+        // With a picture on the page, which is a word of nothing.
+        other.push(Word {
+            text: " ".into(),
+            sure: 0.95,
+            at: [0.0, 0.0, 900.0, 900.0],
+            start: true,
+        });
+        assert_eq!(merge(latin.clone(), other), latin);
     }
 
     #[test]

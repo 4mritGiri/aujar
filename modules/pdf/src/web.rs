@@ -217,3 +217,22 @@ impl Code {
 pub fn read_code(dots: Vec<u8>, wide: usize, high: usize) -> Option<Code> {
     code::read(&Picture::new(wide, high, dots)?).map(Code)
 }
+
+/// The shadow on the paper that was found: how wide and how high the picture is that takes it away, how many
+/// hundredths of the paper are in it, and then the dots. Nothing without a shadow.
+#[wasm_bindgen]
+pub fn shade(dots: Vec<u8>, wide: usize, high: usize, corners: &[f32]) -> Vec<u8> {
+    let &[a, b, c, d, e, f, g, h] = corners else {
+        return Vec::new();
+    };
+
+    Picture::new(wide, high, dots)
+        .and_then(|seen| scan::shade(&seen, &[(a, b), (c, d), (e, f), (g, h)]))
+        .map(|(map, share)| {
+            let mut out = vec![map.wide as u8, map.high as u8, (share * 100.0) as u8];
+
+            out.extend(map.dots);
+            out
+        })
+        .unwrap_or_default()
+}

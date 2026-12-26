@@ -138,11 +138,12 @@ export function above({root, title, back, search, view, more, count}) {
         // Only there when it is wanted.
         seeking = Boolean(field.value);
 
-        const place = make('div', 'grow', seeking ? field : null);
+        const heading = name || make('h1', 'title', 'Notes');
+        const place = make('div', 'grow', seeking ? field : heading);
 
         return [make('div', 'top', title ? back : placesButton('list'), place, round('find', 'Search', () => {
             seeking = !seeking;
-            place.replaceChildren(...seeking ? [field] : []);
+            place.replaceChildren(seeking ? field : heading);
 
             if (seeking) {
                 field.focus();
@@ -150,13 +151,13 @@ export function above({root, title, back, search, view, more, count}) {
                 field.value = '';
                 field.dispatchEvent(new Event('input'));
             }
-        }), view, more), name || make('h1', 'title', 'Notes')];
+        }), view, more)];
     }
 
     if (look() === 'glass') {
-        return [make('div', 'top', title ? make('div', 'pill', back) : null, make('div', 'grow'),
-            make('div', 'pill', placesButton('folder'), view, more)), name || make('h1', 'title', 'Notes'),
-        count === null ? null : make('div', 'dim count', count === 1 ? '1 note' : `${count} notes`)];
+        return [make('div', 'top', title ? make('div', 'pill', back) : null, make('div', 'grow', name || make('h1', 'title', 'Notes'),
+            count === null ? null : make('div', 'dim count', count === 1 ? '1 note' : `${count} notes`)),
+        make('div', 'pill', placesButton('folder'), view, more))];
     }
 
     return [make('div', 'top', title ? back : null, make('div', 'grow', search()), view, more,
@@ -186,9 +187,34 @@ export function line(folder) {
 
 export const inCards = () => app.prefs.layout ? app.prefs.layout === 'cards' : app.prefs.cards || look() === 'colorful';
 
+// Cards lie as close as they can: each takes as many of the low rows of the grid as it is high.
+const LOW = 4;
+const GAP = 14;
+const widths = new WeakMap();
+const sizes = new ResizeObserver(changes => changes.forEach(({target, contentRect: {width}}) => {
+    if (widths.get(target) === width)
+        return;
+
+    widths.set(target, width);
+    target.classList.add('close');
+
+    const highs = [...target.children].map(card => card.offsetHeight);
+
+    highs.forEach((high, at) => {
+        target.children[at].style.gridRowEnd = `span ${Math.ceil((high + GAP) / LOW)}`;
+    });
+}));
+
 // `row` makes one of a note.
 export function rows(notes, row) {
-    const box = some => make('div', inCards() ? 'cards-of' : 'rows-of', some.map(row));
+    const box = some => {
+        const made = make('div', inCards() ? 'cards-of' : 'rows-of', some.map(row));
+
+        if (inCards())
+            sizes.observe(made);
+
+        return made;
+    };
 
     if (look() !== 'glass' || app.prefs.order === 'title')
         return notes.length ? [box(notes)] : [];
@@ -219,6 +245,8 @@ function tile(note, hold) {
         ? make('p', '', note.about) : icon({Database: 'table', Board: 'draw'}[note.kind] ?? 'notes')));
     const made = button('tile', [top, make('b', '', note.title), make('small', 'dim', note.checks[1]
         ? `${note.checks[0]} of ${note.checks[1]} done` : when(note.updated))], () => app.go({view: 'note', id: note.id}));
+
+    made.dataset.kind = note.kind;
 
     if (note.color)
         made.style.setProperty('--tint', note.color);

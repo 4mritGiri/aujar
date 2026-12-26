@@ -1,7 +1,7 @@
 // Works on PDFs and photos of paper beside the page, which stays quick meanwhile. Its wasm file is
 // loaded with the first of them.
 
-import init, {Book, Making, Photo, look, put_together, read_code} from './pdf.js';
+import init, {Book, Making, Photo, look, put_together, read_code, shade} from './pdf.js';
 
 const books = new Map();
 const photos = new Map();
@@ -29,7 +29,11 @@ const ACTS = {
     draw: (key, at, wide) => dots(books.get(key).draw(at, wide)),
     close: key => forget(books, key),
     // What the camera sees: how light it is, then the corners of paper when it is in sight.
-    look: (dots, wide, high) => look(dots, wide, high),
+    look(dots, wide, high) {
+        const [bright, ...corners] = look(dots, wide, high);
+
+        return [bright, corners, corners.length ? shade(dots, wide, high, corners) : []];
+    },
     code(dots, wide, high) {
         const code = read_code(dots, wide, high);
         const got = code && {words: code.words, corners: code.corners};

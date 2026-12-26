@@ -4,7 +4,7 @@
 import {understand} from './code.js';
 import {wholePage, work} from './paper.js';
 import {app, setPrefs} from './store.js';
-import {button, chip, make, round, svg} from './ui.js';
+import {button, chip, make, round, svg, icon} from './ui.js';
 
 const MODES = {paper: 'Paper', card: 'ID card', code: 'QR code'};
 // Dots along the longer side, for the paper and for codes.
@@ -15,6 +15,11 @@ const CODES_EACH = 450;
 // So long it is held still.
 const STILL = 900;
 const DARK = 42;
+// More alike than that: the same page. Another one has to be there this long.
+const SAME = 0.45;
+const OTHER = 400;
+const GONE = 120;
+const ALL = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
 const CAMERA = {ideal: 1920};
 const wait = time => new Promise(done => setTimeout(done, time));
@@ -34,6 +39,49 @@ function alike(four, old) {
 
     return [0, 1, 2, 3].map(by => four.map((_, at) => four[(at + by) % 4]))
         .reduce((best, now) => far(now, old) < far(best, old) ? now : best);
+}
+
+// What is on the paper, very small and without its shadows, to know the same page again.
+const ACROSS = 24;
+const DOWN = 32;
+
+function printOf({data, width, height}, four) {
+    const [a, b, c, d] = four;
+    const cells = [];
+
+    for (let y = 0; y < DOWN * 3; y += 1) {
+        for (let x = 0; x < ACROSS * 3; x += 1) {
+            const [u, v] = [0.04 + 0.92 * (x + 0.5) / ACROSS / 3, 0.04 + 0.92 * (y + 0.5) / DOWN / 3];
+            const at = side => (a[side] * (1 - u) + b[side] * u) * (1 - v) + (d[side] * (1 - u) + c[side] * u) * v;
+            const column = Math.max(0, Math.min(width - 1, Math.round(at(0) * width)));
+            const row = Math.max(0, Math.min(height - 1, Math.round(at(1) * height)));
+            const cell = Math.floor(y / 3) * ACROSS + Math.floor(x / 3);
+
+            cells[cell] = (cells[cell] ?? 0) + data[(row * width + column) * 4 + 1] / 9;
+        }
+    }
+
+    // Each against those around it.
+    return cells.map((cell, at) => {
+        const [x, y] = [at % ACROSS, Math.floor(at / ACROSS)];
+        let [sum, many] = [0, 0];
+
+        for (let row = Math.max(0, y - 2); row <= Math.min(DOWN - 1, y + 2); row += 1) {
+            for (let column = Math.max(0, x - 2); column <= Math.min(ACROSS - 1, x + 2); column += 1) {
+                sum += cells[row * ACROSS + column];
+                many += 1;
+            }
+        }
+
+        return cell * many / (sum + many) - 1;
+    });
+}
+
+// From 1, the same, to 0 and less.
+function sameness(one, two) {
+    const long = print => Math.hypot(...print);
+
+    return one.reduce((sum, cell, at) => sum + cell * two[at], 0) / (long(one) * long(two) || 1);
 }
 
 // What the button for a code says.
@@ -75,18 +123,23 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
     let paper = null;
     let shown = null;
     let since = 0;
-    // After a photo the paper has to move first, else the same page would be taken again.
+    // After a photo another page has to come first, else the same would be taken again.
     let fresh = true;
+    let before = null;
+    let changed = 0;
     let code = null;
     let zoom = null;
 
     const video = Object.assign(make('video'), {playsInline: true, muted: true});
     const shape = svg('polygon');
     const drawing = svg('svg', {viewBox: '0 0 1 1', preserveAspectRatio: 'none', 'aria-hidden': 'true'});
-    const lens = make('div', 'lens', video, drawing);
+    // Lies over the paper and takes its shadow away: see `shade` in the pdf crate.
+    const sun = make('canvas', 'sun');
+    const lens = make('div', 'lens', video, sun, drawing);
     const hint = make('p', 'hint');
     const seen = make('div', 'seen');
-    const finder = make('div', 'finder', lens, hint, seen);
+    const clear = make('p', 'clear', icon('light'), 'Shadow removed');
+    const finder = make('div', 'finder', lens, clear, hint, seen);
     const light = round('light', 'Light', () => shine(!torch));
     const other = round('sync', 'The other camera', () => {
         facing = facing === 'environment' ? 'user' : 'environment';
@@ -291,10 +344,12 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
                 lens.style.setProperty('--shape', video.videoWidth / video.videoHeight);
 
                 if (mode !== 'code') {
-                    const [bright, ...corners] = await work('look', ...grab(SMALL));
+                    const [bright, corners, shade] = await work('look', ...grab(SMALL));
 
                     if (stream === mine && mode !== 'code' && !busy)
                         judge(bright, corners.length ? pairs(corners) : null);
+
+                    lighten(stream === mine && mode !== 'code' ? shade : []);
                 }
 
                 if (found && (mode === 'code' || now - codes > CODES_EACH)) {
@@ -311,16 +366,44 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         }
     }
 
+    // Is another page there than the one that was taken last? Without any paper: is it gone from where it
+    // was? Then the next one is new, even when it looks the same. The glass still has what was looked at.
+    function isOther() {
+        const now = pen.getImageData(0, 0, glass.width, glass.height);
+
+        return !before || sameness(paper ? before.page : before.all, printOf(now, paper ?? ALL)) < SAME;
+    }
+
+    function lighten([wide, high, share, ...dots]) {
+        lens.classList.toggle('shaded', Boolean(wide));
+        // A little shade in a corner goes without a word.
+        finder.classList.toggle('shaded', share > 8);
+
+        if (!wide)
+            return;
+
+        if (sun.width !== wide || sun.height !== high)
+            Object.assign(sun, {width: wide, height: high});
+
+        sun.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(dots), wide, high), 0, 0);
+    }
+
     function judge(bright, four) {
         const now = performance.now();
         const old = paper;
 
         paper = four && alike(four, old);
 
-        const moved = paper && old ? far(paper, old) : 1;
+        // One corner may jump, where the page is round or something dark lies beside it.
+        const moved = paper && old
+            ? paper.map(([x, y], at) => Math.hypot(x - old[at][0], y - old[at][1])).sort((one, two) => one - two)[2] : 1;
 
-        if (moved > 0.035)
-            fresh = true;
+        if (!fresh && isOther()) {
+            changed ||= now;
+            fresh = now - changed > (paper ? OTHER : GONE);
+        } else {
+            changed = 0;
+        }
 
         if (moved > 0.015)
             since = now;
@@ -391,6 +474,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
                 shown = shown ? alike(paper, shown).map(([x, y], at) => [shown[at][0] + (x - shown[at][0]) * 0.35,
                     shown[at][1] + (y - shown[at][1]) * 0.35]) : paper;
                 shape.setAttribute('points', shown.flat().join(' '));
+                sun.style.clipPath = `polygon(${shown.map(([x, y]) => `${x * 100}% ${y * 100}%`).join()})`;
             } else {
                 shown = null;
             }
@@ -432,7 +516,10 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
 
         try {
             const now = make('canvas');
-            const corners = paper?.flat() ?? null;
+            const four = paper;
+            const corners = four?.flat() ?? null;
+            const small = paper && grab(SMALL);
+            const view = small && {data: small[0], width: small[1], height: small[2]};
 
             Object.assign(now, {width: video.videoWidth, height: video.videoHeight});
             now.getContext('2d').drawImage(video, 0, 0);
@@ -444,6 +531,8 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
 
             count += 1;
             fresh = false;
+            changed = 0;
+            before = view && {page: printOf(view, four), all: printOf(view, ALL)};
             drawLast(now);
             taken(photo ?? now, corners, mode);
 

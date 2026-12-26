@@ -15,6 +15,17 @@ const LESS: f32 = 255.0 * BLACK / (WHITE - BLACK) - 0.5;
 const INSIDE: f32 = 0.008;
 /// So near to the end of the photo a side is not that of the paper.
 const EDGE: f32 = 0.02;
+/// Worth more than that, it is the paper without a doubt.
+const CLEAR: f32 = 0.4;
+/// Paper darker than that, as a part of its bright places, is in a shadow. So much of it has to be, and
+/// not nearly all.
+const DIM: f32 = 0.78;
+/// What is left of a shadow after it was taken away once is brighter than that.
+const FAINT: f32 = 140.0;
+const SHADOW_LEAST: f32 = 0.04;
+const SHADOW_MOST: f32 = 0.9;
+/// What a shape is worth that has no sharp side.
+const SOFT: f32 = 0.35;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
@@ -60,23 +71,37 @@ fn seek(photo: &Picture) -> Option<[Point; 4]> {
     }
 
     let mut best: Option<(f32, [Point; 4], bool)> = None;
-    let mut better = |found: Option<(f32, [Point; 4])>, weakest| {
+    let better = |best: &mut Option<(f32, [Point; 4], bool)>,
+                  found: Option<(f32, [Point; 4])>,
+                  gray: &[u8],
+                  weakest| {
+        let known = best.as_ref().map_or(0.0, |(known, ..)| *known);
+
         if let Some((worth, four)) = found
-            && best.as_ref().is_none_or(|(known, ..)| worth > *known)
+            && worth > known
         {
-            best = Some((worth, four, weakest));
+            let worth = worth * (SOFT + (1.0 - SOFT) * sharpness(gray, wide, high, &four));
+
+            if worth > known {
+                *best = Some((worth, four, weakest));
+            }
         }
     };
 
     // White paper on a colored table is seen best in the weakest color, on a gray one in all.
     for weakest in [false, true] {
+        // Seen well already: a live camera has no time to lose.
+        if best.as_ref().is_some_and(|(worth, ..)| *worth > CLEAR) {
+            break;
+        }
+
         let gray = blur(&shrink(photo, step, wide, high, weakest), wide, high);
         let middle = i32::from(parting(&gray));
 
         for by in [-24, -12, 0, 12, 24, 40] {
             let from = (middle + by).clamp(1, 254) as u8;
 
-            better(paper(&gray, wide, high, from), weakest);
+            better(&mut best, paper(&gray, wide, high, from), &gray, weakest);
         }
 
         // White paper on a white table: only its edge is seen.
@@ -85,7 +110,16 @@ fn seek(photo: &Picture) -> Option<[Point; 4]> {
         for least in [5, 9, 16] {
             let inside = enclosed(&edges, wide, high, least);
 
-            better(paper(&inside, wide, high, 127), weakest);
+            better(&mut best, paper(&inside, wide, high, 127), &gray, weakest);
+        }
+
+        // With a shadow on the paper, only what is sharp is its edge.
+        let edges = sharp_edges(&gray, wide, high);
+
+        for most in [14, 21, 30] {
+            let calm = calm(&edges, wide, high, most);
+
+            better(&mut best, paper(&calm, wide, high, 127), &gray, weakest);
         }
     }
 
@@ -133,6 +167,119 @@ fn edges(gray: &[u8], wide: usize, high: usize) -> Vec<u8> {
     }
 
     out
+}
+
+/// How sharply the light changes at each dot, of 255. A shadow comes little by little: it has no edge.
+fn sharp_edges(gray: &[u8], wide: usize, high: usize) -> Vec<u8> {
+    const FAR: usize = 5;
+
+    let mut out = vec![0; gray.len()];
+
+    for y in 1..high - 1 {
+        for x in 1..wide - 1 {
+            let at = y * wide + x;
+            let change = |step: usize, back: usize, on: usize| {
+                let near = u32::from(gray[at + step].abs_diff(gray[at - step]));
+                let far = u32::from(gray[at + step * on].abs_diff(gray[at - step * back]));
+
+                // No shadow is as strong as that.
+                let is_strong = near * 4 > u32::from(gray[at]) + 12;
+
+                if is_strong || near * 2 >= far {
+                    near
+                } else {
+                    0
+                }
+            };
+            let most = change(1, x.min(FAR), (wide - 1 - x).min(FAR)).max(change(
+                wide,
+                y.min(FAR),
+                (high - 1 - y).min(FAR),
+            ));
+
+            out[at] = (most * 255 / (u32::from(gray[at]) + 12)).min(255) as u8;
+        }
+    }
+
+    out
+}
+
+/// White is what is at least one dot away from edges like these.
+fn calm(edges: &[u8], wide: usize, high: usize, most: u8) -> Vec<u8> {
+    let mut out = vec![0; edges.len()];
+
+    for y in 1..high - 1 {
+        for x in 1..wide - 1 {
+            let at = y * wide + x;
+
+            if [at, at - 1, at + 1, at - wide, at + wide]
+                .iter()
+                .all(|near| edges[*near] <= most)
+            {
+                out[at] = 255;
+            }
+        }
+    }
+
+    out
+}
+
+/// How much of the sides is as sharp as the edge of paper. That of a shadow is soft.
+fn sharpness(gray: &[u8], wide: usize, high: usize, four: &[Point; 4]) -> f32 {
+    const PLACES: usize = 8;
+    const BESIDE: i32 = 5;
+    const FAR: usize = 5;
+    const REACH: i32 = 9;
+
+    let seen = |x: f32, y: f32| {
+        let inside = x >= 0.0 && y >= 0.0 && x < wide as f32 && y < high as f32;
+
+        inside.then(|| f32::from(gray[y as usize * wide + x as usize]))
+    };
+    let mut sharp = 0;
+
+    for (side, from) in four.iter().enumerate() {
+        let to = four[(side + 1) % 4];
+        let long = (to.0 - from.0).hypot(to.1 - from.1).max(1.0);
+        let along = ((to.0 - from.0) / long, (to.1 - from.1) / long);
+
+        for place in 0..PLACES {
+            let at = long * (0.08 + 0.84 * place as f32 / (PLACES - 1) as f32);
+            let line: Option<Vec<f32>> = (-REACH..=REACH)
+                .map(|off| {
+                    let mut sum = 0.0;
+
+                    for beside in -BESIDE..=BESIDE {
+                        let at = at + beside as f32;
+                        let off = off as f32;
+
+                        sum += seen(
+                            from.0 + along.0 * at + along.1 * off + 0.5,
+                            from.1 + along.1 * at - along.0 * off + 0.5,
+                        )?;
+                    }
+
+                    Some(sum / (2 * BESIDE + 1) as f32)
+                })
+                .collect();
+            // At the end of the photo nothing is known.
+            let Some(line) = line else {
+                continue;
+            };
+            let steepest = (FAR..line.len() - FAR)
+                .map(|at| ((line[at + 1] - line[at - 1]).abs(), at))
+                .max_by(|one, two| one.0.total_cmp(&two.0));
+
+            if let Some((step, at)) = steepest
+                && step > 3.0 + 0.03 * line[at]
+                && step > 0.5 * (line[at + FAR] - line[at - FAR]).abs()
+            {
+                sharp += 1;
+            }
+        }
+    }
+
+    sharp as f32 / (4 * PLACES) as f32
 }
 
 /// White is what has edges all around it: what cannot be reached from the border of the photo.
@@ -699,9 +846,51 @@ pub fn clean(page: &mut Picture, look: Look) {
         return;
     }
 
-    let cell = (page.wide.max(page.high) / 40).max(8);
+    let cell = (page.wide.max(page.high) / 64).max(8);
     let (across, down) = (page.wide.div_ceil(cell), page.high.div_ceil(cell));
-    let light = paper_light(page, cell, across, down);
+    let mut light = paper_light(page, cell, across, down);
+
+    // Where a shadow ends the light changes inside of a cell too: what is left goes the second time.
+    if (SHADOW_LEAST..SHADOW_MOST).contains(&shadow(&light, across, |_| true).0) {
+        divide(page, cell, &light, 235.0, 0.0);
+
+        let fine = (cell / 2).max(6);
+        let (across, down) = (page.wide.div_ceil(fine), page.high.div_ceil(fine));
+        // Only a little darker: what is darker than that now is a picture and no shadow.
+        let left = cells_light(page, fine, across, down)
+            .into_iter()
+            .map(|cell| cell.map(|value| value.max(FAINT)))
+            .collect();
+
+        divide(
+            page,
+            fine,
+            &step(left, across, down, Near::Middle),
+            235.0,
+            0.0,
+        );
+        light = vec![[235.0; 3]; light.len()];
+    }
+
+    divide(page, cell, &light, 255.0 / (WHITE - BLACK), LESS);
+
+    if look != Look::Clean {
+        for dot in page.dots.as_chunks_mut::<4>().0 {
+            let mut gray = luma(dot) as f32 / 255.0;
+
+            if look == Look::Ink {
+                gray = f32::from(curve(gray, 0.42, 0.72)) / 255.0;
+            }
+
+            dot[..3].fill((gray * 255.0) as u8);
+        }
+    }
+}
+
+/// Each dot by the light there, which is known for the middle of each cell. Paper becomes `white`, and
+/// then all is darker by `less`.
+fn divide(page: &mut Picture, cell: usize, light: &[[f32; 3]], white: f32, less: f32) {
+    let (across, down) = (page.wide.div_ceil(cell), page.high.div_ceil(cell));
     let place = |at: usize, many: usize| {
         let at = ((at as f32 + 0.5) / cell as f32 - 0.5).clamp(0.0, (many - 1) as f32);
         let low = at as usize;
@@ -718,33 +907,113 @@ pub fn clean(page: &mut Picture, look: Look) {
                 let (over, below) = (light[top * across + x], light[under * across + x]);
 
                 std::array::from_fn(|color| {
-                    255.0 / (WHITE - BLACK) / (over[color] * (1.0 - part_y) + below[color] * part_y)
+                    white / (over[color] * (1.0 - part_y) + below[color] * part_y)
                 })
             })
             .collect();
 
         for (dot, (left, right, part_x)) in row.as_chunks_mut::<4>().0.iter_mut().zip(&columns) {
-            let dot = &mut dot[..3];
             let (from, to) = (along[*left], along[*right]);
 
-            for (color, value) in dot.iter_mut().enumerate() {
+            for (color, value) in dot[..3].iter_mut().enumerate() {
                 let by = from[color] + (to[color] - from[color]) * part_x;
 
                 // Ends at 0 and 255 by itself.
-                *value = (f32::from(*value) * by - LESS) as u8;
-            }
-
-            if look != Look::Clean {
-                let mut gray = luma(dot) as f32 / 255.0;
-
-                if look == Look::Ink {
-                    gray = f32::from(curve(gray, 0.42, 0.72)) / 255.0;
-                }
-
-                dot.fill((gray * 255.0) as u8);
+                *value = (f32::from(*value) * by - less) as u8;
             }
         }
     }
+}
+
+/// How much of the paper is in a shadow, from 0 to 1, and how bright the paper is outside of it.
+fn shadow(
+    light: &[[f32; 3]],
+    across: usize,
+    is_paper: impl Fn((usize, usize)) -> bool,
+) -> (f32, [f32; 3]) {
+    let mut cells: Vec<[f32; 3]> = light
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| is_paper((at % across, at / across)))
+        .map(|(_, cell)| *cell)
+        .collect();
+
+    if cells.is_empty() {
+        return (0.0, [255.0; 3]);
+    }
+
+    let sum = |cell: &[f32; 3]| cell.iter().sum::<f32>();
+
+    cells.sort_unstable_by(|one, two| sum(one).total_cmp(&sum(two)));
+
+    let bright = cells[cells.len() * 9 / 10];
+    let dark = cells.partition_point(|cell| sum(cell) < DIM * sum(&bright));
+
+    (dark as f32 / cells.len() as f32, bright)
+}
+
+/// The shadow on paper that a camera sees now: a small picture that takes it away when it is laid over
+/// the other as `color-dodge`, and how much of the paper is in it. `None` without a shadow.
+pub fn shade(photo: &Picture, corners: &[Point; 4]) -> Option<(Picture, f32)> {
+    let cell = (photo.wide.max(photo.high) / 48).max(4);
+    let (across, down) = (photo.wide.div_ceil(cell), photo.high.div_ceil(cell));
+    let is_paper = |(x, y): (usize, usize)| {
+        let at = (
+            (x as f32 + 0.5) / across as f32,
+            (y as f32 + 0.5) / down as f32,
+        );
+
+        (0..4).all(|side| cross(corners[side], corners[(side + 1) % 4], at) > 0.0)
+    };
+    let mut light = cells_light(photo, cell, across, down);
+    let mut known: Vec<bool> = (0..light.len())
+        .map(|at| is_paper((at % across, at / across)))
+        .collect();
+
+    // The table says nothing about the paper beside it.
+    for _ in 0..4 {
+        let before = (light.clone(), known.clone());
+
+        for at in (0..light.len()).filter(|at| !before.1[*at]) {
+            let near: Vec<usize> = around(at, across, down)
+                .filter(|near| before.1[*near])
+                .collect();
+
+            if !near.is_empty() {
+                known[at] = true;
+                light[at] = std::array::from_fn(|color| {
+                    near.iter().map(|near| before.0[*near][color]).sum::<f32>() / near.len() as f32
+                });
+            }
+        }
+    }
+
+    let light = smooth(light, across, down);
+    let (share, bright) = shadow(&light, across, is_paper);
+
+    if !(SHADOW_LEAST..SHADOW_MOST).contains(&share) {
+        return None;
+    }
+
+    let dots = light
+        .iter()
+        .zip(known)
+        .flat_map(|(cell, known)| {
+            let [red, green, blue] = std::array::from_fn(|color| {
+                let by = if known {
+                    1.0 - cell[color] / bright[color]
+                } else {
+                    0.0
+                };
+
+                (by.clamp(0.0, 0.8) * 255.0) as u8
+            });
+
+            [red, green, blue, 255]
+        })
+        .collect();
+
+    Some((Picture::new(across, down, dots)?, share))
 }
 
 /// `from` and less is black, `to` and more is white.
@@ -752,8 +1021,29 @@ fn curve(value: f32, from: f32, to: f32) -> u8 {
     (((value - from) / (to - from)).clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
 
+#[derive(Clone, Copy)]
+enum Near {
+    Brightest,
+    Darkest,
+    Middle,
+}
+
 /// How bright the bare paper is in each part of the page.
 fn paper_light(page: &Picture, cell: usize, across: usize, down: usize) -> Vec<[f32; 3]> {
+    smooth(cells_light(page, cell, across, down), across, down)
+}
+
+/// The cell itself and those beside it.
+fn around(at: usize, across: usize, down: usize) -> impl Iterator<Item = usize> {
+    let (x, y) = (at % across, at / across);
+
+    (y.saturating_sub(1)..=(y + 1).min(down - 1)).flat_map(move |y| {
+        (x.saturating_sub(1)..=(x + 1).min(across - 1)).map(move |x| y * across + x)
+    })
+}
+
+/// How bright the brighter dots of each part are.
+fn cells_light(page: &Picture, cell: usize, across: usize, down: usize) -> Vec<[f32; 3]> {
     let mut light = Vec::with_capacity(across * down);
 
     for row in 0..down {
@@ -790,36 +1080,49 @@ fn paper_light(page: &Picture, cell: usize, across: usize, down: usize) -> Vec<[
         }
     }
 
-    // A dark picture on the page is no shadow: paper around it says how bright it would be.
-    let around = |light: &[[f32; 3]], most: bool| -> Vec<[f32; 3]> {
-        (0..light.len())
-            .map(|at| {
-                let (x, y) = (at % across, at / across);
-                let near: Vec<[f32; 3]> = (y.saturating_sub(1)..=(y + 1).min(down - 1))
-                    .flat_map(|y| {
-                        (x.saturating_sub(1)..=(x + 1).min(across - 1)).map(move |x| (x, y))
-                    })
-                    .map(|(x, y)| light[y * across + x])
-                    .collect();
+    light
+}
 
-                std::array::from_fn(|color| {
-                    let values = near.iter().map(|cell| cell[color]);
+/// Each cell becomes that of those near it.
+fn step(light: Vec<[f32; 3]>, across: usize, down: usize, what: Near) -> Vec<[f32; 3]> {
+    (0..light.len())
+        .map(|at| {
+            std::array::from_fn(|color| {
+                let near = around(at, across, down).map(|near| light[near][color]);
 
-                    if most {
-                        values.fold(0.0, f32::max)
-                    } else {
-                        values.sum::<f32>() / near.len() as f32
+                match what {
+                    Near::Brightest => near.fold(0.0, f32::max),
+                    Near::Darkest => near.fold(255.0, f32::min),
+                    Near::Middle => {
+                        let (sum, many) =
+                            near.fold((0.0, 0.0), |(sum, many), one| (sum + one, many + 1.0));
+
+                        sum / many
                     }
-                })
+                }
             })
-            .collect()
-    };
-    let light = around(&around(&around(&light, true), true), false);
+        })
+        .collect()
+}
+
+/// Without what is no light: writing, and dark pictures on the page. Paper around them says how bright it
+/// would be there. What was made brighter only because something bright is near becomes dark again: the
+/// edge of a shadow.
+fn smooth(mut light: Vec<[f32; 3]>, across: usize, down: usize) -> Vec<[f32; 3]> {
+    let steps = [Near::Brightest; 3]
+        .into_iter()
+        .chain([Near::Darkest; 3])
+        .chain([Near::Middle]);
+
+    for what in steps {
+        light = step(light, across, down, what);
+    }
+
+    for value in light.iter_mut().flatten() {
+        *value = value.max(48.0);
+    }
 
     light
-        .into_iter()
-        .map(|cell| cell.map(|value| value.max(48.0)))
-        .collect()
 }
 
 /// A quarter to the right.
@@ -915,6 +1218,85 @@ mod tests {
 
             assert!(off < 7.0, "{found:?} is {off} away from {real:?}");
         }
+    }
+
+    /// The phone itself often stands in the light.
+    fn shaded(mut photo: Picture) -> Picture {
+        for (at, dot) in photo.dots.chunks_mut(4).enumerate() {
+            let (x, y) = ((at % photo.wide) as f32, (at / photo.wide) as f32);
+            // It ends softly, at the right and at the top.
+            let depth = ((330.0 - x) / 24.0).min((y - 260.0) / 24.0).clamp(0.0, 1.0);
+
+            for value in &mut dot[..3] {
+                *value = (f32::from(*value) * (1.0 - 0.45 * depth)) as u8;
+            }
+        }
+
+        photo
+    }
+
+    #[test]
+    fn a_shadow_is_not_the_edge_of_the_paper() {
+        let paper = [(110.0, 90.0), (520.0, 130.0), (560.0, 700.0), (60.0, 660.0)];
+        let photo = shaded(photo(paper, [70, 60, 50]));
+        let found = find(&photo).unwrap();
+
+        for (found, real) in found.iter().zip(paper) {
+            let off = (found.0 * 600.0 - real.0).hypot(found.1 * 800.0 - real.1);
+
+            assert!(off < 9.0, "{found:?} is {off} away from {real:?}");
+        }
+    }
+
+    #[test]
+    fn a_shadow_is_seen_and_a_smooth_light_is_none() {
+        let paper = [(110.0, 90.0), (520.0, 130.0), (560.0, 700.0), (60.0, 660.0)];
+        let part = paper.map(|(x, y)| (x / 600.0, y / 800.0));
+        let plain = Picture::new(
+            600,
+            800,
+            (0..600 * 800)
+                .flat_map(|at| [(200 + at % 600 / 40) as u8; 4])
+                .collect(),
+        )
+        .unwrap();
+
+        assert_eq!(shade(&plain, &part), None);
+
+        let (map, share) = shade(&shaded(plain), &part).unwrap();
+
+        assert!((0.1..0.6).contains(&share), "{share}");
+
+        let at =
+            |x: usize, y: usize| map.dots[(y * map.high / 800 * map.wide + x * map.wide / 600) * 4];
+
+        // As much as the shadow took, and nothing beside it.
+        assert!((at(200, 500).abs_diff(115)) < 22, "{}", at(200, 500));
+        assert!(at(450, 300) < 20, "{}", at(450, 300));
+    }
+
+    #[test]
+    fn a_shadow_becomes_white_too() {
+        let paper = [(110.0, 90.0), (520.0, 130.0), (560.0, 700.0), (60.0, 660.0)];
+        let mut page = shaded(photo(paper, [70, 60, 50]));
+
+        clean(&mut page, Look::Clean);
+
+        // The bare paper between the lines of writing.
+        let bare: Vec<u8> = (0..page.wide * page.high)
+            .filter(|at| {
+                let (x, y) = (at % page.wide, at / page.wide);
+                let is_in = [(-20.0, -20.0), (20.0, 20.0), (-20.0, 20.0), (20.0, -20.0)]
+                    .iter()
+                    .all(|by| inside(&paper, (x as f32 + by.0, y as f32 + by.1)));
+
+                is_in && (y / 9) % 4 == 2
+            })
+            .map(|at| page.dots[at * 4 + 1])
+            .collect();
+        let gray = bare.iter().filter(|value| **value < 225).count();
+
+        assert!(gray * 100 < bare.len() * 3, "{gray} of {}", bare.len());
     }
 
     #[test]

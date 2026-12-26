@@ -270,6 +270,9 @@ function row(note, picked) {
     for (const [on, name] of [[note.rang, 'bell'], [note.pinned, 'pin'], [note.locked, 'lock'], [note.comments, 'comment']]) {
         if (on)
             title.append(icon(name));
+
+        if (on && name === 'pin')
+            title.lastChild.classList.add('is-pin');
     }
 
     if (note.checks[1])
@@ -291,6 +294,7 @@ function row(note, picked) {
     }
 
     made.dataset.kind = note.kind;
+    made.classList.toggle('pinned', note.pinned);
     wide.drags(made, note.id);
 
     if (note.color)

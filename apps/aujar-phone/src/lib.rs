@@ -63,7 +63,25 @@ fn said(line: &str) -> String {
         return String::new();
     }
 
-    html::plain(line).trim().to_owned()
+    // A formula says nothing as plain letters.
+    let is_formula = line.contains("^{")
+        || line.contains("_{")
+        || line
+            .split('\\')
+            .skip(1)
+            .any(|word| word.chars().take_while(char::is_ascii_lowercase).count() > 1);
+
+    if is_formula && !line.contains(". ") {
+        return String::new();
+    }
+
+    let line = if is_formula {
+        line.replace('\\', "")
+    } else {
+        line.to_owned()
+    };
+
+    html::plain(&line).trim().to_owned()
 }
 
 fn row(phone: &phone::Phone, note: &Note) -> Value {
