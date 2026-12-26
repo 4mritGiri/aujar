@@ -71,7 +71,7 @@ raw-window-handle = "0.6"
 [target.'cfg(target_os = "linux")'.dependencies]
 async-io = "2"
 raw-window-handle = "0.6"
-x11rb = "0.13"
+x11rb = "0.14"
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 
 [dev-dependencies]
