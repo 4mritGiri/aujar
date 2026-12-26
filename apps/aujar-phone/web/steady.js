@@ -23,6 +23,40 @@ const LATELY = 2500;
 const NEAR = 350;
 const SETTLED = 1500;
 
+// So long the last outline stays while the looks do not agree.
+const DOUBT = 600;
+
+// One look alone can be wrong: a shadow, a hand, a page that is turned. What is suddenly elsewhere or gone
+// is only believed when the next look says the same.
+export function believed() {
+    let last = null;
+    let odd = null;
+
+    const moved = (one, two) => one.map(([x, y], at) => Math.hypot(x - two[at][0], y - two[at][1]))
+        .sort((one, two) => one - two)[2];
+
+    return {
+        clear() {
+            last = odd = null;
+        },
+
+        // `four` is where the paper is taken to be, `sure` whether that was seen just now.
+        look(now, four) {
+            const isSame = four && (!last || moved(four, last.four) <= AWAY);
+            const isNew = four && odd && moved(four, odd) <= AWAY;
+
+            if (isSame || isNew || !last || now - last.at > DOUBT) {
+                last = four && {four, at: now};
+                odd = null;
+                return {four, sure: Boolean(four)};
+            }
+
+            odd = four;
+            return {four: last.four, sure: false};
+        },
+    };
+}
+
 export function steady() {
     let last = null;
     let held = 0;
@@ -44,7 +78,8 @@ export function steady() {
                 if (last && now - last.at > LOST)
                     clear();
 
-                return 0;
+                // Not enough for a photo until it is seen again.
+                return Math.min(held / HOLD, 0.99);
             }
 
             if (!last) {

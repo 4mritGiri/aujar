@@ -4,7 +4,7 @@
 import {understand} from './code.js';
 import * as native from './native.js';
 import {see, stopSeeing, wholePage} from './paper.js';
-import {SHARP, steady} from './steady.js';
+import {SHARP, believed, steady} from './steady.js';
 import {app, setPrefs} from './store.js';
 import {button, chip, make, round, svg, icon} from './ui.js';
 
@@ -205,6 +205,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
     let paper = null;
     let shown = null;
     const still = steady();
+    const outline = believed();
     // After a photo another page has to come first, else the same would be taken again.
     let fresh = true;
     let before = null;
@@ -273,6 +274,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
             mode = id;
             paper = shown = code = null;
             fresh = true;
+            outline.clear();
             still.clear();
             drawMode();
         }, id === mode)) : []);
@@ -530,7 +532,10 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
 
     function judge(bright, four) {
         const now = performance.now();
-        paper = four && alike(four, paper);
+
+        const {four: likely, sure} = outline.look(now, four && alike(four, paper));
+
+        paper = likely;
 
         if (!fresh && isOther()) {
             changed ||= now;
@@ -541,7 +546,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
 
         const small = paper && area(paper) < (mode === 'card' ? 0.06 : 0.16);
         const ready = paper && !small && fresh && bright >= DARK;
-        const held = still.look(now, fresh ? paper : null);
+        const held = still.look(now, fresh && sure ? paper : null);
         const share = app.prefs.autoShot && ready ? held : 0;
         const sharp = share > 0.35 ? sharpness(video, video.videoWidth, video.videoHeight, paper) : null;
         const isSharp = share > 0.35 && still.isSharp(now, sharp);
@@ -717,6 +722,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
             tell(`Not taken: ${fault.message}`);
         } finally {
             busy = false;
+            outline.clear();
             still.clear();
         }
     }

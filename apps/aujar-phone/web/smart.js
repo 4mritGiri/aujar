@@ -55,21 +55,30 @@ export function sumOf(text) {
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
-function dayOf(year, month, day) {
+function dayOf(year, month, day, fromNepali) {
     const full = year < 100 ? 2000 + year : year;
+
+    // These years are of the Nepali calendar.
+    if (year >= 2060 && year < 2100) {
+        const there = fromNepali?.(year, month, day);
+
+        return there ? there.map(part => String(part).padStart(2, '0')).join('-') : null;
+    }
+
     const date = new Date(Date.UTC(full, month - 1, day));
 
-    // Later years are of the Nepali calendar: better none than a wrong one.
     return full > 1990 && full < 2060 && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
         ? date.toISOString().slice(0, 10) : null;
 }
 
 // The first day that is named, as `2026-12-24`, or `null`. Of `3/4/2026` the day is first, as in most countries.
-export function dateOf(text) {
+// `fromNepali(year, month, day)` gives the same day in the other calendar; without it a Nepali day is none.
+export function dateOf(text, fromNepali) {
     const plain = digits(text);
     const ways = [
-        [/\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g, ([, year, month, day]) => dayOf(+year, +month, +day)],
-        [/\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})\b/g, ([, one, two, year]) => dayOf(+year, +two, +one) ?? dayOf(+year, +one, +two)],
+        [/\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g, ([, year, month, day]) => dayOf(+year, +month, +day, fromNepali)],
+        [/\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})\b/g, ([, one, two, year]) => dayOf(+year, +two, +one, fromNepali)
+                ?? dayOf(+year, +one, +two, fromNepali)],
         [/\b(\d{1,2})(?:st|nd|rd|th)?[ -]([a-z]{3})[a-z]*\.?,?[ -](\d{4})\b/gi,
             ([, day, month, year]) => dayOf(+year, MONTHS.indexOf(month.toLowerCase()) + 1, +day)],
         [/\b([a-z]{3})[a-z]*\.? (\d{1,2})(?:st|nd|rd|th)?,? (\d{4})\b/gi,

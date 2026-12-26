@@ -52,13 +52,17 @@ pub enum Look {
 /// The corners of the paper, as parts of the width and height: at the top left, then clockwise.
 /// When none is seen, a little inside the photo.
 pub fn corners(photo: &Picture) -> [Point; 4] {
-    seek(photo).unwrap_or([(0.05, 0.05), (0.95, 0.05), (0.95, 0.95), (0.05, 0.95)])
+    seek(photo).map_or(
+        [(0.05, 0.05), (0.95, 0.05), (0.95, 0.95), (0.05, 0.95)],
+        |(four, _)| four,
+    )
 }
 
 /// The corners of the paper, or `None` when it is not in sight with its edges. Quick enough for a
 /// live camera.
 pub fn find(photo: &Picture) -> Option<[Point; 4]> {
-    seek(photo).filter(|four| {
+    let (four, is_seen) = seek(photo)?;
+    let is_whole = {
         let at = |near: &dyn Fn(&Point) -> bool| four.iter().filter(|point| near(point)).count();
         let cut = [
             at(&|point| point.0 < EDGE),
@@ -68,10 +72,13 @@ pub fn find(photo: &Picture) -> Option<[Point; 4]> {
         ];
 
         cut.iter().filter(|many| **many >= 2).count() < 2
-    })
+    };
+
+    (is_seen && is_whole).then_some(four)
 }
 
-fn seek(photo: &Picture) -> Option<[Point; 4]> {
+/// The corners, and whether there is an edge at all sides.
+fn seek(photo: &Picture) -> Option<([Point; 4], bool)> {
     let step = photo.wide.max(photo.high).div_ceil(LOOK).max(1);
     let (wide, high) = (photo.wide / step, photo.high / step);
 
@@ -144,6 +151,17 @@ fn seek(photo: &Picture) -> Option<[Point; 4]> {
         four = more;
     }
 
+    // Light and dark parts mislead where a shadow lies on the paper. Lines do not.
+    let smooth = blur(&blur(&gray, wide, high), wide, high);
+    let lines = Lines::of(&smooth, wide, high);
+
+    if let Some(sure) = lines.better(&four) {
+        four = sure;
+    }
+
+    let near = lines.moved(&four);
+    let is_seen = (lines.are_seen(&four) || lines.are_seen(&near)) && !lines.end_at_shadow(&near);
+
     let four = four.map(|(x, y)| ((x + 0.5) / wide as f32, (y + 0.5) / high as f32));
     let four = settle(photo, four, weakest);
     let middle = four.iter().fold((0.0, 0.0), |sum, at| {
@@ -151,12 +169,14 @@ fn seek(photo: &Picture) -> Option<[Point; 4]> {
     });
 
     // A little inside, so that nothing of the table is on the page.
-    Some(four.map(|(x, y)| {
+    let four = four.map(|(x, y)| {
         (
             (x + (middle.0 - x) * INSIDE).clamp(0.0, 1.0),
             (y + (middle.1 - y) * INSIDE).clamp(0.0, 1.0),
         )
-    }))
+    });
+
+    Some((four, is_seen))
 }
 
 /// How light it is, from 0 to 255.
@@ -360,6 +380,386 @@ fn past_shadow(gray: &[u8], wide: usize, high: usize, four: &[Point; 4]) -> Opti
         more[side] = one;
         more[(side + 1) % 4] = two;
         (sharpness(gray, wide, high, &more) > known * 0.6).then_some(more)
+    })
+}
+
+/// Where the light changes, by the side of the paper that it could be: brighter to the inside. How
+/// much it changes counts as a part of the light there, so an edge in a shadow is as good as another.
+struct Lines {
+    wide: usize,
+    high: usize,
+    /// At the top, right, bottom and left: whether a dot is beside such an edge.
+    near: [Vec<bool>; 4],
+    /// The longest lines of each: the direction to the inside, and how far from the corner of the photo.
+    longest: [Vec<(Point, f32)>; 4],
+}
+
+impl Lines {
+    /// The least change, as a part of the light.
+    const CHANGE: f32 = 0.07;
+    /// So many lines of each side are tried.
+    const TRIED: usize = 9;
+    const TURNS: usize = 128;
+    /// Another way to see the paper has to be so much better.
+    const BETTER: f32 = 1.12;
+    /// Beside a shadow so much of the sides is seen beyond it.
+    const RUNS_ON: f32 = 0.6;
+
+    fn of(gray: &[u8], wide: usize, high: usize) -> Self {
+        let far = wide + high;
+        let ways: [Point; Self::TURNS] = std::array::from_fn(|turn| {
+            let turn = turn as f32 / Self::TURNS as f32 * std::f32::consts::TAU;
+
+            (turn.cos(), turn.sin())
+        });
+        let mut votes = vec![0_u16; Self::TURNS * far * 2];
+        let mut near: [Vec<bool>; 4] = std::array::from_fn(|_| vec![false; gray.len()]);
+        let change = |at: usize| {
+            let dot = |at: usize| f32::from(gray[at]);
+            let light = dot(at) + 16.0;
+
+            (
+                (dot(at + 1) - dot(at - 1)) / light,
+                (dot(at + wide) - dot(at - wide)) / light,
+            )
+        };
+
+        for y in 2..high - 2 {
+            for x in 2..wide - 2 {
+                let at = y * wide + x;
+                let (across, down) = change(at);
+                let much = across.hypot(down);
+
+                if much < Self::CHANGE {
+                    continue;
+                }
+
+                // Only the middle of an edge.
+                let step = if across.abs() > down.abs() { 1 } else { wide };
+                let size = |at: usize| {
+                    let (across, down) = change(at);
+
+                    across.hypot(down)
+                };
+
+                if size(at - step) > much || size(at + step) > much {
+                    continue;
+                }
+
+                // Beyond a line of writing it is as bright as before it.
+                let (x_far, y_far) = (across / much * 5.0, down / much * 5.0);
+                let beyond = |by: f32| {
+                    let x = (x as f32 + x_far * by).clamp(0.0, wide as f32 - 1.0) as usize;
+                    let y = (y as f32 + y_far * by).clamp(0.0, high as f32 - 1.0) as usize;
+
+                    f32::from(gray[y * wide + x])
+                };
+                let (inside, outside) = (beyond(1.0), beyond(-1.0));
+
+                if inside - outside < Self::CHANGE * (inside + 16.0) {
+                    continue;
+                }
+
+                let side = match (across.abs() > down.abs(), across > 0.0, down > 0.0) {
+                    (false, _, true) => 0,
+                    (true, false, _) => 1,
+                    (false, _, false) => 2,
+                    (true, true, _) => 3,
+                };
+
+                for row in y - 1..=y + 1 {
+                    for column in x - 1..=x + 1 {
+                        near[side][row * wide + column] = true;
+                    }
+                }
+
+                let turn = down.atan2(across) / std::f32::consts::TAU * Self::TURNS as f32;
+
+                for by in -3..=3 {
+                    let turn = (turn.round() as i32 + by).rem_euclid(Self::TURNS as i32) as usize;
+                    let off = x as f32 * ways[turn].0 + y as f32 * ways[turn].1;
+
+                    votes[turn * far * 2 + (off + far as f32) as usize] += 1;
+                }
+            }
+        }
+
+        let least = (wide.min(high) / 7) as u16;
+        let mut many: Vec<(u16, usize, usize)> = votes
+            .iter()
+            .enumerate()
+            .filter(|(_, many)| **many >= least)
+            .map(|(at, many)| (*many, at / (far * 2), at % (far * 2)))
+            .collect();
+
+        many.sort_unstable_by(|one, two| two.cmp(one));
+
+        let mut longest: [Vec<(Point, f32)>; 4] = Default::default();
+
+        for (_, turn, off) in many {
+            let way = ways[turn];
+            let off = off as f32 - far as f32 + 0.5;
+            let side = match (way.0.abs() > way.1.abs(), way.0 > 0.0, way.1 > 0.0) {
+                (false, _, true) => 0,
+                (true, false, _) => 1,
+                (false, _, false) => 2,
+                (true, true, _) => 3,
+            };
+            let lines = &mut longest[side];
+            // Where it crosses the middle of the photo.
+            let middle = |(way, off): (Point, f32)| {
+                off - way.0 * wide as f32 / 2.0 - way.1 * high as f32 / 2.0
+            };
+            let is_known = lines.iter().any(|known| {
+                let turned = (known.0.0 * way.1 - known.0.1 * way.0).abs();
+
+                turned < 0.12 && (middle(*known) - middle((way, off))).abs() < 5.0
+            });
+
+            if lines.len() < Self::TRIED && !is_known {
+                lines.push((way, off));
+            }
+        }
+
+        Self {
+            wide,
+            high,
+            near,
+            longest,
+        }
+    }
+
+    /// How much of the way there is an edge of that side.
+    fn along(&self, side: usize, from: Point, to: Point) -> Option<f32> {
+        const PLACES: usize = 24;
+
+        let (mut seen, mut all) = (0, 0);
+
+        for place in 0..PLACES {
+            let part = (place as f32 + 0.5) / PLACES as f32;
+            let x = from.0 + (to.0 - from.0) * part;
+            let y = from.1 + (to.1 - from.1) * part;
+
+            if x < 2.0 || y < 2.0 || x >= self.wide as f32 - 2.0 || y >= self.high as f32 - 2.0 {
+                continue;
+            }
+
+            all += 1;
+            seen += usize::from(self.near[side][y as usize * self.wide + x as usize]);
+        }
+
+        (all * 3 > PLACES).then(|| seen as f32 / all as f32)
+    }
+
+    /// How surely the sides beside this one run on, as they do at a shadow, but not where paper ends.
+    fn run_on(&self, four: &[Point; 4], side: usize) -> f32 {
+        let (from, to) = (four[side], four[(side + 1) % 4]);
+        let (before, after) = (four[(side + 3) % 4], four[(side + 2) % 4]);
+        // Paper is never quite flat: it may bend a little.
+        let on = |side: usize, corner: Point, back: Point| {
+            let long = (corner.0 - back.0).hypot(corner.1 - back.1).max(1.0);
+            let ahead = ((corner.0 - back.0) / long, (corner.1 - back.1) / long);
+            let by = |far: f32, off: f32| {
+                (
+                    corner.0 + ahead.0 * far - ahead.1 * off,
+                    corner.1 + ahead.1 * far + ahead.0 * off,
+                )
+            };
+
+            [-4.0, -2.0, 0.0, 2.0, 4.0]
+                .into_iter()
+                .filter_map(|off| self.along(side, by(4.0, off / 2.0), by(24.0, off)))
+                .fold(0.0, f32::max)
+        };
+        let runs = on((side + 3) % 4, from, before).min(on((side + 1) % 4, to, after));
+
+        if runs > 0.2 && self.is_fold(side, from, to) {
+            0.2
+        } else {
+            runs
+        }
+    }
+
+    fn end_at_shadow(&self, four: &[Point; 4]) -> bool {
+        (0..4).any(|side| self.run_on(four, side) > Self::RUNS_ON)
+    }
+
+    /// Whether it is bright again right beyond a side: the fold of a book, with the other page. Beyond
+    /// the edge of a shadow it stays dark.
+    fn is_fold(&self, side: usize, from: Point, to: Point) -> bool {
+        const LEAST_SEEN: f32 = 0.4;
+
+        let long = (to.0 - from.0).hypot(to.1 - from.1).max(1.0);
+        let out = ((to.1 - from.1) / long, (from.0 - to.0) / long);
+        let by = |at: Point, far: f32| (at.0 + out.0 * far, at.1 + out.1 * far);
+
+        [2.0, 4.0, 6.0].iter().any(|one| {
+            [-4.0, -2.0, 0.0, 2.0, 4.0].iter().any(|two| {
+                self.along((side + 2) % 4, by(from, *one), by(to, one + two))
+                    .is_some_and(|seen| seen > LEAST_SEEN)
+            })
+        })
+    }
+
+    /// Whether something is seen at each side that is not where the photo ends. White paper on a white
+    /// table has no clear side: then nothing speaks against it.
+    fn are_seen(&self, four: &[Point; 4]) -> bool {
+        const LEAST_SEEN: f32 = 0.35;
+        const CLEARLY: f32 = 0.7;
+
+        let near_end = |at: Point| {
+            at.0.min(at.1) < 6.0 || at.0 > self.wide as f32 - 6.0 || at.1 > self.high as f32 - 6.0
+        };
+        let seen: Vec<f32> = (0..4)
+            .filter_map(|side| {
+                let (from, to) = (four[side], four[(side + 1) % 4]);
+                let middle = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
+
+                if near_end(middle) {
+                    return None;
+                }
+
+                (0..4)
+                    .filter_map(|kind| self.along(kind, from, to))
+                    .reduce(f32::max)
+            })
+            .collect();
+
+        seen.iter().all(|seen| *seen >= LEAST_SEEN) || seen.iter().all(|seen| *seen < CLEARLY)
+    }
+
+    /// How much these four look like the sides of paper, up to 1.
+    fn worth(&self, four: &[Point; 4]) -> f32 {
+        const LEAST_SEEN: f32 = 0.45;
+
+        let mut worth = (area(four) / (self.wide * self.high) as f32).sqrt();
+
+        for side in 0..4 {
+            let seen = self
+                .along(side, four[side], four[(side + 1) % 4])
+                .unwrap_or(0.0);
+
+            if seen < LEAST_SEEN {
+                return 0.0;
+            }
+
+            worth *= seen;
+        }
+
+        for side in 0..4 {
+            let runs = self.run_on(four, side);
+
+            if runs > Self::RUNS_ON {
+                return 0.0;
+            }
+
+            worth *= 1.0 - runs;
+        }
+
+        worth
+    }
+
+    /// Each side moved a little to where most of an edge is.
+    fn moved(&self, four: &[Point; 4]) -> [Point; 4] {
+        let lines: [(Point, f32); 4] = std::array::from_fn(|side| {
+            let (from, to) = (four[side], four[(side + 1) % 4]);
+            let long = (to.0 - from.0).hypot(to.1 - from.1).max(1.0);
+            // To the inside.
+            let way = ((from.1 - to.1) / long, (to.0 - from.0) / long);
+            let mut best = (-1.0, (from, to));
+
+            for one in -2..=2 {
+                for two in -2..=2 {
+                    let by = |at: Point, by: i32| {
+                        let by = by as f32 * 2.0;
+
+                        (at.0 + way.0 * by, at.1 + way.1 * by)
+                    };
+                    let (from, to) = (by(from, one), by(to, two));
+                    // The nearest of those that are as good.
+                    let seen = self.along(side, from, to).unwrap_or(0.0)
+                        - 0.004 * (one.abs() + two.abs()) as f32;
+
+                    if seen > best.0 {
+                        best = (seen, (from, to));
+                    }
+                }
+            }
+
+            let (from, to) = best.1;
+            let long = (to.0 - from.0).hypot(to.1 - from.1).max(1.0);
+            let way = ((from.1 - to.1) / long, (to.0 - from.0) / long);
+
+            (way, from.0 * way.0 + from.1 * way.1)
+        });
+
+        std::array::from_fn(|corner| {
+            crossing(&lines[(corner + 3) % 4], &lines[corner]).unwrap_or(four[corner])
+        })
+    }
+
+    /// Four lines that are the paper more surely than those.
+    fn better(&self, than: &[Point; 4]) -> Option<[Point; 4]> {
+        const OUT: f32 = 3.0;
+
+        let meet = |one: &(Point, f32), two: &(Point, f32)| {
+            let at = crossing(one, two)?;
+            let is_in = at.0 > -OUT
+                && at.1 > -OUT
+                && at.0 < self.wide as f32 + OUT
+                && at.1 < self.high as f32 + OUT;
+
+            is_in.then_some(at)
+        };
+        let least = LEAST * (self.wide * self.high) as f32;
+        let mut best = (
+            self.worth(&self.moved(than)).max(self.worth(than)) * Self::BETTER,
+            None,
+        );
+
+        for top in &self.longest[0] {
+            for left in &self.longest[3] {
+                let Some(one) = meet(left, top) else { continue };
+
+                for right in &self.longest[1] {
+                    let Some(two) = meet(top, right).filter(|two| two.0 > one.0) else {
+                        continue;
+                    };
+
+                    for bottom in &self.longest[2] {
+                        let (Some(three), Some(four)) = (meet(right, bottom), meet(bottom, left))
+                        else {
+                            continue;
+                        };
+                        let four = [one, two, three, four];
+
+                        if three.1 <= two.1 || four[3].1 <= one.1 || area(&four) < least {
+                            continue;
+                        }
+
+                        let worth = self.worth(&four);
+
+                        if worth > best.0 {
+                            best = (worth, Some(four));
+                        }
+                    }
+                }
+            }
+        }
+
+        best.1.map(|four| self.moved(&four))
+    }
+}
+
+/// Where two lines cross that are nearly at right angles, as the sides of paper are.
+fn crossing(one: &(Point, f32), two: &(Point, f32)) -> Option<Point> {
+    let across = one.0.0 * two.0.1 - one.0.1 * two.0.0;
+
+    (across.abs() > 0.75).then(|| {
+        (
+            (one.1 * two.0.1 - two.1 * one.0.1) / across,
+            (two.1 * one.0.0 - one.1 * two.0.0) / across,
+        )
     })
 }
 
@@ -1549,6 +1949,45 @@ mod tests {
                     "{from} to {to}: {found:?}"
                 );
             }
+        }
+    }
+
+    const PAGE: [Point; 4] = [(150.0, 80.0), (510.0, 90.0), (540.0, 700.0), (120.0, 720.0)];
+
+    /// The page of a book: beyond its fold is the other page, and a shadow lies over both.
+    fn book() -> Picture {
+        const GAP: f32 = 16.0;
+
+        let mut photo = photo(PAGE, [70, 48, 30]);
+        let wide = photo.wide;
+
+        for (at, dot) in photo.dots.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (x, y) = ((at % wide) as f32, (at / wide) as f32);
+            let fold = 150.0 - (y - 80.0) * 30.0 / 640.0;
+
+            if x < fold - GAP && (70.0..725.0).contains(&y) {
+                dot[..3].copy_from_slice(&[215, 210, 205]);
+            }
+
+            if x < 300.0 && y > 200.0 {
+                for value in &mut dot[..3] {
+                    *value = (f32::from(*value) * 0.3) as u8;
+                }
+            }
+        }
+
+        photo
+    }
+
+    #[test]
+    fn a_page_ends_at_the_fold_and_not_at_the_shadow() {
+        let found = find(&book()).expect("the page");
+
+        for (one, two) in found.iter().zip(PAGE) {
+            assert!(
+                (one.0 - two.0 / 600.0).hypot(one.1 - two.1 / 800.0) < 0.04,
+                "{found:?}"
+            );
         }
     }
 

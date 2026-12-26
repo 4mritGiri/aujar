@@ -1,8 +1,9 @@
 // The notes by date: a month, and what belongs to one of its days.
 
-import {app, writable} from './store.js';
+import {from_nepali, nepali_days, nepali_months, to_nepali} from './notes.js';
+import {app, setPrefs, writable} from './store.js';
 import {journal, journalOf} from './templates.js';
-import {button, make, round} from './ui.js';
+import {button, make, round, segments} from './ui.js';
 
 const keyOf = date => `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
 const dayOf = seconds => keyOf(new Date(seconds * 1000));
@@ -12,6 +13,61 @@ const FIRST = (() => {
 
     return (place.getWeekInfo?.() ?? place.weekInfo)?.firstDay ?? 1;
 })() % 7;
+
+// In Nepal the Nepali calendar comes first, elsewhere it is there for those who choose it.
+const IN_NEPAL = /^Asia\/K(?:athmandu|atmandu)$/.test(Intl.DateTimeFormat().resolvedOptions().timeZone);
+const WEEK = ['आइत', 'सोम', 'मंगल', 'बुध', 'बिही', 'शुक्र', 'शनि'];
+const LONG_WEEK = ['आइतबार', 'सोमबार', 'मंगलबार', 'बुधबार', 'बिहीबार', 'शुक्रबार', 'शनिबार'];
+const inNepali = number => String(number).replace(/\d/g, digit => '०१२३४५६७८९'[digit]);
+const nepaliOf = date => to_nepali(date.getFullYear(), date.getMonth() + 1, date.getDate());
+
+// A day of the Nepali calendar in words.
+function inWords(date, isNepali) {
+    const [year, month, day] = nepaliOf(date) ?? [];
+
+    return year ? isNepali ? `${LONG_WEEK[date.getDay()]}, ${inNepali(day)} ${nepali_months()[month - 1]} ${inNepali(year)}`
+        : `${day} ${nepali_months()[month + 11]} ${year}` : '';
+}
+
+// A month of either calendar: `days` are its days as dates, `of(date)` the number each has there, and `beside`
+// that in the other calendar.
+function monthOf(date, isNepali) {
+    const names = nepali_months();
+    const here = nepaliOf(date);
+    const short = (day, set) => day.toLocaleDateString([], set);
+
+    if (isNepali && here) {
+        const [year, month] = here;
+        const [y, m, d] = from_nepali(year, month, 1);
+        const days = Array.from({length: nepali_days(year, month)}, (_, at) => new Date(y, m - 1, d + at));
+        const [first, last] = [days[0], days.at(-1)];
+
+        return {
+            days,
+            title: `${names[month - 1]} ${inNepali(year)}`,
+            other: `${short(first, {month: 'short'})} – ${short(last, {month: 'short', year: 'numeric'})}`,
+            of: (_, at) => inNepali(at + 1),
+            beside: day => day.getDate() === 1 ? short(day, {month: 'short'}) : String(day.getDate()),
+        };
+    }
+
+    const days = Array.from({length: new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate()},
+        (_, at) => new Date(date.getFullYear(), date.getMonth(), at + 1));
+    const [first, last] = [nepaliOf(days[0]), nepaliOf(days.at(-1))];
+
+    return {
+        days,
+        title: short(date, {month: 'long', year: 'numeric'}),
+        other: first && last ? `${names[first[1] - 1]}${first[0] === last[0] ? '' : ` ${inNepali(first[0])}`} – ${
+            names[last[1] - 1]} ${inNepali(last[0])}` : '',
+        of: (_, at) => String(at + 1),
+        beside: day => {
+            const [, month, number] = nepaliOf(day) ?? [];
+
+            return number === 1 ? names[month - 1] : number ? inNepali(number) : '';
+        },
+    };
+}
 
 // What was made, changed or is to be remembered on each day.
 function byDay() {
@@ -38,51 +94,62 @@ function byDay() {
 export function calendar(to, rows) {
     const today = new Date();
     const days = byDay();
-    let [year, month] = [to.year ?? today.getFullYear(), to.month ?? today.getMonth()];
-    let picked = new Date(year, month, to.day ?? today.getDate());
+    let picked = new Date(to.year ?? today.getFullYear(), to.month ?? today.getMonth(), to.day ?? today.getDate());
     const name = make('b', 'grow');
     const grid = make('div', 'month');
     const below = make('div');
+    // 'ad' or 'bs'; before one was chosen the other is not in the way.
+    const kind = () => app.prefs.calendar ?? (IN_NEPAL ? 'bs' : 'ad');
 
     function move(by) {
-        const next = new Date(year, month + by, 1);
+        const {days: there} = monthOf(picked, kind() === 'bs');
+        const next = by < 0 ? new Date(there[0].getFullYear(), there[0].getMonth(), there[0].getDate() - 1)
+            : new Date(there.at(-1).getFullYear(), there.at(-1).getMonth(), there.at(-1).getDate() + 1);
+        const shown = monthOf(next, kind() === 'bs').days;
 
-        [year, month] = [next.getFullYear(), next.getMonth()];
-        picked = keyOf(next).startsWith(`${today.getFullYear()}-${today.getMonth() + 1}-`) ? today : next;
+        picked = shown.some(day => keyOf(day) === keyOf(today)) ? today : shown[0];
         draw();
     }
 
     function draw() {
         // So that the way back leads here.
         app.replace({...to, year: picked.getFullYear(), month: picked.getMonth(), day: picked.getDate()});
-        name.textContent = new Date(year, month, 1).toLocaleDateString([], {month: 'long', year: 'numeric'});
 
-        const before = (new Date(year, month, 1).getDay() - FIRST + 7) % 7;
-        const length = new Date(year, month + 1, 0).getDate();
-        const heads = Array.from({length: 7}, (_, at) => make('small', '', new Date(2023, 0, 1 + (FIRST + at) % 7)
-            .toLocaleDateString([], {weekday: 'narrow'})));
+        const isNepali = kind() === 'bs' && Boolean(nepaliOf(picked));
+        const isBoth = IN_NEPAL || Boolean(app.prefs.calendar);
+        const {days: shown, title, other, of, beside} = monthOf(picked, isNepali);
+        const start = isNepali ? 0 : FIRST;
 
-        grid.replaceChildren(...heads, ...Array.from({length: before}, () => make('span')), ...Array.from({length}, (_, at) => {
-            const date = new Date(year, month, at + 1);
+        name.replaceChildren(make('span', '', title), isBoth && other ? make('small', '', other) : '');
+        grid.classList.toggle('both', isBoth);
+        grid.classList.toggle('bs', isNepali);
+
+        const before = (shown[0].getDay() - start + 7) % 7;
+        const heads = Array.from({length: 7}, (_, at) => make('small', '', isNepali ? WEEK[at]
+            : new Date(2023, 0, 1 + (start + at) % 7).toLocaleDateString([], {weekday: 'narrow'})));
+
+        grid.replaceChildren(...heads, ...Array.from({length: before}, () => make('span')), ...shown.map((date, at) => {
             const has = [...days.get(keyOf(date))?.values() ?? []];
             const marks = make('span', 'marks', [has.some(({what}) => what !== 'remind') && make('i'),
                 has.some(({what}) => what === 'remind') && make('i', 'rings')].filter(Boolean));
-            const one = button(`date${keyOf(date) === keyOf(today) ? ' today' : ''}`, [make('span', '', String(at + 1)), marks], () => {
+            const one = button(`date${keyOf(date) === keyOf(today) ? ' today' : ''}`, [make('span', '', of(date, at)),
+                isBoth && make('small', '', beside(date)), marks].filter(Boolean), () => {
                 picked = date;
                 draw();
             });
 
             one.setAttribute('aria-pressed', keyOf(date) === keyOf(picked));
-            one.setAttribute('aria-label', `${date.toLocaleDateString([], {day: 'numeric', month: 'long'})}, ${has.length === 1
-                ? '1 note' : `${has.length} notes`}`);
+            one.setAttribute('aria-label', [date.toLocaleDateString([], {day: 'numeric', month: 'long'}), isBoth && inWords(date),
+                has.length === 1 ? '1 note' : `${has.length} notes`].filter(Boolean).join(', '));
             return one;
         }));
 
         const has = [...days.get(keyOf(picked))?.values() ?? []];
         const written = app.notes.find(journalOf(picked));
 
-        below.replaceChildren(make('h2', 'part', make('span', 'grow', picked.toLocaleDateString([], {weekday: 'long', day: 'numeric',
-            month: 'long'})), writable() || written ? button('', written ? 'Open the journal' : 'Write a journal',
+        below.replaceChildren(make('h2', 'part', make('span', 'grow', [make('span', '', picked.toLocaleDateString([],
+            {weekday: 'long', day: 'numeric', month: 'long'})), isBoth && nepaliOf(picked) && make('small', 'in-nepali', inWords(picked, true))]
+            .filter(Boolean)), writable() || written ? button('', written ? 'Open the journal' : 'Write a journal',
             () => written ? app.go({view: 'note', id: written}) : app.make(journal(picked))) : null),
         ...has.length ? rows(has.map(({note}) => note)) : [make('p', 'quiet', 'Nothing on this day')]);
     }
@@ -90,7 +157,11 @@ export function calendar(to, rows) {
     draw();
     return [make('div', 'months', round('back', 'The month before', () => move(-1)), name,
         button('chip', 'Today', () => {
-            [year, month, picked] = [today.getFullYear(), today.getMonth(), today];
+            picked = today;
             draw();
-        }), round('next', 'The next month', () => move(1))), grid, below];
+        }), round('next', 'The next month', () => move(1))),
+        segments('Calendar', [['ad', 'AD'], ['bs', 'BS · नेपाली']], kind(), id => {
+            setPrefs({calendar: id});
+            draw();
+        }), grid, below];
 }

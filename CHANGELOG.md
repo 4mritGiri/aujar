@@ -41,16 +41,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Notes on the phone: a camera of its own for scans.** It shows the edges and corners of the paper live, takes the photo by
   itself when the paper is held still and the writing is sharp, puts both sides of an ID card on one page, and reads QR codes: links, Wi-Fi, contacts.
   A hand that shakes a little or a slow phone no longer keeps it from taking the photo. It has zoom buttons, makes the paper
-  sharp by itself when it is not, uses the largest photo the phone can bear, and shows the page becoming straight.
+  sharp by itself when it is not, tells the edge of a hard shadow and the fold of a book from the edge of the page, uses the largest photo the phone can bear, and shows the page becoming straight.
 - **Notes on the phone: an eraser and all pages of a scan.** Draw over a finger or a stain and it becomes paper. A tap on
   "1 of 3" shows all pages; hold one to move it.
   Swiping between pages and scrolling their text no longer stops or jumps back while other pages are still being read.
   The outline follows the next page at once while the last photo is still being made, and one page is not taken twice.
 - **Notes on the phone: scans that are sorted.** A receipt, invoice, bill, certificate, ID, assignment or contract gets a
   label. The shop, day and sum of a receipt go into a database *Expenses*. Before it is saved, a scan that you
-  have already is named, and *Settings › Find duplicates* shows notes that say the same.
+  have already is named, and a bill with a Nepali date gets the right day. Also *Settings › Find duplicates* shows notes that say the same.
 - **Notes on the phone: a calendar and templates.** The calendar shows what was made, changed or is to be remembered on a day,
-  with a journal for each day. *From a template* has a meeting, study notes and the daily journal, beside your own.
+  with a journal for each day. It shows the Nepali calendar (Bikram Sambat) as well, from `npdatetime`: *AD* or *BS* on top,
+  the other date small beside each day. *From a template* has a meeting, study notes and the daily journal, beside your own.
 - **Notes for Android: a lock.** *Settings › Lock the app* asks for the fingerprint or the PIN of the phone when Aujar opens or was
   away for half a minute. A quick note can lie on the home screen, and a note or scan can be handed to a translation app.
 - **Notes on the web, on a computer.** In a wide window the page has a sidebar with the folders, a command palette (Ctrl+K),

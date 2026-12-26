@@ -335,3 +335,23 @@ export function when(seconds, time = false) {
 
     return time ? `${text}, ${clock}` : text;
 }
+
+// Two or three choices beside each other, one of them on.
+export function segments(name, choices, on, pick) {
+    const made = make('div', 'segments', choices.map(([id, text]) => {
+        const one = button('', text, () => {
+            mark(id);
+            pick(id);
+        });
+
+        one.dataset.id = id;
+        one.setAttribute('role', 'radio');
+        return one;
+    }));
+    const mark = id => [...made.children].forEach(one => one.setAttribute('aria-checked', one.dataset.id === id));
+
+    made.setAttribute('role', 'radiogroup');
+    made.setAttribute('aria-label', name);
+    mark(on);
+    return made;
+}

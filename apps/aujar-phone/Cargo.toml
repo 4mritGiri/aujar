@@ -17,6 +17,8 @@ workspace = true
 aujar-math = { workspace = true }
 aujar-vault = { workspace = true }
 js-sys = "0.3"
+# The Nepali calendar, from its tables. It needs nothing else.
+npdatetime = { version = "0.2.11", default-features = false, features = ["lookup-tables"] }
 serde.workspace = true
 serde_json.workspace = true
 wasm-bindgen = "0.2"

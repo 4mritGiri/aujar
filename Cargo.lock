@@ -920,6 +920,7 @@ dependencies = [
  "aujar-vault",
  "getrandom 0.4.4",
  "js-sys",
+ "npdatetime",
  "serde",
  "serde_json",
  "wasm-bindgen",

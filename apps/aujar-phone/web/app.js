@@ -475,7 +475,8 @@ function showList(to) {
 
 function showCalendar(to) {
     main.replaceChildren(make('div', 'top', round('back', 'Back', back), make('h1', 'title grow', 'Calendar')),
-        ...calendar(to, notes => looks.rows(notes, note => row(note, null))), looks.below('', plus(), null) ?? '');
+        ...calendar(to, notes => looks.rows(notes, note => row(note, null))),
+        ...[looks.below('', plus(), null) ?? []].flat());
 }
 
 // Notes that say the same: which to keep is up to the user.

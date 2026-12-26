@@ -4,6 +4,7 @@
 //! with (`wifi`).
 
 mod canvas;
+mod nepali;
 mod ops;
 mod page;
 mod wifi;

@@ -5,13 +5,13 @@ import {arrange} from './arrange.js';
 import {camera} from './camera.js';
 import {showCode} from './code.js';
 import {erase, mend, turnMarks} from './erase.js';
-import {page_of} from './notes.js';
+import {from_nepali, page_of} from './notes.js';
 import {canvasOf, jpegOf, mayLeave, newKey, noteOfFile, photoOf, prepareReading, readWords, readsBeside, sendOrSave,
     stopReading, today, translate, wholePage, work} from './paper.js';
 import * as native from './native.js';
 import {alike, dateOf, kindOf, shopOf, sumOf, wordsOf} from './smart.js';
 import {app, changed, now, pickFiles, places, writable} from './store.js';
-import {ask, button, during, field, icon, make, round, say, sheet, svg, titled} from './ui.js';
+import {ask, button, during, field, icon, make, round, say, segments, sheet, svg, titled} from './ui.js';
 
 const PDF = 'application/pdf';
 const EXPENSES = 'Expenses';
@@ -33,26 +33,6 @@ const CARD = 1011;
 const printed = text => text.replaceAll('=', '\u2060=');
 
 const whole = [0, 0, 1, 0, 1, 1, 0, 1];
-
-// Two or three choices beside each other, one of them on.
-function segments(name, choices, on, pick) {
-    const made = make('div', 'segments', choices.map(([id, text]) => {
-        const one = button('', text, () => {
-            mark(id);
-            pick(id);
-        });
-
-        one.dataset.id = id;
-        one.setAttribute('role', 'radio');
-        return one;
-    }));
-    const mark = id => [...made.children].forEach(one => one.setAttribute('aria-checked', one.dataset.id === id));
-
-    made.setAttribute('role', 'radiogroup');
-    made.setAttribute('aria-label', name);
-    mark(on);
-    return made;
-}
 
 const tool = (name, text, act, kind = '') => button(`tool ${kind}`, [icon(name), make('span', '', text)], act);
 
@@ -732,7 +712,7 @@ export function scan({folder = '', done = null} = {}) {
             seen.replaceChildren(...[
                 kindIs && row(`#${kindIs}`, on => known.label = on && kindIs),
                 paid && row(`Add ${paid[1]} ${paid[0].toLocaleString([], {minimumFractionDigits: paid[0] % 1 ? 2 : 0})} to ${EXPENSES}`.replace('  ', ' '), on => known.paid = on
-                    && {shop: shopOf(text), date: dateOf(text) ?? '', sum: paid[0], kind: kindIs}),
+                    && {shop: shopOf(text), date: dateOf(text, from_nepali) ?? '', sum: paid[0], kind: kindIs}),
                 twin && make('p', 'dim', 'You may have this already: ', button('plain', twin.title, async () => {
                     if (await mayLeave(() => true)()) {
                         asked.close();
