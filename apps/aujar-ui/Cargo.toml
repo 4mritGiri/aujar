@@ -55,7 +55,7 @@ serde.workspace = true
 serde_json.workspace = true
 tiny-skia = "0.12"
 # SVG previews. GPUI already builds resvg 0.49 with exactly these features, so nothing new.
-resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 tokio = { version = "1", features = ["rt", "time"] }
 tracing = { workspace = true }
 
