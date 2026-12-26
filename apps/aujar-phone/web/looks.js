@@ -209,8 +209,8 @@ const sizes = new ResizeObserver(changes => changes.forEach(({target, contentRec
     });
 }));
 
-// `row` makes one of a note.
-export function rows(notes, row) {
+// `row` makes one of a note. They are together by day, or when `by` is 'due' by when they are to be remembered.
+export function rows(notes, row, by = '') {
     const box = some => {
         const made = make('div', inCards() ? 'cards-of' : 'rows-of', some.map(row));
 
@@ -220,12 +220,16 @@ export function rows(notes, row) {
         return made;
     };
 
-    if (look() !== 'glass' || app.prefs.order === 'title')
+    // Cards of many heights are one wall.
+    if (inCards() && look() !== 'glass' || app.prefs.order === 'title' && !by)
         return notes.length ? [box(notes)] : [];
 
     const date = new Date();
     const day = ago => new Date(date.getFullYear(), date.getMonth(), date.getDate() - ago).getTime() / 1000;
     const name = note => {
+        if (by)
+            return note.rang ? 'Now' : note.remind < day(0) ? 'Earlier' : note.remind < day(-1) ? 'Today' : note.remind < day(-2) ? 'Tomorrow' : 'Later';
+
         const at = app.prefs.order === 'created' ? note.created : note.updated;
 
         return note.pinned ? 'Pinned' : at >= day(0) ? 'Today' : at >= day(1) ? 'Yesterday' : at >= day(7) ? 'Previous 7 days'

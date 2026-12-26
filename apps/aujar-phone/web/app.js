@@ -3,7 +3,7 @@
 
 import init from './notes.js';
 import * as board from './board.js';
-import {calendar} from './calendar.js';
+import {CALENDARS, IN_NEPAL, calendar} from './calendar.js';
 import * as data from './data.js';
 import * as doc from './doc.js';
 import * as looks from './looks.js';
@@ -277,37 +277,8 @@ async function importFiles(folder, given = null) {
 
 const KINDS = {Document: 'notes', Markdown: 'code', Database: 'table', Board: 'draw'};
 
-function row(note, picked) {
-    const facts = [note.repeats || note.remind ? `\u23f0 ${when(note.remind, true)}` : '', when(note.updated),
-        note.folder !== shown.folder && note.folder, ...note.labels.map(label => `#${label}`)];
-    const title = make('b', '', icon(KINDS[note.kind]), make('span', '', note.title));
-
-    for (const [on, name] of [[note.rang, 'bell'], [note.pinned, 'pin'], [note.locked, 'lock'], [note.comments, 'comment']]) {
-        if (on)
-            title.append(icon(name));
-
-        if (on && name === 'pin')
-            title.lastChild.classList.add('is-pin');
-    }
-
-    if (note.checks[1])
-        facts.unshift(`${note.checks[0]} of ${note.checks[1]} done`);
-
-    const image = note.picture && Object.assign(make('img', 'thumb'), {alt: '', loading: 'lazy'});
-    const made = button(`row${picked?.has(note.id) ? ' chosen' : ''}`, [make('div', 'grow', title,
-        note.about ? make('p', '', note.about) : null,
-        make('small', '', facts.filter(Boolean).join(' \u00b7 '))), image].filter(Boolean), () => {
-        if (picking)
-            pickOne(note.id);
-        else
-            go({view: 'note', id: note.id});
-    });
-
-    if (image) {
-        image.dataset.file = note.picture;
-        showPicture(image);
-    }
-
+// What a card or a row does.
+function acts(made, note) {
     made.dataset.kind = note.kind;
     made.classList.toggle('pinned', note.pinned);
     wide.drags(made, note.id);
@@ -322,6 +293,61 @@ function row(note, picked) {
             noteMenu(note.id, true);
     });
     return made;
+}
+
+const opens = note => () => picking ? pickOne(note.id) : go({view: 'note', id: note.id});
+
+function pictureOf(note) {
+    const image = Object.assign(make('img', 'thumb'), {alt: '', loading: 'lazy'});
+
+    image.dataset.file = note.picture;
+    showPicture(image);
+    return image;
+}
+
+const MARKS = [['rang', 'bell'], ['pinned', 'pin'], ['locked', 'lock'], ['comments', 'comment']];
+
+// A row is always two lines: what it is and when, then what is in it and where it belongs. `note.when` is said
+// instead of when it was changed.
+function row(note, picked) {
+    const isChosen = picked?.has(note.id);
+    const [done, checks] = note.checks;
+    const facts = [checks ? make('small', `fact${done === checks ? ' all' : ''}`, icon('done'), `${done}/${checks}`) : null,
+        note.folder && note.folder !== shown.folder ? make('small', 'fact', icon('folder'), make('span', '', note.folder.split('/').at(-1))) : null,
+        note.labels.length ? make('small', 'fact', make('span', '', `#${note.labels[0]}`), note.labels.length > 1 ? ` +${note.labels.length - 1}` : null) : null]
+        .filter(Boolean).slice(0, 2);
+    const lead = picked ? make('span', `lead pick-of${isChosen ? ' on' : ''}`, isChosen ? icon('done') : null)
+        : note.picture ? pictureOf(note) : make('span', 'lead', icon(KINDS[note.kind]));
+    const made = button(`row${isChosen ? ' chosen' : ''}`, [lead, make('div', 'grow',
+        make('b', '', make('span', '', note.title || 'Untitled'), MARKS.filter(([is]) => note[is]).map(([, name]) => icon(name)),
+            make('time', '', note.when ?? when(note.updated))),
+        make('div', 'second', make('p', '', note.about || note.kind), facts))], opens(note));
+
+    if (picked)
+        made.setAttribute('aria-pressed', isChosen);
+
+    return acts(made, note);
+}
+
+function card(note, picked) {
+    const facts = [note.repeats || note.remind ? `\u23f0 ${when(note.remind, true)}` : '', when(note.updated),
+        note.folder !== shown.folder && note.folder, ...note.labels.map(label => `#${label}`)];
+    const title = make('b', '', icon(KINDS[note.kind]), make('span', '', note.title));
+
+    for (const [is, name] of MARKS) {
+        if (note[is])
+            title.append(icon(name));
+
+        if (note[is] && name === 'pin')
+            title.lastChild.classList.add('is-pin');
+    }
+
+    if (note.checks[1])
+        facts.unshift(`${note.checks[0]} of ${note.checks[1]} done`);
+
+    return acts(button(`row${picked?.has(note.id) ? ' chosen' : ''}`, [make('div', 'grow', title,
+        note.about ? make('p', '', note.about) : null,
+        make('small', '', facts.filter(Boolean).join(' \u00b7 '))), note.picture ? pictureOf(note) : null].filter(Boolean), opens(note)), note);
 }
 
 // Held down, or clicked with the other button.
@@ -341,6 +367,16 @@ function rowsOf(to) {
         return looks.dashboard(folderCard, (box, id) => hold(box, () => noteMenu(id, true)));
 
     const found = JSON.parse(app.notes.list(wanted(to)));
+    const isDue = to.only === 'reminders';
+
+    // Those that have come, then the next ones.
+    if (isDue) {
+        found.sort((one, two) => two.rang - one.rang || one.remind - two.remind);
+        found.forEach(note => {
+            note.when = note.rang ? 'Now' : when(note.remind, true);
+        });
+    }
+
     const some = found.slice(0, from + ROWS);
     const rows = [];
 
@@ -362,7 +398,7 @@ function rowsOf(to) {
                 : to.view === 'home' ? 'No notes yet. Write your first one with the button below' : 'No notes here yet'));
     }
 
-    rows.push(...looks.rows(some, note => row(note, picking)));
+    rows.push(...looks.rows(some, note => (looks.inCards() ? card : row)(note, picking), isDue ? 'due' : ''));
 
     if (found.length > some.length) {
         rows.push(button('plain', `Show more (${found.length - some.length} left)`, () => {
@@ -475,7 +511,7 @@ function showList(to) {
 
 function showCalendar(to) {
     main.replaceChildren(make('div', 'top', round('back', 'Back', back), make('h1', 'title grow', 'Calendar')),
-        ...calendar(to, notes => looks.rows(notes, note => row(note, null))),
+        ...calendar(to, notes => [make('div', 'rows-of', notes.map(note => row(note, null)))]),
         ...[looks.below('', plus(), null) ?? []].flat());
 }
 
@@ -1096,6 +1132,10 @@ function showSettings() {
             : line('wifi', app.folder?.wifi ? 'Connect with a new code' : 'Connect over Wi-Fi instead', callAgain),
         app.alone ? null
             : line('folder', app.folder?.wifi ? 'Use a sync folder instead' : 'Choose the folder again', pickAgain),
+        make('h2', '', 'Dates'),
+        line('calendar', 'Calendar shows', () => choose('Calendar shows', [['', `Automatic: ${CALENDARS[IN_NEPAL ? 'bs-ad' : 'ad']}`],
+            ...Object.entries(CALENDARS)], prefs.calendar ?? '', calendar => setPrefs({calendar}).then(again)),
+        CALENDARS[prefs.calendar] ?? 'Automatic'),
         make('h2', '', 'Sums'),
         line('sum', 'Decimals', () => choose('Decimals', [0, 1, 2, 3, 4, 6].map(places => [places, String(places)]),
             prefs.places, places => setPrefs({places}).then(again)), String(prefs.places)),

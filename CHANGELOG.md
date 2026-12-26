@@ -49,9 +49,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Notes on the phone: scans that are sorted.** A receipt, invoice, bill, certificate, ID, assignment or contract gets a
   label. The shop, day and sum of a receipt go into a database *Expenses*. Before it is saved, a scan that you
   have already is named, and a bill with a Nepali date gets the right day. Also *Settings › Find duplicates* shows notes that say the same.
+- **Notes on the phone: new lists.** Notes are together by day, each in a row of the same height with its picture or a colored
+  icon, the time at the side, and its folder and labels small. Reminders are in the order they come. The settings look the same.
 - **Notes on the phone: a calendar and templates.** The calendar shows what was made, changed or is to be remembered on a day,
-  with a journal for each day. It shows the Nepali calendar (Bikram Sambat) as well, from `npdatetime`: *AD* or *BS* on top,
-  the other date small beside each day. *From a template* has a meeting, study notes and the daily journal, beside your own.
+  with a journal for each day. It shows the Nepali calendar (Bikram Sambat) as well, from `npdatetime`, with
+  both dates on each day: by itself in Nepal, and anywhere with *Settings › Calendar shows*. *From a template* has a meeting, study notes and the daily journal, beside your own.
 - **Notes for Android: a lock.** *Settings › Lock the app* asks for the fingerprint or the PIN of the phone when Aujar opens or was
   away for half a minute. A quick note can lie on the home screen, and a note or scan can be handed to a translation app.
 - **Notes on the web, on a computer.** In a wide window the page has a sidebar with the folders, a command palette (Ctrl+K),

@@ -494,8 +494,9 @@ An iPhone, and the web page on any phone, cannot do this: browsers let no page t
 ##### Calendar, templates and the lock
 
 - **Calendar** (on Home, or in the places): a dot for notes made or changed on a day, an orange one for reminders. Each day can
-  have a journal, kept in the folder *Journal*. *AD* and *BS* choose between the usual and the Nepali calendar (1975 to 2100 BS);
-  the other date is small under each day. In Nepal it begins with *BS*. It needs no internet, and so has no festivals
+  have a journal, kept in the folder *Journal*. *Settings › Calendar shows* adds Nepali dates (BS, 1975 to 2100)
+  to the usual ones, or puts them first. *Automatic* shows both in Nepal, by the time zone of the phone, and only the usual ones
+  elsewhere. It needs no internet, and so has no festivals
 - **+ › From a template**: a meeting, study notes, the daily journal, and what is in your folder *Templates*
 - **Settings › Find duplicates** lists notes that say nearly the same; nothing is deleted by itself
 - **Settings › Lock the app** (Android): the fingerprint or PIN of the phone opens Aujar, and again after 30 seconds away. It is
