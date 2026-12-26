@@ -1,6 +1,7 @@
 // A document: blocks that are read, and written in where they are tapped. What a block is and how it
 // looks comes from `notes.js`; the text is kept as Markdown there.
 
+import * as native from './native.js';
 import {blocks_of, changes, graph, page_from, reshape, text_from, typed} from './notes.js';
 import {canRead, openFile as openOther, read} from './reader.js';
 import {act, app, bytesOf, changed, dark, address, keepFile, noteOf, now, pickFiles, places, showPicture,
@@ -265,7 +266,7 @@ export function save() {
         doc.before = text;
     } else {
         // A computer changed it while it was open here. Both stay.
-        doc.id = app.notes.add(`${note?.heading ?? 'Note'} (from this phone)`, text, note?.folder ?? '', now());
+        doc.id = app.notes.add(`${note?.heading ?? 'Note'} (from this ${native.DEVICE})`, text, note?.folder ?? '', now());
         doc.before = text;
         app.replace({view: 'note', id: doc.id});
         say('Changed on a computer meanwhile: yours is kept as a second note');

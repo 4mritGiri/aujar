@@ -12,7 +12,9 @@ const LEAST: f32 = 0.12;
 const BLACK: f32 = 0.12;
 const WHITE: f32 = 0.9;
 const LESS: f32 = 255.0 * BLACK / (WHITE - BLACK) - 0.5;
-const INSIDE: f32 = 0.015;
+const INSIDE: f32 = 0.008;
+/// So near to the end of the photo a side is not that of the paper.
+const EDGE: f32 = 0.02;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
@@ -30,15 +32,41 @@ pub enum Look {
 /// The corners of the paper, as parts of the width and height: at the top left, then clockwise.
 /// When none is seen, a little inside the photo.
 pub fn corners(photo: &Picture) -> [Point; 4] {
+    seek(photo).unwrap_or([(0.05, 0.05), (0.95, 0.05), (0.95, 0.95), (0.05, 0.95)])
+}
+
+/// The corners of the paper, or `None` when it is not in sight with its edges. Quick enough for a
+/// live camera.
+pub fn find(photo: &Picture) -> Option<[Point; 4]> {
+    seek(photo).filter(|four| {
+        let at = |near: &dyn Fn(&Point) -> bool| four.iter().filter(|point| near(point)).count();
+        let cut = [
+            at(&|point| point.0 < EDGE),
+            at(&|point| point.1 < EDGE),
+            at(&|point| point.0 > 1.0 - EDGE),
+            at(&|point| point.1 > 1.0 - EDGE),
+        ];
+
+        cut.iter().filter(|many| **many >= 2).count() < 2
+    })
+}
+
+fn seek(photo: &Picture) -> Option<[Point; 4]> {
     let step = photo.wide.max(photo.high).div_ceil(LOOK).max(1);
     let (wide, high) = (photo.wide / step, photo.high / step);
-    let none = [(0.05, 0.05), (0.95, 0.05), (0.95, 0.95), (0.05, 0.95)];
 
     if wide < 16 || high < 16 {
-        return none;
+        return None;
     }
 
-    let mut best: Option<(f32, [Point; 4])> = None;
+    let mut best: Option<(f32, [Point; 4], bool)> = None;
+    let mut better = |found: Option<(f32, [Point; 4])>, weakest| {
+        if let Some((worth, four)) = found
+            && best.as_ref().is_none_or(|(known, ..)| worth > *known)
+        {
+            best = Some((worth, four, weakest));
+        }
+    };
 
     // White paper on a colored table is seen best in the weakest color, on a gray one in all.
     for weakest in [false, true] {
@@ -48,30 +76,240 @@ pub fn corners(photo: &Picture) -> [Point; 4] {
         for by in [-24, -12, 0, 12, 24, 40] {
             let from = (middle + by).clamp(1, 254) as u8;
 
-            if let Some((worth, found)) = paper(&gray, wide, high, from)
-                && best.as_ref().is_none_or(|(known, _)| worth > *known)
-            {
-                best = Some((worth, found));
-            }
+            better(paper(&gray, wide, high, from), weakest);
+        }
+
+        // White paper on a white table: only its edge is seen.
+        let edges = edges(&gray, wide, high);
+
+        for least in [5, 9, 16] {
+            let inside = enclosed(&edges, wide, high, least);
+
+            better(paper(&inside, wide, high, 127), weakest);
         }
     }
 
-    best.map_or(none, |(_, found)| {
-        let middle = found.iter().fold((0.0, 0.0), |sum, at| {
-            (sum.0 + at.0 / 4.0, sum.1 + at.1 / 4.0)
-        });
+    let (_, four, weakest) = best?;
+    let four = four.map(|(x, y)| ((x + 0.5) / wide as f32, (y + 0.5) / high as f32));
+    let four = settle(photo, four, weakest);
+    let middle = four.iter().fold((0.0, 0.0), |sum, at| {
+        (sum.0 + at.0 / 4.0, sum.1 + at.1 / 4.0)
+    });
 
-        found.map(|(x, y)| {
-            // A little inside, so that nothing of the table is on the page.
-            let x = x + (middle.0 - x) * INSIDE;
-            let y = y + (middle.1 - y) * INSIDE;
+    // A little inside, so that nothing of the table is on the page.
+    Some(four.map(|(x, y)| {
+        (
+            (x + (middle.0 - x) * INSIDE).clamp(0.0, 1.0),
+            (y + (middle.1 - y) * INSIDE).clamp(0.0, 1.0),
+        )
+    }))
+}
 
-            (
-                ((x + 0.5) / wide as f32).clamp(0.0, 1.0),
-                ((y + 0.5) / high as f32).clamp(0.0, 1.0),
-            )
+/// How light it is, from 0 to 255.
+pub fn light(photo: &Picture) -> f32 {
+    let (mut sum, mut count) = (0, 0_u32);
+
+    for dot in photo.dots.as_chunks::<4>().0.iter().step_by(37) {
+        sum += luma(dot);
+        count += 1;
+    }
+
+    sum as f32 / count.max(1) as f32
+}
+
+/// How much the light changes at each dot.
+fn edges(gray: &[u8], wide: usize, high: usize) -> Vec<u8> {
+    // The border of the photo is no edge.
+    let mut out = vec![0; gray.len()];
+
+    for y in 1..high - 1 {
+        for x in 1..wide - 1 {
+            let at = y * wide + x;
+            let across = gray[at + 1].abs_diff(gray[at - 1]);
+            let down = gray[at + wide].abs_diff(gray[at - wide]);
+
+            out[at] = across.max(down);
+        }
+    }
+
+    out
+}
+
+/// White is what has edges all around it: what cannot be reached from the border of the photo.
+fn enclosed(edges: &[u8], wide: usize, high: usize, least: u8) -> Vec<u8> {
+    let mut out = vec![255; edges.len()];
+    let mut next: Vec<usize> = (0..wide)
+        .flat_map(|x| [x, (high - 1) * wide + x])
+        .chain((0..high).flat_map(|y| [y * wide, y * wide + wide - 1]))
+        .collect();
+
+    while let Some(dot) = next.pop() {
+        if out[dot] == 0 || edges[dot] >= least {
+            continue;
+        }
+
+        out[dot] = 0;
+
+        let (x, y) = (dot % wide, dot / wide);
+
+        next.extend(
+            [
+                (x > 0).then(|| dot - 1),
+                (x + 1 < wide).then(|| dot + 1),
+                (y > 0).then(|| dot - wide),
+                (y + 1 < high).then(|| dot + wide),
+            ]
+            .into_iter()
+            .flatten(),
+        );
+    }
+
+    out
+}
+
+/// Move each side to where the light changes most near it, and the corners to where they meet.
+fn settle(photo: &Picture, four: [Point; 4], weakest: bool) -> [Point; 4] {
+    const POINTS: usize = 32;
+
+    let (wide, high) = (photo.wide as f32, photo.high as f32);
+    let step = (wide.max(high) / 900.0).max(1.0);
+    let reach = (wide.max(high) / LOOK as f32 * 2.5 / step).ceil().max(3.0) as i32;
+    let dots = four.map(|(x, y)| (x * wide, y * high));
+    let seen = |at: Point| {
+        let inside = at.0 >= 0.0 && at.1 >= 0.0 && at.0 < wide && at.1 < high;
+
+        inside.then(|| {
+            let at = (at.1 as usize * photo.wide + at.0 as usize) * 4;
+            let dot = &photo.dots[at..at + 3];
+
+            if weakest {
+                f32::from(dot[0].min(dot[1]).min(dot[2]))
+            } else {
+                luma(dot) as f32
+            }
         })
+    };
+    // A side as a place on it and where it goes.
+    let sides: [(Point, Point); 4] = std::array::from_fn(|side| {
+        let (from, to) = (dots[side], dots[(side + 1) % 4]);
+        let long = (to.0 - from.0).hypot(to.1 - from.1).max(1.0);
+        let along = ((to.0 - from.0) / long, (to.1 - from.1) / long);
+        let out = (along.1, -along.0);
+        let mut found = Vec::with_capacity(POINTS);
+
+        for point in 0..POINTS {
+            let share = 0.06 + 0.88 * point as f32 / (POINTS - 1) as f32;
+            let on = (
+                from.0 + (to.0 - from.0) * share,
+                from.1 + (to.1 - from.1) * share,
+            );
+            // Three beside each other, against noise.
+            let line: Option<Vec<f32>> = (-reach - 2..=reach + 2)
+                .map(|off| {
+                    let mut sum = 0.0;
+
+                    for beside in [-1.5, 0.0, 1.5] {
+                        sum += seen((
+                            on.0 + (out.0 * off as f32 + along.0 * beside) * step,
+                            on.1 + (out.1 * off as f32 + along.1 * beside) * step,
+                        ))?;
+                    }
+
+                    Some(sum / 3.0)
+                })
+                .collect();
+            let Some(line) = line else {
+                continue;
+            };
+            let best = (2..line.len() - 2)
+                .map(|at| {
+                    let change = (line[at - 2] + line[at - 1] - line[at + 1] - line[at + 2]).abs();
+
+                    (change / 2.0, at)
+                })
+                .max_by(|a, b| a.0.total_cmp(&b.0));
+
+            if let Some((change, at)) = best
+                && change > 6.0
+            {
+                let off = (at as i32 - reach - 2) as f32 * step;
+
+                found.push((on.0 + out.0 * off, on.1 + out.1 * off));
+            }
+        }
+
+        // Writing and shadows are on some of them: those far from the others do not count.
+        for _ in 0..4 {
+            if found.len() < POINTS / 2 {
+                return (from, along);
+            }
+
+            let line = through(&found);
+            let mut off: Vec<f32> = found.iter().map(|at| away(line, *at)).collect();
+
+            off.sort_by(f32::total_cmp);
+
+            let most = (off[off.len() / 2] * 2.5).max(step);
+            let many = found.len();
+
+            found.retain(|at| away(line, *at) <= most);
+
+            if found.len() == many {
+                return line;
+            }
+        }
+
+        if found.len() < POINTS / 2 {
+            (from, along)
+        } else {
+            through(&found)
+        }
+    });
+    let most = reach as f32 * step * 2.0;
+
+    std::array::from_fn(|corner| {
+        let old = dots[corner];
+        let (a, b) = (sides[(corner + 3) % 4], sides[corner]);
+        let across = a.1.0 * b.1.1 - a.1.1 * b.1.0;
+
+        if across.abs() < 0.1 {
+            return four[corner];
+        }
+
+        let far = ((b.0.0 - a.0.0) * b.1.1 - (b.0.1 - a.0.1) * b.1.0) / across;
+        let new = (a.0.0 + a.1.0 * far, a.0.1 + a.1.1 * far);
+
+        if (new.0 - old.0).hypot(new.1 - old.1) > most {
+            four[corner]
+        } else {
+            (new.0 / wide, new.1 / high)
+        }
     })
+}
+
+/// The line nearest to all points: one on it, and where it goes.
+fn through(points: &[Point]) -> (Point, Point) {
+    let many = points.len().max(1) as f32;
+    let middle = points.iter().fold((0.0, 0.0), |sum, at| {
+        (sum.0 + at.0 / many, sum.1 + at.1 / many)
+    });
+    let (mut xx, mut xy, mut yy) = (0.0, 0.0, 0.0);
+
+    for at in points {
+        let (x, y) = (at.0 - middle.0, at.1 - middle.1);
+
+        xx += x * x;
+        xy += x * y;
+        yy += y * y;
+    }
+
+    let turn = (2.0 * xy).atan2(xx - yy) / 2.0;
+
+    (middle, (turn.cos(), turn.sin()))
+}
+
+fn away(line: (Point, Point), at: Point) -> f32 {
+    ((at.0 - line.0.0) * line.1.1 - (at.1 - line.0.1) * line.1.0).abs()
 }
 
 /// `step` dots become one.
@@ -374,7 +612,7 @@ pub fn straighten(photo: &Picture, corners: [Point; 4], largest: usize) -> Pictu
     let mut height = far(a, d).max(far(b, c)).max(8.0);
 
     // Seen from the side a sheet looks shorter: when it is nearly one of the usual, it is one.
-    for sheet in [2_f32.sqrt(), 11.0 / 8.5] {
+    for sheet in [2_f32.sqrt(), 11.0 / 8.5, 85.6 / 54.0] {
         if (height / width / sheet - 1.0).abs() < 0.06 {
             height = width * sheet;
             break;
@@ -655,10 +893,27 @@ mod tests {
                 let off = (found.0 * 600.0 - real.0).hypot(found.1 * 800.0 - real.1);
 
                 assert!(
-                    off < 12.0,
+                    off < 7.0,
                     "{found:?} is {off} away from {real:?} on {table:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn white_paper_on_a_white_table_is_found() {
+        let paper = [
+            (130.0, 120.0),
+            (500.0, 100.0),
+            (530.0, 690.0),
+            (90.0, 680.0),
+        ];
+        let found = find(&photo(paper, [205, 203, 198])).unwrap();
+
+        for (found, real) in found.iter().zip(paper) {
+            let off = (found.0 * 600.0 - real.0).hypot(found.1 * 800.0 - real.1);
+
+            assert!(off < 7.0, "{found:?} is {off} away from {real:?}");
         }
     }
 
@@ -667,6 +922,8 @@ mod tests {
         let gray = Picture::new(300, 300, [120, 120, 120, 255].repeat(300 * 300)).unwrap();
         let [first, _, third, _] = corners(&gray);
 
+        assert_eq!(find(&gray), None);
+        assert!((light(&gray) - 120.0).abs() < 1.0);
         assert!(first.0 <= 0.06 && first.1 <= 0.06, "{first:?}");
         assert!(third.0 >= 0.94 && third.1 >= 0.94, "{third:?}");
         assert_eq!(

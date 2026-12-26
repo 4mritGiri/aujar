@@ -1742,13 +1742,6 @@ impl Notebook {
             .when(small, |this| this.children(self.small_bar(cx)))
             .when(!guest && !small, |this| {
                 this.child(
-                    self.icon_button("folder-new", "icons/folder-plus.svg", "New folder", false)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.gallery = true;
-                            this.new_folder(window, cx);
-                        })),
-                )
-                .child(
                     self.icon_button(
                         "sidebar-toggle",
                         "icons/sidebar.svg",
@@ -1760,6 +1753,21 @@ impl Notebook {
                         cx.notify();
                     })),
                 )
+                // Beside the sidebar, and gone with it. After the button, which so stays in its place.
+                .when(self.shows_sidebar(), |this| {
+                    this.child(
+                        self.icon_button(
+                            "folder-new",
+                            "icons/folder-plus.svg",
+                            "New folder",
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.gallery = true;
+                            this.new_folder(window, cx);
+                        })),
+                    )
+                })
             })
             .when(!small, |this| {
                 this.child(self.tab_bar(cx)).child(

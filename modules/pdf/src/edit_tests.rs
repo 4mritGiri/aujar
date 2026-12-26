@@ -222,3 +222,28 @@ fn the_size_of_a_jpeg_is_read() {
         assert_eq!(jpeg_size(&jpeg[..end]), None);
     }
 }
+
+#[test]
+fn words_on_a_picture_are_there_and_not_seen() {
+    let mut making = Making::new();
+    let picture = crate::Picture::new(4, 8, vec![255; 4 * 8 * 4]).unwrap();
+
+    making.add_picture(&picture).unwrap();
+
+    let out = making
+        .finish(&plan(
+            r#"{"pages":[{"picture":0,"words":[["Rice",[0.1,0.1,0.3,0.05]],["घर",[0.5,0.1,0.2,0.05]]]}]}"#,
+        ))
+        .unwrap();
+    let file = Document::load_mem(&out).unwrap();
+    let page = file.get_pages()[&1];
+    let drawing = String::from_utf8(file.get_page_content(page)).unwrap();
+
+    assert!(drawing.contains("3 Tr"));
+    assert!(drawing.contains("<00520069006300650020> Tj"));
+    assert!(drawing.contains("<091809300020> Tj"));
+
+    let seen = Book::open(out, "").unwrap().draw(0, 60.0).unwrap();
+
+    assert!(seen.dots.iter().all(|dot| *dot > 250));
+}

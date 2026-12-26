@@ -1,7 +1,7 @@
 // Works on PDFs and photos of paper beside the page, which stays quick meanwhile. Its wasm file is
 // loaded with the first of them.
 
-import init, {Book, Making, Photo} from './pdf.js';
+import init, {Book, Making, Photo, look, put_together, read_code} from './pdf.js';
 
 const books = new Map();
 const photos = new Map();
@@ -28,16 +28,33 @@ const ACTS = {
     },
     draw: (key, at, wide) => dots(books.get(key).draw(at, wide)),
     close: key => forget(books, key),
-    // Where the paper is.
-    photo(key, dots, wide, high) {
+    // What the camera sees: how light it is, then the corners of paper when it is in sight.
+    look: (dots, wide, high) => look(dots, wide, high),
+    code(dots, wide, high) {
+        const code = read_code(dots, wide, high);
+        const got = code && {words: code.words, corners: code.corners};
+
+        code?.free();
+        return got ?? null;
+    },
+    // Where the paper is. `hint` is where the camera saw it.
+    photo(key, dots, wide, high, hint) {
         const photo = new Photo(dots, wide, high);
 
         forget(photos, key);
         photos.set(key, photo);
-        return photo.corners();
+        return photo.corners(hint ?? undefined);
     },
     page: (key, corners, look, turns, largest) => dots(photos.get(key).page(corners, look, turns, largest)),
     done: key => forget(photos, key),
+    // What `read-work.js` read, as one text and its words.
+    text(latin, devanagari, wide) {
+        const reading = put_together(JSON.stringify(latin), JSON.stringify(devanagari), wide);
+        const got = {text: reading.text, words: JSON.parse(reading.words)};
+
+        reading.free();
+        return got;
+    },
     make({files, pictures, plan}) {
         const making = new Making();
 

@@ -460,9 +460,7 @@ impl Notebook {
                 .into_any_element(),
         };
         let thing = Thing::Folder(path.to_owned());
-        let tick = self
-            .pick_box(&thing)
-            .map(|tick| tick.absolute().left(px(12.)).top(px(28.)));
+        let tick = self.card_circle(&thing);
 
         let ghost = SharedString::from(last(path).to_owned());
         let under = path.to_owned();
@@ -675,9 +673,7 @@ impl Notebook {
             cx,
         );
 
-        let tick = self
-            .pick_box(&Thing::Note(id.clone()))
-            .map(|tick| tick.absolute().right(px(10.)).top(px(10.)));
+        let tick = self.card_circle(&Thing::Note(id.clone()));
         let locked = self.is_locked_thing(&Thing::Note(id.clone()));
 
         rounded_px(div(), 12.)

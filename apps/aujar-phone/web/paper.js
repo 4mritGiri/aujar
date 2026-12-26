@@ -4,40 +4,60 @@ import * as native from './native.js';
 import {app, keepFile, writable} from './store.js';
 import {ask, make, say, sheet, titled} from './ui.js';
 
-let worker = null;
-let last = 0;
-const waiting = new Map();
+// Something that works beside the page, which stays quick meanwhile.
+function helper(file) {
+    let worker = null;
+    let last = 0;
+    const waiting = new Map();
+    const stop = text => {
+        worker?.terminate();
+        worker = null;
+        waiting.forEach(({fail}) => fail(new Error(text)));
+        waiting.clear();
+    };
 
-// Have `pdf-work.js` do something.
-export function work(act, ...given) {
-    if (!worker) {
-        worker = new Worker('pdf-work.js', {type: 'module'});
-        worker.addEventListener('message', ({data: [id, value, fault]}) => {
-            const {done, fail} = waiting.get(id);
+    function ask(...given) {
+        if (!worker) {
+            worker = new Worker(file, {type: 'module'});
+            worker.addEventListener('message', ({data: [id, value, fault]}) => {
+                const {done, fail} = waiting.get(id);
 
-            waiting.delete(id);
+                waiting.delete(id);
 
-            if (fault)
-                fail(new Error(fault));
-            else
-                done(value);
-        });
-        worker.addEventListener('error', event => {
-            waiting.forEach(({fail}) => fail(new Error(event.message || 'This needs more memory than there is')));
-            waiting.clear();
-            worker = null;
+                if (fault)
+                    fail(new Error(fault));
+                else
+                    done(value);
+            });
+            worker.addEventListener('error', event => stop(event.message || 'This needs more memory than there is'));
+        }
+
+        last += 1;
+
+        const id = last;
+
+        return new Promise((done, fail) => {
+            waiting.set(id, {done, fail});
+            worker.postMessage([id, ...given]);
         });
     }
 
-    last += 1;
-
-    const id = last;
-
-    return new Promise((done, fail) => {
-        waiting.set(id, {done, fail});
-        worker.postMessage([id, act, ...given]);
-    });
+    return {ask, stop};
 }
+
+const papers = helper('pdf-work.js');
+const reader = helper('read-work.js');
+
+// Have `pdf-work.js` do something.
+export const work = papers.ask;
+
+// The words on a page as `{text, words, wide, high}`: a text as Markdown, and each word with its place.
+export async function readWords({dots, wide, high}) {
+    return {...await work('text', ...await reader.ask(dots, wide, high), wide), wide, high};
+}
+
+// It needs much memory: not longer than the scanner is open.
+export const stopReading = () => reader.stop('stopped');
 
 export const newKey = () => crypto.randomUUID();
 
@@ -118,7 +138,7 @@ export const mayLeave = changed => () => !changed() || ask('Leave without saving
 export const NO_NOTE = 'Your notes cannot be changed here';
 
 // A file in a new note of its own.
-export async function noteOfFile(name, mime, bytes, folder = '') {
+export async function noteOfFile(name, mime, bytes, folder = '', more = '') {
     if (!writable()) {
         say(NO_NOTE);
         return false;
@@ -132,7 +152,7 @@ export async function noteOfFile(name, mime, bytes, folder = '') {
     // Nothing in the name may end the link.
     const words = name.replace(/[[\]\n]/g, ' ');
 
-    app.make({kind: 'document', folder, title: name.replace(/\.\w+$/, ''), text: `[${words}](${path})`});
+    app.make({kind: 'document', folder, title: name.replace(/\.\w+$/, ''), text: [`[${words}](${path})`, more].filter(Boolean).join('\n\n')});
     say('Kept in a new note');
     return true;
 }

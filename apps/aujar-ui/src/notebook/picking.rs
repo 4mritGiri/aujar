@@ -1,4 +1,4 @@
-//! Many things picked at once: the boxes on the cards and in the sidebar, and what is done with
+//! Many things picked at once: the circles on the cards and in the sidebar, and what is done with
 //! all of them.
 
 use super::{
@@ -7,7 +7,7 @@ use super::{
     home::parent,
     look::corners,
 };
-use crate::{support::time::now_secs, theme::rounded_px};
+use crate::support::time::now_secs;
 use aujar_vault::notes::Place;
 use gpui::{
     AnyElement, Context, FontWeight, MouseButton, SharedString, Stateful, Window, div, prelude::*,
@@ -16,6 +16,8 @@ use gpui::{
 
 /// With less room than this the buttons are only their icons.
 const LABELS: f32 = 620.;
+/// The circles in the sidebar and beside the count.
+pub(super) const SMALL: f32 = 18.;
 
 type Do = fn(&mut Notebook, &mut Window, &mut Context<Notebook>);
 
@@ -309,19 +311,21 @@ impl Notebook {
 
     // ---- How it looks ----------------------------------------------------------------------
 
-    fn box_of(&self, share: Share) -> gpui::Div {
+    /// The circle that is filled when something is picked.
+    fn circle(&self, share: Share, side: f32) -> gpui::Div {
         let look = self.look;
         let on = share != Share::None;
 
-        rounded_px(div(), 5.)
-            .size(px(17.))
+        div()
+            .rounded_full()
+            .size(px(side))
             .flex_shrink_0()
             .flex()
             .items_center()
             .justify_center()
-            .border_1()
-            .border_color(rgb(if on { look.ink } else { look.ink3 }))
-            .bg(rgb(if on { look.ink } else { look.raise }))
+            .border_2()
+            .border_color(rgb(if on { look.accent } else { look.ink3 }))
+            .bg(rgb(if on { look.accent } else { look.raise }))
             .when(on, |this| {
                 this.child(self.icon(
                     if share == Share::All {
@@ -329,20 +333,26 @@ impl Notebook {
                     } else {
                         "icons/minus.svg"
                     },
-                    12.,
-                    look.raise,
+                    side * 0.6,
+                    look.on_accent,
                 ))
             })
     }
 
-    /// The box of a thing while things are picked.
-    pub(super) fn pick_box(&self, thing: &Thing) -> Option<gpui::Div> {
+    /// The circle of a thing while things are picked.
+    pub(super) fn pick_circle(&self, thing: &Thing, side: f32) -> Option<gpui::Div> {
         let on = self.manage.as_ref()?.contains(thing);
 
-        Some(self.box_of(if on { Share::All } else { Share::None }))
+        Some(self.circle(if on { Share::All } else { Share::None }, side))
     }
 
-    /// The box and how many there are: all of them with a click, or none.
+    /// The same on a card, in its corner.
+    pub(super) fn card_circle(&self, thing: &Thing) -> Option<gpui::Div> {
+        self.pick_circle(thing, 22.)
+            .map(|circle| circle.absolute().top(px(9.)).right(px(9.)))
+    }
+
+    /// The circle and how many there are: all of them with a click, or none.
     fn pick_count(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
         let picked = self.picked();
         let share = share(&picked, &self.all_here(cx));
@@ -363,7 +373,7 @@ impl Notebook {
             .font_weight(FontWeight::MEDIUM)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .tooltip(self.look.tip(tip))
-            .child(self.box_of(share))
+            .child(self.circle(share, SMALL))
             .child(
                 div()
                     .truncate()
@@ -380,7 +390,6 @@ impl Notebook {
 
     /// Over the cards, in the place of the folder's name and buttons.
     pub(super) fn pick_head(&self, room: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let look = self.look;
         let any = !self.manage.as_ref()?.is_empty();
         let named = room > LABELS;
         let acts: Vec<AnyElement> = [COPY, MOVE, PIN, TRASH]
@@ -401,10 +410,8 @@ impl Notebook {
                 .child(self.pick_count("many-all", cx))
                 .children(acts)
                 .child(
-                    self.button("many-done", "Done", false)
-                        .border_0()
+                    self.button("many-done", "Done", true)
                         .ml_1()
-                        .bg(rgba(look.fill2))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.manage = None;
                             cx.notify();
@@ -424,26 +431,38 @@ impl Notebook {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = self.look;
-        let id = SharedString::from(id.to_owned());
-
-        if named {
-            self.button(id, label, false).border_0().px_2()
+        // Red, as everything that deletes.
+        let red = label == TRASH.1;
+        let (ink, over) = if red {
+            (look.bad, (look.bad << 8) | 0x2e)
         } else {
-            self.icon_button(id, icon, label, false)
-        }
-        .when(named, |this| {
-            this.flex_row_reverse()
-                .gap(px(6.))
-                .child(self.icon(icon, 15., look.ink2))
-        })
-        .when(!any, |this| this.opacity(0.4).cursor_default())
-        .when(any, |this| {
-            this.on_click(cx.listener(move |this, _, window, cx| act(this, window, cx)))
-        })
-        .into_any_element()
+            (look.ink2, look.fill2)
+        };
+
+        self.press(SharedString::from(id.to_owned()))
+            .h(px(28.))
+            .hover(move |style| style.bg(rgba(over)))
+            .child(self.icon(icon, 15., ink))
+            .map(|this| {
+                if named {
+                    this.gap(px(6.))
+                        .px_2()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .when(red, |this| this.text_color(rgb(ink)))
+                        .child(label)
+                } else {
+                    this.w(px(28.)).justify_center().tooltip(look.tip(label))
+                }
+            })
+            .when(!any, |this| this.opacity(0.4).cursor_default())
+            .when(any, |this| {
+                this.on_click(cx.listener(move |this, _, window, cx| act(this, window, cx)))
+            })
+            .into_any_element()
     }
 
-    /// The sidebar while things are picked: the folders with their boxes, and what to do.
+    /// The sidebar while things are picked: the folders with their circles, and what to do.
     pub(super) fn pick_side(
         &self,
         folders: &[(String, usize)],

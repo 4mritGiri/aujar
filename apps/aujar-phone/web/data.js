@@ -20,6 +20,9 @@ export function show(note, into, editable) {
     draw();
 }
 
+// How far each view was scrolled sideways: it stays there when it is drawn again.
+const scrolled = new Map();
+
 function draw() {
     const {id, into, editable} = open;
     let data;
@@ -60,6 +63,14 @@ function draw() {
         editable && view.layout !== 'board' ? button('plain', '+ New row', () => add('')) : '',
         make('div', 'dim', data.count[0] === data.count[1] ? `${data.count[1]} rows`
             : `${data.count[0]} of ${data.count[1]} rows`));
+
+    const place = `${id} ${data.at}`;
+
+    // When all of the page is drawn again, this is not in it yet, and cannot scroll.
+    queueMicrotask(() => {
+        body.scrollLeft = scrolled.get(place) ?? 0;
+    });
+    body.addEventListener('scroll', () => scrolled.set(place, body.scrollLeft), {passive: true});
 }
 
 const named = id => open.data.fields.find(field => field.id === id)?.name ?? '';
@@ -175,7 +186,7 @@ function grid(data, shown) {
     }
 
     if (data.sums.some(Boolean))
-        table.append(make('tr', 'under', data.fields.map((field, at) => shown.includes(field)
+        table.append(make('tr', 'sums', data.fields.map((field, at) => shown.includes(field)
             ? make('td', field.kind === 'number' ? 'right' : '', data.sums[at]) : null)));
 
     return make('div', 'table', table);

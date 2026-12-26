@@ -43,6 +43,11 @@ const ICONS = {
     bell: 'M6 17V11a6 6 0 0 1 12 0v6l1 1H5zM10 21h4',
     label: 'M4 4h8l8 8-8 8-8-8zM8 8h.01',
     color: 'M12 3a9 9 0 1 0 0 18c2 0 2-2 1-3s0-3 2-3h3c2 0 3-1 3-3 0-5-4-9-9-9M8 9h.01M13 7h.01M17 10h.01',
+    crop: 'M7 3v14h14M3 7h14v14',
+    turn: 'M5 12a7 7 0 1 0 2.5-5.4M5 4v4h4',
+    looks: 'M9 4a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M15 9a5.5 5.5 0 1 1-6 5',
+    close: 'M6 6l12 12M18 6L6 18',
+    light: 'M13 3L6 13h5l-1 8 7-11h-5z',
     copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
     clock: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M12 8v4l3 2',
     find: 'M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12M15.5 15.5L20 20',
@@ -212,6 +217,30 @@ export function closeTop() {
     return Boolean(box);
 }
 
+// Where the mouse was pressed last, and when.
+let mouse = null;
+
+addEventListener('pointerdown', event => {
+    mouse = {x: event.clientX, y: event.clientY, at: event.timeStamp, isMouse: event.pointerType === 'mouse'};
+}, {capture: true});
+
+// With a mouse and room, a menu opens there and not from below.
+function atMouse(box) {
+    if (!box.open || !document.body.dataset.wide)
+        return;
+
+    box.classList.add('at');
+
+    if (!mouse?.isMouse || performance.now() - mouse.at > 60_000)
+        return;
+
+    const {width, height} = box.getBoundingClientRect();
+
+    box.classList.add('there');
+    box.style.left = `${Math.max(8, Math.min(mouse.x, innerWidth - width - 8))}px`;
+    box.style.top = `${Math.max(8, Math.min(mouse.y, innerHeight - height - 8))}px`;
+}
+
 // A question over the page; `true` for yes.
 export function ask(title, about, verb, loss = false) {
     return new Promise(done => {
@@ -259,6 +288,7 @@ export function titled(title, ...rows) {
         })));
 
     box.classList.add('menu');
+    queueMicrotask(() => atMouse(box));
     return box;
 }
 

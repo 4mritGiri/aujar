@@ -5,6 +5,9 @@ const waiting = new Map();
 let last = 0;
 
 export const isApp = Boolean(phone);
+// What the page runs on, as it is called in what it says. A tablet is meant too.
+export const HERE = isApp || matchMedia('(pointer: coarse)').matches ? 'phone' : 'browser';
+export const DEVICE = HERE === 'phone' ? 'phone' : 'computer';
 
 // The app answers here.
 window.aujarAnswer = (id, value, error) => {

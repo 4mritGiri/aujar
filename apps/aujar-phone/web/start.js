@@ -1,6 +1,7 @@
 // Getting to the notes: a sync folder and its password, or none at all.
 
-import {Notes, read_code} from './notes.js';
+import {camera} from './camera.js';
+import {Notes} from './notes.js';
 import {AppFolder, Files, Folder, Local, NAME, canRead, canWrite, pick} from './folder.js';
 import * as kept from './kept.js';
 import * as native from './native.js';
@@ -47,15 +48,16 @@ function chooser(error, then) {
         return button(native.canCall ? 'big soft' : 'big', 'Choose the Sync Folder', () => pick().then(use).catch(failed));
 
     if (!canRead()) {
-        return make('p', 'bad', 'This browser cannot open folders. Use Aujar\u2019s Android app, Chrome on Android, ' +
-            'or Safari on an iPhone or iPad with a current system.');
+        return make('p', 'bad', 'This browser cannot open folders. Use ' + (native.HERE === 'phone' ? 'Aujar\u2019s Android app, Chrome on ' +
+            'Android, or Safari on an iPhone or iPad with a current system.' : 'Chrome or Edge.'));
     }
 
     const files = Object.assign(make('input'), {type: 'file', webkitdirectory: true, hidden: true});
 
     files.addEventListener('change', () => use(Files.of(files.files)).catch(failed));
     return make('div', 'stack', files, button('big', 'Choose the Sync Folder', () => files.click()),
-        make('p', 'dim', 'This browser can only read folders. To write here too, use the Android app or Chrome on Android.'));
+        make('p', 'dim', 'This browser can only read folders. To write here too, use ' + (native.HERE === 'phone'
+            ? 'the Android app or Chrome on Android.' : 'Chrome or Edge, or Aujar itself.')));
 }
 
 export function start() {
@@ -74,23 +76,26 @@ export function start() {
             await enter(notes);
         }))] : [],
         make('p', '', `${native.canCall ? 'Or through a folder' : 'With your computers: choose the folder they sync through'}, ` +
-            `the one with \u201c${NAME}\u201d in it. It has to be on this phone, for example with Syncthing.`),
+            `the one with \u201c${NAME}\u201d in it. It has to be on this ${native.DEVICE}, for example with Syncthing.`),
         chooser(error, async chosen => {
             app.folder = chosen;
             keyFile = await chosen.read('key');
             password();
         }),
         make('p', '', 'Or without a computer. You can connect one later, and your notes go along.'),
-        button('big soft', 'Start on This Phone Only', async () => {
-            const notes = Notes.alone(phoneName());
-
-            await kept.put('alone', true);
-            await kept.putKey(notes.key());
-            await enter(notes, true);
-        }),
+        button('big soft', native.HERE === 'phone' ? 'Start on This Phone Only' : 'Start in This Browser Only', () => startAlone()),
+        button('plain', 'Look around first, with demo notes', () => startAlone(true)),
         make('p', 'dim', native.canCall
             ? 'There is no server: your notes go to your own computers and nowhere else.'
-            : 'Everything stays on this phone: there is no server, and your notes are not sent anywhere.')));
+            : `Everything stays on this ${native.DEVICE}: there is no server, and your notes are not sent anywhere.`)));
+}
+
+async function startAlone(demo = false) {
+    const notes = Notes.alone(phoneName());
+
+    await kept.put('alone', true);
+    await kept.putKey(notes.key());
+    await enter(notes, true, demo);
 }
 
 // Scan the code of a computer and be let in. `then` gets it, the key file and the code of its folder.
@@ -148,7 +153,7 @@ function signIn(error, then, fresh = false) {
     const go = button('big', 'Open', () => form.requestSubmit());
     const form = make('form', 'stack', make('p', '', 'The password you chose in Settings \u203a Sync on your ' +
         'computer. It is not the vault\u2019s master password.'), word, error,
-    make('label', 'tick', stay, make('span', '', 'Stay signed in on this phone', make('br'),
+    make('label', 'tick', stay, make('span', '', `Stay signed in on this ${native.DEVICE}`, make('br'),
         make('span', 'dim', 'Only when nobody else can unlock it'))), go,
     navigator.mediaDevices ? button('plain', 'Scan a computer\u2019s QR code instead', () => scan(['On the computer: Settings \u203a Sync ' +
         '\u203a Show Code.', 'AUJAR-SYNC:'], code => {
@@ -190,75 +195,97 @@ function signIn(error, then, fresh = false) {
 }
 
 // Read the code that a computer shows, one that `starts` like that. `typed`: it can be given as text too.
-async function scan([about, starts, typed = false], found) {
-    const video = Object.assign(make('video'), {playsInline: true, muted: true});
-    let stream = null;
-    const type = async () => {
-        box.close();
-
-        const text = (await askFor('The code as text', '', {placeholder: `${starts}1:\u2026`, autocapitalize: 'characters'}))?.trim();
-
-        if (text)
-            found(text);
-    };
-    const box = sheet('Scan the code', [make('p', '', about), video,
-        make('div', 'acts', typed ? button('', 'Type it', type) : null, button('', 'Cancel', () => box.close()))], () => {
-        stream?.getTracks().forEach(track => track.stop());
-        stream = null;
-    });
-    const glass = document.createElement('canvas');
-    const pen = glass.getContext('2d', {willReadFrequently: true});
-    const read = () => {
-        const by = Math.min(1, 720 / Math.max(video.videoWidth, video.videoHeight, 1));
-        const [wide, high] = [Math.round(video.videoWidth * by), Math.round(video.videoHeight * by)];
-
-        if (!wide || !high)
-            return null;
-
-        Object.assign(glass, {width: wide, height: high});
-        pen.drawImage(video, 0, 0, wide, high);
-
-        const {data} = pen.getImageData(0, 0, wide, high);
-        const gray = new Uint8Array(wide * high);
-
-        for (let at = 0; at < gray.length; at += 1)
-            gray[at] = (data[at * 4] * 77 + data[at * 4 + 1] * 151 + data[at * 4 + 2] * 28) >> 8;
-
-        return read_code(gray, wide, high);
-    };
-
-    try {
-        const got = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment'}});
-
-        if (!box.open) {
-            got.getTracks().forEach(track => track.stop());
-            return;
-        }
-
-        stream = got;
-        video.srcObject = stream;
-        await video.play();
-
-        while (stream) {
-            const code = read();
-
-            if (code?.toUpperCase().startsWith(starts)) {
-                box.close();
-                found(code);
+function scan([about, starts, typed = false], found) {
+    camera({
+        modes: ['code'],
+        about: () => about,
+        found(code, box) {
+            if (!code.toUpperCase().startsWith(starts)) {
+                say('This is another code');
                 return;
             }
 
-            await new Promise(done => setTimeout(done, 200));
-        }
-    } catch (fault) {
-        if (box.open) {
             box.close();
-            say(`No camera: ${fault.message}`, typed ? 'Type the code' : '', typed ? type : null);
-        }
-    }
+            found(code);
+        },
+        type: typed && (async box => {
+            box.close();
+
+            const text = (await askFor('The code as text', '', {placeholder: `${starts}1:\u2026`,
+                autocapitalize: 'characters'}))?.trim();
+
+            if (text)
+                found(text);
+        }),
+    });
 }
 
-async function enter(notes, alone = false) {
+// Only one page at a time has the notes: two would write over each other. Goes on when this is the one.
+export function alone() {
+    if (!navigator.locks)
+        return Promise.resolve();
+
+    const NAME = 'aujar-notes';
+    const line = new BroadcastChannel(NAME);
+
+    return new Promise(ready => {
+        let free = null;
+        // Another page has them now, and this one lets go of everything.
+        const gone = () => {
+            line.close();
+            app.notes = null;
+            document.querySelectorAll('dialog[open]').forEach(box => box.close());
+            document.body.dataset.wide = '';
+            main.replaceChildren(make('div', 'start', ...head(), make('p', '', 'Your notes are open in another tab or window now.'),
+                button('big', 'Use Them Here', () => location.reload())));
+        };
+        const have = () => {
+            line.addEventListener('message', async () => {
+                if (app.notes) {
+                    app.flush();
+                    await settle();
+                    await keepCopy().catch(console.error);
+                }
+
+                gone();
+                free();
+            });
+            ready();
+            return new Promise(done => {
+                free = done;
+            });
+        };
+        const take = async () => {
+            line.postMessage('give');
+
+            try {
+                await navigator.locks.request(NAME, {signal: AbortSignal.timeout(4000)}, have);
+            } catch (fault) {
+                if (fault.name !== 'TimeoutError' && fault.name !== 'AbortError')
+                    throw fault;
+
+                // It does not answer: a page that sleeps.
+                if (!free)
+                    await navigator.locks.request(NAME, {steal: true}, have).catch(gone);
+                else
+                    gone();
+            }
+        };
+
+        // A page that is just being left still has them for a moment.
+        navigator.locks.request(NAME, {signal: AbortSignal.timeout(1000)}, have).catch(() => {
+            if (free) {
+                gone();
+                return;
+            }
+
+            main.replaceChildren(make('div', 'start', ...head(), make('p', '', 'Your notes are open in another tab or window.'),
+                button('big', 'Use Them Here', take)));
+        });
+    });
+}
+
+async function enter(notes, alone = false, demo = false) {
     app.notes = notes;
     app.alone = alone;
 
@@ -279,7 +306,7 @@ async function enter(notes, alone = false) {
     // The browser may not throw the copy away to make room.
     navigator.storage?.persist?.();
     forgetStamp();
-    opened();
+    opened(demo);
     await sync();
 }
 
@@ -395,13 +422,13 @@ export function connect() {
         const notes = new Notes(lock, code, phoneName());
 
         await moveIn(notes, folder, lock, true);
-    })], ['folder', 'Through a sync folder on this phone', connectFolder]);
+    })], ['folder', `Through a sync folder on this ${native.DEVICE}`, connectFolder]);
 }
 
 function connectFolder() {
     const error = make('p', 'bad', '');
     const box = sheet('Connect your computers', [make('p', '', 'Choose the folder your computers sync through. The ' +
-        'notes on this phone are put together with those in it.'), error, chooser(error, async chosen => {
+        `notes on this ${native.DEVICE} are put together with those in it.`), error, chooser(error, async chosen => {
         const [old, own] = [app.notes, app.folder];
 
         keyFile = await chosen.read('key');
@@ -462,10 +489,10 @@ async function moveIn(notes, folder, lock, stay) {
 
 export async function signOut() {
     const only = app.alone;
-    const about = only ? 'Your notes are only on this phone. All of them would be deleted, and cannot be brought back. '
+    const about = only ? `Your notes are only on this ${native.DEVICE}. All of them would be deleted, and cannot be brought back. `
         + 'Save them with \u201cSave all notes\u201d first.'
         : `${app.waiting ? 'Some of what you wrote here is not in the sync folder yet, and would be lost. ' : ''}` +
-            'The copy of your notes is taken off this phone. The sync folder and your computers keep theirs.';
+            `The copy of your notes is taken off this ${native.DEVICE}. The sync folder and your computers keep theirs.`;
 
     if (!await ask(only ? 'Delete all notes?' : 'Sign out?', about, only ? 'Delete Everything' : 'Sign Out', true))
         return;

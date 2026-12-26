@@ -26,6 +26,33 @@ wasm-bindgen --target web --no-typescript --out-dir "$out" --out-name notes \
 wasm-bindgen --target web --no-typescript --out-dir "$out" --out-name pdf \
     "$target/wasm32-unknown-unknown/phone/aujar_pdf.wasm"
 
+# What reads the words of a scan: Tesseract as wasm, and its data for English and Nepali. Loaded once, each
+# written down here with its checksum.
+reader="$root/target/tools/reader"
+data=https://github.com/tesseract-ocr/tessdata_fast/raw/87416418657359cb625c412a48b6e1d6d41c29bd
+mkdir -p "$reader"
+
+load() {
+    if ! echo "$3  $reader/$1" | sha256sum --check --status 2>/dev/null; then
+        echo "Loading $1 (only once)" >&2
+        curl -fsSL -o "$reader/$1.part" "$2"
+        echo "$3  $reader/$1.part" | sha256sum --check --quiet
+        mv "$reader/$1.part" "$reader/$1"
+    fi
+}
+
+load tesseract.tgz https://registry.npmjs.org/tesseract-wasm/-/tesseract-wasm-0.11.0.tgz \
+    0d1b399a55028330a3779c331725993ad727db219b9112a899e7bf215ca55014
+load eng.traineddata "$data/eng.traineddata" 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+load nep.traineddata "$data/nep.traineddata" 280ba9450b4f21afbf5985e0de87857b75a972577c50ef0603c141ddde4f1cb8
+
+part() { tar -xzOf "$reader/tesseract.tgz" "package/$1" >"$out/$2"; }
+
+part dist/lib.js tesseract.js
+part dist/tesseract-core.wasm tesseract.wasm
+part LICENSE.md tesseract-license.md
+cp "$reader"/{eng,nep}.traineddata "$out/"
+
 # A new version only when something changed, so that phones do not load the same again.
 version="$(cd "$out" && find . -maxdepth 1 -type f ! -name sw.js -print0 | sort -z |
     xargs -0 sha256sum | sha256sum | cut -c1-16)"

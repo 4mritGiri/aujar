@@ -12,12 +12,13 @@ import * as remind from './remind.js';
 import {sendOrSave} from './paper.js';
 import {openFile, openFiles} from './reader.js';
 import {scan} from './scan.js';
-import {begin, callAgain, connect, phoneName, pickAgain, signOut} from './start.js';
+import {alone, begin, callAgain, connect, phoneName, pickAgain, signOut} from './start.js';
 import {act, app, bytesOf, changed, dark, forgetStamp, keepFile, noteOf, now, pickFiles, setPrefs, showPicture, sync,
     typeOf, writable} from './store.js';
 import {ask, askFor, button, chip, choose, closeTop, dot, field, folderShape, icon, make, round, say, sheet, titled, when}
     from './ui.js';
 import {Away} from './wifi.js';
+import * as wide from './wide.js';
 
 const main = document.getElementById('main');
 const HOME = {view: 'home', folder: ''};
@@ -53,6 +54,7 @@ function show(to) {
     document.body.style.removeProperty('--tint');
 
     ({home: showFolder, list: showList, folders: showFolder, note: showNote, settings: showSettings}[to.view] ?? showFolder)(to);
+    wide.draw(shown);
 }
 
 function go(to) {
@@ -95,6 +97,7 @@ app.refresh = () => {
         show(shown);
     } else if (typing) {
         document.getElementById('rows')?.replaceChildren(...rowsOf(shown));
+        wide.draw(shown);
     } else {
         show(shown);
     }
@@ -177,16 +180,9 @@ function create(folder) {
             if (text)
                 app.make({kind: 'document', folder, text});
         }],
-        ['scan', 'Scan paper', () => scan({folder})],
+        ['scan', 'Scan paper or a QR code', () => scan({folder})],
         ['file', 'Open a file', () => openFiles(folder)],
-        ['folder', 'Folder', async () => {
-            const name = (await askFor('New folder'))?.replaceAll('/', ' ').trim();
-
-            if (name) {
-                act({do: 'addFolder', folder: folder ? `${folder}/${name}` : name});
-                app.refresh();
-            }
-        }],
+        ['folder', 'Folder', () => newFolder(folder)],
         templates.length > 0 && ['copy', 'From a template', () => titled('Templates', ...templates.map(note =>
             ['notes', note.title, () => {
                 const old = noteOf(note.id);
@@ -225,8 +221,25 @@ function quick(folder, box) {
     return form;
 }
 
-async function importFiles(folder) {
-    const files = await pickFiles('', true);
+async function newFolder(folder) {
+    const name = (await askFor('New folder'))?.replaceAll('/', ' ').trim();
+
+    if (name) {
+        act({do: 'addFolder', folder: folder ? `${folder}/${name}` : name});
+        app.refresh();
+    }
+}
+
+// Files from outside: one is shown, several become notes.
+async function dropped(files, folder) {
+    if (files.length === 1)
+        await openFile(files[0].name, new Uint8Array(await files[0].arrayBuffer()), folder);
+    else
+        titled(`${files.length} files`, ['open', 'Make notes of them', () => importFiles(folder, files)]);
+}
+
+async function importFiles(folder, given = null) {
+    const files = given ?? await pickFiles('', true);
     let count = 0;
 
     for (const file of files) {
@@ -278,6 +291,7 @@ function row(note, picked) {
     }
 
     made.dataset.kind = note.kind;
+    wide.drags(made, note.id);
 
     if (note.color)
         made.style.setProperty('--tint', note.color);
@@ -365,6 +379,7 @@ function folderCard(folder) {
         make('b', '', make('span', '', name), folder.pinned ? icon('pin') : null, folder.locked ? icon('lock') : null),
         make('small', '', count === 0 ? 'Empty' : count === 1 ? '1 item' : `${count} items`)), open, plus, more);
 
+    made.dataset.folder = path;
     open.setAttribute('aria-label', `${name}, ${count === 1 ? '1 item' : `${count} items`}`);
     hold(made, () => folderMenu(path));
     return made;
@@ -866,7 +881,7 @@ function raw(note) {
         if (app.notes.write(note.id, noteOf(note.id).title, kept, area.value, now()))
             kept = area.value;
         else
-            app.notes.add(`${note.heading} (from this phone)`, area.value, note.folder, now());
+            app.notes.add(`${note.heading} (from this ${native.DEVICE})`, area.value, note.folder, now());
 
         changed();
     };
@@ -959,6 +974,22 @@ function showNote(to) {
 
 // ---- Settings ----------------------------------------------------------------------------------
 
+// Notes of every kind, in one folder.
+async function addDemo() {
+    try {
+        const files = app.notes.demo(now());
+
+        for (let at = 0; at < files.length; at += 2)
+            await (app.folder.keep ? app.folder.keep(files[at], files[at + 1]) : app.folder.write(files[at], files[at + 1]));
+
+        await changed();
+        go({view: 'home', folder: 'Demo'});
+        say('The demo is one folder: delete it when you are done');
+    } catch (fault) {
+        say(fault.message);
+    }
+}
+
 function showSettings() {
     const line = (name, text, act, more = '') => button('setting', [icon(name), make('span', 'grow', text),
         make('span', 'dim', more)], act);
@@ -971,7 +1002,7 @@ function showSettings() {
         line('archive', 'Archive', () => go({view: 'list', place: 'archive'})),
         line('trash', 'Trash', () => go({view: 'list', place: 'trash'})),
         make('h2', '', 'Sync'),
-        app.alone ? make('p', 'dim', 'Your notes are only on this phone. Connect your computers, or save a copy now and then.')
+        app.alone ? make('p', 'dim', `Your notes are only on this ${native.DEVICE}. Connect your computers, or save a copy now and then.`)
             : make('p', 'dim', app.folder?.wifi ? callState()
                 : others.length ? `With ${others.join(', ')}` : 'Through the sync folder'),
         app.alone ? line('sync', 'Connect your computers', connect) : line('sync', 'Sync now', async () => {
@@ -1007,9 +1038,10 @@ function showSettings() {
             lakh => setPrefs({lakh}).then(again)), prefs.lakh ? '12,50,000' : '1,250,000'),
         make('h2', '', 'Your notes'),
         writable() ? line('open', 'Import files', () => importFiles(''), 'Markdown, Office, CSV') : null,
+        writable() && app.folder?.writes ? line('cards', 'Add the demo folders', addDemo) : null,
         line('save', 'Save all notes', saveAll, 'Zip'),
         native.isApp && !native.mayNotify() ? line('bell', 'Allow reminders', () => native.askToNotify().then(again)) : null,
-        line('out', app.alone ? 'Delete everything on this phone' : 'Sign out', signOut),
+        line('out', app.alone ? `Delete everything on this ${native.DEVICE}` : 'Sign out', signOut),
         make('p', 'dim', native.isApp ? 'Reminders come also while the app is closed.'
             : 'In a browser, reminders come only while this page is open. The Android app shows them always.')].filter(Boolean));
 }
@@ -1041,7 +1073,7 @@ async function saveAll() {
             away += 1;
     }
 
-    if (away && !await ask(`${away} pictures or files are missing`, 'They are not on this phone, and your computer cannot ' +
+    if (away && !await ask(`${away} pictures or files are missing`, `They are not on this ${native.DEVICE}, and your computer cannot ` +
         'be reached now or does not have them.', 'Save Without Them'))
         return;
 
@@ -1102,7 +1134,27 @@ setInterval(() => app.folder?.wifi && document.visibilityState === 'visible' && 
 if (!native.isApp && 'serviceWorker' in navigator)
     navigator.serviceWorker.register('sw.js').catch(error => console.warn(error));
 
-init().then(() => begin(() => {
+const quickly = (name, text, about, kind, more = {}) => [name, text, about, () => app.make({kind, folder: shown.folder ?? '',
+    ...more})];
+
+wide.begin({create, folderMenu, newFolder, dropped, noteMenu: id => noteMenu(id, true), commands: () => [
+    ...writable() ? [quickly('notes', 'New note', 'Alt+N', 'document'), quickly('task', 'New checklist', '', 'document', {text: '- [ ] '}),
+        quickly('table', 'New database', '', 'database'), quickly('draw', 'New board', '', 'board'),
+        ['folder', 'New folder', '', () => newFolder(shown.folder ?? '')],
+        ['open', 'Import files', '', () => importFiles(shown.folder ?? '')]] : [],
+    ['file', 'Open a file', 'PDF, e-book, Word\u2026', () => openFiles(shown.folder ?? '')],
+    ['scan', 'Scan paper or a QR code', '', () => scan({folder: shown.folder ?? ''})],
+    ['home', 'Home', '', () => go(HOME)],
+    ['bell', 'Reminders', '', () => go({view: 'list', place: 'notes', only: 'reminders'})],
+    ['archive', 'Archive', '', () => go({view: 'list', place: 'archive'})],
+    ['trash', 'Trash', '', () => go({view: 'list', place: 'trash'})],
+    ['settings', 'Settings', 'Ctrl+,', () => go({view: 'settings'})],
+    ['color', 'Design', looks.lookName(), looks.chooseLook],
+    ['save', 'Save all notes', 'Zip', saveAll],
+    ...wide.commands,
+]});
+
+init().then(() => alone()).then(() => begin((demo = false) => {
     const at = history.state?.view ? history.state : HOME;
 
     history.replaceState(at, '');
@@ -1114,6 +1166,9 @@ init().then(() => begin(() => {
     remind.takeAnswers();
     remind.plan();
     window.aujarCome();
+
+    if (demo)
+        addDemo();
 })).catch(error => {
     console.error(error);
     main.replaceChildren(make('p', 'quiet bad', `Aujar Notes did not start: ${error.message}`));

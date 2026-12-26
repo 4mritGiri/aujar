@@ -18,7 +18,7 @@ export const app = {
     away: false,
     synced: 0,
     // How the page is to look.
-    prefs: {layout: '', cards: false, order: 'edited', places: 2, lakh: false},
+    prefs: {layout: '', cards: false, order: 'edited', places: 2, lakh: false, autoShot: true, side: true},
     // Draw again what is shown, and write down what is being typed. Set by `app.js`.
     refresh() {},
     flush() {},

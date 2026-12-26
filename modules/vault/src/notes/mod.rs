@@ -5,6 +5,7 @@ pub mod arrange;
 pub mod blocks;
 pub mod board;
 pub mod database;
+pub mod demo;
 pub mod diff;
 pub mod docx;
 pub mod epub;

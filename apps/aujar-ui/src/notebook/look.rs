@@ -199,7 +199,7 @@ impl Notebook {
     }
 
     /// A clickable box: it does not start moving the window.
-    fn press(&self, id: impl Into<SharedString>) -> Stateful<Div> {
+    pub(super) fn press(&self, id: impl Into<SharedString>) -> Stateful<Div> {
         rounded_px(div(), 7.)
             .id(id.into())
             .flex()

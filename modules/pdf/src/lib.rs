@@ -1,12 +1,14 @@
 //! PDF files: shown ([`read`]), changed and put together ([`edit`]), and made of photos of paper
-//! ([`scan`]). On a phone and on the web it runs as its own wasm file, which is loaded only when it
-//! is needed ([`web`]).
+//! ([`scan`]), a text made of the words read on one ([`words`]), and QR codes read ([`code`]). On a
+//! phone and on the web it runs as its own wasm file, which is loaded only when it is needed ([`web`]).
 
+pub mod code;
 pub mod edit;
 pub mod read;
 pub mod scan;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub mod web;
+pub mod words;
 
 /// Dots, four bytes each: red, green, blue and how solid.
 #[derive(Clone, Debug, PartialEq, Eq)]

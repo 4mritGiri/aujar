@@ -75,6 +75,7 @@ class Main : Activity() {
     private var camera: PermissionRequest? = null
     private var chosen: ValueCallback<Array<Uri>>? = null
     private var wantsPicture = false
+    private var wantsCamera = false
     private var wantsSeveral = false
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -482,7 +483,7 @@ class Main : Activity() {
     // ---- Files and the camera --------------------------------------------------------------------
 
     private inner class Asks : WebChromeClient() {
-        /** The camera, to read the code of a computer. */
+        /** The camera, to scan paper and read codes. */
         override fun onPermissionRequest(request: PermissionRequest) {
             if (request.resources.any { it != PermissionRequest.RESOURCE_VIDEO_CAPTURE }) {
                 request.deny()
@@ -498,9 +499,11 @@ class Main : Activity() {
             chosen?.onReceiveValue(null)
             chosen = then
             wantsPicture = ask.acceptTypes.firstOrNull()?.startsWith("image/") == true
+            // The scanner has a camera of its own, and names the kinds of pictures instead.
+            wantsCamera = ask.acceptTypes.contentEquals(arrayOf("image/*"))
             wantsSeveral = ask.mode == FileChooserParams.MODE_OPEN_MULTIPLE
 
-            if (wantsPicture && !may(Manifest.permission.CAMERA)
+            if (wantsCamera && !may(Manifest.permission.CAMERA)
                 && packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
                 requestPermissions(arrayOf(Manifest.permission.CAMERA), PHOTO)
             } else {
@@ -521,7 +524,7 @@ class Main : Activity() {
         photo.delete()
 
         try {
-            if (wantsPicture && may(Manifest.permission.CAMERA) && photo.createNewFile()) {
+            if (wantsCamera && may(Manifest.permission.CAMERA) && photo.createNewFile()) {
                 val shoot = Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, Shots.PHOTO)
                     .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
 

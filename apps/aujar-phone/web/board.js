@@ -317,7 +317,7 @@ export function save() {
     }
 
     const note = noteOf(open.id);
-    const made = act({do: 'add', note: {kind: 'board', title: `${note?.heading ?? 'Board'} (from this phone)`, text,
+    const made = act({do: 'add', note: {kind: 'board', title: `${note?.heading ?? 'Board'} (from this ${native.DEVICE})`, text,
         folder: note?.folder ?? ''}});
 
     if (made) {

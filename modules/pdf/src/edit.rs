@@ -10,6 +10,8 @@ use std::{collections::HashSet, fmt::Write as _, io::Write as _};
 const SHEET: (f32, f32) = (595.28, 841.89);
 /// How deep a page may be in the tree of pages.
 const DEEP: usize = 64;
+/// A font in which nothing is seen. From Tesseract, Apache-2.0.
+const NO_GLYPHS: &[u8] = include_bytes!("../assets/no-glyphs.ttf");
 
 /// The new file, page after page.
 #[derive(Debug, Default, Deserialize)]
@@ -29,7 +31,13 @@ pub struct Page {
     /// Quarters to the right, on top of how it was.
     pub turn: i64,
     pub marks: Vec<Mark>,
+    /// The words of a picture, which are not seen but can be searched and copied.
+    pub words: Vec<Said>,
 }
+
+/// A word, and its left, top, width and height.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Said(pub String, pub [f32; 4]);
 
 /// Something on a page. Places are parts of its width and height as it is shown, from the top
 /// left; so is the width of a line, of the page's width.
@@ -62,6 +70,8 @@ pub struct Making {
     /// The pages of each file that was added.
     sources: Vec<Vec<ObjectId>>,
     pictures: Vec<Kept>,
+    /// The font of the words that are not seen, once there are some.
+    font: Option<ObjectId>,
 }
 
 impl Default for Making {
@@ -80,6 +90,7 @@ impl Making {
             file: Document::with_version("1.7"),
             sources: Vec::new(),
             pictures: Vec::new(),
+            font: None,
         }
     }
 
@@ -307,6 +318,72 @@ impl Making {
         Ok(id)
     }
 
+    /// Its letters are the numbers of Unicode, half as wide as they are high.
+    fn font(&mut self) -> Result<ObjectId> {
+        if let Some(font) = self.font {
+            return Ok(font);
+        }
+
+        let packed_stream = |bytes: &[u8]| -> Result<Stream> {
+            Ok(Stream::new(
+                dictionary! { "Filter" => "FlateDecode" },
+                packed(bytes)?,
+            ))
+        };
+        let mut file = packed_stream(NO_GLYPHS)?;
+
+        file.dict.set("Length1", NO_GLYPHS.len() as i64);
+
+        let file = self.file.add_object(file);
+        // Every letter is the one empty glyph.
+        let glyphs = self
+            .file
+            .add_object(packed_stream(&[0, 1].repeat(0x1_0000))?);
+        let letters = self.file.add_object(packed_stream(
+            b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo \
+              << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def /CMapName \
+              /Adobe-Identity-UCS def /CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\n\
+              endcodespacerange\n1 beginbfrange\n<0000> <FFFF> <0000>\nendbfrange\nendcmap \
+              CMapName currentdict /CMap defineresource pop end end",
+        )?);
+        let about = self.file.add_object(dictionary! {
+            "Type" => "FontDescriptor",
+            "FontName" => "GlyphLessFont",
+            "Flags" => 5,
+            "FontBBox" => vec![0.into(), 0.into(), 500.into(), 1000.into()],
+            "ItalicAngle" => 0,
+            "Ascent" => 1000,
+            "Descent" => -1,
+            "CapHeight" => 1000,
+            "StemV" => 80,
+            "FontFile2" => file,
+        });
+        let under = self.file.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "CIDFontType2",
+            "BaseFont" => "GlyphLessFont",
+            "CIDSystemInfo" => dictionary! {
+                "Registry" => Object::string_literal("Adobe"),
+                "Ordering" => Object::string_literal("Identity"),
+                "Supplement" => 0,
+            },
+            "FontDescriptor" => about,
+            "CIDToGIDMap" => glyphs,
+            "DW" => 500,
+        });
+        let font = self.file.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type0",
+            "BaseFont" => "GlyphLessFont",
+            "Encoding" => "Identity-H",
+            "DescendantFonts" => vec![Object::Reference(under)],
+            "ToUnicode" => letters,
+        });
+
+        self.font = Some(font);
+        Ok(font)
+    }
+
     fn draw_on(&mut self, id: ObjectId, page: &Page) -> Result<()> {
         let about = self.file.get_dictionary(id).map_err(damaged)?;
         let turned = (about
@@ -325,7 +402,7 @@ impl Making {
                 .set("Rotate", turned * 90);
         }
 
-        if page.marks.is_empty() {
+        if page.marks.is_empty() && page.words.is_empty() {
             return Ok(());
         }
 
@@ -394,6 +471,12 @@ impl Making {
             }
         }
 
+        let font = if page.words.is_empty() {
+            None
+        } else {
+            write_words(&mut drawing, &page.words, &place);
+            Some(self.font()?)
+        };
         let before = self
             .file
             .add_object(Stream::new(Dictionary::new(), b"q\n".to_vec()));
@@ -419,6 +502,7 @@ impl Making {
         let mut resources = part(about, b"Resources");
         let mut objects = part(&resources, b"XObject");
         let mut states = part(&resources, b"ExtGState");
+        let mut fonts = part(&resources, b"Font");
 
         for (name, id) in pictures {
             objects.set(name, id);
@@ -434,6 +518,11 @@ impl Making {
             states.set(format!("AujarG{at}"), state);
         }
 
+        if let Some(font) = font {
+            fonts.set("AujarF", font);
+            resources.set("Font", fonts);
+        }
+
         resources.set("XObject", objects);
         resources.set("ExtGState", states);
 
@@ -443,6 +532,44 @@ impl Making {
         about.set("Resources", resources);
         Ok(())
     }
+}
+
+/// Each word as wide as it is on the picture under it.
+fn write_words(drawing: &mut String, words: &[Said], place: &Place) {
+    drawing.push_str("BT 3 Tr\n");
+
+    for Said(text, [x, y, wide, high]) in words {
+        let letters: Vec<u16> = text.encode_utf16().collect();
+        let start = place.of((*x, y + high));
+        let right = place.of((x + wide, y + high));
+        let up = place.of((*x, *y));
+        // As parts of a letter that is one high and half as wide.
+        let across = letters.len() as f32 * 0.5;
+
+        if letters.is_empty() || *wide <= 0.0 || *high <= 0.0 {
+            continue;
+        }
+
+        let _ = write!(
+            drawing,
+            "/AujarF 1 Tf {:.4} {:.4} {:.4} {:.4} {:.3} {:.3} Tm <",
+            (right.0 - start.0) / across,
+            (right.1 - start.1) / across,
+            up.0 - start.0,
+            up.1 - start.1,
+            start.0,
+            start.1,
+        );
+
+        // With a space, so that words stay apart when they are copied.
+        for letter in letters.iter().chain(&[0x20]) {
+            let _ = write!(drawing, "{letter:04X}");
+        }
+
+        drawing.push_str("> Tj\n");
+    }
+
+    drawing.push_str("ET\n");
 }
 
 /// What `id` has for `key`, or the parts of the tree over it.

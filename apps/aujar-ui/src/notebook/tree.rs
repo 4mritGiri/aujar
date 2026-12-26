@@ -7,6 +7,7 @@ use super::{
     feed::{Sort, note_name},
     home::parent,
     notes::kind_icon,
+    picking::SMALL,
 };
 use crate::theme::rounded_px;
 use aujar_vault::notes::{Note, NoteKind, Place};
@@ -159,7 +160,7 @@ impl Notebook {
     ) -> AnyElement {
         let look = self.look;
         let page = Page::Folder(path.to_owned());
-        let tick = self.pick_box(&Thing::Folder(path.to_owned()));
+        let tick = self.pick_circle(&Thing::Folder(path.to_owned()), SMALL);
         let picking = tick.is_some();
         let on = self.is_marked(
             &Thing::Folder(path.to_owned()),
@@ -307,7 +308,7 @@ impl Notebook {
             .as_ref()
             .is_some_and(|form| form.id() == Some(note.id.as_str()));
         let on = self.is_marked(&thing, open);
-        let (tick, picks) = (self.pick_box(&thing), thing.clone());
+        let (tick, picks) = (self.pick_circle(&thing, SMALL), thing.clone());
         let picking = tick.is_some();
         let group = SharedString::from(format!("side-{}", note.id));
         let menu = self.aside_menu(&thing, cx);

@@ -1,6 +1,9 @@
 //! What the page of the phone calls.
 
-use crate::{Fault, Picture, edit, read, scan};
+use crate::{
+    Fault, Picture, code, edit, read, scan,
+    words::{self, Word},
+};
 use wasm_bindgen::prelude::*;
 
 fn failed(fault: impl std::fmt::Display) -> JsError {
@@ -98,8 +101,13 @@ impl Photo {
             .ok_or_else(|| failed(Fault::Picture))
     }
 
-    /// Four times left and top, as parts of the photo.
-    pub fn corners(&self) -> Vec<f32> {
+    /// Four times left and top, as parts of the photo. When no paper is found: `hint`, if there is
+    /// one.
+    pub fn corners(&self, hint: Option<Vec<f32>>) -> Vec<f32> {
+        if let Some(hint) = hint.filter(|hint| hint.len() == 8 && scan::find(&self.0).is_none()) {
+            return hint;
+        }
+
         scan::corners(&self.0)
             .into_iter()
             .flat_map(|(x, y)| [x, y])
@@ -133,4 +141,79 @@ impl Photo {
         );
         Ok(Dots(page))
     }
+}
+
+/// What was read on a page, made ready.
+#[wasm_bindgen]
+pub struct Reading {
+    text: String,
+    words: String,
+}
+
+#[wasm_bindgen]
+impl Reading {
+    /// As Markdown.
+    #[wasm_bindgen(getter)]
+    pub fn text(&self) -> String {
+        self.text.clone()
+    }
+
+    /// A list of [`words::Word`] as JSON.
+    #[wasm_bindgen(getter)]
+    pub fn words(&self) -> String {
+        self.words.clone()
+    }
+}
+
+/// Both are lists of [`words::Word`] as JSON: read with Latin letters, and with Devanagari.
+/// `wide` is the page.
+#[wasm_bindgen]
+pub fn put_together(latin: &str, devanagari: &str, wide: f32) -> Result<Reading, JsError> {
+    let list = |json: &str| serde_json::from_str::<Vec<Word>>(json).map_err(failed);
+    let words = words::merge(list(latin)?, list(devanagari)?);
+
+    Ok(Reading {
+        text: words::text_of(&words, wide),
+        words: serde_json::to_string(&words::clear(&words)).map_err(failed)?,
+    })
+}
+
+/// How light it is, and where the paper is when it is in sight: what the camera sees, looked at many
+/// times a second.
+#[wasm_bindgen]
+pub fn look(dots: Vec<u8>, wide: usize, high: usize) -> Vec<f32> {
+    let Some(seen) = Picture::new(wide, high, dots) else {
+        return Vec::new();
+    };
+    let mut out = vec![scan::light(&seen)];
+
+    out.extend(
+        scan::find(&seen)
+            .into_iter()
+            .flatten()
+            .flat_map(|(x, y)| [x, y]),
+    );
+    out
+}
+
+/// A QR code in what the camera sees.
+#[wasm_bindgen]
+pub struct Code(code::Code);
+
+#[wasm_bindgen]
+impl Code {
+    #[wasm_bindgen(getter)]
+    pub fn words(&self) -> String {
+        self.0.words.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn corners(&self) -> Vec<f32> {
+        self.0.corners.iter().flat_map(|(x, y)| [*x, *y]).collect()
+    }
+}
+
+#[wasm_bindgen]
+pub fn read_code(dots: Vec<u8>, wide: usize, high: usize) -> Option<Code> {
+    code::read(&Picture::new(wide, high, dots)?).map(Code)
 }

@@ -72,7 +72,7 @@ its notes in the Trash for 7 days.
 Over the cards are **+** for something new, the view (folders, list or cards) and its order, the filter, and **…**:
 
 - **Select** picks many things at once, to duplicate, move, pin or delete them. It is also in the menu of each card,
-  and Shift+click on a card begins with that one. Cards and the folders in the sidebar have a box then; the box at the
+  and Shift+click on a card begins with that one. Cards and the folders in the sidebar have a circle then; the circle at the
   top or Ctrl+A picks everything here, Delete asks and moves it to the Trash, and Esc ends it
 - **Comments** lists those of all the notes in the folder
 - **Pictures & Files** shows every one in it; click a picture to look at it
@@ -450,6 +450,20 @@ What you can do there:
   web page shows them only while it is open
 - In the Android app you can also share text to it, and hold its icon for a new note
 
+##### In the browser of a computer
+
+The web page works on a computer too, in a wide window: the notes without installing Aujar. *Look around first, with demo
+notes* puts one folder there to try everything. It has
+
+- a **sidebar** with your folders and the notes in them; Ctrl+\ hides it
+- **Ctrl+K** to go to a note or a folder, or to do something. Ctrl+/ shows all shortcuts, and Alt+N makes a note
+- **menus** with the right mouse button on a note or a folder
+- **dragging**: notes onto a folder, and files from the computer onto the page
+
+The notes are kept in that browser, or in the sync folder you choose; Chrome and Edge can write into one, Firefox and Safari
+only read it. Clearing the data of the page in the browser deletes notes that are nowhere else: use *Save all notes*. Only one
+tab has the notes at a time, so that two do not write over each other; *Use Them Here* takes them over.
+
 ##### A phone over Wi-Fi
 
 The Android app and your computer sync directly when both are on the same Wi-Fi. No account, no cloud and no other
@@ -489,9 +503,29 @@ An iPhone, and the web page on any phone, cannot do this: browsers let no page t
 - **Word, Excel, PowerPoint, OpenDocument, Markdown, CSV and text**: their words and tables, not their layout. *Make a note
   of it* makes them yours to change; the file itself stays as it is.
 
-*+ › Scan paper* takes photos from the camera or the gallery, finds the paper, makes it straight and clean, and makes one PDF
-of all pages. Tap a page to move its corners, turn it or choose another look. A scan is a picture: its words cannot be
-searched.
+*+ › Scan paper or a QR code* opens Aujar's own camera, which shows the edges and corners of the paper while you hold the
+phone over it:
+
+- **Paper**: when the paper is held still, the photo is taken by itself; *Auto* turns that off, and the round button takes one
+  at any time. Take page after page, then *Done*. Pictures you have already can be chosen too
+- **Card**: the front and the back of an ID card come on one page, in their real size
+- **QR code**: a link, a Wi-Fi network, a contact and other codes are read and shown first; nothing is opened by itself
+- Pinch to zoom, tap to focus; there are buttons for the light and the other camera, when the phone has them
+
+After *Done* the pages lie side by side, straight and clean; swipe from one to the next:
+
+- **Scan** shows the pages. *Filter* changes the look (clean, original, gray, ink) of one page or all, *Crop* moves the
+  corners under a magnifying glass, and there are *Add*, *Rotate* and *Delete*. *More* has the rest
+- **Text** is the digital copy: the words of the paper with its headings, lists and tables, in English and Nepali, to copy or
+  share. It is read from print; handwriting is not read well, and a blurred photo gives wrong words, so look over
+  numbers and names
+- **Save** suggests the heading of the paper as the name. *PDF and text* puts both in a note, and the text can be changed like
+  any note; or take only one of them. *Share or Save a File* makes a file instead. The words in the PDF can be searched
+  and selected, also in other programs
+
+The words are read on the phone itself and the pictures are sent nowhere; the camera is off as soon as you leave it. The web
+page loads what it needs for reading (about 7 MB) from its own address the first time, and then works without internet; the
+Android app has it inside. Reading is done by [Tesseract](https://github.com/tesseract-ocr/tesseract).
 
 In the menu of a note, *Print or save as PDF* and *Save as an e-book* make files of it; choose several notes for a book with
 a chapter each. In the Android app, files also come from other apps with *Open with* and *Share*. All of this happens on

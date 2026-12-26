@@ -28,11 +28,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   menu, by dropping them on the window, or with *Read in Notes* in the launcher. PDFs can be drawn and written on, marked,
   and their pages turned, moved, deleted and put together; e-books keep the place where you stopped. Notes can be saved as
   an e-book.
+- **Notes on the phone: a digital copy of the paper.** A scan is now also text: its words, headings, lists and tables are read
+  on the phone, in English and Nepali, to copy, change and search; the words in the PDF can be searched too. The scanner has a
+  new, calmer design: pages side by side, filters with a preview, a magnifying glass for the corners, and a name
+  taken from the paper.
+- **Notes on the phone: a camera of its own for scans.** It shows the edges and corners of the paper live, takes the photo by
+  itself when the paper is held still, puts both sides of an ID card on one page, and reads QR codes: links, Wi-Fi, contacts.
+- **Notes on the web, on a computer.** In a wide window the page has a sidebar with the folders, a command palette (Ctrl+K),
+  shortcuts, menus at the mouse, and notes and files to drag. The demo folders can be added there and on the phone.
+  Two tabs no longer write over each other's notes.
 - **Notes: a window as small as a phone.** In a narrow window there is one thing at a time, and the sidebar lies over it.
 - **Notes on the phone: folders like on the computer**, with their newest notes looking out.
-- **Notes: select many at once, on the cards and in the sidebar.** *Select* (or Shift+click on a card) puts a box on
+- **Notes: select many at once, on the cards and in the sidebar.** *Select* (or Shift+click on a card) puts a circle on
   every folder and note, with the count at the top and Duplicate, Move to, Pin and Delete for all of them. A button for a
-  new folder is beside the one for the sidebar.
+  new folder is beside the one for the sidebar, while that is shown.
 - **Notes: sync a phone over the same Wi-Fi.** *Settings › Sync › Connect a phone* shows a QR code; the Android app scans it,
   and from then on both have the same notes, without an account, a cloud or another program. The code works once, all of
   it is encrypted, and each phone can be disconnected. Aujar listens on the network only while there is such a phone.

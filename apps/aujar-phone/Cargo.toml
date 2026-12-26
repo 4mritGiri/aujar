@@ -17,8 +17,6 @@ workspace = true
 aujar-math = { workspace = true }
 aujar-vault = { workspace = true }
 js-sys = "0.3"
-# Reads the code that connects a phone; browsers without such a reader need it.
-rqrr = { version = "0.11", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 wasm-bindgen = "0.2"

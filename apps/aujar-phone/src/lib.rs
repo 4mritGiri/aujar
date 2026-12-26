@@ -16,7 +16,7 @@ use aujar_vault::notes::{
     blocks::{self, Block},
     board::Board,
     database::{Database, FieldKind, Layout, Test},
-    docx, epub, html, library, office,
+    demo, docx, epub, html, library, office,
     sketch::Sketch,
     sync::phone,
     zip,
@@ -41,21 +41,38 @@ fn place(name: &str) -> Place {
     }
 }
 
+/// What a line of a note says, without its Markdown. Nothing for one that only holds marks.
+fn said(line: &str) -> String {
+    let line = line.trim_start_matches(['#', '>', ' ']);
+    let line = ["- ", "* ", "+ "]
+        .iter()
+        .find_map(|mark| line.strip_prefix(mark))
+        .unwrap_or(line)
+        .trim_start();
+    let line = ["[ ]", "[x]", "[X]"]
+        .iter()
+        .find_map(|mark| line.strip_prefix(mark))
+        .unwrap_or(line);
+    // The first line of a callout: its kind, and maybe a title.
+    let line = line
+        .strip_prefix("[!")
+        .and_then(|rest| rest.split_once(']'))
+        .map_or(line, |(_, title)| title);
+
+    if line.starts_with("```") || matches!(line.trim(), "$$" | "---" | "***") {
+        return String::new();
+    }
+
+    html::plain(line).trim().to_owned()
+}
+
 fn row(phone: &phone::Phone, note: &Note) -> Value {
     let done = note.checks.iter().filter(|check| check.done).count();
     let heading = note.heading();
     let preview = if note.kind.is_text() {
         note.words()
             .lines()
-            .map(|line| {
-                let line = line.trim_start_matches(['#', '>', '-', '*', ' ']);
-                let line = ["[ ]", "[x]", "[!"]
-                    .iter()
-                    .find_map(|mark| line.strip_prefix(mark))
-                    .unwrap_or(line);
-
-                html::plain(line).trim().to_owned()
-            })
+            .map(said)
             .filter(|line| !line.is_empty() && *line != heading && !line.starts_with('|'))
             .take(3)
             .collect::<Vec<_>>()
@@ -686,6 +703,48 @@ impl Notes {
 
         Ok(vec![name.into(), write.path.into(), write.bytes.into()])
     }
+
+    /// Put the demo folders in, or what is missing of them. The files that go with them, each with
+    /// its path first.
+    pub fn demo(&mut self, now: f64) -> Result<Vec<JsValue>, JsError> {
+        let mut new = demo::notes();
+        let mut out = Vec::new();
+
+        if self.0.look(|marks| marks.is_locked_folder(demo::NAME)) {
+            return Err(JsError::new("The folder Demo is locked. Unlock it first"));
+        }
+
+        new.retain(|note| {
+            !self.0.notes().iter().any(|old| {
+                old.place != Place::Trash && old.title == note.title && old.is_in(demo::NAME)
+            })
+        });
+
+        for (name, svg) in demo::PICTURES {
+            let link = format!("]({name})");
+
+            if !new.iter().any(|note| note.text.contains(&link)) {
+                continue;
+            }
+
+            let (kept, write) = self.0.add_picture("svg", svg.as_bytes()).map_err(failed)?;
+
+            for note in &mut new {
+                note.text = note.text.replace(&link, &format!("]({kept})"));
+            }
+
+            out.extend([write.path.into(), write.bytes.into()]);
+        }
+
+        // One minute apart, so that they stand in the order they are written in.
+        for (index, note) in (0_u64..).zip(new) {
+            self.0
+                .add(note, (now as u64).saturating_sub(index * 60))
+                .map_err(failed)?;
+        }
+
+        Ok(out)
+    }
 }
 
 fn hue(color: Color) -> Option<String> {
@@ -881,20 +940,6 @@ impl Epub {
     }
 }
 
-/// The words of a QR code in a picture of gray dots.
-#[wasm_bindgen]
-pub fn read_code(gray: &[u8], wide: usize, high: usize) -> Option<String> {
-    if gray.len() != wide * high || gray.is_empty() {
-        return None;
-    }
-
-    rqrr::PreparedImage::prepare_from_greyscale(wide, high, |x, y| gray[y * wide + x])
-        .detect_grids()
-        .iter()
-        .find_map(|grid| grid.decode().ok())
-        .map(|(_, words)| words)
-}
-
 // region:    --- Tests
 
 #[cfg(test)]
@@ -906,6 +951,22 @@ mod tests {
         assert_eq!(place("archive"), Place::Archive);
         assert_eq!(place("trash"), Place::Trash);
         assert_eq!(place("anything"), Place::Notes);
+    }
+
+    #[test]
+    fn a_row_says_the_words_and_not_the_marks() {
+        for (line, words) in [
+            ("> [!TIP]", ""),
+            ("> [!TIP] Good to know", "Good to know"),
+            ("$$", ""),
+            ("```rust", ""),
+            ("---", ""),
+            ("**Before 1700:** in China", "Before 1700: in China"),
+            ("- [ ] **Milk** and tea", "Milk and tea"),
+            ("## Where to start", "Where to start"),
+        ] {
+            assert_eq!(said(line), words, "{line}");
+        }
     }
 }
 

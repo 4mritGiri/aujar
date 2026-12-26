@@ -1,180 +1,575 @@
-// Paper with the camera: each photo is cut to its paper, made straight and clean, and all become
-// one PDF.
+// Paper with the camera. Each photo is cut to its paper, made straight and clean; its words are read,
+// so that the paper becomes a PDF that can be searched and a text that can be changed.
 
-import {canvasOf, jpegOf, mayLeave, newKey, noteOfFile, photoOf, sendOrSave, today, wholePage, work}
-    from './paper.js';
-import {pickFiles} from './store.js';
-import {ask, button, chip, during, make, round, say, svg, titled} from './ui.js';
+import {camera} from './camera.js';
+import {showCode} from './code.js';
+import {page_of} from './notes.js';
+import {canvasOf, jpegOf, mayLeave, newKey, noteOfFile, photoOf, readWords, sendOrSave, stopReading, today, wholePage,
+    work} from './paper.js';
+import * as native from './native.js';
+import {app, pickFiles, places, writable} from './store.js';
+import {ask, button, during, field, icon, make, round, say, sheet, svg, titled} from './ui.js';
 
 const PDF = 'application/pdf';
-const LOOKS = [['clean', 'Clean'], ['photo', 'Photo'], ['gray', 'Gray'], ['ink', 'Black and white']];
+// Not `image/*`: with that the phone offers its own camera too.
+const PICTURES = 'image/jpeg,image/png,image/webp,image/avif,image/gif';
+const LOOKS = [['clean', 'Clean'], ['photo', 'Original'], ['gray', 'Gray'], ['ink', 'Ink']];
 // About 210 dots an inch on A4.
 const LARGEST = 2480;
+// Enough for small letters, and quick.
+const READ = 2000;
+const SHOWN = 1200;
+// Both sides of a card are on one A4 sheet, as large as they are: 300 dots an inch.
+const SHEET = [2480, 3508];
+const CARD = 1011;
 
 const whole = [0, 0, 1, 0, 1, 1, 0, 1];
 
-// `done` gets the pages as JPEGs with their sizes; without it they are kept or sent as a PDF.
-export async function scan({folder = '', done = null} = {}) {
-    const files = await pickFiles('image/*', true);
+// Two or three choices beside each other, one of them on.
+function segments(name, choices, on, pick) {
+    const made = make('div', 'segments', choices.map(([id, text]) => {
+        const one = button('', text, () => {
+            mark(id);
+            pick(id);
+        });
 
-    if (!files.length)
-        return;
+        one.dataset.id = id;
+        one.setAttribute('role', 'radio');
+        return one;
+    }));
+    const mark = id => [...made.children].forEach(one => one.setAttribute('aria-checked', one.dataset.id === id));
 
+    made.setAttribute('role', 'radiogroup');
+    made.setAttribute('aria-label', name);
+    mark(on);
+    return made;
+}
+
+const tool = (name, text, act, kind = '') => button(`tool ${kind}`, [icon(name), make('span', '', text)], act);
+
+// `done` gets the pages as JPEGs with their sizes; without it they are kept or sent.
+export function scan({folder = '', done = null} = {}) {
     const pages = [];
     let look = 'clean';
     let changed = false;
-    const list = make('div', 'sheets');
+    let shown = 'paper';
+    let isFiltering = false;
+    const row = make('div', 'scan-pages');
+    const count = make('p', 'count-of');
+    const filters = make('div', 'filters');
+    const tools = make('div', 'tools-of');
+    const ways = segments('What is shown', [['paper', 'Scan'], ['text', 'Text']], shown, id => {
+        shown = id;
+        isFiltering = false;
+        draw();
+    });
+    const save = button('save', done ? 'Add' : 'Save', finish);
     const box = wholePage('scan', [make('div', 'top', round('back', 'Back', () => box.leave()),
-        make('h1', 'title grow', 'Scan'), round('more', 'More', () => titled('All pages',
-            ...LOOKS.map(([id, text]) => ['color', text, () => all(id), look === id ? 'on' : ''])))), list,
-    make('div', 'acts', button('', 'Add pages', add), button('on', done ? 'Add' : 'Done', finish))],
-    {left: mayLeave(() => changed && pages.length), closed: () => pages.forEach(({key}) => work('done', key))});
+        make('div', 'grow', done ? make('b', '', 'Scan') : ways), save), row, count, filters, tools],
+    {left: mayLeave(() => changed && pages.length), closed: () => {
+        pages.forEach(({key}) => work('done', key));
+        stopReading();
+    }});
+
+    // ---- The pages -------------------------------------------------------------------------
 
     // The page as it will be, small or whole.
-    const made = (page, largest) => work('page', page.key, page.corners, page.look, page.turns, largest);
+    const made = (page, largest, look = page.look) => work('page', page.key, page.corners, look, page.turns, largest);
+    const isHere = page => pages.includes(page) && box.isConnected;
+    const at = () => Math.max(0, Math.min(pages.length - 1, Math.round(row.scrollLeft / Math.max(1, row.clientWidth))));
+    const here = () => pages[at()];
 
-    async function renew(page) {
+    // `isNew`: another part of the photo, or turned, so its words are read again.
+    async function renew(page, isNew = true) {
         const round = page.round = (page.round ?? 0) + 1;
-        const canvas = canvasOf(await made(page, 700));
 
-        if (round === page.round) {
-            page.small = canvas;
-            draw();
+        if (isNew)
+            page.reading = page.read = null;
+
+        const canvas = canvasOf(await made(page, SHOWN));
+
+        if (round !== page.round || !isHere(page))
+            return;
+
+        page.small = canvas;
+        draw();
+
+        readNext();
+    }
+
+    // Words are read once the camera is closed: it needs the phone for itself.
+    function readNext() {
+        if (!done && !document.querySelector('dialog.camera[open]'))
+            pages.filter(page => page.small && !page.fault).forEach(page => read(page).catch(() => {}));
+    }
+
+    // One page after the other.
+    let reading = Promise.resolve();
+
+    function read(page) {
+        if (!page.reading) {
+            const mine = page.reading = reading.then(async () => {
+                if (!isHere(page) || page.reading !== mine)
+                    return null;
+
+                const got = await readWords(await made(page, READ, 'clean'));
+
+                if (page.reading === mine && isHere(page)) {
+                    page.read = got;
+                    page.fault = null;
+                    draw();
+                }
+
+                return got;
+            }).catch(fault => {
+                if (page.reading === mine && isHere(page)) {
+                    page.reading = null;
+                    page.fault = fault.message;
+                    draw();
+                }
+
+                throw fault;
+            });
+
+            page.fault = null;
+            reading = mine.catch(() => {});
         }
+
+        return page.reading;
     }
 
-    function draw() {
-        list.replaceChildren(...pages.map((page, at) => {
-            const card = button('sheet-card', [page.small ?? make('p', 'quiet', 'Looking for the paper\u2026'),
-                make('small', 'dim', String(at + 1))], () => page.small && edit(page));
+    // The sides of a card that belong together, else each page alone.
+    const sheets = () => pages.reduce((all, page) => {
+        const other = page.pair && all.find(sheet => sheet.length === 1 && sheet[0].pair === page.pair);
 
-            card.setAttribute('aria-label', `Page ${at + 1}`);
-            return card;
-        }));
+        if (other)
+            other.push(page);
+        else
+            all.push([page]);
+
+        return all;
+    }, []);
+
+    // `hint`: where the camera saw the paper.
+    async function load(page, picture, hint = null) {
+        const photo = await photoOf(picture);
+        const {data} = photo.getContext('2d').getImageData(0, 0, photo.width, photo.height);
+
+        page.corners = [...await work('photo', page.key, data, photo.width, photo.height, hint)];
+        // Enough to see where the edges are.
+        page.photo = await photoOf(await new Promise(give => photo.toBlob(give, 'image/jpeg', 0.8)), 1600);
+        changed = true;
+        await renew(page);
     }
 
-    async function take(files) {
-        for (const file of files) {
-            const page = {key: newKey(), look, turns: 0};
+    // One after the other: a photo needs much memory.
+    let before = Promise.resolve();
 
-            pages.push(page);
-            draw();
+    function take(picture, hint = null, pair = null) {
+        // A card has a photo and colors of its own.
+        const page = {key: newKey(), look: pair ? 'photo' : look, turns: 0, pair};
+
+        pages.push(page);
+        draw();
+        before = before.then(async () => {
+            if (!isHere(page))
+                return;
 
             try {
-                const photo = await photoOf(file);
-                const {data} = photo.getContext('2d').getImageData(0, 0, photo.width, photo.height);
-
-                page.corners = [...await work('photo', page.key, data, photo.width, photo.height)];
-                // Enough to see where the edges are.
-                page.photo = await photoOf(await new Promise(give => photo.toBlob(give, 'image/jpeg', 0.8)), 1200);
-                changed = true;
-                await renew(page);
+                await load(page, picture, hint);
             } catch (fault) {
                 pages.splice(pages.indexOf(page), 1);
                 draw();
-                say(`${file.name}: ${fault.message}`);
+                say(`${picture.name ?? 'The photo'}: ${fault.message}`);
             }
+        });
+        return page;
+    }
+
+    // ---- What is seen ----------------------------------------------------------------------
+
+    function textOf(page) {
+        if (page.fault) {
+            return make('div', 'page-says', make('p', '', `Not read: ${page.fault}`),
+                button('soft-pill', 'Try again', () => {
+                    read(page).catch(() => {});
+                    draw();
+                }));
         }
 
+        if (!page.read)
+            return make('div', 'page-says busy', make('i', 'spinner'), make('p', '', 'Reading the words\u2026'));
+
+        if (!page.read.text)
+            return make('div', 'page-says', make('p', '', 'No words were found on this page'));
+
+        const words = make('div', 'text');
+
+        for (const {html} of JSON.parse(page_of(page.read.text, ...places()))) {
+            const part = make('div', 'block');
+
+            // Only tags that `aujar_vault::notes::html` writes.
+            part.innerHTML = html;
+            words.append(part);
+        }
+
+        return words;
+    }
+
+    function draw() {
+        const old = row.scrollLeft;
+
+        row.replaceChildren(...pages.map((page, at) => {
+            const leaf = make('div', `one-page ${shown}`, shown === 'text' ? make('div', 'sheet-of', textOf(page))
+                : page.small ?? make('div', 'page-says busy', make('i', 'spinner')));
+
+            leaf.setAttribute('role', 'group');
+            leaf.setAttribute('aria-label', `Page ${at + 1}`);
+            return leaf;
+        }));
+        row.scrollLeft = old;
+        save.disabled = !pages.length;
+        drawCount();
+        drawTools();
+    }
+
+    function drawCount() {
+        const page = here();
+        const side = page?.pair && sheets().find(sheet => sheet.includes(page)).indexOf(page);
+
+        count.textContent = !page ? '' : [pages.length > 1 ? `${at() + 1} of ${pages.length}` : '',
+            page.pair ? side ? 'Back of the card' : 'Front of the card' : ''].filter(Boolean).join(' \u00b7 ');
+    }
+
+    function drawTools() {
+        const page = here();
+        const isReady = Boolean(page?.small);
+
+        tools.replaceChildren(...shown === 'text' ? [tool('copy', 'Copy', copy), tool('share', 'Share', () => shareText())] : [
+            tool('plus', 'Add', add), tool('looks', 'Filter', () => {
+                isFiltering = !isFiltering;
+                drawTools();
+            }, isFiltering ? 'on' : ''), tool('crop', 'Crop', () => crop(page)),
+            tool('turn', 'Rotate', () => {
+                page.turns = (page.turns + 3) % 4;
+                changed = true;
+                renew(page).catch(fault => say(fault.message));
+            }), tool('trash', 'Delete', () => remove(page)), tool('more', 'More', () => more(page))]);
+        [...tools.children].forEach((one, at) => {
+            one.disabled = shown === 'text' ? !pages.some(page => page.read?.text) : at > 0 && !isReady;
+        });
+        drawFilters(page);
+    }
+
+    // Each look as it is on this page.
+    async function drawFilters(page) {
+        filters.hidden = !isFiltering || !page?.small;
+
+        const key = `${page?.key} ${page?.round}`;
+
+        if (filters.hidden || filters.dataset.key === key) {
+            [...filters.children].forEach(one => one.setAttribute('aria-pressed', one.dataset.look === page?.look));
+            return;
+        }
+
+        filters.dataset.key = key;
+        filters.replaceChildren(...LOOKS.map(([id, text]) => {
+            const one = button('filter', [make('i', 'filter-of'), make('span', '', text)], () => {
+                page.look = id;
+                changed = true;
+                look = page.pair ? look : id;
+                renew(page, false).catch(fault => say(fault.message));
+            });
+
+            one.dataset.look = id;
+            one.setAttribute('aria-pressed', id === page.look);
+            made(page, 150, id).then(dots => one.firstChild.replaceWith(canvasOf(dots)), () => {});
+            return one;
+        }), pages.length > 1 ? button('filter all', [icon('all'), make('span', '', 'Use for all')], () => {
+            pages.forEach(other => {
+                if (other.look !== page.look) {
+                    other.look = page.look;
+                    renew(other, false).catch(fault => say(fault.message));
+                }
+            });
+            say('Used for all pages');
+        }) : '');
+    }
+
+    let settled = 0;
+
+    row.addEventListener('scroll', () => {
+        clearTimeout(settled);
+        drawCount();
+        settled = setTimeout(drawTools, 120);
+    }, {passive: true});
+
+    const goTo = (index, behavior = 'smooth') => row.scrollTo({left: index * row.clientWidth, behavior});
+
+    // ---- What is done with a page ----------------------------------------------------------
+
+    async function remove(page) {
+        if (!await ask('Delete this page?', 'The photo it was made of is gone too, unless you chose it from your pictures.',
+            'Delete', true))
+            return;
+
+        pages.splice(pages.indexOf(page), 1);
+        work('done', page.key);
+        draw();
+
         if (!pages.length)
-            box.close();
+            add();
     }
 
-    async function add() {
-        await take(await pickFiles('image/*', true));
+    function more(page) {
+        const at = pages.indexOf(page);
+        const swap = by => {
+            pages.splice(at, 1);
+            pages.splice(at + by, 0, page);
+            draw();
+            goTo(at + by, 'instant');
+        };
+
+        titled(`Page ${at + 1}`,
+            ['scan', 'Take it again', () => camera({once: true, closed: readNext, taken: (picture, seen) => {
+                page.small = null;
+                page.turns = 0;
+                draw();
+                before = before.then(() => load(page, picture, seen)).catch(fault => say(fault.message));
+            }})],
+            at > 0 && ['back', 'Move to the left', () => swap(-1)],
+            at < pages.length - 1 && ['next', 'Move to the right', () => swap(1)],
+            ['picture', 'Add pictures', () => choose(box, false)]);
     }
 
-    function all(id) {
-        look = id;
-        pages.forEach(page => {
-            page.look = id;
-            renew(page).catch(fault => say(fault.message));
+    async function choose(over, closes = true) {
+        const files = await pickFiles(PICTURES, true);
+
+        if (files.length && over.open) {
+            files.forEach(file => take(file));
+
+            if (closes)
+                over.close();
+            else
+                goTo(pages.length - 1);
+        }
+    }
+
+    // The side of a card that comes next.
+    const front = () => {
+        const cards = sheets().filter(([page]) => page.pair);
+
+        return !cards.length || cards.at(-1).length === 2 || cards.at(-1)[0] !== pages.at(-1);
+    };
+
+    function add() {
+        const had = pages.length;
+
+        camera({
+            modes: ['paper', 'card', 'code'],
+            count: pages.length,
+            about: mode => mode === 'card' ? front() ? 'The front of the card' : 'Now the back of the card'
+                : mode === 'code' ? 'Point at a QR code' : 'Point at the paper',
+            taken: (picture, corners, mode) => take(picture, corners,
+                mode === 'card' ? front() ? newKey() : pages.at(-1).pair : null),
+            found: (words, over) => showCode(words, {folder, show: !pages.length && !done && (id => {
+                over.close();
+                app.go({view: 'note', id});
+            })}),
+            gallery: choose,
+            closed: () => {
+                if (!pages.length)
+                    box.close();
+                else if (had && pages.length > had)
+                    goTo(had, 'instant');
+
+                readNext();
+            },
         });
     }
 
-    function edit(page) {
-        const at = pages.indexOf(page);
-        let {corners, turns} = structuredClone({corners: page.corners, turns: page.turns});
+    // The corners on the photo, with a glass over the one that is moved.
+    function crop(page) {
+        const {photo} = page;
+        let corners = [...page.corners];
         const stage = make('div', 'crop');
-        const looks = make('div', 'chips');
+        const glass = make('canvas', 'glass');
         const drawing = svg('svg', {viewBox: '0 0 1 1', preserveAspectRatio: 'none', 'aria-hidden': 'true'});
+        const shade = svg('path', {class: 'shade', 'fill-rule': 'evenodd'});
         const shape = svg('polygon');
+        const inside = value => Math.max(0, Math.min(1, value));
         const handles = [0, 1, 2, 3].map(corner => {
             const handle = make('div', 'corner');
+            const move = (x, y) => {
+                corners[corner * 2] = inside(x);
+                corners[corner * 2 + 1] = inside(y);
+                place();
+            };
 
-            handle.setAttribute('role', 'slider');
-            handle.setAttribute('aria-label', ['Top left', 'Top right', 'Bottom right', 'Bottom left'][corner]);
+            handle.tabIndex = 0;
+            handle.setAttribute('role', 'button');
+            handle.setAttribute('aria-label', `${['Top left', 'Top right', 'Bottom right', 'Bottom left'][corner]} corner, arrows move it`);
             handle.addEventListener('pointerdown', event => {
                 event.preventDefault();
                 handle.setPointerCapture(event.pointerId);
 
-                const move = event => {
-                    const {left, top, width, height} = stage.getBoundingClientRect();
-                    const inside = value => Math.max(0, Math.min(1, value));
-
-                    corners[corner * 2] = inside((event.clientX - left) / width);
-                    corners[corner * 2 + 1] = inside((event.clientY - top) / height);
-                    place();
+                // Not where the finger is but by as much as it moves: the corner does not jump.
+                const start = [corners[corner * 2], corners[corner * 2 + 1], event.clientX, event.clientY];
+                const {width, height} = stage.getBoundingClientRect();
+                const follow = event => {
+                    move(start[0] + (event.clientX - start[2]) / width, start[1] + (event.clientY - start[3]) / height);
+                    look(corner);
                 };
 
-                handle.addEventListener('pointermove', move);
-                handle.addEventListener('lostpointercapture', () => handle.removeEventListener('pointermove', move),
-                    {once: true});
+                look(corner);
+                handle.addEventListener('pointermove', follow);
+                handle.addEventListener('lostpointercapture', () => {
+                    handle.removeEventListener('pointermove', follow);
+                    glass.hidden = true;
+                }, {once: true});
+            });
+            handle.addEventListener('keydown', event => {
+                const by = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[event.key];
+
+                if (by) {
+                    event.preventDefault();
+                    move(corners[corner * 2] + by[0] / 200, corners[corner * 2 + 1] + by[1] / 200);
+                }
             });
             return handle;
         });
 
+        // What is under the finger, twice as large, on the other side of the photo.
+        function look(corner) {
+            const [x, y] = [corners[corner * 2], corners[corner * 2 + 1]];
+            const pen = glass.getContext('2d');
+            const part = photo.width * 0.16;
+
+            Object.assign(glass, {width: 240, height: 240, hidden: false});
+            glass.classList.toggle('right', x < 0.5);
+            pen.fillStyle = '#000';
+            pen.fillRect(0, 0, 240, 240);
+            pen.drawImage(photo, x * photo.width - part / 2, y * photo.height - part / 2, part, part, 0, 0, 240, 240);
+
+            const to = at => [(corners[at * 2] - x) * photo.width / part * 240 + 120,
+                (corners[at * 2 + 1] - y) * photo.height / part * 240 + 120];
+
+            pen.strokeStyle = '#ffd60a';
+            pen.lineWidth = 4;
+            pen.beginPath();
+            pen.moveTo(...to((corner + 3) % 4));
+            pen.lineTo(120, 120);
+            pen.lineTo(...to((corner + 1) % 4));
+            pen.stroke();
+        }
+
         function place() {
+            const points = [0, 1, 2, 3].map(at => `${corners[at * 2]} ${corners[at * 2 + 1]}`);
+
             shape.setAttribute('points', corners.join(' '));
+            shade.setAttribute('d', `M0 0H1V1H0ZM${points.join('L')}Z`);
             handles.forEach((handle, corner) => {
                 handle.style.left = `${corners[corner * 2] * 100}%`;
                 handle.style.top = `${corners[corner * 2 + 1] * 100}%`;
             });
         }
 
-        const drawLooks = () => looks.replaceChildren(...LOOKS.map(([id, text]) => chip(text, () => {
-            page.look = id;
-            drawLooks();
-        }, page.look === id)));
-        const {photo} = page;
-        const again = () => {
-            changed = true;
-            page.corners = corners;
-            page.turns = turns;
-            page.small = null;
-            draw();
-            renew(page).catch(fault => say(fault.message));
-        };
-        const swap = by => {
-            pages.splice(at, 1);
-            pages.splice(at + by, 0, page);
-            inner.close();
-        };
-        const inner = wholePage('cut', [make('div', 'top', round('back', 'Back', () => inner.close()),
-            make('h1', 'title grow', `Page ${at + 1}`),
-            round('frame', 'The whole photo', () => {
-                corners = [...whole];
-                place();
-            }), round('redo', 'Turn', () => {
-                turns = (turns + 1) % 4;
-                say(['Not turned', 'Turned right', 'Upside down', 'Turned left'][turns]);
-            }), round('more', 'More', () => titled(`Page ${at + 1}`,
-                at > 0 && ['up', 'Move up', () => swap(-1)],
-                at < pages.length - 1 && ['down', 'Move down', () => swap(1)],
-                ['trash', 'Delete this page', async () => {
-                    if (await ask('Delete this page?', 'The photo it was made of stays on your phone.', 'Delete', true)) {
-                        pages.splice(at, 1);
-                        work('done', page.key);
-                        inner.close();
-                    }
-                }, 'loss']))), make('div', 'stage', stage), looks], {closed: () => pages.includes(page) ? again() : draw()});
+        const found = [...page.corners];
+        const inner = wholePage('cut', [make('div', 'stage', stage), make('div', 'cut-acts',
+            button('', 'Cancel', () => inner.close()),
+            button('', 'Whole photo', event => {
+                const isWhole = corners.every((side, at) => side === whole[at]);
 
-        drawing.append(shape);
-        stage.append(photo, drawing, ...handles);
+                corners = [...isWhole ? found : whole];
+                event.currentTarget.textContent = isWhole ? 'Whole photo' : 'Only the paper';
+                place();
+            }),
+            button('main', 'Done', () => {
+                page.corners = corners;
+                page.small = null;
+                changed = true;
+                inner.close();
+                draw();
+                renew(page).catch(fault => say(fault.message));
+            }))]);
+
+        glass.hidden = true;
+        drawing.append(shade, shape);
+        stage.append(photo, drawing, ...handles, glass);
         stage.style.aspectRatio = `${photo.width} / ${photo.height}`;
         stage.style.setProperty('--shape', photo.width / photo.height);
         place();
-        drawLooks();
+    }
+
+    // ---- Its words -------------------------------------------------------------------------
+
+    const allText = () => pages.map(page => page.read?.text).filter(Boolean).join('\n\n');
+
+    async function copy() {
+        try {
+            await navigator.clipboard.writeText(allText());
+            say('Copied');
+        } catch {
+            say('It cannot be copied here');
+        }
+    }
+
+    const shareText = (name = nameOfIt()) => titled('The text', (native.isApp || navigator.share) && ['share', 'Share', () => native.share(name, allText())],
+        ['save', 'Save as Markdown', () => native.save(`${name}.md`, 'text/markdown', new TextEncoder().encode(allText()))
+            .catch(fault => say(fault.message))]);
+
+    // The heading of the first page is what it is called.
+    function nameOfIt() {
+        const [, name] = /^#{1,2} (.+)$/m.exec(pages[0]?.read?.text.slice(0, 600) ?? '') ?? [];
+
+        return name?.replace(/[\\/:*?"<>|[\]#]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).trim() || `Scan ${today()}`;
+    }
+
+    // ---- The end ---------------------------------------------------------------------------
+
+    // The pages as pictures, with the words on each as parts of it.
+    async function pictures(tell) {
+        const out = [];
+        const all = sheets();
+
+        for (const [at, sheet] of all.entries()) {
+            tell(`Making page ${at + 1} of ${all.length}\u2026`);
+
+            const sides = [];
+
+            for (const page of sheet)
+                sides.push(canvasOf(await made(page, page.pair ? CARD : LARGEST)));
+
+            const {canvas, at: spots} = sheet[0].pair ? onSheet(sides) : {canvas: sides[0], at: [[0, 0, 1, 1]]};
+            const words = sheet.flatMap(({read}, side) => (read?.words ?? []).map(({text, at: [left, top, right, bottom]}) => {
+                const [x, y, wide, high] = spots[side];
+
+                return [text, [x + left / read.wide * wide, y + top / read.high * high, (right - left) / read.wide * wide,
+                    (bottom - top) / read.high * high]];
+            }));
+
+            out.push({jpeg: await jpegOf(canvas, sheet.some(page => page.look === 'photo') ? 0.85 : 0.72),
+                wide: canvas.width, high: canvas.height, words});
+        }
+
+        return out;
+    }
+
+    async function pdf(name, tell) {
+        const made = await pictures(tell);
+
+        return work('make', {files: [], pictures: made, plan: {title: name,
+            pages: made.map(({words}, picture) => ({picture, words}))}});
+    }
+
+    // The words of all pages. A page that cannot be read does not hold up the others.
+    async function readAll(tell) {
+        for (const [at, page] of pages.entries()) {
+            if (!page.read) {
+                tell(`Reading page ${at + 1} of ${pages.length}\u2026`);
+                await read(page).catch(() => {});
+            }
+        }
     }
 
     async function finish() {
@@ -183,40 +578,113 @@ export async function scan({folder = '', done = null} = {}) {
             return;
         }
 
+        if (!done) {
+            keep();
+            return;
+        }
+
         await during('Making the pages\u2026', async tell => {
-            const pictures = [];
+            await done(await pictures(tell));
+            box.close();
+        }).catch(fault => say(`Not made: ${fault.message}`));
+    }
 
-            for (const [at, page] of pages.entries()) {
-                tell(`Making page ${at + 1} of ${pages.length}\u2026`);
+    function keep() {
+        let kind = 'both';
+        const name = field({value: nameOfIt(), maxLength: 80, enterKeyHint: 'done'});
+        const about = make('p', 'dim');
+        const tell = () => {
+            about.textContent = {both: 'The scan as a PDF, and its words under it as text you can change.',
+                pdf: 'Looks like the paper. Its words can be searched and copied.',
+                text: 'A digital copy: headings, lists and tables as text you can change.'}[kind];
+        };
+        const run = act => during('One moment\u2026', async tell => {
+            const title = name.value.trim() || `Scan ${today()}`;
 
-                const canvas = canvasOf(await made(page, LARGEST));
-
-                pictures.push({jpeg: await jpegOf(canvas, page.look === 'photo' ? 0.85 : 0.72), wide: canvas.width,
-                    high: canvas.height});
-            }
-
-            if (done) {
-                await done(pictures);
-                box.close();
-                return;
-            }
-
-            const name = `Scan ${today()}.pdf`;
-            const bytes = await work('make', {files: [], pictures, plan: {title: name.slice(0, -4),
-                pages: pictures.map((_, picture) => ({picture}))}});
+            asked.close();
+            await readAll(tell);
 
             // It was left meanwhile.
             if (!box.isConnected)
                 return;
 
-            changed = false;
-            titled(name, ['notes', 'Keep it in a note', async () => {
-                box.close();
-                await noteOfFile(name, PDF, bytes, folder);
-            }], ['share', 'Share or save', () => sendOrSave(name, PDF, bytes)]);
+            if (kind === 'text' && !allText()) {
+                say('No words were found on these pages');
+                return;
+            }
+
+            await act(title, tell);
         }).catch(fault => say(`Not made: ${fault.message}`));
+        // Without the heading that is the title already.
+        const textFor = title => allText().replace(/^#{1,2} (.+)\n*/, (all, heading) => heading === title ? '' : all);
+        const toNotes = () => run(async (title, tell) => {
+            const bytes = kind === 'text' ? null : await pdf(title, tell);
+
+            if (!box.isConnected)
+                return;
+
+            const text = kind === 'pdf' ? '' : textFor(title);
+
+            if (bytes) {
+                // First, as the note is shown when it is made.
+                changed = false;
+                box.close();
+                await noteOfFile(`${title}.pdf`, PDF, bytes, folder, text);
+            } else {
+                changed = false;
+                box.close();
+                app.make({kind: 'document', folder, title, text});
+                say('Kept in a new note');
+            }
+        });
+        const asFile = () => run(async (title, tell) => {
+            if (kind === 'text')
+                shareText(title);
+            else
+                sendOrSave(`${title}.pdf`, PDF, await pdf(title, tell));
+
+            changed = false;
+        });
+        const asked = sheet('Save', [name, segments('What is kept', [['both', 'PDF and text'], ['pdf', 'PDF'], ['text', 'Text']],
+            kind, id => {
+                kind = id;
+                tell();
+            }), about, writable() ? button('big', 'Save in Notes', toNotes) : null,
+        button('big soft', 'Share or Save a File', asFile)]);
+
+        asked.classList.add('keeping');
+        // Not the name: the keyboard would come up.
+        asked.tabIndex = -1;
+        asked.focus();
+        name.setAttribute('aria-label', 'Name');
+        name.addEventListener('keydown', event => event.key === 'Enter' && name.blur());
+        tell();
     }
 
     draw();
-    await take(files);
+    add();
+}
+
+// The sides of a card under each other on white paper, and where each is as parts of it.
+function onSheet(sides) {
+    const canvas = make('canvas');
+
+    Object.assign(canvas, {width: SHEET[0], height: SHEET[1]});
+
+    const pen = canvas.getContext('2d');
+
+    pen.fillStyle = '#fff';
+    pen.fillRect(0, 0, ...SHEET);
+
+    const at = sides.map((side, at) => {
+        const by = CARD / Math.max(side.width, side.height);
+        const [wide, high] = [side.width * by, side.height * by];
+        const middle = SHEET[1] * (sides.length === 1 ? 0.5 : at === 0 ? 0.32 : 0.68);
+        const place = [(SHEET[0] - wide) / 2, middle - high / 2, wide, high];
+
+        pen.drawImage(side, ...place);
+        return place.map((part, at) => part / SHEET[at % 2]);
+    });
+
+    return {canvas, at};
 }
