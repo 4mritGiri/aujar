@@ -113,6 +113,12 @@ export async function readWords({dots, wide, high}) {
     return {...await work('text', read.map(([latin]) => latin), read.map(([, other]) => other), wide), wide, high};
 }
 
+// What reads is large: loaded before there is a page, it does not keep anyone waiting.
+export const prepareReading = () => readers.slice(0, isTwice ? 2 : 1).forEach(({ask}) => ask(null).catch(() => {}));
+
+// Enough processors to read while the camera is on.
+export const readsBeside = isTwice && navigator.hardwareConcurrency >= 8;
+
 // It needs much memory: not longer than the scanner is open.
 export const stopReading = () => readers.forEach(({stop}) => stop('stopped'));
 
@@ -154,8 +160,11 @@ export const jpegOf = async (canvas, quality = 0.82) => {
     return new Uint8Array(await blob.arrayBuffer());
 };
 
+// All that the camera gives where there is memory for it.
+const LARGEST = (navigator.deviceMemory ?? 4) >= 4 ? 4000 : 3000;
+
 // A photo as a canvas, no larger than an old phone can bear.
-export async function photoOf(file, largest = 3000) {
+export async function photoOf(file, largest = LARGEST) {
     const image = await createImageBitmap(file);
     const by = Math.min(1, largest / Math.max(image.width, image.height));
     const made = make('canvas');

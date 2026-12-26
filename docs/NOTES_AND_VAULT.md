@@ -514,12 +514,14 @@ phone over it:
   strong light made pale becomes dark again. A hard shadow across the page is not taken for its edge
 - **Sloping lines**: the page of an open book is bent; its lines are made level in the scan, so that the words are read in
   their order. Sums on the paper stay as they were printed: they get no answers
-- Pinch to zoom, tap to focus; there are buttons for the light and the other camera, when the phone has them
+- Pinch or use the buttons to zoom, tap to focus; there are buttons for the light and the other camera, when the phone has them
 
 After *Done* the pages lie side by side, straight and clean; swipe from one to the next:
 
 - **Scan** shows the pages. *Filter* changes the look (clean, original, gray, ink) of one page or all, *Crop* moves the
-  corners under a magnifying glass, and there are *Add*, *Rotate* and *Delete*. *More* has the rest
+  corners under a magnifying glass, and there are *Add*, *Rotate* and *Delete*. *Erase* makes paper of what you draw over: a
+  finger, a stain, a word. *More* has the rest
+- With more than one page, a tap on *1 of 3* shows them all; tap one to go there, or hold it to move it
 - **Text** is the digital copy: the words of the paper with its headings, lists and tables, in English and Nepali, to copy or
   share. It is read from print; formulas and handwriting are not read well, and a blurred photo gives wrong words, so look over
   numbers and names

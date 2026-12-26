@@ -25,19 +25,21 @@ async function engine(language) {
     return made;
 }
 
-async function words(language, picture) {
+async function ready(language) {
     if (!engines.has(language))
         engines.set(language, engine(language));
 
-    let reader = null;
-
     try {
-        reader = await engines.get(language);
+        return await engines.get(language);
     } catch (fault) {
         // The next time it is tried again.
         engines.delete(language);
         throw fault;
     }
+}
+
+async function words(language, picture) {
+    const reader = await ready(language);
 
     reader.loadImage(picture);
 
@@ -93,8 +95,13 @@ async function other(picture, latin) {
     if (!latin.some(({text}) => text.trim()))
         return words('nep', picture);
 
+    let many = 0;
+
     for (const strip of unsure(latin, picture.height)) {
-        if ((await words('nep', part(picture, strip))).some(isDevanagari))
+        many += (await words('nep', part(picture, strip))).filter(isDevanagari).length;
+
+        // A formula can look like one such word, not like two.
+        if (many > 1)
             return words('nep', picture);
     }
 
@@ -103,6 +110,13 @@ async function other(picture, latin) {
 
 addEventListener('message', async ({data: [id, dots, wide, high]}) => {
     try {
+        // Only to be ready.
+        if (!dots) {
+            await ready('eng');
+            postMessage([id, null]);
+            return;
+        }
+
         const picture = new ImageData(new Uint8ClampedArray(dots.buffer, dots.byteOffset, dots.length), wide, high);
         const latin = await words('eng', picture);
 

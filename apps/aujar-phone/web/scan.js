@@ -1,11 +1,13 @@
 // Paper with the camera. Each photo is cut to its paper, made straight and clean; its words are read,
 // so that the paper becomes a PDF that can be searched and a text that can be changed.
 
+import {arrange} from './arrange.js';
 import {camera} from './camera.js';
 import {showCode} from './code.js';
+import {erase, mend, turnMarks} from './erase.js';
 import {page_of} from './notes.js';
-import {canvasOf, jpegOf, mayLeave, newKey, noteOfFile, photoOf, readWords, sendOrSave, stopReading, today, wholePage,
-    work} from './paper.js';
+import {canvasOf, jpegOf, mayLeave, newKey, noteOfFile, photoOf, prepareReading, readWords, readsBeside, sendOrSave,
+    stopReading, today, wholePage, work} from './paper.js';
 import * as native from './native.js';
 import {app, pickFiles, places, writable} from './store.js';
 import {ask, button, during, field, icon, make, round, say, sheet, svg, titled} from './ui.js';
@@ -14,8 +16,10 @@ const PDF = 'application/pdf';
 // Not `image/*`: with that the phone offers its own camera too.
 const PICTURES = 'image/jpeg,image/png,image/webp,image/avif,image/gif';
 const LOOKS = [['clean', 'Clean'], ['photo', 'Original'], ['gray', 'Gray'], ['ink', 'Ink']];
-// About 210 dots an inch on A4.
-const LARGEST = 2480;
+// 210 dots an inch on A4, and 300 where there is memory for it.
+const LARGEST = (navigator.deviceMemory ?? 4) >= 4 ? 3508 : 2480;
+// So many photos are ready to be worked on: each is as large as all else together.
+const READY = 2;
 // Enough for small letters, and quick.
 const READ = 2000;
 const SHOWN = 1200;
@@ -58,7 +62,11 @@ export function scan({folder = '', done = null} = {}) {
     let shown = 'paper';
     let isFiltering = false;
     const row = make('div', 'scan-pages');
-    const count = make('p', 'count-of');
+    const count = button('count-of', '', () => arrange(pages, {picked: page => goTo(pages.indexOf(page), 'instant'),
+        moved() {
+            changed = true;
+            draw();
+        }}));
     const filters = make('div', 'filters');
     const tools = make('div', 'tools-of');
     const ways = segments('What is shown', [['paper', 'Scan'], ['text', 'Text']], shown, id => {
@@ -77,7 +85,48 @@ export function scan({folder = '', done = null} = {}) {
     // ---- The pages -------------------------------------------------------------------------
 
     // The page as it will be, small or whole.
-    const made = (page, largest, look = page.look) => work('page', page.key, page.corners, look, page.turns, largest);
+    async function made(page, largest, look = page.look) {
+        await prepare(page);
+
+        const dots = await work('page', page.key, page.corners, look, page.turns, largest);
+
+        if (!page.marks.length)
+            return dots;
+
+        const {data, width, height} = mend(canvasOf(dots), page.marks);
+
+        return {dots: data, wide: width, high: height};
+    }
+
+    // Which photos the worker has, the one that was used last at the end.
+    const ready = new Map();
+
+    // `hint`: where the camera saw the paper. Gives where it is on the photo.
+    function prepare(page, hint = null) {
+        const {key} = page;
+        const has = ready.get(key) ?? give(page, hint).catch(fault => {
+            ready.delete(key);
+            throw fault;
+        });
+
+        ready.delete(key);
+        ready.set(key, has);
+
+        for (const old of [...ready.keys()].slice(0, -READY)) {
+            ready.delete(old);
+            work('done', old);
+        }
+
+        return has;
+    }
+
+    async function give({key, file}, hint) {
+        const photo = await photoOf(file);
+        const {data} = photo.getContext('2d').getImageData(0, 0, photo.width, photo.height);
+
+        return work('photo', key, data, photo.width, photo.height, hint);
+    }
+
     const isHere = page => pages.includes(page) && box.isConnected;
     const at = () => Math.max(0, Math.min(pages.length - 1, Math.round(row.scrollLeft / Math.max(1, row.clientWidth))));
     const here = () => pages[at()];
@@ -100,9 +149,9 @@ export function scan({folder = '', done = null} = {}) {
         readNext();
     }
 
-    // Words are read once the camera is closed: it needs the phone for itself.
+    // Most phones need all they have for the camera: there words are read once it is closed.
     function readNext() {
-        if (!done && !document.querySelector('dialog.camera[open]'))
+        if (!done && (readsBeside || !document.querySelector('dialog.camera[open]')))
             pages.filter(page => page.small && !page.fault).forEach(page => read(page).catch(() => {}));
     }
 
@@ -155,12 +204,13 @@ export function scan({folder = '', done = null} = {}) {
 
     // `hint`: where the camera saw the paper.
     async function load(page, picture, hint = null) {
-        const photo = await photoOf(picture);
-        const {data} = photo.getContext('2d').getImageData(0, 0, photo.width, photo.height);
-
-        page.corners = [...await work('photo', page.key, data, photo.width, photo.height, hint)];
+        page.file = picture instanceof HTMLCanvasElement ? await new Promise(give => picture.toBlob(give, 'image/jpeg', 0.95))
+            : picture;
+        page.marks = [];
+        ready.delete(page.key);
+        page.corners = [...await prepare(page, hint)];
         // Enough to see where the edges are.
-        page.photo = await photoOf(await new Promise(give => photo.toBlob(give, 'image/jpeg', 0.8)), 1600);
+        page.photo = await photoOf(page.file, 1600);
         changed = true;
         await renew(page);
     }
@@ -170,7 +220,11 @@ export function scan({folder = '', done = null} = {}) {
 
     function take(picture, hint = null, pair = null) {
         // A card has a photo and colors of its own.
-        const page = {key: newKey(), look: pair ? 'photo' : look, turns: 0, pair};
+        const page = {key: newKey(), look: pair ? 'photo' : look, turns: 0, pair, marks: []};
+
+        // Now, as the next thing that is wanted are the words.
+        if (!done)
+            prepareReading();
 
         pages.push(page);
         draw();
@@ -238,10 +292,16 @@ export function scan({folder = '', done = null} = {}) {
 
     function drawCount() {
         const page = here();
+
+        count.disabled = pages.length < 2;
+
         const side = page?.pair && sheets().find(sheet => sheet.includes(page)).indexOf(page);
 
-        count.textContent = !page ? '' : [pages.length > 1 ? `${at() + 1} of ${pages.length}` : '',
+        const text = !page ? '' : [pages.length > 1 ? `${at() + 1} of ${pages.length}` : '',
             page.pair ? side ? 'Back of the card' : 'Front of the card' : ''].filter(Boolean).join(' \u00b7 ');
+
+        count.replaceChildren(text, ...pages.length > 1 ? [icon('grid')] : []);
+        count.title = pages.length > 1 ? 'Show all pages' : '';
     }
 
     function drawTools() {
@@ -255,9 +315,14 @@ export function scan({folder = '', done = null} = {}) {
             }, isFiltering ? 'on' : ''), tool('crop', 'Crop', () => crop(page)),
             tool('turn', 'Rotate', () => {
                 page.turns = (page.turns + 3) % 4;
+                page.marks = turnMarks(page.marks);
                 changed = true;
                 renew(page).catch(fault => say(fault.message));
-            }), tool('trash', 'Delete', () => remove(page)), tool('more', 'More', () => more(page))]);
+            }), tool('eraser', 'Erase', () => erase(page.small, marks => {
+                page.marks = [...page.marks, ...marks];
+                changed = true;
+                renew(page).catch(fault => say(fault.message));
+            })), tool('trash', 'Delete', () => remove(page)), tool('more', 'More', () => more(page))]);
         [...tools.children].forEach((one, at) => {
             one.disabled = shown === 'text' ? !pages.some(page => page.read?.text) : at > 0 && !isReady;
         });
@@ -317,6 +382,7 @@ export function scan({folder = '', done = null} = {}) {
             return;
 
         pages.splice(pages.indexOf(page), 1);
+        ready.delete(page.key);
         work('done', page.key);
         draw();
 
@@ -337,6 +403,7 @@ export function scan({folder = '', done = null} = {}) {
             ['scan', 'Take it again', () => camera({once: true, closed: readNext, taken: (picture, seen) => {
                 page.small = null;
                 page.turns = 0;
+                page.marks = [];
                 draw();
                 before = before.then(() => load(page, picture, seen)).catch(fault => say(fault.message));
             }})],
@@ -489,6 +556,8 @@ export function scan({folder = '', done = null} = {}) {
             }),
             button('main', 'Done', () => {
                 page.corners = corners;
+                // They were for the page as it was.
+                page.marks = [];
                 page.small = null;
                 changed = true;
                 inner.close();

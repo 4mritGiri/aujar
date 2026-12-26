@@ -19,6 +19,7 @@ import android.print.PrintManager
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
+import android.view.HapticFeedbackConstants
 import android.view.WindowInsets
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
@@ -387,6 +388,10 @@ class Main : Activity() {
                 }
             }
         }
+
+        /** A small tap that the hand feels, if the phone is set to do that. */
+        @JavascriptInterface
+        fun tick() = runOnUiThread { page.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK) }
 
         @JavascriptInterface
         fun share(title: String, text: String) {

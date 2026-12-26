@@ -57,6 +57,8 @@ const ICONS = {
     outdent: 'M4 6h16M10 12h10M4 18h16M7 9l-3 3 3 3',
     up: 'M12 19V5M6 11l6-6 6 6',
     down: 'M12 5v14M6 13l6 6 6-6',
+    eraser: 'M9 19l-5-5L14 4l6 6-9 9zM9 9l6 6M8 19h12',
+    grid: 'M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z',
     undo: 'M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3',
     redo: 'M16 5l4 4-4 4M20 9H10a5 5 0 0 0 0 10h3',
     done: 'M5 12l5 5L19 7',

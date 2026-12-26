@@ -361,6 +361,19 @@ dialog.scan > .top { padding-inline: 8px 14px; } dialog.scan .top .grow { displa
 dialog.keeping .segments { margin: 12px 0 0; } dialog.keeping .segments button { padding-inline: 6px; } dialog.keeping { outline: none; } dialog.keeping .big { width: 100%; margin-top: 10px; border-radius: 14px; } dialog.keeping .big.soft { background: var(--on); color: var(--accent); }
 dialog.keeping > p { margin: 10px 2px 6px; min-height: 3em; }
 
+button.count-of { width: 100%; display: flex; align-items: center; justify-content: center; gap: 7px; background: none; } button.count-of:disabled { opacity: 1; } .count-of svg { width: 15px; height: 15px; }
+
+/* All of them */
+.all-of-them { flex: 1; min-height: 0; overflow-y: auto; position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); align-content: start; gap: 18px 14px; padding: 14px 18px; background: color-mix(in srgb, var(--ink) 4%, var(--back)); }
+.of-all { display: grid; justify-items: center; gap: 7px; padding: 0; font-size: 12px; color: var(--dim); background: none; user-select: none; -webkit-user-select: none; touch-action: pan-y; }
+.thumb-of { width: 100%; aspect-ratio: .74; display: grid; place-items: center; pointer-events: none; } .thumb-of canvas { max-width: 100%; max-height: 100%; min-height: 0; border-radius: 4px; background: #fff; box-shadow: 0 1px 2px #0002, 0 5px 16px #0000001f; }
+.of-all.held { z-index: 2; position: relative; color: var(--accent); } .of-all.held canvas { box-shadow: 0 14px 40px #0005; }
+
+/* What does not belong there */
+.erasing { touch-action: none; cursor: crosshair; } .spot { position: absolute; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%; border: 2px solid #ffd60a; box-shadow: 0 0 0 1px #0006; box-sizing: border-box; pointer-events: none; } .spot[hidden] { display: none; }
+.rubbers { flex: none; display: flex; justify-content: center; gap: 16px; padding: 10px; } .rubbers button { width: 46px; height: 46px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: #ffffff1a; }
+.rubbers i { width: var(--dot); height: var(--dot); border-radius: 50%; background: #fff; } .rubbers button[aria-pressed=true] { background: #ffd60a; } .rubbers button[aria-pressed=true] i { background: #000; } .cut-acts button:disabled { opacity: .4; }
+
 /* Its corners */
 dialog.cut { background: #000; color: #fff; } dialog.cut .stage { background: none; padding: max(30px, env(safe-area-inset-top)) 28px 24px; }
 .crop > canvas:first-child { border-radius: 2px; } .crop svg { overflow: visible; }
@@ -396,10 +409,13 @@ dialog.camera > .top { gap: 10px; background: none; backdrop-filter: none; paddi
 .camera .hint:empty { display: none; } .without .hint { bottom: auto; top: 38%; background: none; font-weight: 400; }
 .seen { position: absolute; bottom: 62px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 32px); }
 .seen .chip { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 10px 18px; border: 0; border-radius: 20px; background: #ffd60a; color: #000; }
-.without .seen { bottom: 25%; }
+.without .seen { bottom: 25%; } .zooms-too .hint { bottom: 62px; } .zooms-too .seen { bottom: 108px; } .without .zooms { display: none; }
+.zooms { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 3px; border-radius: 22px; background: #00000059; }
+.zooms button { width: 32px; height: 32px; padding: 0; border-radius: 50%; background: #0006; color: #fff; font: 600 12px/32px system-ui; transition: transform .15s; }
+.zooms button[aria-pressed=true] { width: 38px; height: 38px; color: #ffd60a; font-size: 13px; }
 .finder::after { content: ''; position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
 .finder.flash::after { animation: flash .25s; } @keyframes flash { from { opacity: .9; } }
-.flying { position: fixed; z-index: 3; transform-origin: 0 0; border-radius: 14px; pointer-events: none; }
+.flying { position: fixed; z-index: 3; transform-origin: 0 0; pointer-events: none; }
 .paper.camera > .chips { flex: none; margin: 0; padding: 14px 16px 2px; justify-content: safe center; gap: 4px; } .camera > .chips:empty { display: none; }
 .camera > .chips .chip { border: 0; background: none; color: #ffffffb3; padding: 5px 13px; font-size: 14px; font-weight: 500; } .camera > .chips .chip.on { background: #ffffff24; color: #ffd60a; font-weight: 600; }
 .shots { flex: none; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; min-height: 96px; padding: 10px 22px max(18px, env(safe-area-inset-bottom)); }

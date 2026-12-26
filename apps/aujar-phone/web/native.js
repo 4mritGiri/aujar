@@ -75,6 +75,8 @@ export const remind = rows => phone?.remind(JSON.stringify(rows));
 // The color around the page: behind the clock, and at the next start.
 export const paint = color => phone?.paint?.(color);
 export const clear = id => phone?.clear(id);
+// A small tap that the hand feels.
+export const tick = () => phone ? phone.tick?.() : navigator.vibrate?.(12);
 export const answers = () => JSON.parse(phone?.answers() ?? '[]');
 export const incoming = () => JSON.parse(phone?.incoming() ?? 'null');
 

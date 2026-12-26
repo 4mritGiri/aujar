@@ -1,0 +1,101 @@
+// When the camera takes a photo by itself: the paper is held still enough, and its writing is sharp. A slow
+// phone looks only a few times a second and a hand is never quite still, so all of it goes by time and
+// not by how often it was looked, and a small shake takes back a little of the time, not all of it.
+
+// So long it is held still, in thousandths of a second.
+const HOLD = 420;
+// What still is: so many parts of the picture a second, and what the finder is wrong by from look to look.
+const SPEED = 0.16;
+const NOISE = 0.012;
+const MOST = 0.04;
+// Further than that it is pointed at something else.
+const AWAY = 0.15;
+// So long the paper may be out of sight and is still the same.
+const LOST = 700;
+// So sharp the writing has to be, until it does not get better for so long.
+export const SHARP = 0.25;
+const PATIENCE = 3500;
+// The same for paper without any writing to see: it is empty, or very blurred.
+const BLANK = 1200;
+// The sharpest it was lately says how sharp it can be.
+const LATELY = 2500;
+// While it gets sharper this fast it is worth to wait, but not forever.
+const NEAR = 350;
+const SETTLED = 1500;
+
+export function steady() {
+    let last = null;
+    let held = 0;
+    let first = 0;
+    let sharps = [];
+
+    const clear = () => {
+        last = null;
+        held = 0;
+        sharps = [];
+    };
+
+    return {
+        clear,
+
+        // How much of the time it was held still, from 0 to 1. `four` are the corners, or `null`.
+        look(now, four) {
+            if (!four) {
+                if (last && now - last.at > LOST)
+                    clear();
+
+                return 0;
+            }
+
+            if (!last) {
+                last = {four, at: now};
+                first = now;
+                return 0;
+            }
+
+            const past = now - last.at;
+            // One corner may jump, where the page is round or something dark lies beside it.
+            const moved = four.map(([x, y], at) => Math.hypot(x - last.four[at][0], y - last.four[at][1]))
+                .sort((one, two) => one - two)[2];
+
+            last = {four, at: now};
+
+            if (moved > AWAY) {
+                held = 0;
+                first = now;
+                sharps = [];
+            } else if (moved <= Math.min(MOST, NOISE + SPEED * past / 1000)) {
+                // Between two looks far apart much can happen.
+                held = Math.min(HOLD, held + Math.min(past, 300));
+            } else {
+                held = Math.max(0, held - past);
+            }
+
+            return held / HOLD;
+        },
+
+        // So long it is looked at the same paper.
+        since: now => last ? now - first : 0,
+
+        // Whether it is as sharp as it gets. `sharp` is `null` where nothing is written.
+        isSharp(now, sharp) {
+            const age = now - first;
+
+            if (sharp === null)
+                return age > BLANK;
+
+            sharps = [...sharps.filter(({at}) => now - at < LATELY), {at: now, sharp}];
+
+            const near = sharps.filter(({at}) => now - at < NEAR).map(one => one.sharp);
+
+            // The camera is still looking for the right distance.
+            if (sharps.length < 2 || age < SETTLED && sharp > Math.min(...near) * 1.15)
+                return false;
+
+            const best = Math.max(...sharps.map(one => one.sharp));
+
+            // The longer it takes, the less has to be good enough.
+            return (sharp >= SHARP || age > PATIENCE) && sharp >= best * (0.9 - 0.3 * Math.min(1, age / PATIENCE));
+        },
+    };
+}

@@ -2,7 +2,9 @@
 // itself when you hold still, and reads QR codes. Each picture is looked at here and nowhere else.
 
 import {understand} from './code.js';
+import * as native from './native.js';
 import {wholePage, work} from './paper.js';
+import {SHARP, steady} from './steady.js';
 import {app, setPrefs} from './store.js';
 import {button, chip, make, round, svg, icon} from './ui.js';
 
@@ -12,18 +14,13 @@ const SMALL = 384;
 const FINE = 960;
 // Looks for codes beside the paper, not at every look.
 const CODES_EACH = 450;
-// So long it is held still.
-const STILL = 900;
 const DARK = 42;
 // More alike than that: the same page. Another one has to be there this long.
 const SAME = 0.45;
 const OTHER = 400;
 const GONE = 120;
-// So sharp it has to be to be taken by itself, unless it does not get better for so long.
-const SHARP = 0.25;
-const PATIENCE = 6000;
-// The same for paper without any writing to see: it is empty, or very blurred.
-const BLANK = 1500;
+// Not sharp after so long: the camera is told where the paper is.
+const HELP = 1200;
 const ALL = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
 const CAMERA = {ideal: 1920};
@@ -31,6 +28,7 @@ const wait = time => new Promise(done => setTimeout(done, time));
 const frame = () => new Promise(done => requestAnimationFrame(done));
 const pairs = flat => [0, 2, 4, 6].map(at => [flat[at], flat[at + 1]]);
 const far = (one, two) => Math.max(...one.map(([x, y], at) => Math.hypot(x - two[at][0], y - two[at][1])));
+const middle = four => [0, 1].map(side => four.reduce((sum, at) => sum + at[side], 0) / 4);
 const area = four => Math.abs(four.reduce((sum, [x, y], at) => {
     const [next, down] = four[(at + 1) % 4];
 
@@ -134,6 +132,38 @@ function sharpness(source, wide, high, four, by = 1) {
     return many < 40 ? null : sum / many;
 }
 
+// Left, top, right and bottom of what is between the corners.
+function around(four) {
+    const [across, down] = [0, 1].map(axis => four.map(corner => Math.max(0, Math.min(1, corner[axis]))));
+
+    return [Math.min(...across), Math.min(...down), Math.max(...across), Math.max(...down)];
+}
+
+// From a square to these corners, seen in perspective: three times three numbers.
+function toCorners([a, b, c, d]) {
+    const [one, two] = [[b[0] - c[0], b[1] - c[1]], [d[0] - c[0], d[1] - c[1]]];
+    const sum = [a[0] - b[0] + c[0] - d[0], a[1] - b[1] + c[1] - d[1]];
+    const all = one[0] * two[1] - two[0] * one[1];
+    const g = (sum[0] * two[1] - two[0] * sum[1]) / all;
+    const h = (one[0] * sum[1] - sum[0] * one[1]) / all;
+
+    return [b[0] - a[0] + g * b[0], d[0] - a[0] + h * d[0], a[0],
+        b[1] - a[1] + g * b[1], d[1] - a[1] + h * d[1], a[1], g, h, 1];
+}
+
+// The CSS that moves the corners `from` to the corners `to`.
+function seenAs(from, to) {
+    const [a, b, c, d, e, f, g, h, i] = toCorners(from);
+    const back = [e * i - f * h, c * h - b * i, b * f - c * e, f * g - d * i, a * i - c * g, c * d - a * f,
+        d * h - e * g, b * g - a * h, a * e - b * d];
+    const there = toCorners(to);
+    const all = [0, 1, 2].flatMap(row => [0, 1, 2].map(column =>
+        [0, 1, 2].reduce((sum, at) => sum + there[row * 3 + at] * back[at * 3 + column], 0)));
+    const [p, q, r, s, t, u, v, w] = all.map(value => value / all[8]);
+
+    return `matrix3d(${[p, s, 0, v, q, t, 0, w, 0, 0, 1, 0, r, u, 0, 1].map(value => value.toFixed(7)).join()})`;
+}
+
 // What the button for a code says.
 function nameOf(words) {
     const {title, text} = understand(words);
@@ -167,21 +197,23 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
     let track = null;
     let facing = 'environment';
     let torch = false;
-    let still = true;
+    // Not every camera takes photos that are larger than what is on the screen.
+    let photos = null;
     let busy = false;
     // Corners as they are and as they are shown, which follows softly.
     let paper = null;
     let shown = null;
-    let since = 0;
+    const still = steady();
     // After a photo another page has to come first, else the same would be taken again.
     let fresh = true;
     let before = null;
     let changed = 0;
-    // How sharp it was lately, and whether the last photo was not.
-    let sharps = [];
+    // Whether the last photo was not sharp.
     let blurred = false;
     let code = null;
     let zoom = null;
+    // The camera was told once to make this paper sharp.
+    let helped = false;
 
     const video = Object.assign(make('video'), {playsInline: true, muted: true});
     const shape = svg('polygon');
@@ -191,8 +223,9 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
     const lens = make('div', 'lens', video, sun, drawing);
     const hint = make('p', 'hint');
     const seen = make('div', 'seen');
+    const zooms = make('div', 'zooms');
     const clear = make('p', 'clear', icon('light'), 'Shadow removed');
-    const finder = make('div', 'finder', lens, clear, hint, seen);
+    const finder = make('div', 'finder', lens, clear, hint, seen, zooms);
     const light = round('light', 'Light', () => shine(!torch));
     const other = round('sync', 'The other camera', () => {
         facing = facing === 'environment' ? 'user' : 'environment';
@@ -200,7 +233,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
     });
     const auto = chip('Auto', () => {
         setPrefs({autoShot: !app.prefs.autoShot});
-        since = performance.now();
+        still.clear();
         fresh = true;
         drawAuto();
     });
@@ -238,6 +271,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
             mode = id;
             paper = shown = code = null;
             fresh = true;
+            still.clear();
             drawMode();
         }, id === mode)) : []);
         box.dataset.mode = mode;
@@ -246,7 +280,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         tell('');
     }
 
-    function drawLast(from = null) {
+    function drawLast(from = null, four = null) {
         if (type)
             return;
 
@@ -254,12 +288,15 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
 
         if (from) {
             const small = make('canvas');
-            const by = 96 / Math.min(from.width, from.height);
+            // Only the paper, about as it will be.
+            const [left, top, right, bottom] = four ? around(four) : [0, 0, 1, 1];
+            const part = [left * from.width, top * from.height, (right - left) * from.width, (bottom - top) * from.height];
+            const by = 96 / Math.min(part[2], part[3]);
 
-            Object.assign(small, {width: from.width * by, height: from.height * by});
-            small.getContext('2d').drawImage(from, 0, 0, small.width, small.height);
+            Object.assign(small, {width: part[2] * by, height: part[3] * by});
+            small.getContext('2d').drawImage(from, ...part, 0, 0, small.width, small.height);
             last.replaceChildren(small, make('span', '', once ? '' : 'Done'));
-            fly(from);
+            fly(from, four ?? ALL);
         }
 
         last.querySelector('b')?.remove();
@@ -270,25 +307,40 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         last.setAttribute('aria-label', `Done, ${count} taken`);
     }
 
-    // The page goes to where the others are.
-    function fly(from) {
+    // The page comes out of the picture, straight, and goes to where the others are.
+    function fly(from, four) {
         if (matchMedia('(prefers-reduced-motion: reduce)').matches)
             return;
 
-        const [start, end] = [lens, last].map(part => part.getBoundingClientRect());
+        const [lies, end] = [lens, last].map(part => part.getBoundingClientRect());
         const page = make('canvas', 'flying');
-        const by = 360 / Math.max(from.width, from.height);
+        const by = 480 / Math.max(from.width, from.height);
 
         Object.assign(page, {width: from.width * by, height: from.height * by});
         page.getContext('2d').drawImage(from, 0, 0, page.width, page.height);
-        Object.assign(page.style, {left: `${start.left}px`, top: `${start.top}px`, width: `${start.width}px`,
-            height: `${start.height}px`});
+        Object.assign(page.style, {left: `${lies.left}px`, top: `${lies.top}px`, width: `${lies.width}px`,
+            height: `${lies.height}px`, clipPath: `polygon(${four.map(([x, y]) => `${x * 100}% ${y * 100}%`).join()})`});
         box.append(page);
 
-        const move = `translate(${end.left - start.left}px, ${end.top - start.top}px) scale(${40 / start.width})`;
+        const start = four.map(([x, y]) => [x * lies.width, y * lies.height]);
+        const side = (one, two) => Math.hypot(start[one][0] - start[two][0], start[one][1] - start[two][1]);
+        const [wide, high] = [side(0, 1) + side(3, 2), side(0, 3) + side(1, 2)];
+        const fits = Math.min(lies.width / wide, lies.height / high) * 0.8;
+        const square = (x, y, wide, high) => [[x - wide, y - high], [x + wide, y - high], [x + wide, y + high], [x - wide, y + high]];
+        const straight = square(lies.width / 2, lies.height / 2, wide * fits / 2, high * fits / 2);
+        const small = square(end.left - lies.left + 21, end.top - lies.top + end.height / 2, 13, 17);
+        const soft = part => part * part * (3 - 2 * part);
+        const steps = Array.from({length: 25}, (_, at) => {
+            const [one, two] = [soft(Math.min(1, at / 10)), soft(Math.max(0, (at - 14) / 10))];
 
-        page.animate([{transform: 'none', opacity: 1}, {transform: move, opacity: 0.6}],
-            {duration: 420, easing: 'cubic-bezier(.4, 0, .2, 1)'}).finished.finally(() => page.remove());
+            return {transform: seenAs(start, start.map((_, corner) => [0, 1].map(axis => {
+                const lies = start[corner][axis] + (straight[corner][axis] - start[corner][axis]) * one;
+
+                return lies + (small[corner][axis] - lies) * two;
+            }))), opacity: 1 - two * 0.3};
+        });
+
+        page.animate(steps, {duration: 680}).finished.finally(() => page.remove());
     }
 
     const tell = text => {
@@ -309,7 +361,8 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
 
         stop();
         torch = false;
-        paper = shown = null;
+        paper = shown = zoom = null;
+        drawZooms();
         finder.classList.remove('without');
         light.hidden = other.hidden = true;
 
@@ -338,7 +391,9 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
             zoom = can.zoom?.max > can.zoom?.min ? {...can.zoom, now: track.getSettings().zoom ?? can.zoom.min} : null;
             other.hidden = (await navigator.mediaDevices.enumerateDevices())
                 .filter(({kind}) => kind === 'videoinput').length < 2;
-            since = performance.now();
+            photos = photosOf(track);
+            drawZooms();
+            still.clear();
             watch(got);
             follow(got);
         } catch (fault) {
@@ -352,6 +407,29 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         finder.classList.add('without');
         tell(`${problem(fault)}${pick ? ' You can choose pictures instead.' : ''}`);
         seen.replaceChildren(button('chip on', 'Try again', start));
+    }
+
+    function zoomTo(to) {
+        zoom.now = Math.max(zoom.min, Math.min(zoom.max, to));
+        track?.applyConstraints({advanced: [{zoom: zoom.now}]}).catch(() => {});
+        drawZooms();
+    }
+
+    // Like on the phone's own camera; below 1 is the wide lens, where there is one.
+    function drawZooms() {
+        const all = zoom ? [zoom.min < 0.9 && zoom.min, 1, 2, 5].filter(by => by && by >= zoom.min && by <= zoom.max) : [];
+        const on = all.findLast(by => by <= zoom.now + 0.05);
+        const say = by => `${Number(by.toFixed(1))}`.replace(/^0/, '');
+
+        zooms.hidden = all.length < 2;
+        finder.classList.toggle('zooms-too', !zooms.hidden);
+        zooms.replaceChildren(...zooms.hidden ? [] : all.map(by => {
+            const one = button('', by === on ? `${say(zoom.now)}\u00d7` : say(by), () => zoomTo(by));
+
+            one.setAttribute('aria-label', `Zoom ${say(by)} times`);
+            one.setAttribute('aria-pressed', by === on);
+            return one;
+        }));
     }
 
     async function shine(on) {
@@ -387,7 +465,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
 
             if (busy || !isTop() || video.readyState < 2) {
                 await wait(80);
-                since = performance.now();
+                still.clear();
                 continue;
             }
 
@@ -441,34 +519,9 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         sun.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(dots), wide, high), 0, 0);
     }
 
-    // Sharp enough, and no longer changing.
-    function getsSharp(now) {
-        const sharp = sharpness(video, video.videoWidth, video.videoHeight, paper);
-
-        if (now - since > STILL + (sharp === null ? BLANK : PATIENCE))
-            return true;
-
-        if (sharp === null) {
-            sharps = [];
-            return false;
-        }
-
-        sharps = [...sharps.filter(({at}) => now - at < 500), {at: now, sharp}];
-
-        const all = sharps.map(one => one.sharp);
-
-        return all.length > 2 && sharp >= SHARP && Math.min(...all) > Math.max(...all) * 0.85;
-    }
-
     function judge(bright, four) {
         const now = performance.now();
-        const old = paper;
-
-        paper = four && alike(four, old);
-
-        // One corner may jump, where the page is round or something dark lies beside it.
-        const moved = paper && old
-            ? paper.map(([x, y], at) => Math.hypot(x - old[at][0], y - old[at][1])).sort((one, two) => one - two)[2] : 1;
+        paper = four && alike(four, paper);
 
         if (!fresh && isOther()) {
             changed ||= now;
@@ -477,15 +530,19 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
             changed = 0;
         }
 
-        if (moved > 0.015)
-            since = now;
-
         const small = paper && area(paper) < (mode === 'card' ? 0.06 : 0.16);
         const ready = paper && !small && fresh && bright >= DARK;
-        const share = app.prefs.autoShot && ready ? Math.min(1, (now - since) / STILL) : 0;
+        const held = still.look(now, fresh ? paper : null);
+        const share = app.prefs.autoShot && ready ? held : 0;
+        const sharp = share > 0.35 ? sharpness(video, video.videoWidth, video.videoHeight, paper) : null;
+        const isSharp = share > 0.35 && still.isSharp(now, sharp);
 
-        // The camera may still be looking for the right distance.
-        const isSharp = share > 0.35 && getsSharp(now);
+        if (!still.since(now))
+            helped = false;
+        else if (!helped && share === 1 && !isSharp && still.since(now) > HELP && (sharp ?? 0) < SHARP) {
+            helped = true;
+            sharpen(middle(paper));
+        }
 
         shutter.style.setProperty('--share', isSharp ? share : Math.min(share, 0.9));
         shape.classList.toggle('ready', Boolean(ready));
@@ -560,24 +617,38 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         }
     }
 
+    // How large its photos are, asked once: it takes a while. `null` when it takes none.
+    async function photosOf(track) {
+        if (!window.ImageCapture)
+            return null;
+
+        try {
+            const taking = new ImageCapture(track);
+            const {imageWidth} = await Promise.race([taking.getPhotoCapabilities(), wait(1500).then(() => ({}))]);
+
+            return {taking, size: imageWidth?.max ? {imageWidth: Math.min(imageWidth.max, 4000)} : {}};
+        } catch {
+            return null;
+        }
+    }
+
     // As large as the camera can. Not with the light on: taking a photo would turn it off.
     async function photograph() {
-        if (window.ImageCapture && still && !torch) {
-            try {
-                const taking = new ImageCapture(track);
-                const {imageWidth} = await Promise.race([taking.getPhotoCapabilities(), wait(1500).then(() => ({}))]);
-                const photo = await Promise.race([
-                    taking.takePhoto(imageWidth?.max ? {imageWidth: Math.min(imageWidth.max, 4000)} : {}), wait(4000)]);
+        const how = !torch && await photos;
 
-                if (photo?.size)
-                    return photo;
-            } catch {
-                // Some cameras only have what is on the screen.
-            }
+        if (!how)
+            return null;
 
-            still = false;
+        try {
+            const photo = await Promise.race([how.taking.takePhoto(how.size), wait(4000)]);
+
+            if (photo?.size)
+                return photo;
+        } catch {
+            // Some cameras only have what is on the screen.
         }
 
+        photos = null;
         return null;
     }
 
@@ -590,6 +661,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         finder.classList.remove('flash');
         void finder.offsetWidth;
         finder.classList.add('flash');
+        native.tick();
 
         try {
             const now = make('canvas');
@@ -627,7 +699,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
             fresh = false;
             changed = 0;
             before = view && {page: printOf(view, four), all: printOf(view, ALL)};
-            drawLast(now);
+            drawLast(now, four);
             taken(photo ?? now, corners, mode);
 
             if (once)
@@ -636,7 +708,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
             tell(`Not taken: ${fault.message}`);
         } finally {
             busy = false;
-            since = performance.now();
+            still.clear();
         }
     }
 
@@ -664,8 +736,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         const now = Math.hypot(x - right, y - down);
 
         if (apart) {
-            zoom.now = Math.max(zoom.min, Math.min(zoom.max, zoom.now * now / apart));
-            track?.applyConstraints({advanced: [{zoom: zoom.now}]}).catch(() => {});
+            zoomTo(zoom.now * now / apart);
         }
 
         apart = now;
@@ -674,25 +745,30 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
     for (const end of ['pointerup', 'pointercancel', 'pointerleave'])
         finder.addEventListener(end, event => fingers.delete(event.pointerId));
 
-    async function focus(event) {
+    function focus(event) {
+        const {left, top, width, height} = lens.getBoundingClientRect();
+
+        sharpen([(event.clientX - left) / width, (event.clientY - top) / height]);
+    }
+
+    // Sharp and light enough there, then again by itself.
+    async function sharpen([x, y]) {
         const can = track?.getCapabilities?.() ?? {};
 
         if (!can.focusMode?.includes('single-shot') || !('pointsOfInterest' in can))
             return;
 
-        const {left, top, width, height} = lens.getBoundingClientRect();
         const ring = make('i', 'ring');
-        const at = {x: (event.clientX - left) / width, y: (event.clientY - top) / height};
 
-        ring.style.left = `${at.x * 100}%`;
-        ring.style.top = `${at.y * 100}%`;
+        ring.style.left = `${x * 100}%`;
+        ring.style.top = `${y * 100}%`;
         lens.append(ring);
         setTimeout(() => ring.remove(), 900);
 
         const mine = track;
 
         try {
-            await mine.applyConstraints({advanced: [{pointsOfInterest: [at], focusMode: 'single-shot'}]});
+            await mine.applyConstraints({advanced: [{pointsOfInterest: [{x, y}], focusMode: 'single-shot'}]});
             await wait(4000);
 
             if (track === mine && can.focusMode.includes('continuous'))
