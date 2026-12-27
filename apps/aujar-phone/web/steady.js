@@ -57,6 +57,15 @@ export function believed() {
     };
 }
 
+// Whether the page runs out of the picture at a side: both corners there are at its end.
+const END = 0.03;
+
+export const isCut = four => four.some((one, at) => {
+    const two = four[(at + 1) % 4];
+
+    return [0, 1].some(way => Math.max(one[way], two[way]) < END || Math.min(one[way], two[way]) > 1 - END);
+});
+
 export function steady() {
     let last = null;
     let held = 0;

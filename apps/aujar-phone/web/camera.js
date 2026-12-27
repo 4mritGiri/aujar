@@ -4,7 +4,7 @@
 import {understand} from './code.js';
 import * as native from './native.js';
 import {see, stopSeeing, wholePage} from './paper.js';
-import {SHARP, believed, steady} from './steady.js';
+import {SHARP, believed, isCut, steady} from './steady.js';
 import {app, setPrefs} from './store.js';
 import {button, chip, make, round, svg, icon} from './ui.js';
 
@@ -18,10 +18,15 @@ const DARK = 42;
 // More alike than that: the same page. Measured on pages of books: blurred and with a shaking outline the
 // same one is mostly over 0.35, others are under 0.25. Another one has to be there this long.
 const SAME = 0.28;
+// The whole picture, moved by so much: in a hand the same is over 0.73, others are under 0.5.
+const SAME_NEARBY = 0.62;
+const NEARBY = [0, -0.025, 0.025, -0.05, 0.05, -0.075, 0.075];
 const OTHER = 400;
 const GONE = 120;
 // Not sharp after so long: the camera is told where the paper is.
 const HELP = 1200;
+// So long it waits for a page that runs out of the picture. Then it is meant that way.
+const CUT = 2500;
 const ALL = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
 const CAMERA = {ideal: 1920};
@@ -509,11 +514,15 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         if (!before)
             return true;
 
-        const print = printOf(now, paper ?? ALL);
+        // A hand moves a little: it is the same picture when it is so beside its place.
+        if (!paper)
+            return NEARBY.every(x => NEARBY.every(y =>
+                sameness(before.all, printOf(now, ALL.map(at => [at[0] + x, at[1] + y]))) < SAME_NEARBY));
+
+        const print = printOf(now, paper);
 
         // The outline can be another one on the same page: then the last photo is the same there too.
-        return sameness(paper ? before.page : before.all, print) < SAME
-            && (!paper || sameness(printOf(before.view, paper), print) < SAME);
+        return sameness(before.page, print) < SAME && sameness(printOf(before.view, paper), print) < SAME;
     }
 
     function lighten([wide, high, share, ...dots]) {
@@ -547,7 +556,8 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         const small = paper && area(paper) < (mode === 'card' ? 0.06 : 0.16);
         const ready = paper && !small && fresh && bright >= DARK;
         const held = still.look(now, fresh && sure ? paper : null);
-        const share = app.prefs.autoShot && ready ? held : 0;
+        const cut = ready && isCut(paper);
+        const share = app.prefs.autoShot && ready ? Math.min(held, cut && still.since(now) < CUT ? 0.9 : 1) : 0;
         const sharp = share > 0.35 ? sharpness(video, video.videoWidth, video.videoHeight, paper) : null;
         const isSharp = share > 0.35 && still.isSharp(now, sharp);
 
@@ -569,6 +579,8 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
             tell('Closer');
         else if (!fresh)
             tell(mode === 'card' ? about?.(mode) ?? '' : blurred ? 'Not sharp. Tap to take it again' : 'Taken. Show the next page');
+        else if (cut)
+            tell('Move back a little');
         else if (share === 1 && !isSharp)
             tell('Getting sharp');
         else

@@ -520,7 +520,8 @@ An iPhone, and the web page on any phone, cannot do this: browsers let no page t
 *+ › Scan paper or a QR code* opens Aujar's own camera, which shows the edges and corners of the paper while you hold the
 phone over it:
 
-- **Paper**: when the paper is held still, the photo is taken by itself; *Auto* turns that off, and the round button takes one
+- **Paper**: when the paper is held still, the photo is taken by itself, a little later when the page does not fit the picture;
+  *Auto* turns that off, and the round button takes one
   at any time. It waits until the writing is sharp, and says so when a photo is not. The same page is not taken twice by itself. Take page after page, then *Done*. Pictures you have already can be chosen too
 - **Card**: the front and the back of an ID card come on one page, in their real size
 - **QR code**: a link, a Wi-Fi network, a contact and other codes are read and shown first; nothing is opened by itself

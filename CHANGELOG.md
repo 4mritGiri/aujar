@@ -41,7 +41,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Notes on the phone: a camera of its own for scans.** It shows the edges and corners of the paper live, takes the photo by
   itself when the paper is held still and the writing is sharp, puts both sides of an ID card on one page, and reads QR codes: links, Wi-Fi, contacts.
   A hand that shakes a little or a slow phone no longer keeps it from taking the photo. It has zoom buttons, makes the paper
-  sharp by itself when it is not, tells the edge of a hard shadow and the fold of a book from the edge of the page, uses the largest photo the phone can bear, and shows the page becoming straight.
+  sharp by itself when it is not, tells the edge of a hard shadow and the fold of a book from the edge of the page, says when a page does not fit the picture, uses the largest photo the phone can bear, and shows the page becoming straight.
 - **Notes on the phone: an eraser and all pages of a scan.** Draw over a finger or a stain and it becomes paper. A tap on
   "1 of 3" shows all pages; hold one to move it.
   Swiping between pages and scrolling their text no longer stops or jumps back while other pages are still being read.
