@@ -1,5 +1,7 @@
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; overscroll-behavior-x: none; }
+/* What is behind a whole page or a sheet stays where it is. */
+html:has(dialog.paper[open]) { overflow: hidden; } @media (pointer: coarse) { html:has(dialog[open]) { overflow: hidden; } }
 body { margin: 0; font: 16px/1.5 var(--font); accent-color: var(--accent); color: var(--ink);
     background: var(--back); overflow-wrap: break-word; }
 main { max-width: 720px; margin: 0 auto; min-height: 100dvh; padding: 0 16px calc(96px + env(safe-area-inset-bottom)); }
@@ -338,7 +340,7 @@ main .day { margin: 22px 6px 8px; font-size: 13.5px; font-weight: 650; color: va
 .known { flex-wrap: wrap; margin: 0 0 6px; } .known p { flex-basis: 100%; margin: 4px 2px; } .known .plain { display: inline; padding: 0; width: auto; }
 
 /* Files and scans */
-dialog.paper { touch-action: auto; padding: 0; background: var(--back); gap: 0; overflow: hidden; }
+dialog.paper { position: fixed; inset: 0; touch-action: auto; padding: 0; background: var(--back); gap: 0; overflow: hidden; }
 dialog.paper[open] { gap: 0; }
 dialog.paper > .top { position: static; margin: 0; flex: none; padding: max(10px, env(safe-area-inset-top)) 10px 8px; }
 .paper .title { font-size: 18px; margin: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -417,7 +419,7 @@ dialog.cut { background: #000; color: #fff; } dialog.cut .stage { background: no
 .cut-acts button { padding: 11px 12px; font-size: 16px; justify-self: start; } .cut-acts .main { color: #ffd60a; font-weight: 600; justify-self: end; }
 
 /* The camera */
-dialog.camera { background: #000; color: #fff; }
+dialog.camera { background: #000; color: #fff; touch-action: none; overscroll-behavior: none; }
 dialog.camera > .top { gap: 10px; background: none; backdrop-filter: none; padding: max(12px, env(safe-area-inset-top)) 14px 10px; }
 .camera .round { width: 40px; height: 40px; border-radius: 50%; color: #fff; background: #ffffff24; } .camera .round svg { width: 20px; height: 20px; stroke-width: 1.7; }
 .camera .round.on { background: #ffd60a; color: #000; }
@@ -425,15 +427,15 @@ dialog.camera > .top { gap: 10px; background: none; backdrop-filter: none; paddi
 .camera .top .chip.on { background: #ffd60a; color: #000; font-weight: 600; }
 .finder { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; container-type: size; overflow: hidden; touch-action: none; }
 .lens { --shape: .75; position: relative; width: min(100cqw, 100cqh * var(--shape)); aspect-ratio: var(--shape); border-radius: 18px; overflow: hidden; }
-.lens video { display: block; width: 100%; height: 100%; }
-.lens { isolation: isolate; } .sun { position: absolute; inset: 0; width: 100%; height: 100%; mix-blend-mode: color-dodge; opacity: 0; transition: opacity .25s; }
+.lens video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.sun { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .2s; }
 .lens.on.shaded .sun { opacity: 1; }
 .camera .clear { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); margin: 0; display: flex; align-items: center; gap: 6px; padding: 5px 13px 5px 9px; border-radius: 15px;
     background: #000000a6; color: #ffd60a; font-size: 13px; font-weight: 500; white-space: nowrap; opacity: 0; visibility: hidden; transition: opacity .3s .15s; pointer-events: none; }
 .camera .clear svg { width: 17px; height: 17px; } .finder.shaded .clear { opacity: 1; visibility: visible; } .without .clear { display: none; }
 .lens svg { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .2s; } .lens.on svg { opacity: 1; }
-.lens polygon { fill: #ffffff1f; stroke: #ffffffd9; stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; transition: fill .2s, stroke .2s; }
-.lens polygon.ready { fill: #ffd60a33; stroke: #ffd60a; }
+.lens polygon { fill: none; stroke: #ffffffd9; stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; transition: fill .2s, stroke .2s; }
+.lens polygon.ready { fill: #ffd60a12; stroke: #ffd60a; }
 .ring { position: absolute; width: 68px; height: 68px; margin: -34px; border: 1.5px solid #ffd60a; border-radius: 8px; box-sizing: border-box; animation: ring .25s ease-out; } @keyframes ring { from { transform: scale(1.35); } }
 .without .lens { visibility: hidden; } .without ~ .shots .shutter { visibility: hidden; }
 .camera .hint { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); margin: 0; width: max-content; max-width: calc(100% - 32px);
@@ -444,6 +446,10 @@ dialog.camera > .top { gap: 10px; background: none; backdrop-filter: none; paddi
 .without .seen { bottom: 25%; } .zooms-too .hint { bottom: 62px; } .zooms-too .seen { bottom: 108px; } .without .zooms { display: none; }
 .zooms { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 3px; border-radius: 22px; background: #00000059; }
 .zooms button { width: 32px; height: 32px; padding: 0; border-radius: 50%; background: #0006; color: #fff; font: 600 12px/32px system-ui; transition: transform .15s; }
+.zooms::before { content: ''; position: absolute; bottom: calc(100% + 6px); left: 50%; width: 220px; height: 16px; transform: translateX(-50%); opacity: 0; transition: opacity .15s; pointer-events: none;
+    background: linear-gradient(#ffd60a, #ffd60a) center / 2px 100% no-repeat, repeating-linear-gradient(90deg, #fffc 0 1.5px, transparent 1.5px 14px) calc(50% - var(--turned, 0) * 70px) 100% / 1400px 9px no-repeat;
+    mask: linear-gradient(90deg, transparent, #000 25% 75%, transparent); }
+.turning .zooms::before { opacity: 1; } .turning .hint, .turning .seen { visibility: hidden; } .zooms { touch-action: none; }
 .zooms button[aria-pressed=true] { width: 38px; height: 38px; color: #ffd60a; font-size: 13px; }
 .finder::after { content: ''; position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
 .finder.flash::after { animation: flash .25s; } @keyframes flash { from { opacity: .9; } }

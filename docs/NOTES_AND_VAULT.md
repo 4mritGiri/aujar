@@ -520,6 +520,9 @@ An iPhone, and the web page on any phone, cannot do this: browsers let no page t
 *+ › Scan paper or a QR code* opens Aujar's own camera, which shows the edges and corners of the paper while you hold the
 phone over it:
 
+- **Zoom**: two fingers, the buttons *1*, *2* and *5*, or a finger that slides over them like on a wheel.
+- **Shape**: *4:3* beside *Auto* changes the picture to 16:9 and 1:1. The photo is cut to what is seen, and it is kept
+  for the next time.
 - **Paper**: when the paper is held still, the photo is taken by itself, a little later when the page does not fit the picture;
   *Auto* turns that off, and the round button takes one
   at any time. It waits until the writing is sharp, and says so when a photo is not. The same page is not taken twice by itself. Take page after page, then *Done*. Pictures you have already can be chosen too

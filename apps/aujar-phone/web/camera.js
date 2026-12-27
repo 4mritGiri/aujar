@@ -18,6 +18,9 @@ const DARK = 42;
 // More alike than that: the same page. Measured on pages of books: blurred and with a shaking outline the
 // same one is mostly over 0.35, others are under 0.25. Another one has to be there this long.
 const SAME = 0.28;
+// The writing inside the outline, where it was on the last photo or a little beside it: a hand moves. The same
+// page is mostly over 0.5 there, others are under 0.35, and it does not matter whether the outline is right.
+const SAME_WRITING = 0.4;
 // The whole picture, moved by so much: in a hand the same is over 0.73, others are under 0.5.
 const SAME_NEARBY = 0.62;
 const NEARBY = [0, -0.025, 0.025, -0.05, 0.05, -0.075, 0.075];
@@ -27,6 +30,12 @@ const GONE = 120;
 const HELP = 1200;
 // So long it waits for a page that runs out of the picture. Then it is meant that way.
 const CUT = 2500;
+// So large at most the picture of what is seen is drawn anew without its shadows.
+const DRAWN = 1280;
+// As near as the zoom of the page goes, where the camera has none.
+const NEAREST = 5;
+// The shapes the picture can have: the short side against the long one.
+const SHAPES = {'4:3': 3 / 4, '16:9': 9 / 16, '1:1': 1};
 const ALL = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
 const CAMERA = {ideal: 1920};
@@ -99,7 +108,8 @@ function sameness(one, two) {
 const PATCH = 224;
 const patch = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
 
-function sharpness(source, wide, high, four, by = 1) {
+// `left` and `top`: where the part of the source begins that `wide`, `high` and `four` are about.
+function sharpness(source, wide, high, four, by = 1, left = 0, top = 0) {
     const [a, b, c, d] = four;
     const size = PATCH * by;
     let [sum, many] = [0, 0];
@@ -109,8 +119,8 @@ function sharpness(source, wide, high, four, by = 1) {
     for (const [u, v] of [[0.35, 0.25], [0.42, 0.5], [0.35, 0.72]]) {
         const at = side => (a[side] * (1 - u) + b[side] * u) * (1 - v) + (d[side] * (1 - u) + c[side] * u) * v;
 
-        patch.drawImage(source, Math.max(0, Math.min(wide - size, at(0) * wide - size / 2)),
-            Math.max(0, Math.min(high - size, at(1) * high - size / 2)), size, size, 0, 0, PATCH, PATCH);
+        patch.drawImage(source, left + Math.max(0, Math.min(wide - size, at(0) * wide - size / 2)),
+            top + Math.max(0, Math.min(high - size, at(1) * high - size / 2)), size, size, 0, 0, PATCH, PATCH);
 
         const {data} = patch.getImageData(0, 0, PATCH, PATCH);
 
@@ -225,8 +235,12 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
     const video = Object.assign(make('video'), {playsInline: true, muted: true});
     const shape = svg('polygon');
     const drawing = svg('svg', {viewBox: '0 0 1 1', preserveAspectRatio: 'none', 'aria-hidden': 'true'});
-    // Lies over the paper and takes its shadow away: see `shade` in the pdf crate.
+    // Lies over the paper: the same picture, white and without its shadows. See `shade` in the pdf crate.
     const sun = make('canvas', 'sun');
+    const bright = sun.getContext('2d');
+    // What was looked at, large, and what makes it white.
+    const kept = make('canvas');
+    const map = make('canvas');
     const lens = make('div', 'lens', video, sun, drawing);
     const hint = make('p', 'hint');
     const seen = make('div', 'seen');
@@ -244,6 +258,16 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         fresh = true;
         drawAuto();
     });
+    const shapes = chip('', () => {
+        const all = Object.keys(SHAPES);
+
+        setPrefs({shape: all[(all.indexOf(drawShape()) + 1) % all.length]});
+        drawShape();
+        paper = shown = null;
+        lens.classList.remove('shaded');
+        outline.clear();
+        still.clear();
+    });
     const shutter = button('shutter', '', () => shoot());
     const last = button('last', '', () => box.close());
     const chips = make('div', 'chips');
@@ -256,7 +280,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
     drawing.append(shape);
 
     const box = wholePage('camera', [make('div', 'top', round('close', 'Close', () => box.close()),
-        make('span', 'grow'), light, other, auto), finder, chips,
+        make('span', 'grow'), light, other, shapes, auto), finder, chips,
     make('div', 'shots', make('span', '', pick), make('span', '', shutter), make('span', '', type
         ? button('', 'Type it', () => type(box)) : last))], {closed() {
         document.removeEventListener('visibilitychange', away);
@@ -284,7 +308,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
             drawMode();
         }, id === mode)) : []);
         box.dataset.mode = mode;
-        auto.hidden = shutter.hidden = mode === 'code';
+        auto.hidden = shapes.hidden = shutter.hidden = mode === 'code';
         seen.replaceChildren();
         tell('');
     }
@@ -397,7 +421,10 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
 
             light.hidden = !can.torch;
             light.classList.remove('on');
-            zoom = can.zoom?.max > can.zoom?.min ? {...can.zoom, now: track.getSettings().zoom ?? can.zoom.min} : null;
+            // Not every browser lets a page zoom with the camera: then only the middle of the picture is used.
+            zoom = can.zoom?.max > can.zoom?.min ? {...can.zoom, now: track.getSettings().zoom ?? can.zoom.min}
+                : {min: 1, max: NEAREST, now: 1, isOurs: true};
+            video.style.transform = '';
             other.hidden = (await navigator.mediaDevices.enumerateDevices())
                 .filter(({kind}) => kind === 'videoinput').length < 2;
             photos = photosOf(track);
@@ -419,9 +446,45 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
     }
 
     function zoomTo(to) {
+        const old = zoom.now;
+
         zoom.now = Math.max(zoom.min, Math.min(zoom.max, to));
-        track?.applyConstraints({advanced: [{zoom: zoom.now}]}).catch(() => {});
+
+        if (zoom.isOurs)
+            video.style.transform = zoom.now > 1 ? `scale(${zoom.now})` : '';
+        else
+            track?.applyConstraints({advanced: [{zoom: zoom.now}]}).catch(() => {});
+
+        // The outline goes with the paper until it is looked at again.
+        const nearer = four => four?.map(at => at.map(side => 0.5 + (side - 0.5) * zoom.now / old)) ?? null;
+
+        [paper, shown] = [nearer(paper), nearer(shown)];
+        lens.classList.remove('shaded');
         drawZooms();
+    }
+
+    // The part of the picture that is used: left, top, width and height. All of it, until a shape is chosen.
+    function part(wide, high) {
+        const by = zoom?.isOurs ? zoom.now : 1;
+        const short = SHAPES[app.prefs.shape];
+        const shape = !short ? wide / high : wide > high ? 1 / short : short;
+        const [across, down] = [Math.min(wide, high * shape) / by, Math.min(high, wide / shape) / by];
+
+        return [(wide - across) / 2, (high - down) / 2, across, down];
+    }
+
+    const seenPart = () => part(video.videoWidth || 3, video.videoHeight || 4);
+
+    function drawShape() {
+        const [,, wide, high] = seenPart();
+        const now = Math.min(wide, high) / Math.max(wide, high);
+        const name = Object.keys(SHAPES).reduce((best, one) =>
+            Math.abs(SHAPES[one] - now) < Math.abs(SHAPES[best] - now) ? one : best);
+
+        lens.style.setProperty('--shape', wide / high);
+        shapes.textContent = name;
+        shapes.setAttribute('aria-label', `Shape of the picture: ${name}`);
+        return name;
     }
 
     // Like on the phone's own camera; below 1 is the wide lens, where there is one.
@@ -432,13 +495,51 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
 
         zooms.hidden = all.length < 2;
         finder.classList.toggle('zooms-too', !zooms.hidden);
-        zooms.replaceChildren(...zooms.hidden ? [] : all.map(by => {
-            const one = button('', by === on ? `${say(zoom.now)}\u00d7` : say(by), () => zoomTo(by));
+        zooms.style.setProperty('--turned', Math.log2(zoom?.now ?? 1));
 
+        if (zooms.hidden)
+            return;
+
+        // The same buttons stay, as a finger may be on them.
+        if (zooms.childElementCount !== all.length)
+            zooms.replaceChildren(...all.map(by => button('', '', () => !turned && zoomTo(by))));
+
+        all.forEach((by, at) => {
+            const one = zooms.children[at];
+
+            one.textContent = by === on ? `${say(zoom.now)}\u00d7` : say(by);
             one.setAttribute('aria-label', `Zoom ${say(by)} times`);
             one.setAttribute('aria-pressed', by === on);
-            return one;
-        }));
+        });
+    }
+
+    // A finger that goes over the buttons turns the zoom like a wheel.
+    let wheel = null;
+    let turned = false;
+
+    zooms.addEventListener('pointerdown', event => {
+        wheel = {x: event.clientX, from: zoom.now};
+        turned = false;
+        event.stopPropagation();
+    });
+    zooms.addEventListener('pointermove', event => {
+        if (!wheel || !turned && Math.abs(event.clientX - wheel.x) < 8)
+            return;
+
+        if (!turned) {
+            turned = true;
+            zooms.setPointerCapture(event.pointerId);
+            finder.classList.add('turning');
+        }
+
+        zoomTo(wheel.from * 2 ** ((wheel.x - event.clientX) / 70));
+    });
+
+    for (const end of ['pointerup', 'pointercancel']) {
+        zooms.addEventListener(end, () => {
+            wheel = null;
+            finder.classList.remove('turning');
+        });
     }
 
     async function shine(on) {
@@ -453,7 +554,8 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
 
     // What is seen now, at most so large.
     function grab(largest) {
-        const {videoWidth: wide, videoHeight: high} = video;
+        const from = seenPart();
+        const [,, wide, high] = from;
         const by = Math.min(1, largest / Math.max(wide, high, 1));
         const size = [Math.round(wide * by), Math.round(high * by)];
 
@@ -461,8 +563,20 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
             return null;
 
         Object.assign(glass, {width: size[0], height: size[1]});
-        pen.drawImage(video, 0, 0, ...size);
+        pen.drawImage(video, ...from, 0, 0, ...size);
         return [pen.getImageData(0, 0, ...size).data, ...size];
+    }
+
+    // The same large, to be drawn when it is known where the paper is.
+    function keep() {
+        const from = seenPart();
+        const by = Math.min(1, DRAWN / Math.max(from[2], from[3], 1));
+        const size = [Math.round(from[2] * by), Math.round(from[3] * by)];
+
+        if (kept.width !== size[0] || kept.height !== size[1])
+            Object.assign(kept, {width: size[0], height: size[1]});
+
+        kept.getContext('2d').drawImage(video, ...from, 0, 0, ...size);
     }
 
     // Look again and again, as fast as the phone can.
@@ -481,15 +595,24 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
             try {
                 const now = performance.now();
 
-                lens.style.setProperty('--shape', video.videoWidth / video.videoHeight);
+                drawShape();
 
                 if (mode !== 'code') {
-                    const [bright, corners, shade] = await see('look', ...grab(SMALL));
+                    const was = `${seenPart()}`;
 
-                    if (stream === mine && mode !== 'code' && !busy)
-                        judge(bright, corners.length ? pairs(corners) : null);
+                    keep();
 
-                    lighten(stream === mine && mode !== 'code' ? shade : []);
+                    // Where it was says which of the shapes there is the paper.
+                    const [light, corners, shade] = await see('look', ...grab(SMALL), paper?.flat() ?? []);
+
+                    // Meanwhile it was zoomed or got another shape: that is somewhere else now.
+                    if (stream !== mine || mode === 'code' || `${seenPart()}` !== was)
+                        continue;
+
+                    if (!busy)
+                        judge(light, corners.length ? pairs(corners) : null);
+
+                    lighten(shade, corners);
                 }
 
                 if (found && (mode === 'code' || now - codes > CODES_EACH)) {
@@ -521,22 +644,37 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
 
         const print = printOf(now, paper);
 
-        // The outline can be another one on the same page: then the last photo is the same there too.
-        return sameness(before.page, print) < SAME && sameness(printOf(before.view, paper), print) < SAME;
+        return sameness(before.page, print) < SAME && NEARBY.every(x => NEARBY.every(y =>
+            sameness(printOf(before.view, paper.map(at => [at[0] + x, at[1] + y])), print) < SAME_WRITING));
     }
 
-    function lighten([wide, high, share, ...dots]) {
-        lens.classList.toggle('shaded', Boolean(wide));
+    // The paper white, at once: drawn from the same moment that was looked at, so nothing is beside its place.
+    function lighten([share, dots], corners) {
         // A little shade in a corner goes without a word.
         finder.classList.toggle('shaded', share > 8);
 
-        if (!wide)
+        if (!dots)
             return;
 
-        if (sun.width !== wide || sun.height !== high)
-            Object.assign(sun, {width: wide, height: high});
+        if (map.width !== glass.width || map.height !== glass.height)
+            Object.assign(map, {width: glass.width, height: glass.height});
 
-        sun.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(dots), wide, high), 0, 0);
+        if (sun.width !== kept.width || sun.height !== kept.height)
+            Object.assign(sun, {width: kept.width, height: kept.height});
+
+        map.getContext('2d').putImageData(new ImageData(dots, map.width, map.height), 0, 0);
+        bright.globalCompositeOperation = 'copy';
+        bright.drawImage(kept, 0, 0);
+        bright.globalCompositeOperation = 'color-dodge';
+        bright.drawImage(map, 0, 0, sun.width, sun.height);
+        sun.style.clipPath = `polygon(${pairs(corners).map(([x, y]) => `${x * 100}% ${y * 100}%`).join()})`;
+        lens.classList.add('shaded');
+    }
+
+    function sharpSeen(four) {
+        const [left, top, wide, high] = seenPart();
+
+        return sharpness(video, wide, high, four, 1, left, top);
     }
 
     function judge(bright, four) {
@@ -558,7 +696,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         const held = still.look(now, fresh && sure ? paper : null);
         const cut = ready && isCut(paper);
         const share = app.prefs.autoShot && ready ? Math.min(held, cut && still.since(now) < CUT ? 0.9 : 1) : 0;
-        const sharp = share > 0.35 ? sharpness(video, video.videoWidth, video.videoHeight, paper) : null;
+        const sharp = share > 0.35 ? sharpSeen(paper) : null;
         const isSharp = share > 0.35 && still.isSharp(now, sharp);
 
         if (!still.since(now))
@@ -634,7 +772,6 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
                 shown = shown ? alike(paper, shown).map(([x, y], at) => [shown[at][0] + (x - shown[at][0]) * 0.35,
                     shown[at][1] + (y - shown[at][1]) * 0.35]) : paper;
                 shape.setAttribute('points', shown.flat().join(' '));
-                sun.style.clipPath = `polygon(${shown.map(([x, y]) => `${x * 100}% ${y * 100}%`).join()})`;
             } else {
                 shown = null;
             }
@@ -678,6 +815,18 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         return null;
     }
 
+    // What was seen, out of the whole photo: it can be nearer, or have another shape.
+    async function partOf(photo) {
+        const picture = await createImageBitmap(photo);
+        const from = part(picture.width, picture.height);
+        const out = make('canvas');
+
+        Object.assign(out, {width: Math.round(from[2]), height: Math.round(from[3])});
+        out.getContext('2d').drawImage(picture, ...from, 0, 0, out.width, out.height);
+        picture.close();
+        return out;
+    }
+
     async function shoot() {
         if (busy || !stream || !video.videoWidth)
             return;
@@ -696,10 +845,15 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
             const small = paper && grab(SMALL);
             const view = small && {data: small[0], width: small[1], height: small[2]};
 
-            Object.assign(now, {width: video.videoWidth, height: video.videoHeight});
-            now.getContext('2d').drawImage(video, 0, 0);
+            const from = seenPart();
+
+            Object.assign(now, {width: Math.round(from[2]), height: Math.round(from[3])});
+            now.getContext('2d').drawImage(video, ...from, 0, 0, now.width, now.height);
 
             let photo = await photograph();
+
+            if (photo && (from[0] || from[1]))
+                photo = await partOf(photo);
 
             if (!box.open)
                 return;
@@ -715,7 +869,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
 
                 picture.close();
 
-                if (took !== null && took < live * 0.8 && Math.min(now.width, now.height) >= 1000)
+                if (took !== null && took < live * 0.8 && Math.min(video.videoWidth, video.videoHeight) >= 1000)
                     photo = null;
                 else if (took !== null)
                     blurred = took < SHARP * 0.8;
@@ -725,7 +879,8 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
             fresh = false;
             changed = 0;
             before = view && {view, page: printOf(view, four), all: printOf(view, ALL)};
-            drawLast(now, four);
+            // White, as it will be.
+            drawLast(four && lens.classList.contains('shaded') ? sun : now, four);
             taken(photo ?? now, corners, mode);
 
             if (once)
@@ -795,7 +950,10 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         const mine = track;
 
         try {
-            await mine.applyConstraints({advanced: [{pointsOfInterest: [{x, y}], focusMode: 'single-shot'}]});
+            const [left, top, wide, high] = seenPart();
+            const at = {x: (left + x * wide) / video.videoWidth, y: (top + y * high) / video.videoHeight};
+
+            await mine.applyConstraints({advanced: [{pointsOfInterest: [at], focusMode: 'single-shot'}]});
             await wait(4000);
 
             if (track === mine && can.focusMode.includes('continuous'))
@@ -807,6 +965,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
 
     document.addEventListener('visibilitychange', away);
     drawAuto();
+    drawShape();
     drawMode();
     drawLast();
     tell('Starting the camera\u2026');

@@ -29,10 +29,13 @@ const ACTS = {
     draw: (key, at, wide) => dots(books.get(key).draw(at, wide)),
     close: key => forget(books, key),
     // What the camera sees: how light it is, then the corners of paper when it is in sight.
-    look(dots, wide, high) {
-        const [bright, ...corners] = look(dots, wide, high);
+    // Then what makes the paper white: how much of it is in a shadow, and the dots of a picture. `before` is
+    // where it was the last time.
+    look(dots, wide, high, before) {
+        const [bright, ...corners] = look(dots, wide, high, before);
+        const white = corners.length ? shade(dots, wide, high, corners) : [];
 
-        return [bright, corners, corners.length ? shade(dots, wide, high, corners) : []];
+        return [bright, corners, white.length ? [white[0], new Uint8ClampedArray(white.buffer.slice(1))] : []];
     },
     code(dots, wide, high) {
         const code = read_code(dots, wide, high);

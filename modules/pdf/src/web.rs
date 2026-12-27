@@ -101,14 +101,14 @@ impl Photo {
             .ok_or_else(|| failed(Fault::Picture))
     }
 
-    /// Four times left and top, as parts of the photo. When no paper is found: `hint`, if there is
-    /// one.
+    /// Four times left and top, as parts of the photo. `hint` is where the camera saw the paper just before.
     pub fn corners(&self, hint: Option<Vec<f32>>) -> Vec<f32> {
-        if let Some(hint) = hint.filter(|hint| hint.len() == 8 && scan::find(&self.0).is_none()) {
-            return hint;
-        }
+        let hint = match hint.as_deref() {
+            Some(&[a, b, c, d, e, f, g, h]) => Some([(a, b), (c, d), (e, f), (g, h)]),
+            _ => None,
+        };
 
-        scan::corners(&self.0)
+        scan::corners_near(&self.0, hint)
             .into_iter()
             .flat_map(|(x, y)| [x, y])
             .collect()
@@ -184,16 +184,21 @@ pub fn put_together(latin: &str, devanagari: &str, wide: f32) -> Result<Reading,
 }
 
 /// How light it is, and where the paper is when it is in sight: what the camera sees, looked at many
-/// times a second.
+/// times a second. `before` is where it was the last time, or nothing.
 #[wasm_bindgen]
-pub fn look(dots: Vec<u8>, wide: usize, high: usize) -> Vec<f32> {
+pub fn look(dots: Vec<u8>, wide: usize, high: usize, before: &[f32]) -> Vec<f32> {
     let Some(seen) = Picture::new(wide, high, dots) else {
         return Vec::new();
     };
     let mut out = vec![scan::light(&seen)];
 
+    let before = match before {
+        &[a, b, c, d, e, f, g, h] => Some([(a, b), (c, d), (e, f), (g, h)]),
+        _ => None,
+    };
+
     out.extend(
-        scan::find(&seen)
+        scan::find_again(&seen, before)
             .into_iter()
             .flatten()
             .flat_map(|(x, y)| [x, y]),
@@ -223,8 +228,8 @@ pub fn read_code(dots: Vec<u8>, wide: usize, high: usize) -> Option<Code> {
     code::read(&Picture::new(wide, high, dots)?).map(Code)
 }
 
-/// The shadow on the paper that was found: how wide and how high the picture is that takes it away, how many
-/// hundredths of the paper are in it, and then the dots. Nothing without a shadow.
+/// What makes the paper white that was found: how many hundredths of it are in a shadow, and then the dots of a
+/// picture as large as the one that was given.
 #[wasm_bindgen]
 pub fn shade(dots: Vec<u8>, wide: usize, high: usize, corners: &[f32]) -> Vec<u8> {
     let &[a, b, c, d, e, f, g, h] = corners else {
@@ -234,7 +239,7 @@ pub fn shade(dots: Vec<u8>, wide: usize, high: usize, corners: &[f32]) -> Vec<u8
     Picture::new(wide, high, dots)
         .and_then(|seen| scan::shade(&seen, &[(a, b), (c, d), (e, f), (g, h)]))
         .map(|(map, share)| {
-            let mut out = vec![map.wide as u8, map.high as u8, (share * 100.0) as u8];
+            let mut out = vec![(share * 100.0) as u8];
 
             out.extend(map.dots);
             out
