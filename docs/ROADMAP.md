@@ -76,6 +76,8 @@ See [SNIP](SNIP.md) and [TEXT_EXTRACTOR](TEXT_EXTRACTOR.md).
 - Power Rename UI
 - Quick preview
 - Image utilities
+- Aujar Link: one connection between Linux, Windows and Android for notes, files and the clipboard
+  (proposed, [ADR 0003](adr/0003-aujar-link.md))
 
 ## v0.5 — Extensions
 - Plugin discovery
