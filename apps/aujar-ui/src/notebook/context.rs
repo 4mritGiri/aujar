@@ -118,8 +118,17 @@ impl Notebook {
 
     /// The menu, when one is open.
     pub(super) fn page_context(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let doc = self.doc().filter(|doc| doc.open == Some(Open::Context))?;
+        let doc = self
+            .doc()
+            .filter(|doc| matches!(doc.open, Some(Open::Context | Open::Arrange)))?;
         let clicked = doc.clicked?;
+
+        if doc.open == Some(Open::Arrange) {
+            let rows = self.arrange_rows(clicked.at, cx);
+
+            return Some(self.popup_at("arrange-menu", 220., rows, clicked.place, cx));
+        }
+
         let rows = match clicked.cell {
             Some(cell) if !self.is_fixed() => self.cell_rows(doc, clicked.at, cell, cx),
             _ => self.text_rows(doc, clicked.at, cx),
@@ -271,6 +280,8 @@ impl Notebook {
                 cx,
             ));
         }
+
+        rows.push(self.arrange_beside(at, doc.side, cx));
 
         for (label, icon, up) in [
             ("Move block up", "icons/chevron-up.svg", true),

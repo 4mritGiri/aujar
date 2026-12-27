@@ -3,7 +3,7 @@
 
 use super::{
     blocks::{Block, Kind},
-    shape,
+    layout, shape,
 };
 
 /// A picture found in a text.
@@ -16,7 +16,9 @@ struct Found {
 
 /// `blocks`, with every picture in their texts as a block. Code and tables stay as they are.
 pub fn spread(blocks: Vec<Block>) -> Vec<Block> {
-    let mut all = Vec::with_capacity(blocks.len());
+    let mut all: Vec<Block> = Vec::with_capacity(blocks.len());
+    // Where the last run of pictures that came as links begins.
+    let mut run: Option<usize> = None;
 
     for mut block in blocks {
         let text = match &block.kind {
@@ -29,13 +31,22 @@ pub fn spread(blocks: Vec<Block>) -> Vec<Block> {
             }
             kind if kind.has_text() && !kind.keeps_lines() => block.text.clone(),
             _ => {
+                gather(&mut all, run.take());
                 all.push(block);
                 continue;
             }
         };
-        let (words, bare, found) = match shown_links(&text) {
-            Some(found) if block.kind == Kind::Text => (String::new(), String::new(), found),
-            _ => scan(&text),
+        let links = shown_links(&text).filter(|_| block.kind == Kind::Text);
+
+        if links.is_none() {
+            gather(&mut all, run.take());
+        } else if run.is_none() {
+            run = Some(all.len());
+        }
+
+        let (words, bare, found) = match links {
+            Some(found) => (String::new(), String::new(), found),
+            None => scan(&text),
         };
 
         if found.is_empty() {
@@ -65,7 +76,15 @@ pub fn spread(blocks: Vec<Block>) -> Vec<Block> {
         }));
     }
 
+    gather(&mut all, run);
     all
+}
+
+/// Put the pictures from `run` on in a grid: they were together where they were copied.
+fn gather(all: &mut [Block], run: Option<usize>) {
+    if let Some(run) = run {
+        layout::gather(&mut all[run..]);
+    }
 }
 
 /// The text with the words of each picture in its place, the same without them, and the pictures.
@@ -364,6 +383,17 @@ mod tests {
                 "B|https://a.b/b.png?w=9|"
             ]
         );
+
+        // Several in a row are together again.
+        let four = "[A](https://a.b/a.png)\n\n".repeat(4);
+        let rows: Vec<u8> = spread(blocks::parse(&format!(
+            "{four}Words\n\n[B](https://a.b/b.png)"
+        )))
+        .iter()
+        .map(|block| block.shape.in_row)
+        .collect();
+
+        assert_eq!(rows, [2, 2, 2, 2, 0, 0]);
 
         for text in [
             "See [A](https://a.b/a.png) there",

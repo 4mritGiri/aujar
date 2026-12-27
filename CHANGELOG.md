@@ -139,6 +139,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Notes: logos, sketches and portraits on boards.** Polygons, stars and gears, shapes closed point by point, gradients,
   and shapes that are joined or cut out of each other; six brushes from ink to soft shade; a pencil drawing from a photo.
   *Remove background* leaves only what a picture is of, on this computer, without internet.
+- **Notes: pictures in grids, beside the text, in front of it or behind it, and columns as in a newspaper.** *Arrange*, in
+  the menu of a block and over a picture, does it; pictures pasted together from ChatGPT come as a grid.
 - **Notes: a web embed on a board shows the page itself**, to scroll, click and type in after a double-click. It
   needs Chrome, Chromium, Brave or Edge, and has a browser profile of its own.
 - **Sticky notes on the desktop.** Super+Shift+N (Ctrl+Option+N on macOS) opens a small note from

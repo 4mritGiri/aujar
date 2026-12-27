@@ -285,6 +285,23 @@ In a document, `/graph` (or **+** › Graph) makes a graph of what you write in 
   them. With the mouse on it you read the values of each curve
 - In an exported file it is a code block named `graph`, with your lines in it
 
+### Pictures and columns
+
+Right-click a picture or a paragraph and choose **Arrange**, or use the button in the toolbar over a picture:
+
+- **Two, three or four in a row** puts pictures that follow each other in a grid. They are cut to one size there; the
+  files stay whole. Drag the grip of one to give it another place. The caption is shown when the mouse is on it
+- **Left or right of the text** lets the paragraphs after the picture stand beside it. A paragraph is not split: one that
+  begins beside the picture ends in the same width
+- **In front of** or **behind the text** puts it anywhere: drag it. The sign at the right edge picks it, when words cover it
+- **Two or three columns** sets text and pictures as in a newspaper: the blocks you picked, or all under the same
+  heading. The columns are kept about equally high
+
+A corner of a picture makes it larger or smaller. In a small window and on a sticky note everything but grids is one under
+the other. On the phone, pictures in front of or behind the text are on lines of their own, and there are no columns.
+Pictures pasted together from ChatGPT come as a grid. In the Markdown file all of this is a comment over the block, which
+other programs do not show.
+
 ### Boards
 
 Shapes, arrows, lines, drawings, text, sticky notes, pictures and frames, as if drawn by hand. Each

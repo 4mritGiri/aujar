@@ -10,7 +10,7 @@ use crate::{
 use aujar_vault::notes::{
     Note, NoteKind,
     blocks::{self, Block, Kind, Tone},
-    files, pictures,
+    files, layout, pictures,
     shape::{Align, Shape},
 };
 use gpui::{
@@ -77,6 +77,8 @@ pub(super) enum Open {
     CellSum,
     /// The menu of a right click: see [`Doc::clicked`].
     Context,
+    /// How a picture stands among the words, opened at [`Doc::clicked`].
+    Arrange,
 }
 
 /// Where a line of a table or a picture was last drawn: its block, whether it is a column
@@ -105,6 +107,7 @@ pub(super) struct Doc {
     /// The mouse is on the button that deletes the cells picked.
     pub(super) doomed: bool,
     pub(super) laid: Laid,
+    pub(super) heights: super::flow::Heights,
     /// Headings whose text is folded away.
     pub(super) folded: HashSet<EntityId>,
     /// The last field that had the focus.
@@ -520,6 +523,7 @@ impl Notebook {
             cell_from: None,
             doomed: false,
             laid: Laid::default(),
+            heights: super::flow::Heights::default(),
             folded: HashSet::new(),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -588,6 +592,20 @@ impl Notebook {
         let end = range.start + made.len();
 
         if let Some(doc) = self.doc_mut() {
+            let columns = |at: Option<usize>| {
+                at.and_then(|at| doc.pieces.get(at))
+                    .map_or(0, |piece| piece.shape.columns)
+            };
+            let around = columns(range.start.checked_sub(1));
+            let mut made = made;
+
+            // What comes between blocks in columns is in them too.
+            if around > 1 && around == columns(Some(range.end)) {
+                for piece in &mut made {
+                    piece.shape.columns = around;
+                }
+            }
+
             doc.pieces.splice(range, made);
         }
 
@@ -1010,6 +1028,7 @@ impl Notebook {
         };
         let (kind, indent, area) = (piece.kind.clone(), piece.indent, piece.area.clone());
         let align = piece.shape.align;
+        let columns = piece.shape.columns;
         let text = area.read(cx).text().to_owned();
 
         if text.is_empty() && kind != Kind::Text {
@@ -1048,6 +1067,7 @@ impl Notebook {
 
             above.indent = indent;
             above.shape.align = align;
+            above.shape.columns = columns;
             self.put_blocks(at..at, &[above], window, cx);
             self.focus_area(&area, window, cx);
         } else {
@@ -1055,6 +1075,7 @@ impl Notebook {
 
             block.indent = indent;
             block.shape.align = align;
+            block.shape.columns = columns;
             self.put_blocks(at + 1..at + 1, &[block], window, cx);
             self.put_caret(at + 1, 0, window, cx);
         }
@@ -1431,8 +1452,18 @@ impl Notebook {
             return;
         }
 
-        let moved: Vec<Piece> = doc.pieces.drain(from..end).collect();
+        // Among those of a grid or of columns it is one of them, and elsewhere it is not.
+        let there = doc.pieces[to].shape.clone();
+        let mut moved: Vec<Piece> = doc.pieces.drain(from..end).collect();
         let at = if to < from { to } else { to - under };
+
+        for piece in &mut moved {
+            piece.shape.columns = there.columns;
+
+            if !piece.shape.place.is_loose() && layout::is_picture(&piece.kind) {
+                piece.shape.in_row = there.in_row;
+            }
+        }
 
         doc.pieces.splice(at..at, moved);
         doc.picked = None;

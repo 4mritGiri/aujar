@@ -4,17 +4,20 @@
 use super::{
     Notebook,
     document::{Doc, Open, Piece},
+    flow::{Flow, Plan},
     notes::NoteForm,
 };
 use crate::theme::rounded_px;
 use aujar_vault::notes::{
     Place, Width,
     blocks::{self, Block, Kind, Tone},
+    layout::{self, Part},
+    shape::Place as Stand,
 };
 use gpui::{
     AnyElement, ClipboardItem, Context, ExternalPaths, Focusable, FontWeight, MouseButton,
-    MouseMoveEvent, SharedString, Window, anchored, deferred, div, point, prelude::*, px, rgb,
-    rgba,
+    MouseMoveEvent, SharedString, Window, anchored, deferred, div, point, prelude::*, px, relative,
+    rgb, rgba,
 };
 
 /// The page's width, and the room left of it for the handles.
@@ -23,6 +26,8 @@ const WIDE: f32 = 1040.;
 const GUTTER: f32 = 58.;
 /// In a small window, which has no room for them: their menu opens with the right button.
 const SMALL_GUTTER: f32 = 20.;
+/// Between the pictures of a grid.
+const TILE_GAP: f32 = 6.;
 const INDENT: f32 = 26.;
 const LANGUAGES: [&str; 20] = [
     "",
@@ -73,6 +78,31 @@ pub(super) fn turns() -> impl Iterator<Item = (&'static str, &'static str, Kind)
 
 /// A block carried with the mouse.
 pub(super) struct Carried(pub(super) usize);
+
+/// What the blocks of a page have in common while they are drawn.
+struct Leaf<'a> {
+    doc: &'a Doc,
+    numbers: Vec<Option<u32>>,
+    range: Option<(usize, usize)>,
+    /// The only paragraph that is bright, when there is one.
+    bright: Option<usize>,
+    marked: Option<usize>,
+    gutter: f32,
+    handles: bool,
+}
+
+/// The room a block is in.
+#[derive(Clone, Copy, PartialEq)]
+enum Room {
+    /// All of the page's width, or a column at its left.
+    Page,
+    /// Right of something else.
+    Inside,
+    /// A cell of a grid.
+    Tile,
+    /// As wide as the picture in it is to be.
+    Picture,
+}
 
 impl Notebook {
     fn tone(&self, tone: Tone) -> (u32, &'static str) {
@@ -660,7 +690,6 @@ impl Notebook {
 
     /// The document's blocks, with their handles.
     pub(super) fn page(&self, doc: &Doc, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let look = self.look;
         let sticky = self.sticky.is_some();
         let small = self.is_small();
         let gutter = if sticky {
@@ -687,130 +716,340 @@ impl Notebook {
         let bright = (self.view.paragraph && !fixed).then(|| doc.at());
         let marked = self.form.as_ref().and_then(NoteForm::marked_at);
         let hidden = doc.hidden();
+        let leaf = Leaf {
+            doc,
+            numbers,
+            range,
+            bright,
+            marked,
+            gutter,
+            handles: !fixed && !sticky && !small,
+        };
         let mut before: Option<&Kind> = None;
         let mut rows = Vec::with_capacity(doc.pieces.len());
+        let (mut under, mut over) = (Vec::new(), Vec::new());
+        let space = |before: Option<&Kind>, at: usize| match (&doc.pieces[at].kind, before) {
+            (_, None) => 0.,
+            (Kind::Heading(1), _) => 24.,
+            (Kind::Heading(2), _) => 20.,
+            (Kind::Heading(_), _) => 14.,
+            (kind, Some(before)) if kind.is_list() && before.is_list() => 2.,
+            _ => 8.,
+        };
+        // The blocks of a part, each with the room over it.
+        let flow = |all: &[usize], cx: &mut Context<Self>| -> Vec<super::flow::Laid> {
+            all.iter()
+                .enumerate()
+                .map(|(index, at)| {
+                    let before = index
+                        .checked_sub(1)
+                        .map(|index| &doc.pieces[all[index]].kind);
+                    let row = self.page_row(*at, &leaf, Room::Inside, window, cx);
 
-        for (at, (piece, number)) in doc.pieces.iter().zip(numbers).enumerate() {
-            if hidden[at] {
-                continue;
-            }
+                    (row, space(before, *at))
+                })
+                .collect()
+        };
 
-            // A list item knows itself how far in it is.
-            let further = if piece.kind.is_list() {
-                0.
-            } else {
-                f32::from(piece.indent) * INDENT
+        for part in self.parts(doc, &hidden) {
+            let (row, first, last) = match part {
+                Part::One(at) if self.is_loose(doc, at) => {
+                    rows.push(self.loose_place(at, doc, cx));
+
+                    let picture = self.loose(at, doc, cx);
+
+                    if doc.pieces[at].shape.place == Stand::Behind {
+                        under.extend(picture);
+                    } else {
+                        over.extend(picture);
+                    }
+
+                    continue;
+                }
+                Part::One(at) => (self.page_row(at, &leaf, Room::Page, window, cx), at, at),
+                Part::Grid(count, all) => {
+                    let tiles: Vec<AnyElement> = all
+                        .iter()
+                        .map(|at| self.page_row(*at, &leaf, Room::Tile, window, cx))
+                        .collect();
+                    let mut tiles = tiles.into_iter();
+                    let count = usize::from(count);
+                    let mut lines = Vec::new();
+
+                    while tiles.len() > 0 {
+                        let line: Vec<AnyElement> = tiles.by_ref().take(count).collect();
+                        let gone = count - line.len();
+
+                        lines.push(
+                            div()
+                                .w_full()
+                                .flex()
+                                .gap(px(TILE_GAP))
+                                .children(
+                                    line.into_iter()
+                                        .map(|tile| div().flex_1().min_w_0().child(tile)),
+                                )
+                                // The last line keeps their size.
+                                .children((0..gone).map(|_| div().flex_1().min_w_0())),
+                        );
+                    }
+
+                    let grid = div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(TILE_GAP))
+                        .children(lines)
+                        .into_any_element();
+
+                    (grid, all[0], all[all.len() - 1])
+                }
+                Part::Columns(count, all) => {
+                    let flow = Flow {
+                        plan: Plan::Columns(usize::from(count)),
+                        blocks: flow(&all, cx),
+                        at: all[0],
+                        heights: doc.heights.clone(),
+                    };
+
+                    (flow.into_any_element(), all[0], all[all.len() - 1])
+                }
+                Part::Beside(at, all) => {
+                    let shape = &doc.pieces[at].shape;
+                    let share = match shape.share {
+                        0 => layout::BESIDE_SHARE,
+                        // Some room stays for the words.
+                        share => share.min(75),
+                    };
+                    let mut blocks =
+                        vec![(self.page_row(at, &leaf, Room::Picture, window, cx), 0.)];
+
+                    blocks.extend(flow(&all, cx));
+
+                    let flow = Flow {
+                        plan: Plan::Beside {
+                            left: shape.place == Stand::Left,
+                            share: f32::from(share) / 100.,
+                        },
+                        blocks,
+                        at,
+                        heights: doc.heights.clone(),
+                    };
+
+                    (flow.into_any_element(), at, all[all.len() - 1])
+                }
             };
-            let group = SharedString::from(format!("block-{at}"));
-            let picked = range.is_some_and(|(first, last)| (first..=last).contains(&at));
-            let picture = matches!(piece.kind, Kind::File { picture: true, .. });
-            let space = match (&piece.kind, before) {
-                (_, None) => 0.,
-                (Kind::Heading(1), _) => 24.,
-                (Kind::Heading(2), _) => 20.,
-                (Kind::Heading(_), _) => 14.,
-                (kind, Some(before)) if kind.is_list() && before.is_list() => 2.,
-                _ => 8.,
-            };
 
-            before = Some(&piece.kind);
             rows.push(
                 div()
-                    .id(("block", at))
-                    .group(group.clone())
-                    .relative()
                     .flex_shrink_0()
-                    .pt(px(space))
-                    // Over the gutter too, so that the handle stays while the mouse goes there.
-                    .ml(px(-gutter))
-                    .pl(px(gutter + further))
-                    .capture_any_mouse_down(cx.listener(
-                        move |this, event: &gpui::MouseDownEvent, _, cx| {
-                            // The menu of a right click is for what is picked.
-                            if let Some(doc) = this
-                                .doc_mut()
-                                .filter(|_| event.button != MouseButton::Right)
-                            {
-                                doc.from = Some(at);
-                                doc.again = doc.picked == Some((at, at));
-
-                                // With Shift more of them are picked.
-                                if !event.modifiers.shift
-                                    && doc.open.is_none()
-                                    && doc.cells.take().is_some()
-                                {
-                                    cx.notify();
-                                }
-
-                                if doc.open.is_none() && doc.picked.take().is_some() {
-                                    cx.notify();
-                                }
-                            }
-                        },
-                    ))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, event, window, cx| {
-                            this.open_context(at, None, event, window, cx);
-                        }),
-                    )
-                    .on_mouse_move(
-                        cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
-                            let dragging = event.pressed_button == Some(MouseButton::Left)
-                                && !cx.has_active_drag()
-                                && this.grab.is_none();
-                            let from = this.doc().and_then(|doc| doc.from).filter(|_| dragging);
-
-                            if let Some(from) = from
-                                && (from != at
-                                    || this.doc().is_some_and(|doc| doc.picked.is_some()))
-                            {
-                                this.pick(from, at, window, cx);
-                            }
-                        }),
-                    )
-                    .drag_over::<Carried>(move |style, _, _, _| style.bg(rgba(look.selected)))
-                    .on_drop(cx.listener(move |this, carried: &Carried, _, cx| {
-                        this.drag_block(carried.0, at, cx);
-                    }))
-                    .child(
-                        rounded_px(div(), 6.)
-                            .relative()
-                            .w_full()
-                            // A picture alone has a frame instead.
-                            .when(picked && !(picture && range == Some((at, at))), |this| {
-                                this.bg(rgba(look.selected))
-                            })
-                            .when(bright.is_some_and(|bright| bright != at), |this| {
-                                this.opacity(0.32)
-                            })
-                            .when(!fixed && !sticky && !small, |this| {
-                                this.child(self.handle(at, (piece, &group), doc, window, cx))
-                            })
-                            .when(marked == Some(at), |this| {
-                                this.child(
-                                    div()
-                                        .absolute()
-                                        .left(px(-10.))
-                                        .top(px(2.))
-                                        .bottom(px(2.))
-                                        .w(px(3.))
-                                        .rounded_full()
-                                        .bg(rgb(look.warn)),
-                                )
-                            })
-                            .child(self.block(at, (piece, number), (doc, &group), window, cx)),
-                    )
+                    .w_full()
+                    .pt(px(space(before, first)))
+                    .child(row)
                     .into_any_element(),
             );
+            before = Some(&doc.pieces[last].kind);
         }
 
         div()
+            .relative()
             .flex_shrink_0()
             .w_full()
             .flex()
             .flex_col()
+            .child(Self::lay(doc, super::flow::PAGE))
+            .children(under)
             .children(rows)
+            .children(over)
+            .into_any_element()
+    }
+
+    /// Whether the block at `at` is a picture over or under the words, on this page.
+    fn is_loose(&self, doc: &Doc, at: usize) -> bool {
+        let piece = &doc.pieces[at];
+
+        piece.shape.place.is_loose()
+            && self.sticky.is_none()
+            && !self.is_small()
+            && matches!(&piece.kind, Kind::File { picture: true, path } if self.picture_file(path).is_some())
+    }
+
+    /// The picture over or under the words, when it is known where its place in the text is.
+    fn loose(&self, at: usize, doc: &Doc, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let piece = doc.pieces.get(at)?;
+        let Kind::File { path, .. } = &piece.kind else {
+            return None;
+        };
+        let file = self.picture_file(path)?;
+        let shape = &piece.shape;
+        let top = *doc.heights.borrow().get(&at)?;
+        let share = match shape.share {
+            0 => layout::LOOSE_SHARE,
+            share => share,
+        };
+
+        Some(
+            div()
+                .id(("loose", at))
+                .absolute()
+                .left(relative(f32::from(shape.spot.0) / 1000.))
+                .top(top + px(shape.spot.1 as f32))
+                .w(relative(f32::from(share) / 100.))
+                // Words under it are not for the mouse.
+                .when(shape.place == Stand::Front, |this| {
+                    this.block_mouse_except_scroll()
+                })
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event, window, cx| {
+                        this.open_context(at, None, event, window, cx);
+                    }),
+                )
+                .child(self.picture_filling(at, (piece, doc), (file, path), cx))
+                .into_any_element(),
+        )
+    }
+
+    /// One block with its handle, and what the mouse does to it.
+    fn page_row(
+        &self,
+        at: usize,
+        leaf: &Leaf,
+        room: Room,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = self.look;
+        let doc = leaf.doc;
+        let piece = &doc.pieces[at];
+        let number = leaf.numbers.get(at).copied().flatten();
+        let (range, bright, marked) = (leaf.range, leaf.bright, leaf.marked);
+        // Between columns there is less room for the handle than at the page's edge.
+        let gutter = match room {
+            Room::Page => leaf.gutter,
+            Room::Inside => leaf.gutter.min(super::flow::GAP - 4.),
+            Room::Tile | Room::Picture => 0.,
+        };
+        // A list item knows itself how far in it is.
+        let further = if piece.kind.is_list() {
+            0.
+        } else {
+            f32::from(piece.indent) * INDENT
+        };
+        let group = SharedString::from(format!("block-{at}"));
+        let picked = range.is_some_and(|(first, last)| (first..=last).contains(&at));
+        let picture = matches!(piece.kind, Kind::File { picture: true, .. });
+        let file = match &piece.kind {
+            Kind::File {
+                picture: true,
+                path,
+            } => self.picture_file(path).map(|file| (file, path.as_str())),
+            _ => None,
+        };
+        let inner = match (room, file) {
+            (Room::Tile, Some(file)) => self.picture_tile(at, (piece, doc), file, cx),
+            (Room::Picture, Some(file)) => self.picture_filling(at, (piece, doc), file, cx),
+            _ => self.block(at, (piece, number), (doc, &group), window, cx),
+        };
+        let handle = leaf.handles.then(|| {
+            let handle = self.handle(at, (piece, &group), doc, window, cx);
+
+            // Over a picture that has nothing left of it.
+            if gutter == 0. {
+                div()
+                    .absolute()
+                    .left(px(56.))
+                    .top(px(6.))
+                    .size_0()
+                    .child(handle)
+                    .into_any_element()
+            } else {
+                handle
+            }
+        });
+
+        div()
+            .id(("block", at))
+            .group(group.clone())
+            .relative()
+            .flex_shrink_0()
+            // Over the gutter too, so that the handle stays while the mouse goes there.
+            .ml(px(-gutter))
+            .pl(px(gutter + further))
+            .capture_any_mouse_down(cx.listener(
+                move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    // The menu of a right click is for what is picked.
+                    if let Some(doc) = this
+                        .doc_mut()
+                        .filter(|_| event.button != MouseButton::Right)
+                    {
+                        doc.from = Some(at);
+                        doc.again = doc.picked == Some((at, at));
+
+                        // With Shift more of them are picked.
+                        if !event.modifiers.shift
+                            && doc.open.is_none()
+                            && doc.cells.take().is_some()
+                        {
+                            cx.notify();
+                        }
+
+                        if doc.open.is_none() && doc.picked.take().is_some() {
+                            cx.notify();
+                        }
+                    }
+                },
+            ))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event, window, cx| {
+                    this.open_context(at, None, event, window, cx);
+                }),
+            )
+            .on_mouse_move(
+                cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                    let dragging = event.pressed_button == Some(MouseButton::Left)
+                        && !cx.has_active_drag()
+                        && this.grab.is_none();
+                    let from = this.doc().and_then(|doc| doc.from).filter(|_| dragging);
+
+                    if let Some(from) = from
+                        && (from != at || this.doc().is_some_and(|doc| doc.picked.is_some()))
+                    {
+                        this.pick(from, at, window, cx);
+                    }
+                }),
+            )
+            .drag_over::<Carried>(move |style, _, _, _| style.bg(rgba(look.selected)))
+            .on_drop(cx.listener(move |this, carried: &Carried, _, cx| {
+                this.drag_block(carried.0, at, cx);
+            }))
+            .child(
+                rounded_px(div(), 6.)
+                    .relative()
+                    .w_full()
+                    // A picture alone has a frame instead.
+                    .when(picked && !(picture && range == Some((at, at))), |this| {
+                        this.bg(rgba(look.selected))
+                    })
+                    .when(bright.is_some_and(|bright| bright != at), |this| {
+                        this.opacity(0.32)
+                    })
+                    .when(marked == Some(at), |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .left(px(-10.))
+                                .top(px(2.))
+                                .bottom(px(2.))
+                                .w(px(3.))
+                                .rounded_full()
+                                .bg(rgb(look.warn)),
+                        )
+                    })
+                    .child(inner)
+                    .children(handle),
+            )
             .into_any_element()
     }
 

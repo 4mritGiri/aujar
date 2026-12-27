@@ -6,7 +6,7 @@ use super::{
     blocks::{self, Block, Kind},
     board::{Board, Shot, Tint},
     database::Database,
-    shape::Align,
+    shape::{Align, Place},
 };
 use std::fmt::Write as _;
 
@@ -363,9 +363,20 @@ pub fn block(block: &Block, number: Option<u32>, task: &mut usize) -> String {
                 share => format!(" data-share=\"{}\"", share.min(100)),
             };
 
+            // A picture over or under the words is on lines of its own here.
+            let row = match block.shape.in_row {
+                0 | 1 => String::new(),
+                count => format!("row{}", count.min(4)),
+            };
+            let beside = match block.shape.place {
+                Place::Left => "beside-left",
+                Place::Right => "beside-right",
+                _ => "",
+            };
+
             format!(
                 "<figure{}{share}>{}{caption}</figure>",
-                side(block.shape.align),
+                looks(&[side_name(block.shape.align), &row, beside]),
                 picture(path, &block.text)
             )
         }

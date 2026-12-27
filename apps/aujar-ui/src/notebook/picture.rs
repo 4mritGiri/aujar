@@ -7,11 +7,11 @@ use super::{
 };
 use aujar_vault::notes::{
     blocks::Kind,
-    shape::{self, Align, Shape},
+    shape::{self, Align, Place, Shape},
 };
 use gpui::{
-    AnyElement, Context, CursorStyle, MouseButton, MouseDownEvent, SharedString, Window, anchored,
-    deferred, div, img, point, prelude::*, px, relative, rgb, rgba,
+    AnyElement, Context, CursorStyle, MouseButton, MouseDownEvent, ObjectFit, SharedString,
+    StyledImage, Window, anchored, deferred, div, img, point, prelude::*, px, relative, rgb, rgba,
 };
 use std::path::PathBuf;
 
@@ -19,6 +19,8 @@ use std::path::PathBuf;
 const HIGHEST: f32 = 520.;
 /// The handles at the corners.
 const HANDLE: f32 = 11.;
+/// How wide one of a grid is for its height.
+const TILE: f32 = 4. / 3.;
 
 impl Notebook {
     pub(super) fn picture_block(
@@ -28,12 +30,140 @@ impl Notebook {
         (file, path): (PathBuf, &str),
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let shape = &piece.shape;
+        // As it was laid out the last time.
+        let page = doc
+            .laid
+            .borrow()
+            .get(&(at, true, 0))
+            .map(|page| f32::from(page.size.width));
+        let size = self.shape_of(&file);
+        let image = match size {
+            Some(_) => img(file).size_full(),
+            None if shape.share > 0 => img(file).w_full(),
+            None => img(file).max_w_full().max_h(px(HIGHEST)),
+        }
+        .rounded(px(10.));
+        let frame = self
+            .picture_frame(at, (piece, doc), (image.into_any_element(), path), cx)
+            .map(|this| match size {
+                // As wide as there is room, and as high as that makes it.
+                Some((wide, high)) => {
+                    let own = wide.min(HIGHEST * wide / high);
+                    let mut this = if shape.share > 0 {
+                        this.w(relative(f32::from(shape.share) / 100.))
+                    } else if page.is_some_and(|page| own <= page) {
+                        // With a share of the page's width, room would be kept for a height that
+                        // goes with all of it.
+                        this.w(px(own))
+                    } else {
+                        this.w_full().max_w(px(own))
+                    };
+
+                    this.style().aspect_ratio = Some(wide / high);
+                    this
+                }
+                None if shape.share > 0 => this.w(relative(f32::from(shape.share) / 100.)),
+                None => this,
+            });
+
+        div()
+            .relative()
+            .w_full()
+            .flex()
+            .flex_col()
+            .map(|this| match shape.align {
+                Align::Left => this.items_start(),
+                Align::Right => this.items_end(),
+                _ => this.items_center(),
+            })
+            .gap(px(6.))
+            .child(Self::lay(doc, (at, true, 0)))
+            .child(frame)
+            .child(div().w_full().max_w(px(480.)).child(piece.area.clone()))
+            .into_any_element()
+    }
+
+    /// One of a grid: all are of one size, and what does not fit is cut off. Its caption is
+    /// shown over it by the mouse.
+    pub(super) fn picture_tile(
+        &self,
+        at: usize,
+        (piece, doc): (&Piece, &Doc),
+        (file, path): (PathBuf, &str),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let caption = piece.area.read(cx).text().trim().to_owned();
+        let image = img(file)
+            // Goes by the frame's size, not by its own.
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .object_fit(ObjectFit::Cover)
+            .rounded(px(10.))
+            .into_any_element();
+        let mut frame = self
+            .picture_frame(at, (piece, doc), (image, path), cx)
+            .w_full()
+            .when(!caption.is_empty(), |this| {
+                this.tooltip(self.look.tip(caption))
+            });
+
+        frame.style().aspect_ratio = Some(TILE);
+        div().w_full().child(frame).into_any_element()
+    }
+
+    /// One that fills the room it is given: beside the words, over them or under them.
+    pub(super) fn picture_filling(
+        &self,
+        at: usize,
+        (piece, doc): (&Piece, &Doc),
+        (file, path): (PathBuf, &str),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let loose = piece.shape.place.is_loose();
+        let shape = self.shape_of(&file);
+        let image = match shape {
+            Some(_) => img(file).size_full(),
+            None => img(file).w_full(),
+        }
+        .rounded(px(10.));
+        let mut frame = self
+            .picture_frame(at, (piece, doc), (image.into_any_element(), path), cx)
+            .w_full();
+
+        frame.style().aspect_ratio = shape.map(|(wide, high)| wide / high);
+
+        div()
+            .relative()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(frame)
+            .when(!loose, |this| {
+                this.child(div().w_full().child(piece.area.clone()))
+            })
+            .into_any_element()
+    }
+
+    /// The frame of a picture without its size and the picture itself: what a click on it does,
+    /// its link, and the handles when it is picked.
+    fn picture_frame(
+        &self,
+        at: usize,
+        (piece, doc): (&Piece, &Doc),
+        (image, path): (AnyElement, &str),
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let look = self.look;
         let fixed = self.is_fixed();
         let picked = !fixed && doc.picked == Some((at, at)) && doc.open.is_none();
         let shape = &piece.shape;
+        let loose = shape.place.is_loose();
         let link = path.to_owned();
-        let handles = picked.then(|| {
+        let handles = (picked && shape.in_row < 2).then(|| {
             [(false, false), (true, false), (false, true), (true, true)].map(|(right, low)| {
                 div()
                     .id(SharedString::from(format!("size-{right}-{low}")))
@@ -90,39 +220,21 @@ impl Notebook {
                     this.open_address(&to, cx);
                 }))
         });
-        // As it was laid out the last time.
-        let page = doc
-            .laid
-            .borrow()
-            .get(&(at, true, 0))
-            .map(|page| f32::from(page.size.width));
-        let frame = div()
+
+        div()
             .id(SharedString::from(format!("picture-{at}")))
             .relative()
             .cursor_pointer()
-            .map(|this| match self.shape_of(&file) {
-                // As wide as there is room, and as high as that makes it.
-                Some((wide, high)) => {
-                    let own = wide.min(HIGHEST * wide / high);
-                    let mut this = if shape.share > 0 {
-                        this.w(relative(f32::from(shape.share) / 100.))
-                    } else if page.is_some_and(|page| own <= page) {
-                        // With a share of the page's width, room would be kept for a height that
-                        // goes with all of it.
-                        this.w(px(own))
-                    } else {
-                        this.w_full().max_w(px(own))
-                    };
-
-                    this.style().aspect_ratio = Some(wide / high);
-                    this.child(img(file).size_full().rounded(px(10.)))
-                }
-                None if shape.share > 0 => this
-                    .w(relative(f32::from(shape.share) / 100.))
-                    .child(img(file).w_full().rounded(px(10.))),
-                None => this.child(img(file).max_w_full().max_h(px(HIGHEST)).rounded(px(10.))),
-            })
+            .child(image)
             .child(Self::lay(doc, (at, false, 0)))
+            .when(loose && !fixed, |this| {
+                this.cursor(CursorStyle::OpenHand).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        this.grab_loose(at, event, window, cx);
+                    }),
+                )
+            })
             .when(picked, |this| {
                 this.child(
                     div()
@@ -137,7 +249,8 @@ impl Notebook {
             .children(address)
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                    let again = this.doc().is_some_and(|doc| doc.again);
+                    // A loose one is moved by what else would be a click on it.
+                    let again = !loose && this.doc().is_some_and(|doc| doc.again);
 
                     // Once to change it, and once more to see it.
                     if fixed {
@@ -149,23 +262,7 @@ impl Notebook {
                         this.pick(at, at, window, cx);
                     }
                 }),
-            );
-
-        div()
-            .relative()
-            .w_full()
-            .flex()
-            .flex_col()
-            .map(|this| match shape.align {
-                Align::Left => this.items_start(),
-                Align::Right => this.items_end(),
-                _ => this.items_center(),
-            })
-            .gap(px(6.))
-            .child(Self::lay(doc, (at, true, 0)))
-            .child(frame)
-            .child(div().w_full().max_w(px(480.)).child(piece.area.clone()))
-            .into_any_element()
+            )
     }
 
     fn grab_picture(
@@ -178,14 +275,24 @@ impl Notebook {
         let Some(doc) = self.doc() else {
             return;
         };
-        let laid = doc.laid.borrow();
-        let (Some(own), Some(page)) = (laid.get(&(at, false, 0)), laid.get(&(at, true, 0))) else {
-            return;
-        };
-        let middle = doc
+        let place = doc
             .pieces
             .get(at)
-            .is_some_and(|piece| matches!(piece.shape.align, Align::Auto | Align::Center));
+            .map_or(Place::Line, |piece| piece.shape.place);
+        let laid = doc.laid.borrow();
+        // One with words around it has a share of all the page, not of its own room.
+        let page = laid
+            .get(&(at, true, 0))
+            .filter(|_| place.is_line())
+            .or_else(|| laid.get(&super::flow::PAGE));
+        let (Some(own), Some(page)) = (laid.get(&(at, false, 0)), page) else {
+            return;
+        };
+        let middle = place.is_line()
+            && doc
+                .pieces
+                .get(at)
+                .is_some_and(|piece| matches!(piece.shape.align, Align::Auto | Align::Center));
         // In the middle it grows at both sides.
         let speed = if middle { 2. } else { 1. } * if right { 1. } else { -1. };
         let grab = Grab::Picture {
@@ -325,6 +432,8 @@ impl Notebook {
                 );
             }))
         });
+        // One of a grid is as large as the others, and one among the words stands where it is put.
+        let (sized, sided) = (shape.in_row < 2, shape.place.is_line() && shape.in_row < 2);
         let bar = self
             .raised(10.)
             .id("picture-bar")
@@ -341,16 +450,36 @@ impl Notebook {
                         this.edit_in_note(&path, window, cx);
                     })),
             )
+            .when(sized && !shape.place.is_loose(), |this| {
+                this.child(
+                    self.icon_button("picture-caption", "icons/caption.svg", "Caption", false)
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.caption_picture(window, cx)),
+                        ),
+                )
+            })
+            .child(self.separator())
             .child(
-                self.icon_button("picture-caption", "icons/caption.svg", "Caption", false)
-                    .on_click(cx.listener(|this, _, window, cx| this.caption_picture(window, cx))),
+                self.icon_button(
+                    "picture-arrange",
+                    "icons/columns.svg",
+                    "Arrange: in a grid, beside the text, over it",
+                    !sided,
+                )
+                .on_click(cx.listener(
+                    move |this, event: &gpui::ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.open_arrange(at, event.position(), cx);
+                    },
+                )),
             )
+            .when(sided, |this| {
+                this.child(align("Left", "icons/align-left.svg", Align::Left, cx))
+                    .child(align("Center", "icons/align-center.svg", Align::Center, cx))
+                    .child(align("Right", "icons/align-right.svg", Align::Right, cx))
+            })
             .child(self.separator())
-            .child(align("Left", "icons/align-left.svg", Align::Left, cx))
-            .child(align("Center", "icons/align-center.svg", Align::Center, cx))
-            .child(align("Right", "icons/align-right.svg", Align::Right, cx))
-            .child(self.separator())
-            .children(shares)
+            .when(sized, |this| this.children(shares))
             .child(self.separator())
             .child(
                 self.icon_button("picture-copy", "icons/copy.svg", "Copy the picture", false)

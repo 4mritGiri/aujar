@@ -2,7 +2,7 @@
 //! its cells are one, how large a picture is. It is kept in a comment over the block, which
 //! other programs do not show. Also what is done to a table's rows and columns.
 
-use super::blocks::Block;
+use super::{blocks::Block, layout};
 use serde::{Deserialize, Serialize};
 use std::{fmt::Write as _, ops::Range};
 
@@ -67,6 +67,54 @@ impl Align {
     }
 }
 
+/// Where a picture is among the words.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    /// On lines of its own.
+    #[default]
+    Line,
+    /// At one side, with the words beside it.
+    Left,
+    Right,
+    /// Anywhere, over the words or under them: see [`Shape::spot`].
+    Front,
+    Behind,
+}
+
+impl Place {
+    pub fn is_line(self) -> bool {
+        self == Self::Line
+    }
+
+    pub fn is_loose(self) -> bool {
+        matches!(self, Self::Front | Self::Behind)
+    }
+
+    pub(super) fn word(self) -> &'static str {
+        match self {
+            Self::Line => "",
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Front => "front",
+            Self::Behind => "behind",
+        }
+    }
+
+    fn of(word: &str) -> Self {
+        match word {
+            "left" => Self::Left,
+            "right" => Self::Right,
+            "front" => Self::Front,
+            "behind" => Self::Behind,
+            _ => Self::Line,
+        }
+    }
+}
+
+/// The farthest a loose picture is from its place in the text, in pixels.
+pub const FARTHEST: i32 = 20_000;
+
 /// Cells of a table that are one: the first of them has the words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Merged {
@@ -110,6 +158,14 @@ pub struct Shape {
     pub align: Align,
     /// The web address a picture leads to.
     pub link: String,
+    /// How many pictures are in a row of the grid this one is in; 0 for none.
+    pub in_row: u8,
+    /// How many columns the blocks around this one fill; 0 for the page as it is.
+    pub columns: u8,
+    pub place: Place,
+    /// Where a loose picture is: how far from the left in thousandths of the page's width, and
+    /// how far under its place in the text in pixels.
+    pub spot: (i16, i32),
 }
 
 /// Whether a picture can lead to `address`.
@@ -134,6 +190,10 @@ pub(super) fn note(block: &Block) -> Option<String> {
 
     if block.indent > 0 && !block.kind.is_list() {
         let _ = write!(out, "indent={} ", block.indent);
+    }
+
+    if shape.columns > 1 {
+        let _ = write!(out, "columns={} ", shape.columns);
     }
 
     if table {
@@ -178,6 +238,20 @@ pub(super) fn note(block: &Block) -> Option<String> {
             let _ = write!(out, "align={} ", shape.align.word());
         }
 
+        if layout::is_picture(&block.kind) {
+            if shape.in_row > 1 {
+                let _ = write!(out, "row={} ", shape.in_row);
+            }
+
+            if !shape.place.is_line() {
+                let _ = write!(out, "place={} ", shape.place.word());
+            }
+
+            if shape.place.is_loose() {
+                let _ = write!(out, "at={},{} ", shape.spot.0, shape.spot.1);
+            }
+        }
+
         if is_address(&shape.link) {
             let _ = write!(out, "link={} ", shape.link);
         }
@@ -196,6 +270,7 @@ pub(super) fn apply(note: &str, block: &mut Block) {
         return;
     };
     let table = !block.rows.is_empty();
+    let picture = layout::is_picture(&block.kind);
     let (words, caption) = match words.find("caption=").filter(|_| table) {
         Some(at) => (&words[..at], words[at + 8..].trim()),
         None => (words, ""),
@@ -214,6 +289,29 @@ pub(super) fn apply(note: &str, block: &mut Block) {
         match name {
             "indent" if !block.kind.is_list() => {
                 block.indent = value.parse::<u8>().unwrap_or(0).min(8);
+            }
+            "columns" => {
+                shape.columns = value
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|count| (2..=layout::MOST_COLUMNS).contains(count))
+                    .unwrap_or(0);
+            }
+            "row" if picture => {
+                shape.in_row = value
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|count| (2..=layout::MOST_IN_ROW).contains(count))
+                    .unwrap_or(0);
+            }
+            "place" if picture => shape.place = Place::of(value),
+            "at" if picture => {
+                if let Some((across, down)) = value.split_once(',') {
+                    shape.spot = (
+                        across.parse::<i16>().unwrap_or(0).clamp(-500, 1000),
+                        down.parse::<i32>().unwrap_or(0).clamp(-FARTHEST, FARTHEST),
+                    );
+                }
             }
             "widths" if table => {
                 shape.widths = value
@@ -717,9 +815,15 @@ mod tests {
         picture.shape.link = "https://example.com/?caption=1&a=b".to_owned();
         assert_eq!(again(&picture), picture);
 
+        picture.shape.place = Place::Behind;
+        picture.shape.spot = (250, -40);
+        picture.shape.in_row = 3;
+        assert_eq!(again(&picture), picture);
+
         let mut text = Block::new(Kind::Text, "Further in");
 
         text.indent = 2;
+        text.shape.columns = 3;
         assert_eq!(again(&text), text);
     }
 
@@ -731,6 +835,7 @@ mod tests {
             "<!-- aujar widths=1 merged=0,0,9,9 merged=x header -->",
             "<!-- aujar merged=18446744073709551615,0,2,1 -->",
             "<!-- aujar merged=0,0,0,0 width=50% align=left -->",
+            "<!-- aujar columns=9 row=2 place=front at=1,2 -->",
             "<!-- aujar -->",
         ] {
             assert_eq!(read(note)[0].shape, Shape::default(), "{note}");

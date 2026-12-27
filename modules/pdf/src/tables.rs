@@ -330,7 +330,7 @@ impl Frame {
 
     fn table(mut self, pieces: &[Piece], body: f32) -> Option<Table> {
         let [left, top, right, bottom] = self.at;
-        let inside: Vec<usize> = (0..pieces.len())
+        let mut inside: Vec<usize> = (0..pieces.len())
             .filter(|&at| {
                 let piece = &pieces[at];
 
@@ -338,7 +338,20 @@ impl Frame {
                     && (left..right).contains(&middle((piece.at[0], piece.at[2])))
             })
             .collect();
-        let rows = rows_of(inside.clone(), pieces, body);
+        let mut rows = rows_of(inside.clone(), pieces, body);
+
+        // `In NPR` over the last column, at its right end: it is about the table, and no head of a column.
+        if rows.len() > 2
+            && let [at] = rows[0][..]
+            && let Some(&(from, _)) = self.columns.last().filter(|_| self.columns.len() > 1)
+            && let piece = &pieces[at]
+            && piece.at[0] > from
+            && piece.at[0] - from > 3.0 * (right - piece.at[2]).max(0.3 * body)
+            && !is_amount(&piece.text())
+        {
+            rows.remove(0);
+            inside.retain(|other| *other != at);
+        }
 
         self.split(&rows, pieces);
 

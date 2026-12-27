@@ -18,6 +18,7 @@ mod demo;
 mod document;
 mod feed;
 mod find;
+mod flow;
 mod folders;
 mod grid;
 mod guide;
@@ -469,6 +470,8 @@ enum Grab {
         page: f32,
         speed: f32,
     },
+    /// A picture over or under the words.
+    Loose(flow::Loose),
 }
 
 struct Toast {
@@ -2245,6 +2248,7 @@ impl Notebook {
                 page,
                 speed,
             } => self.size_picture(at, width + f32::from(event.position.x - from) * speed, page),
+            Grab::Loose(held) => self.move_loose(held, event.position),
         }
 
         cx.notify();
@@ -2258,7 +2262,9 @@ impl Notebook {
         match self.grab.take() {
             Some(Grab::Pad { .. } | Grab::Column { .. }) => self.note_changed(cx),
             // One step to undo.
-            Some(Grab::Line { .. } | Grab::Picture { .. }) => self.doc_changed(None, cx),
+            Some(Grab::Line { .. } | Grab::Picture { .. } | Grab::Loose(_)) => {
+                self.doc_changed(None, cx)
+            }
             _ => {}
         }
     }

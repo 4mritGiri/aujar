@@ -14,6 +14,7 @@ pub mod files;
 pub mod history;
 pub mod html;
 pub mod kits;
+pub mod layout;
 pub mod library;
 mod merge;
 pub mod mermaid;

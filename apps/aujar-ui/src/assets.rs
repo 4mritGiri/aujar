@@ -190,6 +190,18 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/bucket.svg"),
     ),
     (
+        "icons/columns.svg",
+        include_bytes!("../assets/icons/columns.svg"),
+    ),
+    (
+        "icons/picture-left.svg",
+        include_bytes!("../assets/icons/picture-left.svg"),
+    ),
+    (
+        "icons/picture-right.svg",
+        include_bytes!("../assets/icons/picture-right.svg"),
+    ),
+    (
         "icons/polygon.svg",
         include_bytes!("../assets/icons/polygon.svg"),
     ),

@@ -2,7 +2,10 @@
 //! Devanagari, become one, and that becomes a text one can change, with its headings, lists
 //! and tables.
 
-use crate::{amounts::is_amount, tables};
+use crate::{
+    amounts::{Style, is_amount},
+    tables,
+};
 use serde::{Deserialize, Serialize};
 
 /// A page that is less sure than this has no words: it is a picture, and what was read are its lines.
@@ -645,6 +648,13 @@ impl Part {
 pub fn text_of(words: &[Word], wide: f32, lines: &[[f32; 4]]) -> String {
     let mut words = clear(words);
 
+    // Large numbers are written the same way on all of a page, also in a table that has only two.
+    let style = Style::of_table(words.iter().map(|word| word.text.as_str()));
+
+    for word in &mut words {
+        word.text = style.tidy_words(&word.text);
+    }
+
     // Two of these would make a formula or code of what is between them.
     for word in &mut words {
         word.text = word.text.replace('$', "\\$").replace('`', "\\`");
@@ -702,7 +712,15 @@ pub fn text_of(words: &[Word], wide: f32, lines: &[[f32; 4]]) -> String {
                 && table_of(other).is_none()
                 && piece.line != here.line
                 && (piece.at[0] - here.at[0]).abs() < 0.5 * body
+                // The same words over another table end at one place too.
+                && (piece.at[2] - here.at[2]).abs() > 0.5 * body
         })
+    };
+    let is_right = |at: usize| {
+        !is_under(at)
+            && room
+                .side(&[(pieces[at].at[0], pieces[at].at[2])])
+                .contains("right")
     };
     let mut part: Option<Part> = None;
     let mut last: Option<&Piece> = None;
@@ -746,6 +764,8 @@ pub fn text_of(words: &[Word], wide: f32, lines: &[[f32; 4]]) -> String {
             let like = piece.size / before.size;
 
             begins.is_none()
+                // A title, and under it what is at the right.
+                && is_right(at) == is_right(at - 1)
                 && gap > -body
                 && gap < space + 0.45 * body
                 && (0.8..1.25).contains(&like)
@@ -1003,6 +1023,45 @@ mod tests {
                  <!-- aujar align=right -->\nKathmandu\n\nFirst name\n\nSecond name"
             )
         );
+    }
+
+    #[test]
+    fn what_is_at_the_right_is_not_joined_to_the_title() {
+        let long = "This is a line of words that goes from one side of the page to the";
+        let text = read(&page(&[
+            (long, 60.0, 100.0, 28.0),
+            ("For the year 2081", 430.0, 200.0, 28.0),
+            ("In NPR", 940.0, 234.0, 28.0),
+            (long, 60.0, 400.0, 28.0),
+            ("In NPR", 940.0, 500.0, 28.0),
+        ]));
+
+        assert_eq!(
+            text,
+            format!(
+                "{long}\n\n<!-- aujar align=center -->\nFor the year 2081\n\n<!-- aujar align=right \
+                 -->\nIn NPR\n\n{long}\n\n<!-- aujar align=right -->\nIn NPR"
+            )
+        );
+    }
+
+    #[test]
+    fn numbers_are_written_as_on_the_rest_of_the_page() {
+        let mixed = read(&page(&[(
+            "We paid 65.821.428 and 1,250,000 of 2,144,705.200 there, and 14,781,950 here",
+            60.0,
+            100.0,
+            28.0,
+        )]));
+
+        assert!(
+            mixed.contains("65,821,428") && mixed.contains("2,144,705,200"),
+            "{mixed}"
+        );
+
+        let german = "Wir zahlten 65.821.428 und 1.250.000 von 2.144.705,20 dort";
+
+        assert_eq!(read(&page(&[(german, 60.0, 100.0, 28.0)])), german);
     }
 
     #[test]

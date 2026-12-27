@@ -22,6 +22,7 @@ use gpui::{
 pub(super) enum Side {
     Indent,
     Align,
+    Arrange,
     Turn,
     Add,
     /// How large a table, beside [`Side::Add`].
@@ -692,6 +693,7 @@ impl Notebook {
             ));
         }
 
+        rows.push(self.arrange_beside(at, side, cx));
         rows.extend([
             self.beside_row(
                 ("Indent", "icons/indent.svg", Side::Indent),

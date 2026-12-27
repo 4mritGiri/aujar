@@ -133,6 +133,10 @@ mrow.boxed { border: 1px solid; padding: 3px; }
 .left { text-align: left; } .center { text-align: center; } .right { text-align: right; }
 .text figure { max-width: 100%; } .text figure.center { margin-inline: auto; } .text figure.right { margin-left: auto; }
 .text figure[data-share] img { width: 100%; }
+.text figure:is(.row2, .row3, .row4) { display: inline-block; vertical-align: top; width: calc(50% - 6px); margin: 3px; }
+.text figure:is(.row3, .row4) { width: calc(33.3% - 6px); }
+.text figure:is(.row2, .row3, .row4) img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; } .text figure:is(.row2, .row3, .row4) figcaption { display: none; }
+.text figure.beside-left { float: left; width: 45%; margin: 4px 14px 8px 0; } .text figure.beside-right { float: right; width: 45%; margin: 4px 0 8px 14px; }
 .graph { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--card); display: block; }
 .graph polyline { stroke-width: 3; stroke-linejoin: round; }
 .graph .c0 { stroke: #2f7bf0; } .graph .c1 { stroke: #e8590c; } .graph .c2 { stroke: #2b9a47; } .graph .c3 { stroke: #a04be0; }
