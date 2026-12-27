@@ -1,11 +1,12 @@
 // Works on PDFs and photos of paper beside the page, which stays quick meanwhile. Its wasm file is
 // loaded with the first of them.
 
-import init, {Book, Making, Photo, look, put_together, read_code, shade} from './pdf.js';
+import init, {Book, Making, Paper, Photo, look, put_number, read_code, shade, sums} from './pdf.js';
 import {onPart} from './steady.js';
 
 const books = new Map();
 const photos = new Map();
+const papers = new Map();
 let ready = null;
 
 const dots = made => {
@@ -61,13 +62,40 @@ const ACTS = {
     },
     page: (key, corners, look, turns, largest) => dots(photos.get(key).page(corners, look, turns, largest)),
     done: key => forget(photos, key),
-    // What `read-work.js` read, as one text and its words.
-    text(latin, devanagari, wide) {
-        const reading = put_together(JSON.stringify(latin), JSON.stringify(devanagari), wide);
-        const got = {text: reading.text, words: JSON.parse(reading.words)};
+    // A page as `read-work.js` reads it best, and from where to where its tables go down.
+    paper(key, given, wide, high) {
+        const paper = new Paper(given, wide, high);
+
+        forget(papers, key);
+        papers.set(key, paper);
+        return {...dots(paper.page()), tables: [...paper.tables()]};
+    },
+    // What was read of it. Gives what has to be read once more, or nothing.
+    words(key, latin, devanagari) {
+        const more = papers.get(key).read(JSON.stringify(latin), JSON.stringify(devanagari));
+
+        return more ? dots(more) : null;
+    },
+    // One text of all that was read, its words and its sums.
+    text(key, more) {
+        const paper = papers.get(key);
+
+        if (more)
+            paper.more(JSON.stringify(more));
+
+        const reading = paper.reading();
+        const got = {text: reading.text, words: JSON.parse(reading.words), sums: JSON.parse(sums(reading.text))};
 
         reading.free();
+        forget(papers, key);
         return got;
+    },
+    forget: key => forget(papers, key),
+    // Another number in a table of a text.
+    number(text, {row, column, text: number}, table) {
+        const made = put_number(text, table, row, column, number);
+
+        return {text: made, sums: JSON.parse(sums(made))};
     },
     make({files, pictures, plan}) {
         const making = new Making();

@@ -24,7 +24,7 @@ msrv:
     #!/usr/bin/env bash
     set -euo pipefail
     if rustup toolchain list | grep -q '^1\.85\.1'; then
-        cargo +1.85.1 check --workspace --exclude aujar-ui --exclude aujar-pdf
+        cargo +1.85.1 check --workspace --exclude aujar-ui --exclude aujar-pdf --exclude aujar-ocr
     else
         echo "skipping MSRV check: run 'rustup toolchain install 1.85.1 --profile minimal' to enable it"
     fi
@@ -228,7 +228,7 @@ packages: release
 phone out="target/phone-page":
     ./scripts/build-phone.sh {{out}}
 
-# The notes as an Android app in target/android. Needs also the Android SDK (platform 35, build-tools 35.0.0)
+# The notes as an Android app in target/android. Needs also the Android SDK (platform 35, build-tools 35.0.0, an NDK)
 # and a JDK, and loads the Kotlin compiler once; signed with the debug key unless AUJAR_KEYSTORE is set, see docs/NOTES_AND_VAULT.md.
 android out="target/android":
     ./scripts/build-android.sh {{out}}

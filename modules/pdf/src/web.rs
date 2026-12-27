@@ -1,7 +1,7 @@
 //! What the page of the phone calls.
 
 use crate::{
-    Fault, Picture, code, edit, read, scan,
+    Fault, Picture, code, edit, missed, read, ruled, scan, totals,
     words::{self, Word},
 };
 use wasm_bindgen::prelude::*;
@@ -166,21 +166,87 @@ impl Reading {
     }
 }
 
-/// Both have a list of [`words::Word`] for each part of the page, from above, as JSON: read with Latin letters,
-/// and with Devanagari. `wide` is the page.
-#[wasm_bindgen]
-pub fn put_together(latin: &str, devanagari: &str, wide: f32) -> Result<Reading, JsError> {
-    let parts = |json: &str| serde_json::from_str::<Vec<Vec<Word>>>(json).map_err(failed);
-    let words: Vec<Word> = parts(latin)?
-        .into_iter()
-        .zip(parts(devanagari)?)
-        .flat_map(|(latin, devanagari)| words::merge(latin, devanagari))
-        .collect();
+/// The longer side of a page with a table, as it is read.
+const READ_TABLE: usize = 2600;
 
-    Ok(Reading {
-        text: words::text_of(&words, wide),
-        words: serde_json::to_string(&words::clear(&words)).map_err(failed)?,
-    })
+/// A page for reading, without the lines of its tables ([`ruled`]), and what was read badly ([`missed`]).
+#[wasm_bindgen]
+pub struct Paper {
+    page: Picture,
+    lines: Vec<[f32; 4]>,
+    words: Vec<Word>,
+    places: Vec<missed::Place>,
+}
+
+#[wasm_bindgen]
+impl Paper {
+    #[wasm_bindgen(constructor)]
+    pub fn new(dots: Vec<u8>, wide: usize, high: usize) -> Result<Paper, JsError> {
+        let page = Picture::new(wide, high, dots).ok_or_else(|| failed(Fault::Picture))?;
+        let (page, lines) = ruled::for_reading(page, READ_TABLE);
+
+        Ok(Self {
+            page,
+            lines,
+            words: Vec::new(),
+            places: Vec::new(),
+        })
+    }
+
+    pub fn page(&self) -> Dots {
+        Dots(self.page.clone())
+    }
+
+    /// From where to where the tables with lines go down the page, one after the other.
+    pub fn tables(&self) -> Vec<f32> {
+        ruled::tables(&self.page, &self.lines)
+    }
+
+    /// Both have a list of [`words::Word`] for each part of the page, from above, as JSON: read with Latin
+    /// letters, and with Devanagari. What comes back has to be read too, if there is something.
+    pub fn read(&mut self, latin: &str, devanagari: &str) -> Result<Option<Dots>, JsError> {
+        let parts = |json: &str| serde_json::from_str::<Vec<Vec<Word>>>(json).map_err(failed);
+
+        self.words = parts(latin)?
+            .into_iter()
+            .zip(parts(devanagari)?)
+            .flat_map(|(latin, devanagari)| words::merge(latin, devanagari))
+            .collect();
+
+        Ok(
+            missed::sheet(&self.page, &self.words, &self.lines).map(|(sheet, places)| {
+                self.places = places;
+                Dots(sheet)
+            }),
+        )
+    }
+
+    /// The words of what [`Self::read`] gave.
+    pub fn more(&mut self, words: &str) -> Result<(), JsError> {
+        let more = serde_json::from_str(words).map_err(failed)?;
+
+        self.words = missed::with(std::mem::take(&mut self.words), more, &self.places);
+        Ok(())
+    }
+
+    pub fn reading(&self) -> Result<Reading, JsError> {
+        Ok(Reading {
+            text: words::text_of(&self.words, self.page.wide as f32, &self.lines),
+            words: serde_json::to_string(&words::clear(&self.words)).map_err(failed)?,
+        })
+    }
+}
+
+/// The sums in the tables of a text: a list of [`totals::Check`] as JSON.
+#[wasm_bindgen]
+pub fn sums(text: &str) -> Result<String, JsError> {
+    serde_json::to_string(&totals::check(text)).map_err(failed)
+}
+
+/// The text with another number in a cell of a table.
+#[wasm_bindgen]
+pub fn put_number(text: &str, table: usize, row: usize, column: usize, new: &str) -> String {
+    totals::put(text, table, row, column, new)
 }
 
 /// How light it is, and where the paper is when it is in sight: what the camera sees, looked at many

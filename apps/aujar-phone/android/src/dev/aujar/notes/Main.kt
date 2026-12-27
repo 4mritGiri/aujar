@@ -62,6 +62,10 @@ class Main : Activity() {
     private val calls = Executors.newSingleThreadExecutor()
     private val wifi = Wifi()
 
+    /** Reading a page takes seconds, and saving a note does not wait for it. */
+    private val eyes = Executors.newSingleThreadExecutor()
+    private val words by lazy { Words(this) }
+
     /** What a computer said, until the page takes it. */
     private val said = ConcurrentHashMap<String, ByteArray>()
     private lateinit var page: WebView
@@ -159,6 +163,7 @@ class Main : Activity() {
         work.shutdown()
         calls.execute { wifi.close() }
         calls.shutdown()
+        eyes.shutdown()
         page.destroy()
         super.onDestroy()
     }
@@ -586,6 +591,15 @@ class Main : Activity() {
         fun wifiFind(id: Int, content: String, port: Int) = later(id, calls) {
             wifi.find(Base64.decode(content, Base64.DEFAULT), port)
                 ?.let { (address, words) -> "$address ${Base64.encodeToString(words, Base64.NO_WRAP)}" }.orEmpty()
+        }
+
+        @JavascriptInterface
+        fun canRead() = words.canRead
+
+        /** The words in a JPEG, as JSON. */
+        @JavascriptInterface
+        fun readPicture(id: Int, content: String) = later(id, eyes) {
+            words.read(Base64.decode(content, Base64.DEFAULT))
         }
 
         /** On paper, or as a PDF: Android asks which. */

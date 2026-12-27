@@ -44,6 +44,7 @@ members = [
     "modules/adb",
     "modules/vault",
     "modules/math",
+    "modules/ocr",
     "modules/pdf",
 ]
 
@@ -80,6 +81,7 @@ default-members = [
     "modules/adb",
     "modules/vault",
     "modules/math",
+    "modules/ocr",
     "modules/pdf",
 ]
 
@@ -265,4 +267,16 @@ strip = "debuginfo"
 [profile.phone.package.aujar-pdf]
 opt-level = 3
 [profile.phone.package.rqrr]
+opt-level = 3
+[profile.phone.package.aujar-ocr]
+opt-level = 3
+[profile.phone.package.rten]
+opt-level = 3
+[profile.phone.package.rten-simd]
+opt-level = 3
+[profile.phone.package.rten-vecmath]
+opt-level = 3
+[profile.phone.package.rten-gemm]
+opt-level = 3
+[profile.phone.package.rten-tensor]
 opt-level = 3

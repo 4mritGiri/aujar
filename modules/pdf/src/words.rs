@@ -2,8 +2,8 @@
 //! Devanagari, become one, and that becomes a text one can change, with its headings, lists
 //! and tables.
 
+use crate::{amounts::is_amount, tables};
 use serde::{Deserialize, Serialize};
-use std::fmt::Write as _;
 
 /// A page that is less sure than this has no words: it is a picture, and what was read are its lines.
 const LEAST: f32 = 0.5;
@@ -12,9 +12,10 @@ const CELL: f32 = 1.6;
 /// Larger than the rest by this much: a heading, and the title.
 const HEADING: f32 = 1.2;
 const TITLE: f32 = 1.55;
-/// A row of cells is read well when it is as sure as that, and a table has so many of its cells.
-const CELLS_SURE: f32 = 0.72;
-const CELLS_THERE: f32 = 0.6;
+/// A word that only one of two readings has is there when it is as sure as that.
+const ALONE: f32 = 0.6;
+/// A heading, and a row of cells, is read well when it is as sure as that.
+pub(crate) const CELLS_SURE: f32 = 0.72;
 /// What the reading makes of the dot before a list item.
 const DOTS: &str = "\u{2022}\u{25cf}\u{25aa}\u{25e6}\u{b7}*-\u{2013}\u{2014}\u{a2}\u{ae}\u{a9}\u{b0}\u{ab}\u{bb}+\u{2666}\u{bf}\u{a4}";
 
@@ -39,13 +40,17 @@ impl Word {
         self.at[3] - self.at[1]
     }
 
-    fn is_at(&self, other: &Self) -> bool {
+    pub(crate) fn is_at(&self, other: &Self) -> bool {
         let shared =
             |low: usize| self.at[low + 2].min(other.at[low + 2]) - self.at[low].max(other.at[low]);
 
         shared(0) > 0.3 * self.wide().min(other.wide())
             && shared(1) > 0.5 * self.high().min(other.high())
     }
+}
+
+fn has_its_digits(text: &str) -> bool {
+    text.contains(|c| matches!(c, '\u{966}'..='\u{96f}'))
 }
 
 /// Letters, not only digits and strokes.
@@ -59,7 +64,7 @@ fn is_latin(text: &str) -> bool {
         .any(|c| c.is_alphabetic() && !is_devanagari(&c.to_string()))
 }
 
-fn sureness<'a>(words: impl Iterator<Item = &'a Word>) -> f32 {
+pub(crate) fn sureness<'a>(words: impl Iterator<Item = &'a Word>) -> f32 {
     let (sum, all) = words.fold((0.0, 0.0), |(sum, all), word| {
         let long = word.text.chars().count() as f32;
 
@@ -91,6 +96,8 @@ impl Spot {
 
         if any(&self.devanagari, is_devanagari) {
             Some(ours > theirs + 0.03)
+        } else if any(&self.devanagari, has_its_digits) && ours > theirs + 0.1 {
+            Some(true)
         } else if any(&self.latin, is_latin) && theirs > 0.5 {
             Some(false)
         } else {
@@ -111,6 +118,38 @@ fn has_devanagari(words: &[Word]) -> bool {
                 .count()
                 > 2
     })
+}
+
+/// Words of the one and of the other reading at one place, and whether it begins a line.
+type Both = (Vec<Word>, Vec<Word>, bool);
+
+/// Put a word of the other reading where it stands: after what is left of it in its line, else as a line of its own.
+fn put_in(spots: &mut Vec<Both>, word: Word) {
+    let place =
+        |(base, other, _): &Both| base.first().or_else(|| other.first()).map(|word| word.at);
+    let middle = f32::midpoint(word.at[1], word.at[3]);
+    let is_beside = |at: &[f32; 4]| at[1] < middle && middle < at[3];
+    let before = spots
+        .iter()
+        .rposition(|spot| place(spot).is_some_and(|at| is_beside(&at) && at[0] <= word.at[0]));
+    let after = spots
+        .iter()
+        .position(|spot| place(spot).is_some_and(|at| is_beside(&at)));
+
+    if let Some(at) = before {
+        spots.insert(at + 1, (Vec::new(), vec![word], false));
+    } else if let Some(at) = after {
+        let start = std::mem::take(&mut spots[at].2);
+
+        spots.insert(at, (Vec::new(), vec![word], start));
+    } else {
+        let at = spots
+            .iter()
+            .position(|spot| spot.2 && place(spot).is_some_and(|at| at[1] > middle))
+            .unwrap_or(spots.len());
+
+        spots.insert(at, (Vec::new(), vec![word], true));
+    }
 }
 
 /// Put both readings together, word by word. Either may be empty.
@@ -135,7 +174,7 @@ pub fn merge(mut latin: Vec<Word>, mut devanagari: Vec<Word>) -> Vec<Word> {
     } else {
         (latin, devanagari)
     };
-    let mut spots: Vec<(Vec<Word>, Vec<Word>, bool)> = Vec::new();
+    let mut spots: Vec<Both> = Vec::new();
     let mut left: Vec<Option<Word>> = other.into_iter().map(Some).collect();
 
     for word in base {
@@ -159,6 +198,13 @@ pub fn merge(mut latin: Vec<Word>, mut devanagari: Vec<Word>) -> Vec<Word> {
 
                 spots.push((vec![word], mine, start));
             }
+        }
+    }
+
+    // What only the other one has seen.
+    for word in left.into_iter().flatten() {
+        if word.sure >= ALONE && word.text.chars().any(char::is_alphanumeric) {
+            put_in(&mut spots, word);
         }
     }
 
@@ -233,11 +279,11 @@ pub fn merge(mut latin: Vec<Word>, mut devanagari: Vec<Word>) -> Vec<Word> {
 
 /// Words side by side: a line, or a cell of one.
 #[derive(Debug, Clone)]
-struct Piece {
-    words: Vec<Word>,
-    at: [f32; 4],
+pub(crate) struct Piece {
+    pub words: Vec<Word>,
+    pub at: [f32; 4],
     /// How large its letters are.
-    size: f32,
+    pub size: f32,
     line: usize,
 }
 
@@ -264,18 +310,18 @@ impl Piece {
         }
     }
 
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         let words: Vec<&str> = self.words.iter().map(|word| word.text.as_str()).collect();
 
         words.join(" ")
     }
 
-    fn middle(&self) -> f32 {
+    pub fn middle(&self) -> f32 {
         f32::midpoint(self.at[1], self.at[3])
     }
 
     /// How many letters and digits its longest word has.
-    fn longest(&self) -> usize {
+    pub fn longest(&self) -> usize {
         self.words
             .iter()
             .map(|word| word.text.chars().filter(|c| c.is_alphanumeric()).count())
@@ -284,7 +330,7 @@ impl Piece {
     }
 
     /// What is left of a formula or of a drawing: strokes, and letters that are not sure.
-    fn is_scrap(&self) -> bool {
+    pub fn is_scrap(&self) -> bool {
         let long = self.longest();
 
         long < 4 && sureness(self.words.iter()) < 0.65
@@ -297,13 +343,13 @@ impl Piece {
     }
 }
 
-fn median(mut numbers: Vec<f32>) -> Option<f32> {
+pub(crate) fn median(mut numbers: Vec<f32>) -> Option<f32> {
     numbers.sort_unstable_by(f32::total_cmp);
     numbers.get(numbers.len().saturating_sub(1) / 2).copied()
 }
 
 /// How large the letters are, from how high the word is and what letters it has.
-fn size_of(word: &Word) -> Option<f32> {
+pub(crate) fn size_of(word: &Word) -> Option<f32> {
     let has = |letters: &str| word.text.chars().any(|c| letters.contains(c));
 
     if word.text.chars().filter(|c| c.is_alphanumeric()).count() < 2 {
@@ -332,7 +378,8 @@ fn size_of(word: &Word) -> Option<f32> {
     Some(word.high() / part)
 }
 
-fn pieces_of(words: &[Word]) -> Vec<Piece> {
+/// `ruled` are the lines of a table: what is beside one is another cell.
+fn pieces_of(words: &[Word], ruled: &[[f32; 4]]) -> Vec<Piece> {
     let mut lines: Vec<Vec<Word>> = Vec::new();
 
     for word in words {
@@ -349,10 +396,11 @@ fn pieces_of(words: &[Word]) -> Vec<Piece> {
         let mut part: Vec<Word> = Vec::new();
 
         for word in words {
-            if part
-                .last()
-                .is_some_and(|last| word.at[0] - last.at[2] > CELL * size)
-            {
+            if part.last().is_some_and(|last| {
+                word.at[0] - last.at[2] > CELL * size
+                    || are_two(last, &word, size)
+                    || tables::is_between(ruled, &last.at, &word.at)
+            }) {
                 out.push(Piece::new(std::mem::take(&mut part), line));
             }
 
@@ -362,18 +410,33 @@ fn pieces_of(words: &[Word]) -> Vec<Piece> {
         out.push(Piece::new(part, line));
     }
 
-    joined(out)
+    joined(out, ruled)
+}
+
+/// Two whole numbers beside each other, and not one with a space in it.
+fn are_two(one: &Word, two: &Word, size: f32) -> bool {
+    two.at[0] - one.at[2] > 0.35 * size
+        && is_amount(&one.text)
+        && is_amount(&two.text)
+        && !one.text.ends_with([',', '.'])
 }
 
 /// The reading sometimes takes the two halves of a line for two columns.
-fn joined(pieces: Vec<Piece>) -> Vec<Piece> {
+fn joined(pieces: Vec<Piece>, lines: &[[f32; 4]]) -> Vec<Piece> {
     let mut out: Vec<Piece> = Vec::new();
 
     for piece in pieces {
         let before = out.iter().position(|left| {
             let gap = (piece.at[0] - left.at[2]) / left.size;
 
-            (left.middle() - piece.middle()).abs() < 0.4 * left.size && (-0.2..0.9).contains(&gap)
+            (left.middle() - piece.middle()).abs() < 0.4 * left.size
+                && (-0.2..0.9).contains(&gap)
+                && !tables::is_between(lines, &left.at, &piece.at)
+                && !left
+                    .words
+                    .last()
+                    .zip(piece.words.first())
+                    .is_some_and(|(one, two)| are_two(one, two, left.size))
         });
 
         match before {
@@ -388,119 +451,6 @@ fn joined(pieces: Vec<Piece>) -> Vec<Piece> {
     }
 
     out
-}
-
-/// Rows of cells that stand under each other. Each has the places of its pieces.
-struct Table {
-    rows: Vec<Vec<usize>>,
-    /// Left and right of each column.
-    columns: Vec<(f32, f32)>,
-}
-
-fn columns_of(rows: &[Vec<usize>], pieces: &[Piece]) -> Vec<(f32, f32)> {
-    let mut sides: Vec<(f32, f32)> = rows
-        .iter()
-        .flatten()
-        .map(|&at| (pieces[at].at[0], pieces[at].at[2]))
-        .collect();
-    let mut out: Vec<(f32, f32)> = Vec::new();
-
-    sides.sort_unstable_by(|one, two| one.0.total_cmp(&two.0));
-
-    for (left, right) in sides {
-        match out.last_mut().filter(|last| left < last.1) {
-            Some(last) => last.1 = last.1.max(right),
-            None => out.push((left, right)),
-        }
-    }
-
-    out
-}
-
-fn tables_of(pieces: &[Piece]) -> Vec<Table> {
-    let mut order: Vec<usize> = (0..pieces.len()).collect();
-    let mut rows: Vec<Vec<usize>> = Vec::new();
-
-    order.sort_unstable_by(|&one, &two| pieces[one].middle().total_cmp(&pieces[two].middle()));
-
-    for at in order {
-        let piece = &pieces[at];
-
-        match rows.last_mut().filter(|row| {
-            (pieces[row[0]].middle() - piece.middle()).abs()
-                < 0.5 * piece.size.max(pieces[row[0]].size)
-        }) {
-            Some(row) => row.push(at),
-            None => rows.push(vec![at]),
-        }
-    }
-
-    let mut out = Vec::new();
-
-    for run in rows.chunk_by(|one, two| {
-        let (above, under) = (&pieces[one[0]], &pieces[two[0]]);
-
-        one.len() > 1 && two.len() > 1 && under.middle() - above.middle() < 4.0 * above.size
-    }) {
-        let words: usize = run.iter().flatten().map(|&at| pieces[at].words.len()).sum();
-        let cells: usize = run.iter().map(Vec::len).sum();
-        let columns = columns_of(run, pieces);
-
-        // Two columns of running text have more words beside each other, and the numbers of a formula
-        // stand here and there.
-        if run.len() > 1
-            && columns.len() > 1
-            && words <= cells * 4
-            && cells as f32 >= CELLS_THERE * (run.len() * columns.len()) as f32
-            && run
-                .iter()
-                .flatten()
-                .all(|&at| !pieces[at].is_scrap() && !pieces[at].text().ends_with('='))
-            && sureness(run.iter().flatten().flat_map(|&at| &pieces[at].words)) >= CELLS_SURE
-            // Words or numbers, and not only the letters of a formula.
-            && run.iter().flatten().filter(|&&at| pieces[at].longest() > 2).count() * 2 >= cells
-        {
-            let mut rows = run.to_vec();
-
-            for row in &mut rows {
-                row.sort_unstable_by(|&one, &two| pieces[one].at[0].total_cmp(&pieces[two].at[0]));
-            }
-
-            out.push(Table { rows, columns });
-        }
-    }
-
-    out
-}
-
-impl Table {
-    fn write(&self, pieces: &[Piece]) -> String {
-        let mut out = String::new();
-
-        for (index, row) in self.rows.iter().enumerate() {
-            out.push('|');
-
-            for (left, right) in &self.columns {
-                let cell: Vec<String> = row
-                    .iter()
-                    .map(|&at| &pieces[at])
-                    .filter(|piece| piece.at[0] < *right && piece.at[2] > *left)
-                    .map(|piece| piece.text().replace('|', "\\|"))
-                    .collect();
-                let _ = write!(out, " {} |", cell.join(" "));
-            }
-
-            out.push('\n');
-
-            if index == 0 {
-                out.push('|');
-                out.push_str(&" --- |".repeat(self.columns.len()));
-                out.push('\n');
-            }
-        }
-
-        out.trim_end().to_owned()
-    }
 }
 
 /// The dot before a list item, whatever was read of it.
@@ -569,8 +519,9 @@ impl Part {
     }
 }
 
-/// The page as Markdown, from its words and how wide it is. Empty when there are no words on it.
-pub fn text_of(words: &[Word], wide: f32) -> String {
+/// The page as Markdown, from its words, how wide it is and the lines on it ([`crate::ruled`]). Empty when
+/// there are no words on it.
+pub fn text_of(words: &[Word], wide: f32, lines: &[[f32; 4]]) -> String {
     let mut words = clear(words);
 
     // Two of these would make a formula or code of what is between them.
@@ -578,19 +529,13 @@ pub fn text_of(words: &[Word], wide: f32) -> String {
         word.text = word.text.replace('$', "\\$").replace('`', "\\`");
     }
 
-    let mut pieces = pieces_of(&words);
+    let mut pieces = pieces_of(&words, lines);
 
     pieces.retain(|piece| {
         !piece.is_scrap()
             || piece.words.iter().any(|word| is_dot(&word.text)) && piece.words.len() > 1
     });
 
-    let tables = tables_of(&pieces);
-    let table_of = |at: usize| {
-        tables
-            .iter()
-            .position(|table| table.rows.iter().any(|row| row.contains(&at)))
-    };
     let body = median(
         pieces
             .iter()
@@ -598,6 +543,8 @@ pub fn text_of(words: &[Word], wide: f32) -> String {
             .collect(),
     )
     .unwrap_or(1.0);
+    let tables = tables::find(&pieces, lines, body);
+    let table_of = |at: usize| tables.iter().position(|table| table.pieces.contains(&at));
     let right = pieces.iter().map(|piece| piece.at[2]).fold(0.0, f32::max);
     let left = pieces.iter().map(|piece| piece.at[0]).fold(right, f32::min);
     // As far as a line could go: there is as much room on the right as on the left.
@@ -613,19 +560,33 @@ pub fn text_of(words: &[Word], wide: f32) -> String {
     .unwrap_or_default()
     .min(body);
     let mut out: Vec<String> = Vec::new();
-    let mut written = vec![false; tables.len()];
+    let after: Vec<Option<usize>> = tables
+        .iter()
+        .map(|table| table.follows(&pieces, |at| table_of(at).is_none()))
+        .collect();
+    // The reading does not always go from above to below around a table.
+    let tables_after = |place: Option<usize>| {
+        tables
+            .iter()
+            .zip(&after)
+            .filter(move |(_, after)| **after == place)
+            .map(|(table, _)| table.write())
+    };
     let mut part: Option<Part> = None;
     let mut last: Option<&Piece> = None;
 
+    out.extend(tables_after(None));
+
     for (at, piece) in pieces.iter().enumerate() {
-        if let Some(table) = table_of(at) {
+        if at > 0 && table_of(at - 1).is_none() && after.contains(&Some(at - 1)) {
+            out.extend(part.take().map(|part| part.write(body)));
+            out.extend(tables_after(Some(at - 1)));
+            last = None;
+        }
+
+        if table_of(at).is_some() {
             out.extend(part.take().map(|part| part.write(body)));
             last = None;
-
-            if !std::mem::replace(&mut written[table], true) {
-                out.push(tables[table].write(&pieces));
-            }
-
             continue;
         }
 
@@ -696,6 +657,13 @@ pub fn text_of(words: &[Word], wide: f32) -> String {
     }
 
     out.extend(part.map(|part| part.write(body)));
+    out.extend(
+        pieces
+            .len()
+            .checked_sub(1)
+            .into_iter()
+            .flat_map(|at| tables_after(Some(at))),
+    );
 
     let mut text = String::new();
     let is_item = |text: &str| item(text).is_some();
@@ -786,7 +754,7 @@ mod tests {
     }
 
     fn read(words: &[Word]) -> String {
-        text_of(words, 1100.0)
+        text_of(words, 1100.0, &[])
     }
 
     fn page(lines: &[(&str, f32, f32, f32)]) -> Vec<Word> {
@@ -849,7 +817,7 @@ mod tests {
         ]));
 
         assert!(text.ends_with(
-            "| Item | Amount | Due |\n| --- | --- | --- |\n| Rent | 25,000 | Monthly |\n| Water \
+            "| Item | Amount | Due |\n| --- | ---: | --- |\n| Rent | 25,000 | Monthly |\n| Water \
              | 1,200 | Once |"
         ), "{text}");
     }
@@ -946,6 +914,8 @@ mod tests {
 
         latin.extend(line("UR UIST & 9841", (100.0, 150.0), 28.0, 0.4));
         devanagari.extend(line("घर भाडा ५ 9841", (100.0, 150.0), 28.0, 0.93));
+        latin.extend(line("C832", (100.0, 200.0), 28.0, 0.7));
+        devanagari.extend(line("९८४१", (100.0, 200.0), 28.0, 0.92));
 
         // At the same places, however long they are.
         for (one, two) in latin.iter().zip(&mut devanagari) {
@@ -955,8 +925,36 @@ mod tests {
         let words = merge(latin, devanagari);
         let all: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
 
-        assert_eq!(all, ["Rent", "agreement", "घर", "भाडा", "५", "9841"]);
-        assert_eq!(words.iter().filter(|word| word.start).count(), 2);
+        assert_eq!(
+            all,
+            ["Rent", "agreement", "घर", "भाडा", "५", "9841", "९८४१"]
+        );
+        assert_eq!(words.iter().filter(|word| word.start).count(), 3);
+    }
+
+    #[test]
+    fn what_only_one_reading_has_stays() {
+        let mut latin = line("Total 9841", (300.0, 100.0), 28.0, 0.97);
+        let mut devanagari = line("घर भाडा", (20.0, 100.0), 28.0, 0.93);
+
+        latin.extend(line("Bank account number", (20.0, 200.0), 28.0, 0.99));
+        devanagari.extend(line("सम्झौता पत्र", (20.0, 150.0), 28.0, 0.93));
+
+        let words = merge(latin, devanagari);
+        let all: Vec<String> = words
+            .chunk_by(|_, next| !next.start)
+            .map(|line| {
+                line.iter()
+                    .map(|word| word.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+
+        assert_eq!(
+            all,
+            ["घर भाडा Total 9841", "सम्झौता पत्र", "Bank account number"]
+        );
     }
 
     #[test]

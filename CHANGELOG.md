@@ -35,6 +35,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   away while you look through the camera, and in the scan. Writing that strong light made pale becomes dark again.
   The bent lines of an open book become level, sums on the paper get no answers, and a page is read in two halves
   at the same time.
+- **Notes on the phone: tables of a scan are whole, and their totals are checked.** The lines of a table are taken away
+  before its words are read, so no number is lost beside them; a head of several lines, groups of rows and columns of
+  numbers stay in one table, and what was passed over is read once more. Below each table it says whether its sums fit,
+  down the columns and from one column to the next. One that does not is marked, with the number that would fit: a tap
+  changes it. The dark line at the fold of a book goes from the page.
+- **Notes on the phone: words of a scan are read by small neural networks.** They read numbers and Latin letters much better
+  than Tesseract did, above all on dark or blurred photos: 119 of 145 numbers on the worst ones instead of 6. They are 9 MB, run
+  on the phone itself, also on a slow one, and in the browser ([more](modules/ocr/models/README.md)). Nepali is still read by
+  Tesseract, and words that only one of the two has seen stay. A comma that was not read is put back into its number, and a
+  picture of a page without a table around it is no longer cut to its text.
 - **Notes on the phone: cards are sheets of paper.** An index card for a document, a notebook page for Markdown, squared
   paper for a database and dotted paper for a board, in the color of the note, with a pin when it is pinned. They lie close
   together, and the title is beside the buttons, so more notes are in sight.

@@ -543,6 +543,11 @@ After *Done* the pages lie side by side, straight and clean; swipe from one to t
 - **Text** is the digital copy: the words of the paper with its headings, lists and tables, in English and Nepali, to copy or
   share. It is read from print; formulas and handwriting are not read well, and a blurred photo gives wrong words, so look over
   numbers and names
+- **Totals are checked**: below a table with sums it says whether they fit. A row that is called a total (in many
+  languages), or has a number but no name, is compared with the rows above it; and a column that is the sum, the
+  difference or the product of others with those. A tick is beside each total that fits. One that does not is marked,
+  and when one number would make it fit, tap it to change it. No number is changed without that: compare it with the
+  paper.
 - **Save** suggests the heading of the paper as the name. *PDF and text* puts both in a note, and the text can be changed like
   any note; or take only one of them. *Share or Save a File* makes a file instead. The words in the PDF can be searched
   and selected, also in other programs
@@ -553,8 +558,11 @@ called **Expenses**; look over the sum, as reading can be wrong. A tap takes eit
 it is named there. A Nepali date such as २०८३/०९/११ is put in as 2026-12-26.
 
 The words are read on the phone itself and the pictures are sent nowhere; the camera is off as soon as you leave it. The web
-page loads what it needs for reading (about 7 MB) from its own address the first time, and then works without internet; the
-Android app has it inside. Reading is done by [Tesseract](https://github.com/tesseract-ocr/tesseract).
+page loads what it needs for reading (about 16 MB) from its own address the first time, and then works without internet; the
+Android app has it inside. Numbers and Latin letters are read by small neural networks made from
+[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) ([how well](../modules/ocr/models/README.md)), Nepali by
+[Tesseract](https://github.com/tesseract-ocr/tesseract). A full page takes about 15 seconds on a slow
+tablet, less on a newer phone.
 
 In the menu of a note, *Print or save as PDF* and *Save as an e-book* make files of it; choose several notes for a book with
 a chapter each. In the Android app, files also come from other apps with *Open with* and *Share*. All of this happens on

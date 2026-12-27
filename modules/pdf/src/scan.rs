@@ -60,10 +60,47 @@ pub enum Look {
 /// The corners of the paper, as parts of the width and height: at the top left, then clockwise.
 /// When none is seen, a little inside the photo.
 pub fn corners(photo: &Picture) -> [Point; 4] {
+    if is_page(photo) {
+        return [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+    }
+
     seek(photo, None).map_or(
         [(0.05, 0.05), (0.95, 0.05), (0.95, 0.95), (0.05, 0.95)],
         |(four, _)| four,
     )
+}
+
+/// It is no photo but a page of its own, as from a computer: white, and the same all around. The block of text on it
+/// is not the paper.
+fn is_page(photo: &Picture) -> bool {
+    const WHITE_LEAST: u8 = 235;
+    const SAME: u8 = 3;
+
+    let (wide, high) = (photo.wide, photo.high);
+    let dot = |x: usize, y: usize| {
+        let at = (y * wide + x) * 4;
+
+        photo
+            .dots
+            .get(at..at + 3)
+            .map_or(0, |dot| dot.iter().copied().min().unwrap_or(0))
+    };
+
+    if wide < 16 || high < 16 {
+        return false;
+    }
+
+    let mut around: Vec<u8> = (0..wide)
+        .flat_map(|x| [dot(x, 1), dot(x, high - 2)])
+        .chain((0..high).flat_map(|y| [dot(1, y), dot(wide - 2, y)]))
+        .collect();
+
+    around.sort_unstable();
+
+    // A line or two may go over the edge.
+    let least = around[around.len() / 50];
+
+    least >= WHITE_LEAST && around[around.len() - 1] - least <= SAME
 }
 
 /// The corners on a photo, when the camera saw them at `hint` just before. The phone may have moved since,
@@ -1752,6 +1789,7 @@ pub fn clean(page: &mut Picture, look: Look) {
     }
 
     trim(page);
+    crate::ruled::lift_fold(page);
 
     if look != Look::Clean {
         for dot in page.dots.as_chunks_mut::<4>().0 {
@@ -2524,6 +2562,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_page_from_a_computer_is_whole() {
+        let (wide, high) = (300, 400);
+        let mut dots = vec![255; wide * high * 4];
+
+        // Lines of text at its top.
+        for y in (40..160).filter(|y| y % 20 < 8) {
+            for x in (30..250).filter(|x| x % 7 < 4) {
+                dots[(y * wide + x) * 4..][..3].fill(20);
+            }
+        }
+
+        let page = Picture::new(wide, high, dots).unwrap();
+
+        assert_eq!(
+            corners(&page),
+            [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+        );
     }
 
     #[test]

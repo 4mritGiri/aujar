@@ -69,6 +69,10 @@ export async function wifiFind(bytes, port) {
     return words ? [address, unbase64(words)] : null;
 }
 
+// The words in a picture, as `modules/ocr` gives them. Not every processor can run its program.
+export const canRead = Boolean(phone?.canRead?.());
+export const readPicture = async jpeg => JSON.parse(await call('readPicture', base64(jpeg)));
+
 export const askToNotify = () => call('askToNotify');
 export const mayNotify = () => phone?.mayNotify() ?? false;
 export const remind = rows => phone?.remind(JSON.stringify(rows));

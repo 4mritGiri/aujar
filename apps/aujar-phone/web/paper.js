@@ -57,11 +57,13 @@ export const work = papers.ask;
 export const see = eyes.ask;
 export const stopSeeing = () => eyes.stop('stopped');
 
-// A row between two lines near the middle of a page, to read what is above and below at the same time. `0` when
-// there is none, and when there are columns: they are read one after the other.
-export function halfway(dots, wide, high) {
+// A row between two lines near the middle of the writing on a page, to read what is above and below at the same time.
+// `0` when there is none, and when there are columns of text: they are read one after the other. `tables` has the
+// top and the bottom of each.
+export function halfway(dots, wide, high, tables = []) {
     const rows = new Uint16Array(high);
     const columns = new Uint16Array(wide);
+    const inTable = new Uint8Array(high);
     const each = act => {
         for (let y = 0; y < high; y += 1) {
             for (let x = 0; x < wide; x += 2) {
@@ -71,9 +73,17 @@ export function halfway(dots, wide, high) {
         }
     };
 
+    for (let at = 0; at < tables.length; at += 2)
+        inTable.fill(1, Math.max(0, Math.floor(tables[at])), Math.ceil(tables[at + 1]));
+
     each(x => columns[x] += 1);
     // What is dark nearly all the way down is the edge of the paper or the table beside it.
     each((x, y) => rows[y] += columns[x] < high * 0.2);
+
+    if (tables.length) {
+        columns.fill(0);
+        each((x, y) => columns[x] += !inTable[y]);
+    }
 
     const longest = (from, to, isFree) => {
         let [start, best, at] = [from, 0, 0];
@@ -90,36 +100,87 @@ export function halfway(dots, wide, high) {
 
         return [best, at];
     };
+    const isWritten = y => rows[y] > wide * 0.002;
     const [apart] = longest(Math.round(wide * 0.3), Math.round(wide * 0.7), x => x % 2 || columns[x] < high * 0.004);
+    const text = rows.reduce((all, _, y) => all + (!inTable[y] && isWritten(y)), 0);
 
-    if (apart > wide * 0.015)
+    // With only a heading beside a table nothing can be said about columns, and there are none.
+    if (apart > wide * 0.015 && (!tables.length || text > high * 0.06))
         return 0;
 
-    const [free, at] = longest(Math.round(high * 0.35), Math.round(high * 0.65), y => rows[y] <= wide * 0.002);
+    const ink = rows.reduce((all, row) => all + row, 0);
+    // The row above which so much of the ink is.
+    const part = share => {
+        let left = ink * share;
 
-    return free >= high * 0.006 ? at : 0;
+        return rows.findIndex(row => (left -= row) <= 0);
+    };
+    const [free, at] = longest(part(0.35), part(0.65), y => !isWritten(y));
+
+    // The rows of a table are close together.
+    return free >= high * (inTable[at] ? 0.002 : 0.006) ? at : 0;
 }
 
-// The words on a page as `{text, words, wide, high}`: a text as Markdown, and each word with its place.
-export async function readWords({dots, wide, high}) {
-    const middle = isTwice ? halfway(dots, wide, high) : 0;
-    const parts = middle ? [[0, middle], [middle, high]] : [[0, high]];
-    const read = await Promise.all(parts.map(async ([from, to], at) => {
-        const found = await readers[at].ask(dots.slice(from * wide * 4, to * wide * 4), wide, to - from);
+const turnsOf = (many, each) => Promise.all(Array.from({length: many}, (_, at) => each(at)));
 
-        return found.map(words => words.map(word => {
-            const [left, top, right, bottom] = word.at;
+// The words in Latin letters, line after line. The app has a program for it, which is much faster than wasm.
+async function latinOf(page) {
+    const {dots, wide, high} = page;
 
-            return {...word, at: [left, top + from, right, bottom + from]};
-        }));
-    }));
+    if (native.canRead) {
+        try {
+            return await native.readPicture(await jpegOf(canvasOf(page), 0.92));
+        } catch {
+            // Slower, but it works everywhere.
+        }
+    }
 
-    return {...await work('text', read.map(([latin]) => latin), read.map(([, other]) => other), wide), wide, high};
+    const lines = await readers[0].ask('find', dots, wide, high);
+    const count = lines.length / 5;
+    const many = isTwice && count > 1 ? 2 : 1;
+    // Every other line, so that both have as much to do.
+    const parts = await turnsOf(many, at => readers[at].ask('words', dots, wide, high,
+        lines.filter((_, index) => Math.floor(index / 5) % many === at)));
+
+    return Array.from({length: count}, (_, at) => parts[at % many][Math.floor(at / many)]).flat();
+}
+
+// What was found but not read has no sureness at all.
+const known = words => words.filter(({sure}) => sure > 0);
+
+// The words on a page as `{text, words, sums, wide, high}`: a text as Markdown, each word with its place, and
+// whether the sums in its tables fit. `page` is clean; `photo` is the same with all its shades, in which faint
+// strokes are not lost.
+export async function readWords(page, photo) {
+    const key = newKey();
+
+    try {
+        const [found, {dots, wide, high, tables}] = await Promise.all([latinOf(photo),
+            work('paper', key, page.dots, page.wide, page.high)]);
+        const latin = found.map(word => ({...word, at: word.at.map((side, at) => side * (at % 2 ? high / photo.high : wide / photo.wide))}));
+        const middle = isTwice ? halfway(dots, wide, high, tables) : 0;
+        const parts = middle ? [[0, middle], [middle, high]] : [[0, high]];
+        const isIn = ([from, to], [, top,, bottom]) => (top + bottom) / 2 >= from && (top + bottom) / 2 < to;
+        const others = await turnsOf(parts.length, async at => {
+            const [from, to] = parts[at];
+            const moved = (words, by) => words.map(({at: [left, top, right, bottom], ...word}) => ({...word,
+                at: [left, top + by, right, bottom + by]}));
+
+            return moved(await readers[at].ask('other', dots.slice(from * wide * 4, to * wide * 4), wide, to - from,
+                moved(latin.filter(word => isIn(parts[at], word.at)), -from)), from);
+        });
+        const rest = await work('words', key, parts.map(part => known(latin.filter(word => isIn(part, word.at)))), others);
+
+        return {...await work('text', key, rest && known(await latinOf(rest))), wide, high};
+    } catch (fault) {
+        work('forget', key).catch(() => {});
+        throw fault;
+    }
 }
 
 // What reads is large: loaded before there is a page, it does not keep anyone waiting. A phone with little
-// memory needs it for the camera.
-export const prepareReading = () => (navigator.deviceMemory ?? 4) >= 4 && readers[0].ask(null).catch(() => {});
+// memory needs it for the camera, and the app has a program for it.
+export const prepareReading = () => !native.canRead && (navigator.deviceMemory ?? 4) >= 4 && readers[0].ask('wake').catch(() => {});
 
 // Enough processors to read while the camera is on.
 export const readsBeside = isTwice && navigator.hardwareConcurrency >= 8;

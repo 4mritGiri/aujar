@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the Android app: the page of `build-phone.sh` in a window (apps/aujar-phone/android). Only the
-# Android SDK and a JDK are needed, no Gradle. The Kotlin compiler is loaded once into target/tools, or taken
+# Android SDK with its NDK, and a JDK are needed, no Gradle. The Kotlin compiler is loaded once into target/tools, or taken
 # from KOTLIN_HOME.
 #
 # It is signed with the key in AUJAR_KEYSTORE (with AUJAR_KEYSTORE_PASS and AUJAR_KEY_ALIAS), or else with
@@ -21,6 +21,15 @@ for file in "$platform" "$tools/aapt2" "$tools/lib/d8.jar" "$tools/apksigner"; d
         exit 1
     fi
 done
+
+# The newest one: it links the program that reads words.
+ndk="${ANDROID_NDK_HOME:-$(find "$sdk/ndk" -mindepth 1 -maxdepth 1 2>/dev/null | sort -V | tail -1)}"
+clang="$(find "$ndk/toolchains/llvm/prebuilt" -path '*/bin/aarch64-linux-android26-clang' 2>/dev/null | head -1)"
+
+if [ -z "$clang" ]; then
+    echo "The NDK is missing. With the SDK's own tool: sdkmanager 'ndk;27.2.12479018'" >&2
+    exit 1
+fi
 
 # Written down here with its checksum, so that every build has the same one.
 kotlin=2.5.0
@@ -55,6 +64,16 @@ mkdir -p "$out" "$work"/{assets,res/drawable-nodpi,gen,classes,dex}
 rm "$work/assets/sw.js" "$work/assets/app.webmanifest"
 cp "$work/assets/icon.png" "$work/res/drawable-nodpi/logo.png"
 
+# A program, not a library: Android unpacks only what has such a name. Pages of 16 KB are for newer phones.
+# Older processors (32 bits) read with the wasm of the page.
+target="${CARGO_TARGET_DIR:-$root/target}"
+CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
+    cargo build --manifest-path "$root/Cargo.toml" --locked -p aujar-ocr --bin aujar-read-words \
+    --target aarch64-linux-android --profile phone \
+    --config 'target.aarch64-linux-android.rustflags = ["-Clink-arg=-Wl,-z,max-page-size=16384", "-Cstrip=symbols"]'
+mkdir -p "$work/lib/arm64-v8a"
+cp "$target/aarch64-linux-android/phone/aujar-read-words" "$work/lib/arm64-v8a/libread_words.so"
+
 "$tools/aapt2" compile --dir "$app/res" -o "$work/res.zip"
 "$tools/aapt2" compile --dir "$work/res" -o "$work/logo.zip"
 "$tools/aapt2" link -I "$platform" --manifest "$app/AndroidManifest.xml" -A "$work/assets" \
@@ -71,7 +90,7 @@ jar cMf "$work/numbers.jar" -C "$work/classes" .
 java -cp "$tools/lib/d8.jar" com.android.tools.r8.R8 --release --min-api 26 --lib "$platform" \
     --pg-conf "$work/keep.txt" --pg-conf "$app/keep.txt" --output "$work/dex" \
     "$work/kotlin.jar" "$work/numbers.jar" "$kotlin_home/lib/kotlin-stdlib.jar"
-jar uf "$work/app.apk" -C "$work/dex" classes.dex
+jar uf "$work/app.apk" -C "$work/dex" classes.dex -C "$work" lib
 "$tools/zipalign" -f -p 4 "$work/app.apk" "$work/aligned.apk"
 
 if [ -n "${AUJAR_KEYSTORE:-}" ]; then

@@ -11,6 +11,7 @@ import {canvasOf, jpegOf, mayLeave, newKey, noteOfFile, photoOf, prepareReading,
 import * as native from './native.js';
 import {alike, dateOf, kindOf, shopOf, sumOf, wordsOf} from './smart.js';
 import {app, changed, now, pickFiles, places, writable} from './store.js';
+import {markSums} from './sums.js';
 import {ask, button, during, field, icon, make, round, say, segments, sheet, svg, titled} from './ui.js';
 
 const PDF = 'application/pdf';
@@ -146,7 +147,7 @@ export function scan({folder = '', done = null} = {}) {
                 if (!isHere(page) || page.reading !== mine)
                     return null;
 
-                const got = await readWords(await made(page, READ, 'clean'));
+                const got = await readWords(await made(page, READ, 'clean'), await made(page, READ, 'photo'));
 
                 if (page.reading === mine && isHere(page)) {
                     page.read = got;
@@ -252,7 +253,33 @@ export function scan({folder = '', done = null} = {}) {
             words.append(part);
         }
 
+        markSums(words, page.read.sums, (guess, table) => putNumber(page, guess, table));
         return words;
+    }
+
+    // A number in a table that was read wrong.
+    async function putNumber(page, guess, table) {
+        const old = page.read;
+        const show = read => {
+            const top = leaves.get(page)?.querySelector('.sheet-of')?.scrollTop ?? 0;
+
+            page.read = read;
+            changed = true;
+            draw();
+            leaves.get(page)?.querySelector('.sheet-of')?.scrollTo(0, top);
+        };
+
+        try {
+            const made = await work('number', old.text, guess, table);
+
+            if (page.read !== old || !isHere(page))
+                return;
+
+            show({...old, ...made});
+            say(`Changed to ${guess.text}`, 'Undo', () => isHere(page) && page.read.text === made.text && show(old));
+        } catch (fault) {
+            say(fault.message);
+        }
     }
 
     // Each page keeps its place on the screen while others change: a new one under the finger would end the

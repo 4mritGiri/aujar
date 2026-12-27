@@ -384,6 +384,13 @@ dialog.scan > .top { padding-inline: 8px 14px; } dialog.scan .top .grow { displa
 .sheet-of > .text { max-width: 640px; min-height: calc(100% - 32px); margin: 16px auto; padding: 26px 24px; border-radius: 14px; background: var(--card); box-shadow: 0 1px 2px #0001, 0 8px 28px #00000014;
     user-select: text; -webkit-user-select: text; } .sheet-of .text > :first-child > :first-child { margin-top: 0; }
 .sheet-of p { color: inherit; } .sheet-of table { display: block; overflow-x: auto; }
+.sum-fits::after { content: '\2713'; margin-left: 6px; color: var(--good, #2e9e5b); font-size: .85em; font-weight: 700; }
+.sum-off { background: #f5a52433 !important; box-shadow: inset 0 -2px #f5a524; }
+.sum-says { display: flex; align-items: center; gap: 6px; margin: 8px 0 18px; color: var(--dim); font-size: 14px; }
+.sum-says svg { width: 18px; height: 18px; color: var(--good, #2e9e5b); }
+.sum-says.off { display: block; padding: 12px 14px; border-radius: 12px; background: #f5a5241f; color: inherit; user-select: none; -webkit-user-select: none; }
+.sum-says.off > p { margin: 0; font-weight: 600; } .sum-says ul { margin: 0; padding: 0; list-style: none; }
+.sum-says li { display: grid; justify-items: start; gap: 4px; margin-top: 12px; } .sum-says .soft-pill { margin-top: 4px; font-size: 14px; }
 .page-says { height: 100%; display: grid; place-content: center; justify-items: center; gap: 12px; color: var(--dim); text-align: center; } .page-says p { margin: 0; }
 .spinner { width: 26px; height: 26px; border-radius: 50%; border: 2.5px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; }
 @keyframes spin { to { rotate: 1turn; } }

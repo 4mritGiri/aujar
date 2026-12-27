@@ -1,6 +1,7 @@
-// Reads the words on a page, beside the page of the app: Tesseract as wasm, with Latin letters and with
-// Devanagari. Nothing is sent anywhere.
+// Reads the words on a page, beside the page of the app: Latin letters and numbers with the networks of
+// `modules/ocr`, Devanagari with Tesseract, both as wasm. Nothing is sent anywhere.
 
+import init, {Eyes} from './ocr.js';
 import {createOCREngine, supportsFastBuild} from './tesseract.js';
 
 const engines = new Map();
@@ -17,6 +18,12 @@ async function file(name) {
 async function engine(language) {
     if (!supportsFastBuild())
         throw new Error('this phone or browser is too old to read words');
+
+    if (language === 'latin') {
+        const [, ...models] = await Promise.all([init(), ...['find', 'quick', 'sure'].map(name => file(`${name}.onnx`))]);
+
+        return new Eyes(...models.map(model => new Uint8Array(model)));
+    }
 
     const [wasmBinary, model] = await Promise.all([file('tesseract.wasm'), file(`${language}.traineddata`)]);
     const made = await createOCREngine({wasmBinary});
@@ -92,8 +99,8 @@ const isDevanagari = ({text, sure}) => sure >= 0.8 && text.match(/[\u0900-\u0963
 
 // Reading a page twice takes twice as long: only when there is something for it.
 async function other(picture, latin) {
-    if (!latin.some(({text}) => text.trim()))
-        return words('nep', picture);
+    if (!latin.some(({sure}) => sure > 0))
+        return latin.length ? words('nep', picture) : [];
 
     let many = 0;
 
@@ -108,19 +115,23 @@ async function other(picture, latin) {
     return [];
 }
 
-addEventListener('message', async ({data: [id, dots, wide, high]}) => {
+const ACTS = {
+    // Only to be ready.
+    async wake() {
+        await ready('latin');
+    },
+    // Where lines are, five numbers for each.
+    find: async (dots, wide, high) => (await ready('latin')).find(dots, wide, high),
+    // The words of each of those lines.
+    words: async (dots, wide, high, lines) => JSON.parse((await ready('latin')).words(dots, wide, high, lines)),
+    // The words in Devanagari, when what was read has room for some.
+    other: (dots, wide, high, latin) => other(new ImageData(new Uint8ClampedArray(dots.buffer, dots.byteOffset, dots.length),
+        wide, high), latin),
+};
+
+addEventListener('message', async ({data: [id, act, ...given]}) => {
     try {
-        // Only to be ready.
-        if (!dots) {
-            await ready('eng');
-            postMessage([id, null]);
-            return;
-        }
-
-        const picture = new ImageData(new Uint8ClampedArray(dots.buffer, dots.byteOffset, dots.length), wide, high);
-        const latin = await words('eng', picture);
-
-        postMessage([id, [latin, await other(picture, latin)]]);
+        postMessage([id, await ACTS[act](...given)]);
     } catch (fault) {
         postMessage([id, null, fault.message ?? String(fault)]);
     }
