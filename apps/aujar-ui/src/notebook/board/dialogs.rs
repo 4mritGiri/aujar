@@ -95,6 +95,11 @@ const EDITOR: Lines = &[
     ("Align right", &["ctrl+shift+right"]),
     ("Duplicate", &["ctrl+d", "alt+drag"]),
     ("Lock/unlock selection", &["ctrl+shift+l"]),
+    ("Join shapes", &["ctrl+alt+u"]),
+    ("Cut the upper shapes out", &["ctrl+alt+s"]),
+    ("Keep where shapes meet", &["ctrl+alt+i"]),
+    ("Leave out where shapes meet", &["ctrl+alt+x"]),
+    ("Remove background", &["ctrl+alt+b"]),
     ("Undo", &["ctrl+z"]),
     ("Redo", &["ctrl+y", "ctrl+shift+z"]),
     ("Group selection", &["ctrl+g"]),
@@ -235,7 +240,7 @@ impl Notebook {
         };
 
         if let Some(pop) = ui.pop {
-            if matches!(pop, Pop::Stroke | Pop::Ground | Pop::Paper) {
+            if matches!(pop, Pop::Stroke | Pop::Ground | Pop::Paper | Pop::Fade) {
                 let name = text.trim();
                 let name = if name.len() == 3 || name.len() == 6 {
                     format!("#{}", name.trim_start_matches('#'))
@@ -284,7 +289,7 @@ impl Notebook {
 
                 if is_address(&address) {
                     self.close_sheet(window, cx);
-                    self.put_embed(&address, window, cx);
+                    self.put_embed(&address, cx);
                 } else {
                     self.fail("This is no web address");
                 }
@@ -358,7 +363,7 @@ impl Notebook {
                 440.,
                 self.one_field(
                     ui,
-                    "A card with the address is put on the board. It opens in the browser.",
+                    "The page itself is put on the board. Double-click to use it.",
                     "Insert",
                     cx,
                 ),

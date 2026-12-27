@@ -162,8 +162,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with: { toolchain: "1.85.1" }
-      # aujar-pdf and aujar-ocr need a newer one, for their readers.
-      - run: cargo check --workspace --exclude aujar-ui --exclude aujar-pdf --exclude aujar-ocr
+      # aujar-pdf, aujar-ocr and aujar-cutout need a newer one, for their readers.
+      - run: cargo check --workspace --exclude aujar-ui --exclude aujar-pdf --exclude aujar-ocr --exclude aujar-cutout
 
   deny:
     runs-on: ubuntu-latest

@@ -1,11 +1,13 @@
 //! Everything that can be done on a board, in one table: the keys, the menus and the palette
 //! all come from it.
 
-use super::{BoardUi, Pop, Sheet, Tool, pictures::embed, words_of};
+use super::{
+    BoardUi, Pop, Sheet, Tool, combine::Mix, pictures::embed, retouch::Retouch, web, words_of,
+};
 use crate::notebook::Notebook;
 use aujar_config::NotesBoard;
 use aujar_vault::notes::{
-    arrange::{Edge, Side, Way},
+    arrange::{Edge, Way},
     board::{At, Board, Element, Shot, Tint},
     mermaid,
 };
@@ -85,6 +87,8 @@ pub(super) enum Act {
     Larger,
     Grow(Way),
     Go(Way),
+    Combine(Mix),
+    Retouch(Retouch),
 }
 
 /// What it does, how it is called, its icon, and its keys; the first are those shown.
@@ -130,6 +134,48 @@ pub(super) const DEEDS: &[Deed] = &[
         "Sticky note",
         "icons/sticky.svg",
         &["n"],
+    ),
+    (
+        Act::Use(Tool::Figure),
+        "Polygon, star or gear",
+        "icons/star.svg",
+        &["y"],
+    ),
+    (
+        Act::Combine(Mix::Join),
+        "Join shapes",
+        "icons/mix-join.svg",
+        &["ctrl+alt+u"],
+    ),
+    (
+        Act::Combine(Mix::Cut),
+        "Cut the upper shapes out",
+        "icons/mix-cut.svg",
+        &["ctrl+alt+s"],
+    ),
+    (
+        Act::Combine(Mix::Meet),
+        "Keep where shapes meet",
+        "icons/mix-meet.svg",
+        &["ctrl+alt+i"],
+    ),
+    (
+        Act::Combine(Mix::Except),
+        "Leave out where shapes meet",
+        "icons/mix-except.svg",
+        &["ctrl+alt+x"],
+    ),
+    (
+        Act::Retouch(Retouch::CutOut),
+        "Remove background",
+        "icons/cut-out.svg",
+        &["ctrl+alt+b"],
+    ),
+    (
+        Act::Retouch(Retouch::Pencil),
+        "Turn into a pencil drawing",
+        "icons/sketchy.svg",
+        &[],
     ),
     (Act::Image, "Insert image", "icons/image.svg", &["9"]),
     (
@@ -723,6 +769,12 @@ impl Act {
             Self::Points => shape(|element| element.is_line() && element.kind != "freedraw"),
             Self::Rename => shape(|element| element.kind == "frame"),
             Self::Grow(_) | Self::Go(_) => shape(Element::is_shape),
+            Self::Combine(_) => ui.can_combine(),
+            Self::Retouch(_) => ui.picked.iter().any(|id| {
+                ui.board
+                    .get(id)
+                    .is_some_and(|element| element.file().is_some())
+            }),
             _ => true,
         }
     }
@@ -824,6 +876,10 @@ impl Notebook {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.focus_handle.is_focused(window) && self.page_key(event, cx) {
+            return true;
+        }
+
         let keys = pressed(event);
         let fixed = self.is_fixed();
         let own = self.focus_handle.is_focused(window);
@@ -1165,6 +1221,14 @@ impl Notebook {
             }
             Act::Grow(way) => self.grow(way, window, cx),
             Act::Go(way) => ui.go(way),
+            Act::Combine(mix) => {
+                if ui.combine(mix) {
+                    self.note_changed(cx);
+                } else {
+                    self.fail("Nothing would be left of these shapes");
+                }
+            }
+            Act::Retouch(how) => self.retouch(how, cx),
         }
     }
 
@@ -1430,7 +1494,11 @@ impl Notebook {
             only: &ids,
             margin: 24.,
             faces: [crate::theme::HAND, plain.as_ref(), crate::theme::MONO],
-            pictures: &|file| embed(notes_file, ui.board.file(file)?),
+            pictures: &|file| {
+                ui.store
+                    .page_data(file)
+                    .or_else(|| embed(notes_file, ui.board.file(file)?))
+            },
             day: &super::paint::day,
         })
     }
@@ -1582,51 +1650,30 @@ impl Notebook {
 
     // ---- Links -----------------------------------------------------------------------------
 
-    /// Something that stands for a page: its name in a box, leading there.
-    pub(super) fn put_embed(&mut self, address: &str, window: &Window, cx: &mut Context<Self>) {
-        let Some(at) = self.board().map(BoardUi::middle) else {
+    /// Put a web page on the board.
+    pub(super) fn put_embed(&mut self, address: &str, cx: &mut Context<Self>) {
+        let Some((x, y)) = self.board().map(BoardUi::middle) else {
             return;
         };
-        let name = address
-            .split_once("://")
-            .map_or(address, |(_, rest)| rest)
-            .trim_end_matches('/')
-            .to_owned();
-        let address = address.to_owned();
 
         self.alter(
             |ui| {
-                let mut card = Element {
-                    kind: "rectangle".to_owned(),
-                    x: at.0 - 160.,
-                    y: at.1 - 50.,
-                    width: 320.,
-                    height: 100.,
-                    // Its own colors: the words have to be read on the ground.
-                    stroke_color: "#1971c2".to_owned(),
-                    background_color: "#a5d8ff".to_owned(),
-                    opacity: 100.,
-                    ..ui.style.clone()
+                let (width, height) = web::PAGE;
+                let mut page = Element {
+                    kind: "embeddable".to_owned(),
+                    x: x - width / 2.,
+                    y: y - height / 2.,
+                    width,
+                    height,
+                    stroke_color: "transparent".to_owned(),
+                    ..Element::default()
                 };
 
-                card.rest.clear();
-                card.set_link(Some(&address));
-
-                let card = ui.board.add(card);
-                let mut words = Element {
-                    text: name,
-                    stroke_color: "#1e1e1e".to_owned(),
-                    container_id: Some(card.clone()),
-                    ..ui.words(at)
-                };
-
-                words.set_text_side(Side::Middle);
-                ui.board.add(words);
-                ui.picked = vec![card];
+                page.set_link(Some(address));
+                ui.picked = vec![ui.board.add(page)];
             },
             cx,
         );
-        self.refit(window, cx);
     }
 
     /// The words on the board that have `needle`.

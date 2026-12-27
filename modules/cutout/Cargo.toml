@@ -1,0 +1,20 @@
+[package]
+name = "aujar-cutout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+# What the engine needs.
+rust-version = "1.92"
+description = "Takes the background out of a picture with a small neural network, on the device"
+
+[lints]
+workspace = true
+
+[dependencies]
+# Runs the network. Already in the workspace through aujar-ocr, with the same features.
+rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
+rten-tensor = "0.28"
+thiserror.workspace = true
+
+[dev-dependencies]
+image.workspace = true

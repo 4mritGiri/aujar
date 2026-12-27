@@ -10,10 +10,12 @@ use crate::{notebook::Notebook, theme::rounded_px};
 use aujar_vault::notes::{
     arrange::{Area, DAY, Face, PAD, Side},
     board::{At, Board, Element, LINE, Tint, shown},
+    design::Dab,
 };
 use gpui::{
-    AnyElement, Bounds, Canvas, Context, MouseButton, PathBuilder, Pixels, Point, SharedString,
-    TextAlign, TextRun, Window, canvas, div, fill, point, prelude::*, px, rgb, rgba, size,
+    AnyElement, Bounds, Canvas, Context, FillOptions, FillRule, LineCap, LineJoin, MouseButton,
+    PathBuilder, PathStyle, Pixels, Point, SharedString, StrokeOptions, TextAlign, TextRun, Window,
+    canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba, size,
 };
 use std::time::Duration;
 
@@ -46,6 +48,7 @@ impl Eye {
 pub(super) struct Drawn {
     element: Element,
     strokes: Vec<Vec<At>>,
+    dabs: Option<Vec<Dab>>,
     ink: Option<u32>,
     dark: bool,
     family: SharedString,
@@ -65,6 +68,7 @@ pub(super) fn drawn(board: &Board, tint: Tint, cx: &gpui::App) -> Vec<Drawn> {
             family: family(&element.face(), cx),
             day: element.made().map(day),
             strokes: board.strokes_of(element),
+            dabs: element.dabs(),
             element: element.clone(),
             said: Vec::new(),
         })
@@ -98,6 +102,11 @@ pub(super) fn paint(
 
         if element.kind == "image" {
             store.paint(element, eye, window);
+            continue;
+        }
+
+        if super::web::is_page(element) {
+            store.paint_page(element, eye, window);
             continue;
         }
 
@@ -141,13 +150,36 @@ fn paint_shape(drawn: &Drawn, eye: Eye, window: &mut Window) {
         path.add_polygon(&points, true);
 
         if let Ok(path) = path.build() {
-            window.paint_path(path, rgba((color << 8) | alpha));
+            let from = rgba((color << 8) | alpha);
+
+            match element.fades(drawn.dark) {
+                Some((to, angle)) => window.paint_path(
+                    path,
+                    linear_gradient(
+                        angle as f32,
+                        linear_color_stop(from, 0.),
+                        linear_color_stop(rgba((to << 8) | alpha), 1.),
+                    ),
+                ),
+                None => window.paint_path(path, from),
+            }
         }
     }
 
     let Some(color) = drawn.ink else {
         return;
     };
+
+    if let Some(dabs) = &drawn.dabs {
+        for dab in dabs {
+            let alpha = (f64::from(alpha) * dab.alpha).round() as u32;
+
+            paint_dab(dab, rgba((color << 8) | alpha), eye, window);
+        }
+
+        return;
+    }
+
     let color = rgba((color << 8) | alpha);
     let width = px((element.stroke_width as f32 * zoom).max(0.6));
 
@@ -183,6 +215,43 @@ fn paint_shape(drawn: &Drawn, eye: Eye, window: &mut Window) {
         if let Ok(path) = line.build() {
             window.paint_path(path, color);
         }
+    }
+}
+
+/// One pass of a brush.
+fn paint_dab(dab: &Dab, color: gpui::Rgba, eye: Eye, window: &mut Window) {
+    let mut path = match dab.width {
+        Some(width) => PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions {
+            line_width: ((width * eye.zoom) as f32).max(0.4),
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..StrokeOptions::default()
+        })),
+        // It may cross itself: that is no hole.
+        None => PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
+            fill_rule: FillRule::NonZero,
+        })),
+    };
+
+    for (index, at) in dab.path.iter().enumerate() {
+        if index == 0 {
+            path.move_to(eye.see(*at));
+        } else {
+            path.line_to(eye.see(*at));
+        }
+    }
+
+    // A dot has a round end to both sides.
+    if let [only] = dab.path.as_slice() {
+        path.line_to(eye.see((only.0 + 0.1, only.1)));
+    }
+
+    if dab.width.is_none() {
+        path.close();
+    }
+
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
     }
 }
 

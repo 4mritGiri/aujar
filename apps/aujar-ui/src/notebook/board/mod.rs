@@ -4,15 +4,19 @@
 //! the board, `dialogs` what is asked over it, `pictures` the pictures and `shelf` the library.
 
 mod acts;
+mod combine;
 mod dialogs;
 mod paint;
 mod panels;
 mod pictures;
+mod retouch;
 mod shelf;
 mod sums;
+mod web;
 
 use super::{Notebook, notes::NoteForm};
 use crate::{
+    live_page::Mouse,
     support::time::now_secs,
     text_area::{Ghost, TextArea, TextAreaEvent},
     theme::{HAND, MONO, ui_font},
@@ -20,7 +24,8 @@ use crate::{
 use aujar_config::NotesBoard;
 use aujar_vault::notes::{
     arrange::{Area, Face, PAD, Side, new_frame, recognized},
-    board::{At, Binding, Board, Element, LINE, Tint, turned},
+    board::{At, Binding, Board, Element, LINE, Tint, is_inside, turned},
+    design::{Brush, Figure},
     stock::Item,
 };
 use gpui::{
@@ -63,6 +68,8 @@ enum Tool {
     Draw,
     Text,
     Sticky,
+    /// A polygon, a star or a gear.
+    Figure,
     Eraser,
     Frame,
     /// What is drawn by hand becomes the shape it was meant to be.
@@ -79,6 +86,17 @@ impl Tool {
     fn is_making(self) -> bool {
         !matches!(self, Self::Select | Self::Lasso | Self::Pick(_))
     }
+}
+
+/// What was pressed to move things, which counts when nothing was moved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Clicked {
+    /// One thing: only that is picked then.
+    One(String),
+    /// One more, with Shift: all stay picked.
+    More,
+    /// The empty middle of what is picked: nothing is picked then.
+    Empty,
 }
 
 /// What the mouse does while it is down.
@@ -99,8 +117,7 @@ enum Hold {
         around: Area,
         ids: Vec<String>,
         moved: bool,
-        /// What was clicked: only that is picked when nothing was moved.
-        clicked: Option<String>,
+        clicked: Clicked,
     },
     Box {
         from: At,
@@ -131,6 +148,8 @@ enum Hold {
     Opacity,
     Erase,
     Laser,
+    /// The mouse is down on a web page.
+    Page,
 }
 
 /// The menu that is open.
@@ -146,6 +165,8 @@ enum Pop {
     Stroke,
     Ground,
     Paper,
+    /// The color a ground goes to.
+    Fade,
     Fonts,
 }
 
@@ -241,6 +262,9 @@ pub(super) struct BoardUi {
     dressed: Option<(Element, Option<Element>)>,
     slider: Rc<Cell<Bounds<Pixels>>>,
     store: pictures::Store,
+    pages: web::Pages,
+    /// The page that has the mouse and the keys.
+    using: Option<String>,
     export: Export,
     /// The typefaces of this computer, once they were asked for.
     fonts: Vec<String>,
@@ -256,6 +280,7 @@ impl BoardUi {
         };
 
         style.set_face(&Face::Hand);
+        style.set_figure(Figure::Star, 5);
 
         Ok(Self {
             board: Board::parse(text)?,
@@ -297,6 +322,8 @@ impl BoardUi {
             dressed: None,
             slider: Rc::default(),
             store: pictures::Store::default(),
+            pages: web::Pages::default(),
+            using: None,
             export: Export {
                 paper: true,
                 dark: false,
@@ -345,7 +372,8 @@ impl BoardUi {
             return true;
         }
 
-        self.points.take().is_some()
+        self.using.take().is_some()
+            || self.points.take().is_some()
             || self.cropping.take().is_some()
             || self.finish_line()
             || self.shelf.take().is_some()
@@ -490,7 +518,10 @@ impl BoardUi {
         let (area, angle) = self.frame()?;
         let center = middle_of(area);
 
-        if self.only().is_some_and(|only| only.kind == "frame") {
+        if self
+            .only()
+            .is_some_and(|only| only.kind == "frame" || web::is_page(only))
+        {
             return None;
         }
 
@@ -920,6 +951,28 @@ impl Notebook {
             ui.ask = None;
         }
 
+        if event.button == MouseButton::Left && ui.using.is_some() {
+            let clicks = event.click_count;
+
+            if ui.tell_page(event.position, Mouse::Down { clicks }, event.modifiers) {
+                ui.hold = Some(Hold::Page);
+                return;
+            }
+
+            ui.using = None;
+        }
+
+        // On a board that is only looked at too.
+        if event.button == MouseButton::Left
+            && event.click_count == 2
+            && matches!(ui.tool, Tool::Select | Tool::Hand)
+            && let Some(id) = ui.hit(at)
+            && ui.board.get(&id).is_some_and(web::is_page)
+        {
+            self.use_page(&id, cx);
+            return;
+        }
+
         if event.button == MouseButton::Right {
             ui.open_context(at, event.position);
             return;
@@ -1004,7 +1057,11 @@ impl Notebook {
                     .iter()
                     .rev()
                     .find(|shape| {
-                        shape.is_shape() && !shape.is_locked() && shape.is_at(at, 0., true)
+                        let filled =
+                            shape.is_ring() && shape.rim().is_some_and(|rim| is_inside(at, &rim));
+
+                        !shape.is_locked()
+                            && (filled || shape.is_shape() && shape.is_at(at, 0., true))
                     })
                     .map(|shape| shape.id.clone());
 
@@ -1151,11 +1208,15 @@ impl Notebook {
                 }
 
                 ui.picked.extend(all);
-            } else if !ui.picked.contains(&id) || deep {
+                ui.hold_move(at, Clicked::More);
+                return;
+            }
+
+            if !ui.picked.contains(&id) || deep {
                 ui.picked = all;
             }
 
-            ui.hold_move(at, Some(id));
+            ui.hold_move(at, Clicked::One(id));
         } else if let Some((area, _)) = ui.frame()
             && !event.modifiers.shift
             && at.0 > area.0
@@ -1164,7 +1225,7 @@ impl Notebook {
             && at.1 < area.3
         {
             // What is picked can be moved by its empty middle too.
-            ui.hold_move(at, None);
+            ui.hold_move(at, Clicked::Empty);
         } else {
             if !event.modifiers.shift {
                 ui.picked.clear();
@@ -1193,6 +1254,7 @@ impl Notebook {
                 self.open_sheet(Sheet::Name, window, cx);
             }
             "freedraw" => {}
+            _ if web::is_page(element) => self.use_page(id, cx),
             _ => self.write_in(id, window, cx),
         }
 
@@ -1259,6 +1321,14 @@ impl Notebook {
 
         ui.mouse = Some(event.position);
 
+        if ui.using.is_some() && matches!(ui.hold, None | Some(Hold::Page)) {
+            let held = ui.hold.is_some() && event.pressed_button.is_some();
+
+            if ui.tell_page(event.position, Mouse::Move { held }, event.modifiers) && held {
+                return true;
+            }
+        }
+
         if ui.hold.is_none() {
             return ui.hovered(event, prefs) && {
                 cx.notify();
@@ -1287,6 +1357,13 @@ impl Notebook {
     pub(super) fn board_up(&mut self, cx: &mut Context<Self>) {
         let prefs = self.settings.notes.board;
 
+        if let Some(ui) = self.board()
+            && matches!(ui.hold, Some(Hold::Page))
+            && let Some(mouse) = ui.mouse
+        {
+            ui.tell_page(mouse, Mouse::Up, gpui::Modifiers::default());
+        }
+
         if self.board_mut().is_some_and(|ui| ui.let_go(prefs)) {
             self.note_changed(cx);
         }
@@ -1305,6 +1382,12 @@ impl Notebook {
         };
         let (x, y) = (f64::from(f32::from(by.x)), f64::from(f32::from(by.y)));
         let command = event.modifiers.control || event.modifiers.platform;
+        let over_page = Mouse::Wheel { x: -x, y: -y };
+
+        if !command && ui.tell_page(event.position, over_page, event.modifiers) {
+            cx.stop_propagation();
+            return;
+        }
 
         if event.modifiers.shift && x == 0. {
             ui.offset.0 -= y / ui.zoom;
@@ -1586,6 +1669,7 @@ impl Notebook {
         let empty = ui.board.elements.is_empty() && ui.typing.is_none() && !view;
 
         self.load_pictures(form, ui, cx);
+        self.load_pages(form, ui, window, cx);
 
         div()
             .id("board")
@@ -1611,6 +1695,7 @@ impl Notebook {
             )
             .child(self.surface(ui, cx).absolute().inset_0())
             .when(empty, |this| this.child(self.welcome(cx)))
+            .children(self.page_parts(ui, cx))
             .children(self.badges(ui, cx))
             .children(self.board_field(ui, window, cx))
             .children(self.around(ui, view, fixed, cx))
@@ -1658,6 +1743,10 @@ impl BoardUi {
                 return;
             }
 
+            if self.close_ring(&id, at) {
+                return;
+            }
+
             let end = self.shape_at(at).is_some() && prefs.binding && !free;
 
             if let Some(line) = self.board.get_mut(&id) {
@@ -1683,7 +1772,7 @@ impl BoardUi {
             Tool::Diamond => "diamond",
             Tool::Ellipse => "ellipse",
             Tool::Arrow => "arrow",
-            Tool::Line => "line",
+            Tool::Line | Tool::Figure => "line",
             Tool::Frame => "frame",
             _ => "freedraw",
         };
@@ -1699,11 +1788,27 @@ impl BoardUi {
             };
 
             element.rest.clear();
+            element.design_like(&self.style);
+
+            if tool == Tool::Shape {
+                element.set_brush(Brush::Pen);
+            }
+
+            if let Some((figure, corners)) = self.style.figure().filter(|_| tool == Tool::Figure) {
+                element.set_figure(figure, corners);
+                // Its corners are what makes it.
+                element.roundness = None;
+            }
+
             element
         };
 
         if element.is_line() {
-            element.background_color = "transparent".to_owned();
+            // A closed line has a ground too, once it is closed.
+            if kind != "line" {
+                element.background_color = "transparent".to_owned();
+            }
+
             element.set_path(&vec![at; if kind == "freedraw" { 1 } else { 2 }]);
         }
 
@@ -1721,7 +1826,30 @@ impl BoardUi {
         self.hold = Some(Hold::Make { id, from: at });
     }
 
-    fn hold_move(&mut self, at: At, clicked: Option<String>) {
+    /// End a line made click by click where it began, when that was clicked.
+    fn close_ring(&mut self, id: &str, at: At) -> bool {
+        let near = (CORNER + 2.) / self.zoom;
+        let Some(line) = self.board.get_mut(id).filter(|line| line.kind == "line") else {
+            return false;
+        };
+        let mut path = line.path();
+
+        // Three corners, and the point under the mouse.
+        if path.len() < 4 || (path[0].0 - at.0).hypot(path[0].1 - at.1) > near {
+            return false;
+        }
+
+        path.pop();
+        path.push(path[0]);
+        line.set_path(&path);
+        self.drafting = None;
+        self.aim = None;
+        self.board.settle(&[id.to_owned()]);
+        self.drop_tool();
+        true
+    }
+
+    fn hold_move(&mut self, at: At, clicked: Clicked) {
         let ids = self.board.with_frames(&self.picked);
 
         self.hold = Some(Hold::Move {
@@ -1844,10 +1972,21 @@ impl BoardUi {
 
                     let beside = if index == 0 { 1 } else { index - 1 };
 
+                    let closed = line.is_ring();
+
                     if let Some(other) = path.get(beside).copied()
                         && let Some(point) = path.get_mut(index)
                     {
                         *point = along(other, on, straight);
+
+                        // Where it is closed two points are one.
+                        if closed && (index == 0 || index + 1 == count) {
+                            let to = *point;
+
+                            path[0] = to;
+                            path[count - 1] = to;
+                        }
+
                         line.set_path(&path);
                     }
                 }
@@ -1867,7 +2006,7 @@ impl BoardUi {
                 }
             }
             Some(Hold::Laser) => self.trail.borrow_mut().push((at, Instant::now(), false)),
-            None => {}
+            Some(Hold::Page) | None => {}
         }
     }
 
@@ -1894,6 +2033,25 @@ impl BoardUi {
         };
 
         match element.kind.as_str() {
+            "line" if element.figure().is_some() => {
+                let (mut w, mut h) = (at.0 - from.0, at.1 - from.1);
+
+                if straight {
+                    let side = w.abs().max(h.abs());
+
+                    w = side.copysign(w);
+                    h = side.copysign(h);
+                }
+
+                let to = (from.0 + w, from.1 + h);
+
+                element.fill_box((
+                    from.0.min(to.0),
+                    from.1.min(to.1),
+                    from.0.max(to.0),
+                    from.1.max(to.1),
+                ));
+            }
             "freedraw" => {
                 let mut path = element.path();
 
@@ -1961,7 +2119,7 @@ impl BoardUi {
 
                 ids = self.board.paste(&copy, 0.);
                 self.picked.clone_from(&ids);
-                clicked = None;
+                clicked = Clicked::Empty;
             }
 
             // An arrow that is moved lets go of what stays.
@@ -2131,7 +2289,7 @@ impl BoardUi {
         self.aim = None;
 
         match hold {
-            Hold::Pan { .. } | Hold::Laser => false,
+            Hold::Pan { .. } | Hold::Laser | Hold::Page => false,
             Hold::Move {
                 moved,
                 clicked,
@@ -2140,22 +2298,18 @@ impl BoardUi {
             } => {
                 if moved {
                     self.board.settle(&ids);
-                } else if let Some(id) = clicked {
-                    if self.picked.len() > 1
-                        && !self
-                            .board
-                            .with_groups(std::slice::from_ref(&id))
-                            .iter()
-                            .eq(&self.picked)
-                    {
-                        // One of many was clicked.
-                        self.picked = self.board.with_groups(&[id]);
-                    }
-                } else {
-                    self.picked.clear();
+                    return true;
                 }
 
-                moved
+                match clicked {
+                    Clicked::One(id) if self.picked.len() > 1 => {
+                        self.picked = self.board.with_groups(&[id]);
+                    }
+                    Clicked::Empty => self.picked.clear(),
+                    Clicked::One(_) | Clicked::More => {}
+                }
+
+                false
             }
             Hold::Box { from, to } => {
                 let found = self.board.within(from, to, prefs.overlap);
@@ -2210,7 +2364,8 @@ impl BoardUi {
         let least = 3. / self.zoom;
         let small = element.width.abs() < least && element.height.abs() < least;
 
-        if small && matches!(element.kind.as_str(), "arrow" | "line") {
+        if small && element.figure().is_none() && matches!(element.kind.as_str(), "arrow" | "line")
+        {
             // A click begins a line made click by click.
             if let Some(line) = self.board.get_mut(id) {
                 line.set_path(&[from, from]);
@@ -2232,6 +2387,10 @@ impl BoardUi {
 
         match self.tool {
             Tool::Draw => {
+                if let Some(line) = self.board.get_mut(id) {
+                    line.steady();
+                }
+
                 self.board.settle(std::slice::from_ref(&element.id));
                 self.picked.clear();
                 return true;
@@ -2443,6 +2602,30 @@ mod tests {
         assert!(ui.finish_line());
         assert_eq!(ui.board.elements.len(), 1);
         assert!(!ui.finish_line());
+    }
+
+    #[test]
+    fn a_shift_click_keeps_what_was_picked() {
+        let mut ui = BoardUi::parse("").unwrap();
+        let picked = [0., 90.].map(|x| {
+            ui.board.add(Element {
+                kind: "rectangle".to_owned(),
+                x,
+                width: 50.,
+                height: 50.,
+                ..Element::default()
+            })
+        });
+        let mut click = |clicked| {
+            ui.picked = picked.to_vec();
+            ui.hold_move((0., 0.), clicked);
+            assert!(!ui.let_go(NotesBoard::default()));
+            ui.picked.clone()
+        };
+
+        assert_eq!(click(Clicked::More), picked);
+        assert_eq!(click(Clicked::One(picked[1].clone())), picked[1..]);
+        assert!(click(Clicked::Empty).is_empty());
     }
 }
 

@@ -3,12 +3,15 @@
 use super::{
     BoardUi, Hold, Pop, Tool,
     acts::{Act, deed, key_text, keys_of},
+    combine::Mix,
     family,
+    retouch::Retouch,
 };
 use crate::{notebook::Notebook, theme::rounded_px};
 use aujar_vault::notes::{
     arrange::{Edge, Face, Side},
     board::{Element, color, shown},
+    design::{Brush, Figure},
 };
 use gpui::{
     AnyElement, Context, Focusable, FontWeight, MouseButton, MouseDownEvent, SharedString, Window,
@@ -57,6 +60,8 @@ const PANEL: f32 = 204.;
 const FONTS: usize = 40;
 
 type Change = Box<dyn Fn(&mut Element)>;
+/// A figure and how many corners it has.
+type Cornered = (Figure, u32);
 
 /// A choice in a row of them.
 struct Choice {
@@ -99,6 +104,9 @@ struct Looks {
     words: bool,
     /// Words in a shape, which stand high or low in it.
     level: bool,
+    figure: bool,
+    brush: bool,
+    picture: bool,
 }
 
 impl BoardUi {
@@ -113,10 +121,14 @@ impl BoardUi {
             let sticky = element.made().is_some();
             let shape = element.is_shape();
             let line = matches!(kind, "line" | "arrow");
+            let page = matches!(kind, "embeddable" | "iframe");
             let label = self.board.label(id).is_some();
 
-            looks.stroke |= !matches!(kind, "image" | "frame");
-            looks.ground |= shape;
+            looks.stroke |= !matches!(kind, "image" | "frame") && !page;
+            looks.ground |= element.is_solid();
+            looks.figure |= kind == "line" && element.figure().is_some();
+            looks.brush |= kind == "freedraw";
+            looks.picture |= element.file().is_some();
             looks.line |= (shape && !sticky) || element.is_line();
             looks.rough |= shape || line;
             looks.edges |= (shape && kind != "ellipse") || line || kind == "image";
@@ -127,7 +139,7 @@ impl BoardUi {
         if self.picked.is_empty() {
             let shape = matches!(
                 self.tool,
-                Tool::Rectangle | Tool::Diamond | Tool::Ellipse | Tool::Shape
+                Tool::Rectangle | Tool::Diamond | Tool::Ellipse | Tool::Shape | Tool::Figure
             );
             let line = matches!(self.tool, Tool::Arrow | Tool::Line);
 
@@ -136,9 +148,11 @@ impl BoardUi {
                 ground: shape || self.tool == Tool::Bucket,
                 line: shape || line || self.tool == Tool::Draw,
                 rough: shape || line,
-                edges: (shape && self.tool != Tool::Ellipse) || line,
+                edges: (shape && !matches!(self.tool, Tool::Ellipse | Tool::Figure)) || line,
                 words: self.tool == Tool::Text,
-                level: false,
+                figure: self.tool == Tool::Figure,
+                brush: self.tool == Tool::Draw,
+                ..Looks::default()
             };
         }
 
@@ -162,7 +176,7 @@ impl BoardUi {
 
 impl Notebook {
     /// A box that floats over the board: clicks in it are not for what is under it.
-    fn floating(&self, radius: f32) -> gpui::Div {
+    pub(super) fn floating(&self, radius: f32) -> gpui::Div {
         self.raised(radius)
             .shadow(self.soft_shadow())
             .absolute()
@@ -311,7 +325,7 @@ impl Notebook {
         let field = match pop {
             _ if open => None,
             Pop::Fonts => Some(("", "Quick search")),
-            Pop::Stroke | Pop::Ground | Pop::Paper => Some(("", "#1971c2")),
+            Pop::Stroke | Pop::Ground | Pop::Paper | Pop::Fade => Some(("", "#1971c2")),
             _ => None,
         };
 
@@ -470,6 +484,7 @@ impl Notebook {
             Act::Image,
             Act::Use(Tool::Frame),
             Act::Embed,
+            Act::Use(Tool::Figure),
             Act::Use(Tool::Shape),
             Act::Use(Tool::Laser),
             Act::Use(Tool::Bucket),
@@ -569,6 +584,7 @@ impl Notebook {
             Some(Pop::Ground) => {
                 vec![self.colors(ui, Pop::Ground, (beside, 110.), cx)]
             }
+            Some(Pop::Fade) => vec![self.colors(ui, Pop::Fade, (beside, 150.), cx)],
             Some(Pop::Paper) => vec![self.colors(ui, Pop::Paper, (264., 120.), cx)],
             Some(Pop::Fonts) => vec![self.font_list(ui, beside, cx)],
             Some(Pop::More) | None => Vec::new(),
@@ -742,6 +758,12 @@ impl Notebook {
         } else {
             &[
                 &[Act::Cut, Act::Copy, Act::Paste, Act::CopyPicture],
+                &[
+                    Act::Retouch(Retouch::CutOut),
+                    Act::Retouch(Retouch::Pencil),
+                    Act::Combine(Mix::Join),
+                    Act::Combine(Mix::Cut),
+                ],
                 &[Act::CopyLook, Act::PasteLook, Act::Keep],
                 &[
                     Act::Group,
@@ -764,7 +786,13 @@ impl Notebook {
                     // What does not fit what is picked is not listed at all.
                     !matches!(
                         act,
-                        Act::Group | Act::Ungroup | Act::Rename | Act::Points | Act::UnlockAll
+                        Act::Retouch(_)
+                            | Act::Combine(_)
+                            | Act::Group
+                            | Act::Ungroup
+                            | Act::Rename
+                            | Act::Points
+                            | Act::UnlockAll
                     ) || act.can(ui)
                 })
                 .map(|act| self.deed_row(ui, *act, false, cx))
@@ -861,8 +889,20 @@ impl Notebook {
             Pop::Paper => self.set_paper(&name, cx),
             Pop::Ground => self.restyle(
                 move |element| {
-                    if element.is_shape() || element.kind.is_empty() {
+                    if element.is_solid() || element.kind.is_empty() {
                         element.background_color.clone_from(&name);
+                    }
+                },
+                false,
+                window,
+                cx,
+            ),
+            Pop::Fade => self.restyle(
+                move |element| {
+                    if element.is_solid() || element.kind.is_empty() {
+                        let angle = element.fade().map_or(180., |(_, angle)| angle);
+
+                        element.set_fade(Some((&name, angle)));
                     }
                 },
                 false,
@@ -1051,6 +1091,22 @@ impl Notebook {
             parts.push(
                 part("Background", colors(Pop::Ground, GROUNDS, &ground, cx)).into_any_element(),
             );
+
+            if color(&ground).is_some() && !sticky {
+                parts.push(part("Gradient", self.fade_part(ui, now, cx)).into_any_element());
+            }
+        }
+
+        if looks.figure {
+            parts.push(part("Figure", self.figure_part(now, cx)).into_any_element());
+        }
+
+        if looks.brush {
+            parts.push(part("Brush", self.brush_part(now, cx)).into_any_element());
+        }
+
+        if looks.picture {
+            parts.push(part("Picture", self.picture_part(cx)).into_any_element());
         }
 
         if looks.line {
@@ -1155,6 +1211,12 @@ impl Notebook {
                 .into_any_element(),
             );
 
+            if ui.can_combine() {
+                let mixes = [Mix::Join, Mix::Cut, Mix::Meet, Mix::Except].map(Act::Combine);
+
+                parts.push(part("Combine", self.act_cells(ui, &mixes, cx)).into_any_element());
+            }
+
             if ui.picked.len() > 1 {
                 parts.push(
                     part(
@@ -1224,6 +1286,161 @@ impl Notebook {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// Whether a ground goes to another color, where to, and that color.
+    fn fade_part(&self, ui: &BoardUi, now: &Element, cx: &mut Context<Self>) -> AnyElement {
+        let fade = now.fade().map(|(to, angle)| (to.to_owned(), angle));
+        let to = fade.as_ref().map_or("transparent", |(to, _)| to).to_owned();
+        let ways = [
+            ("—", "One color", None),
+            ("↓", "Downwards", Some(180.)),
+            ("→", "To the right", Some(90.)),
+            ("↘", "Across", Some(135.)),
+        ]
+        .map(|(text, tip, way)| {
+            let on = fade.as_ref().map(|(_, angle)| *angle) == way;
+
+            Choice {
+                text,
+                ..choice("", tip, on, move |element| {
+                    // White at first: that goes with every color.
+                    let to = element.fade().map_or("#ffffff", |(to, _)| to).to_owned();
+
+                    if element.is_solid() || element.kind.is_empty() {
+                        element.set_fade(way.map(|way| (to.as_str(), way)));
+                    }
+                })
+            }
+        });
+
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(
+                div()
+                    .flex_1()
+                    .child(self.choices("fade", ways.into(), false, cx)),
+            )
+            .when(fade.is_some(), |this| {
+                this.child(
+                    self.swatch("fade-own".to_owned(), &to, ui.pop == Some(Pop::Fade))
+                        .size(px(29.))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_pop(Pop::Fade, window, cx);
+                        })),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn figure_part(&self, now: &Element, cx: &mut Context<Self>) -> AnyElement {
+        let (figure, corners) = now.figure().unwrap_or((Figure::Star, 5));
+        let set = |change: fn(Cornered, Cornered) -> Cornered, to: Cornered| {
+            move |element: &mut Element| {
+                if let Some(own) = element.figure() {
+                    let (figure, corners) = change(own, to);
+
+                    element.set_figure(figure, corners);
+                }
+            }
+        };
+        let kinds = [
+            ("icons/polygon.svg", "Polygon", Figure::Polygon),
+            ("icons/star.svg", "Star", Figure::Star),
+            ("icons/settings.svg", "Gear", Figure::Gear),
+        ]
+        .map(|(icon, tip, kind)| {
+            choice(
+                icon,
+                tip,
+                figure == kind,
+                set(|own, to| (to.0, own.1), (kind, 0)),
+            )
+        });
+        let counts = [
+            ("3", 3),
+            ("5", 5),
+            ("6", 6),
+            ("8", 8),
+            ("12", 12),
+            ("24", 24),
+        ]
+        .map(|(text, count)| Choice {
+            text,
+            ..choice(
+                "",
+                "Corners or teeth",
+                corners == count,
+                set(|own, to| (own.0, to.1), (figure, count)),
+            )
+        });
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(5.))
+            .child(self.choices("figure", kinds.into(), false, cx))
+            .child(self.choices("corners", counts.into(), false, cx))
+            .into_any_element()
+    }
+
+    fn brush_part(&self, now: &Element, cx: &mut Context<Self>) -> AnyElement {
+        let row = |id: &'static str,
+                   brushes: [(&'static str, &'static str, Brush); 3],
+                   cx: &mut Context<Self>| {
+            let brushes = brushes.map(|(text, tip, brush)| Choice {
+                text,
+                ..choice("", tip, now.brush() == brush, move |element| {
+                    if element.kind == "freedraw" || element.kind.is_empty() {
+                        element.set_brush(brush);
+                    }
+                })
+            });
+
+            self.choices(id, brushes.into(), false, cx)
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(5.))
+            .child(row(
+                "brush-fine",
+                [
+                    ("Pen", "The same everywhere", Brush::Pen),
+                    ("Ink", "Thinner where the hand is quick", Brush::Ink),
+                    ("Pencil", "Gray and grainy", Brush::Pencil),
+                ],
+                cx,
+            ))
+            .child(row(
+                "brush-broad",
+                [
+                    ("Marker", "What is under it shows through", Brush::Marker),
+                    ("Paint", "Broad, and runs out", Brush::Paint),
+                    ("Shade", "Soft shadows, for faces", Brush::Shade),
+                ],
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    /// What can be done to a picture.
+    fn picture_part(&self, cx: &mut Context<Self>) -> AnyElement {
+        let rows = [
+            ("Remove background", Retouch::CutOut),
+            ("Pencil drawing", Retouch::Pencil),
+        ]
+        .map(|(name, how)| {
+            let act = Act::Retouch(how);
+
+            self.menu_row(format!("picture-{how:?}"), Some(deed(act).2), name)
+                .on_click(cx.listener(move |this, _, window, cx| this.act(act, window, cx)))
+        });
+
+        div().flex().flex_col().children(rows).into_any_element()
     }
 
     /// The typeface, size and place of words.
@@ -1424,6 +1641,7 @@ impl Notebook {
         let own = match pop {
             Pop::Paper => ui.board.paper().unwrap_or("#ffffff").to_owned(),
             Pop::Ground => now.background_color.clone(),
+            Pop::Fade => now.fade().map_or("#ffffff", |(to, _)| to).to_owned(),
             _ if now.made().is_some() => words.stroke_color.clone(),
             _ => now.stroke_color.clone(),
         };
@@ -1849,12 +2067,20 @@ fn checkers(color: u32) -> impl IntoElement {
 
 /// What the tool does now.
 fn hint(ui: &BoardUi) -> &'static str {
+    if ui.using.is_some() {
+        return "The mouse and the keys are the page's. Esc or a click beside it to leave";
+    }
+
+    if ui.only().is_some_and(super::web::is_page) {
+        return "Double-click to use the page";
+    }
+
     if ui.cropping.is_some() {
         return "Drag the corners or the picture. Enter or Esc to finish";
     }
 
     if ui.drafting.is_some() {
-        return "Click for the next point. Esc or Enter to finish";
+        return "Click for the next point, or the first one to close it. Esc or Enter to finish";
     }
 
     match (ui.tool, &ui.hold) {
@@ -1868,6 +2094,7 @@ fn hint(ui: &BoardUi) -> &'static str {
         }
         (Tool::Select, _) => "Double-click or Enter to write. Ctrl+Arrow adds a joined shape",
         (Tool::Arrow | Tool::Line, _) => "Drag for one line, click for many points",
+        (Tool::Figure, _) => "Drag to draw. Choose the figure and its corners at the left",
         (Tool::Draw, _) => "Drag to draw",
         (Tool::Text, _) => "Click to write",
         (Tool::Sticky, _) => "Click to put a sticky note",

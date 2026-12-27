@@ -19,6 +19,7 @@ mod color_picker;
 mod formula;
 mod ime;
 mod keyword;
+mod live_page;
 mod lookahead;
 mod markup;
 mod model;

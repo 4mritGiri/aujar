@@ -290,8 +290,27 @@ Ctrl+Shift+P finds any command by name.
 - **The panel on the left** has the colors, width, style, corners, font and layers of what is picked
 - **… more tools**: draw to shape (a rough circle becomes a real one), laser pointer, bucket, lasso
 - **Mermaid to Excalidraw** draws a flowchart from Mermaid text. Other Mermaid diagrams are not read
-- **Web embed** puts a card on the board that opens the page in your browser. The page itself is not
-  shown on the board
+- **Web embed** (in **… more tools**) shows the page itself on the board. Double-click it to use it: scroll, click
+  and type; Esc or a click beside it ends that. Over it are *Back*, *Reload* and *Open in your browser*
+
+**Logos and drawings** are made on the same board:
+
+- **Figure** (Y) draws polygons, stars and gears, with 3 to 24 corners or teeth
+- **Line** (L): click from point to point, and on the first point again, for a shape of your own that can be filled
+- **Gradient**, in the panel on the left, lets the background run from one color to another
+- **Combine**: pick two or more shapes (Shift+click) to join them (Ctrl+Alt+U), cut the upper ones out of the lowest
+  (Ctrl+Alt+S), keep where they meet (Ctrl+Alt+I) or all but that (Ctrl+Alt+X)
+- **Brushes** for Draw (P): pen, ink, pencil, marker, paint and shade, which is soft, for the shadows of a portrait
+- **Pencil drawing** makes one of a picked photo. Lower its opacity and lock it to draw over it
+- **Remove background** (Ctrl+Alt+B) leaves only what a picked picture is of. It runs on this computer and sends the
+  picture nowhere; Ctrl+Z brings the background back. Fine hair, glass, and things that look like what is behind them
+  may not come out clean. If you have a stronger ONNX model of the same kind (U²-Net or IS-Net), put it at
+  `~/.local/state/aujar/models/cutout.onnx`
+
+The pages are drawn by a Chromium browser you have (Chrome, Chromium, Brave or Edge), which Aujar starts unseen; without
+one, and on Windows, the address is shown instead. It has a profile of its own, so you are not signed in there as in your
+own browser, and it downloads nothing. The first four pages in sight are live. **A page is loaded when its board is
+opened**, so the website sees that, also for a board someone gave you.
 - **Library** (top right): keep what you draw often and put it on any board. It reads and writes
   Excalidraw's `.excalidrawlib` files. Pictures are not kept in it
 - **☰** has export (PNG, SVG or `.excalidraw`), the background, snapping, the grid, and zen and view

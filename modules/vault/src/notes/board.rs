@@ -240,9 +240,9 @@ impl Element {
         let (w, h) = (right - left, bottom - top);
 
         match self.kind.as_str() {
-            "ellipse" => (0..48)
+            "ellipse" => (0..96)
                 .map(|step| {
-                    let angle = f64::from(step) / 48. * std::f64::consts::TAU;
+                    let angle = f64::from(step) / 96. * std::f64::consts::TAU;
 
                     (cx + angle.cos() * w / 2., cy + angle.sin() * h / 2.)
                 })
@@ -274,16 +274,9 @@ impl Element {
 
     /// The closed area its background fills, turned.
     pub fn ground(&self, dark: bool) -> Option<(Vec<At>, u32)> {
-        let color = color(&self.background_color).filter(|_| self.is_shape())?;
-        let color = themed(color, dark);
-        let center = self.center();
-        let outline = self
-            .outline()
-            .into_iter()
-            .map(|at| turned(at, center, self.angle))
-            .collect();
+        let color = color(&self.background_color)?;
 
-        Some((outline, color))
+        Some((self.rim()?, themed(color, dark)))
     }
 
     /// The lines to draw it with, turned. A hand-drawn one shakes a little, always the same.
@@ -317,14 +310,7 @@ impl Element {
                 }
             }
 
-            chains.insert(
-                0,
-                if self.roundness.is_some() && path.len() > 2 {
-                    smooth(&path)
-                } else {
-                    path
-                },
-            );
+            chains.insert(0, self.curve());
         }
 
         if self.roughness > 0. && self.kind != "freedraw" {
@@ -353,7 +339,7 @@ impl Element {
     /// Whether `at` is on it: anywhere in a filled or labelled shape, else near its line.
     pub fn is_at(&self, at: At, near: f64, filled: bool) -> bool {
         let at = turned(at, self.center(), -self.angle);
-        let near = near + self.stroke_width / 2.;
+        let near = near + self.broad() / 2.;
         let (left, top, right, bottom) = self.bounds();
         let inside_box = at.0 >= left - near
             && at.0 <= right + near
@@ -370,6 +356,12 @@ impl Element {
                 .windows(2)
                 .any(|pair| to_segment(at, pair[0], pair[1]) <= near),
         };
+
+        if self.is_ring() && color(&self.background_color).is_some() {
+            let curve = self.curve();
+
+            return on(&curve) || is_inside(at, &curve);
+        }
 
         if self.is_line() {
             return on(&self.path());
@@ -421,7 +413,7 @@ impl Element {
     }
 }
 
-pub(super) fn is_inside(at: At, outline: &[At]) -> bool {
+pub fn is_inside(at: At, outline: &[At]) -> bool {
     outline.windows(2).fold(false, |inside, pair| {
         let (a, b) = (pair[0], pair[1]);
         let crosses =
@@ -431,9 +423,18 @@ pub(super) fn is_inside(at: At, outline: &[At]) -> bool {
     })
 }
 
-/// A curve through the points.
-fn smooth(path: &[At]) -> Vec<At> {
-    let point = |at: isize| path[at.clamp(0, path.len() as isize - 1) as usize];
+/// A curve through the points. A closed one has no corner where it ends.
+pub(super) fn smooth(path: &[At], closed: bool) -> Vec<At> {
+    let last = path.len() as isize - 1;
+    let point = |at: isize| {
+        let at = if closed {
+            at.rem_euclid(last.max(1))
+        } else {
+            at.clamp(0, last)
+        };
+
+        path[at as usize]
+    };
     let far = |a: At, b: At| (b.0 - a.0).hypot(b.1 - a.1);
     let mut out = Vec::with_capacity(path.len() * 8);
 
@@ -527,7 +528,7 @@ fn cut(path: &[At], (left, top, right, bottom): Area) -> Vec<Vec<At>> {
 }
 
 /// `path` as a hand would draw it.
-fn shaken(path: &[At], roughness: f64, seed: f64) -> Vec<At> {
+pub(super) fn shaken(path: &[At], roughness: f64, seed: f64) -> Vec<At> {
     let mut state = (seed.abs() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
     let mut wobble = |size: f64| {
         state ^= state << 13;
@@ -582,7 +583,7 @@ fn shaken(path: &[At], roughness: f64, seed: f64) -> Vec<At> {
         return path.to_vec();
     }
 
-    parts.iter().flat_map(|part| smooth(part)).collect()
+    parts.iter().flat_map(|part| smooth(part, false)).collect()
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -745,7 +746,7 @@ impl Board {
         let strokes = element.strokes();
         let label = self
             .label(&element.id)
-            .filter(|label| element.is_line() && !label.text.is_empty());
+            .filter(|label| element.is_line() && !element.is_ring() && !label.text.is_empty());
 
         match label {
             Some(label) => {
@@ -1077,9 +1078,18 @@ impl Board {
         let opacity = element.opacity.clamp(0., 100.) / 100.;
 
         if let Some((ground, color)) = element.ground(shot.tint.dark) {
+            let mut fill = format!("#{color:06x}");
+
+            if let Some((to, angle)) = element.fades(shot.tint.dark) {
+                let name = format!("fade-{}", plain(&element.id));
+
+                fade_svg(&name, &ground, (color, to), angle, svg);
+                fill = format!("url(#{name})");
+            }
+
             let _ = write!(
                 svg,
-                "<path d=\"{}Z\" fill=\"#{color:06x}\" fill-opacity=\"{opacity}\"/>",
+                "<path d=\"{}Z\" fill=\"{fill}\" fill-opacity=\"{opacity}\"/>",
                 svg_path(&ground)
             );
         }
@@ -1095,19 +1105,49 @@ impl Board {
                 center.1
             )
         };
-        let picture = element
-            .word("fileId")
-            .filter(|_| element.kind == "image")
-            .and_then(|id| (shot.pictures)(id));
+        let picture = match element.kind.as_str() {
+            "image" => element.word("fileId").and_then(|id| (shot.pictures)(id)),
+            "embeddable" | "iframe" => (shot.pictures)(&format!("page:{}", element.id)),
+            _ => None,
+        };
 
         if let Some(data) = picture {
             element.picture_svg(&data, &turn, opacity, svg);
             return;
         }
 
+        if let Some(link) = element
+            .link()
+            .filter(|_| matches!(element.kind.as_str(), "embeddable" | "iframe"))
+        {
+            element.page_svg(link, shot.tint, svg);
+            return;
+        }
+
         let Some(color) = self.ink_of(element, shot.tint) else {
             return;
         };
+
+        if let Some(dabs) = element.dabs() {
+            for dab in dabs {
+                let alpha = opacity * dab.alpha;
+                let _ = match dab.width {
+                    Some(width) => write!(
+                        svg,
+                        "<path d=\"{}\" fill=\"none\" stroke=\"#{color:06x}\" stroke-width=\"{width:.2}\" \
+                         stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-opacity=\"{alpha:.3}\"/>",
+                        svg_path(&dab.path),
+                    ),
+                    None => write!(
+                        svg,
+                        "<path d=\"{}Z\" fill=\"#{color:06x}\" fill-opacity=\"{alpha:.3}\"/>",
+                        svg_path(&dab.path),
+                    ),
+                };
+            }
+
+            return;
+        }
 
         for chain in self.strokes_of(element) {
             let _ = write!(
@@ -1203,6 +1243,45 @@ fn plain(text: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+}
+
+/// The colors a ground goes through, along `angle`, as far as the shape goes that way.
+fn fade_svg(name: &str, ground: &[At], (from, to): (u32, u32), angle: f64, svg: &mut String) {
+    let (left, top, right, bottom) = ground.iter().fold(
+        (f64::MAX, f64::MAX, f64::MIN, f64::MIN),
+        |(l, t, r, b), (x, y)| (l.min(*x), t.min(*y), r.max(*x), b.max(*y)),
+    );
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let half = ((right - left) * sin.abs() + (bottom - top) * cos.abs()) / 2.;
+    let (x, y) = (f64::midpoint(left, right), f64::midpoint(top, bottom));
+    let _ = write!(
+        svg,
+        "<linearGradient id=\"{name}\" gradientUnits=\"userSpaceOnUse\" x1=\"{:.1}\" y1=\"{:.1}\" \
+         x2=\"{:.1}\" y2=\"{:.1}\"><stop offset=\"0\" stop-color=\"#{from:06x}\"/>\
+         <stop offset=\"1\" stop-color=\"#{to:06x}\"/></linearGradient>",
+        x - sin * half,
+        y + cos * half,
+        x + sin * half,
+        y - cos * half,
+    );
+}
+
+impl Element {
+    /// A page nobody has seen yet: its address in a box.
+    fn page_svg(&self, link: &str, tint: Tint, svg: &mut String) {
+        let (left, top, right, bottom) = self.bounds();
+        let (x, y) = self.center();
+        let _ = write!(
+            svg,
+            "<rect x=\"{left:.1}\" y=\"{top:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"6\" fill=\"#888888\" \
+             fill-opacity=\"0.13\" stroke=\"#888888\"/><text x=\"{x:.1}\" y=\"{y:.1}\" font-size=\"16\" \
+             fill=\"#{:06x}\" text-anchor=\"middle\">{}</text>",
+            right - left,
+            bottom - top,
+            tint.ink,
+            plain(link),
+        );
+    }
 }
 
 fn svg_path(chain: &[At]) -> String {

@@ -42,6 +42,8 @@ struct Kept {
     /// By their names on the board; `None` while they are read, or when they cannot be.
     pictures: HashMap<String, Option<Loaded>>,
     tiles: HashMap<String, (Arc<RenderImage>, u64)>,
+    /// What the web pages look like now, by their elements, and the same as a JPEG in base64.
+    pages: HashMap<String, (Arc<RenderImage>, String)>,
     /// Counts what was drawn, to know which tile was not for the longest time.
     turn: u64,
     gone: Vec<Arc<RenderImage>>,
@@ -157,6 +159,55 @@ impl Store {
 
     fn put(&self, file: String, loaded: Option<Loaded>) {
         self.0.borrow_mut().pictures.insert(file, loaded);
+    }
+
+    pub(super) fn put_page(&self, id: String, image: Arc<RenderImage>, data: String) {
+        let mut kept = self.0.borrow_mut();
+
+        if let Some((before, _)) = kept.pages.insert(id, (image, data)) {
+            kept.gone.push(before);
+        }
+    }
+
+    pub(super) fn drop_page(&self, id: &str) {
+        let mut kept = self.0.borrow_mut();
+
+        if let Some((before, _)) = kept.pages.remove(id) {
+            kept.gone.push(before);
+        }
+    }
+
+    pub(super) fn page_text(&self, id: &str) -> Option<String> {
+        let kept = self.0.borrow();
+
+        kept.pages
+            .get(id)
+            .map(|(_, data)| format!("data:image/jpeg;base64,{data}"))
+    }
+
+    /// Paint a web page as it is now.
+    pub(super) fn paint_page(&self, element: &Element, eye: Eye, window: &mut Window) {
+        let (left, top, right, bottom) = element.bounds();
+        let area = Bounds::from_corners(eye.see((left, top)), eye.see((right, bottom)));
+        let image = self
+            .0
+            .borrow()
+            .pages
+            .get(&element.id)
+            .map(|(image, _)| image.clone());
+
+        if let Some(image) = image {
+            let _ = window.paint_image(area, area, gpui::Corners::all(px(6.)), image, 0, false);
+        }
+
+        window.paint_quad(gpui::quad(
+            area,
+            px(6.),
+            gpui::rgba(0),
+            px(1.),
+            gpui::rgba(0x8888_8866),
+            gpui::BorderStyle::Solid,
+        ));
     }
 
     /// Paint a picture, or an empty frame until it is there.

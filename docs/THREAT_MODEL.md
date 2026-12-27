@@ -47,6 +47,7 @@
 | The sync key is read from the disk of one computer | It is beside the notes (`0600`), which are readable there too. A computer that was lost keeps what it had: start again with a new folder and password | ⚠️ by design |
 | A locked note is read or changed by another program | A lock is against mistakes in the window and in `aujar notes`, not a protection: the file is as readable as before | ⚠️ by design |
 | An imported or pasted note names a file outside its folder, or a picture on the web | Notes reach only plain names in `notes/files`; an import copies only pictures inside the chosen folder; pictures on the web are never loaded | ✅ |
+| A web page on a board does harm, or tells its website that the board was opened | Only `http` and `https` pages, in a Chromium browser with its own sandbox and a profile apart from yours, so your sign-ins are not there. It is steered over a pipe only Aujar holds, not a port; downloads are refused, dialogs closed, and it ends with the board. Aujar gets pictures of the page, nothing that runs. Pages load when their board is opened, so the website learns the time and your address, also for a board from someone else | ⚠️ by design |
 | Supply chain | `cargo-deny`, Dependabot, locked builds, signed releases, SBOM | 🚧 |
 
 Report vulnerabilities per [SECURITY.md](../SECURITY.md).

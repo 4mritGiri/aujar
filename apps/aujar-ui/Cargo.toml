@@ -27,6 +27,8 @@ async-channel = "2"
 aujar-adb = { workspace = true }
 aujar-backup = { workspace = true }
 aujar-clipboard = { workspace = true }
+# Takes the background out of pictures on a board.
+aujar-cutout = { workspace = true }
 aujar-config = { workspace = true }
 aujar-hotkeys = { workspace = true }
 aujar-nepali-date = { workspace = true }
@@ -50,6 +52,8 @@ aujar-mouse-borders = { path = "../../modules/mouse-borders", version = "0.2.1",
 # Exact pins: GPUI is pre-1.0 and its API changes between releases. Upgrade deliberately.
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
+# Joins and cuts shapes on a board.
+i_overlay = "9.5"
 libc = "0.2"
 serde.workspace = true
 serde_json.workspace = true

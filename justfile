@@ -24,7 +24,7 @@ msrv:
     #!/usr/bin/env bash
     set -euo pipefail
     if rustup toolchain list | grep -q '^1\.85\.1'; then
-        cargo +1.85.1 check --workspace --exclude aujar-ui --exclude aujar-pdf --exclude aujar-ocr
+        cargo +1.85.1 check --workspace --exclude aujar-ui --exclude aujar-pdf --exclude aujar-ocr --exclude aujar-cutout
     else
         echo "skipping MSRV check: run 'rustup toolchain install 1.85.1 --profile minimal' to enable it"
     fi

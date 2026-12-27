@@ -68,11 +68,11 @@ impl Element {
     }
 
     /// Something only Aujar knows of it. Excalidraw keeps `customData` as it is.
-    fn own(&self, key: &str) -> Option<&Value> {
+    pub(super) fn own(&self, key: &str) -> Option<&Value> {
         self.rest.get("customData")?.get("aujar")?.get(key)
     }
 
-    fn set_own(&mut self, key: &str, value: Value) {
+    pub(super) fn set_own(&mut self, key: &str, value: Value) {
         let data = self.rest.entry("customData").or_insert(Value::Null);
 
         if !data.is_object() {
@@ -291,7 +291,11 @@ impl Element {
     /// Bring words to their place in a shape, or on a line.
     pub(super) fn put_in(&mut self, shape: &Element) {
         if shape.is_line() {
-            let (x, y) = halfway(&shape.path());
+            let (x, y) = if shape.is_ring() {
+                shape.center()
+            } else {
+                halfway(&shape.path())
+            };
 
             self.x = x - self.width / 2.;
             self.y = y - self.height / 2.;
@@ -389,7 +393,11 @@ impl Element {
             self.background_color.clone_from(&other.background_color);
             self.fill_style.clone_from(&other.fill_style);
             self.roundness.clone_from(&other.roundness);
+        } else if self.is_ring() {
+            self.background_color.clone_from(&other.background_color);
         }
+
+        self.design_like(other);
     }
 
     fn write_like(&mut self, other: &Element) {
@@ -975,7 +983,7 @@ impl Board {
                 let next = (at + if back { 2 } else { 1 }) % 3;
 
                 SHAPES[next].clone_into(&mut element.kind);
-            } else if element.kind == "line" {
+            } else if element.kind == "line" && !element.is_ring() {
                 element.kind = "arrow".to_owned();
                 element.end_arrowhead = Some("arrow".to_owned());
             } else if element.kind == "arrow" {
