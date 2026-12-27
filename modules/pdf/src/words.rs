@@ -12,6 +12,12 @@ const CELL: f32 = 1.6;
 /// Larger than the rest by this much: a heading, and the title.
 const HEADING: f32 = 1.2;
 const TITLE: f32 = 1.55;
+/// A word that is less sure than any that is shown.
+const NOT_SHOWN: f32 = 0.1;
+/// So sure is the reading of Latin letters where there are some.
+const CERTAIN: f32 = 0.96;
+/// Letters of Devanagari look like Latin ones to that reading: on such a page it has to be so sure.
+const AMONG: f32 = 0.85;
 /// A word that only one of two readings has is there when it is as sure as that.
 const ALONE: f32 = 0.6;
 /// A heading, and a row of cells, is read well when it is as sure as that.
@@ -84,8 +90,18 @@ struct Spot {
 }
 
 impl Spot {
-    /// Which of them is right, when that can be seen from the words alone.
-    fn is_devanagari(&self) -> Option<bool> {
+    /// The reading for Latin letters knows these digits too, and better.
+    fn has_numerals(&self) -> bool {
+        self.latin.iter().any(|word| has_its_digits(&word.text))
+    }
+
+    /// Which of them is right, when that can be seen from the words alone. `own_digits` is what
+    /// [`has_own_digits`] says of the page.
+    fn is_devanagari(&self, own_digits: bool) -> Option<bool> {
+        if self.has_numerals() {
+            return Some(true);
+        }
+
         if self.devanagari.is_empty() || self.latin.is_empty() {
             return Some(self.latin.is_empty());
         }
@@ -94,8 +110,19 @@ impl Spot {
         let theirs = sureness(self.latin.iter());
         let any = |words: &[Word], is: fn(&str) -> bool| words.iter().any(|word| is(&word.text));
 
+        // Its digits look like Latin ones: that reading is sure of them, and wrong.
+        if own_digits
+            && theirs < CERTAIN
+            && self
+                .devanagari
+                .iter()
+                .any(|word| own_digits_of(&word.text) > 1)
+        {
+            return Some(true);
+        }
+
         if any(&self.devanagari, is_devanagari) {
-            Some(ours > theirs + 0.03)
+            Some(own_digits && theirs < AMONG || ours > theirs + 0.03)
         } else if any(&self.devanagari, has_its_digits) && ours > theirs + 0.1 {
             Some(true)
         } else if any(&self.latin, is_latin) && theirs > 0.5 {
@@ -152,8 +179,48 @@ fn put_in(spots: &mut Vec<Both>, word: Word) {
     }
 }
 
+fn own_digits_of(text: &str) -> usize {
+    text.chars()
+        .filter(|c| matches!(c, '\u{966}'..='\u{96f}'))
+        .count()
+}
+
+/// Whether the numbers of a page are written in Devanagari, as its reading of that has them. That one knows both.
+pub fn has_own_digits(devanagari: &[Word]) -> bool {
+    let (own, latin) =
+        devanagari
+            .iter()
+            .filter(|word| word.sure >= 0.4)
+            .fold((0, 0), |(own, latin), word| {
+                (
+                    own + own_digits_of(&word.text),
+                    latin + word.text.chars().filter(char::is_ascii_digit).count(),
+                )
+            });
+
+    own > 5 && own > 2 * latin && has_devanagari(devanagari)
+}
+
 /// Put both readings together, word by word. Either may be empty.
-pub fn merge(mut latin: Vec<Word>, mut devanagari: Vec<Word>) -> Vec<Word> {
+pub fn merge(latin: Vec<Word>, devanagari: Vec<Word>) -> Vec<Word> {
+    let own_digits = has_own_digits(&devanagari);
+
+    merge_of(latin, devanagari, own_digits)
+}
+
+/// The same for a part of a page.
+pub fn merge_of(mut latin: Vec<Word>, mut devanagari: Vec<Word>, own_digits: bool) -> Vec<Word> {
+    // Better no word than a wrong one: it is read once more, and not shown when that does not help.
+    if own_digits {
+        for word in &mut latin {
+            let has_digits = word.text.contains(|c: char| c.is_ascii_digit());
+
+            if word.sure < if has_digits { CERTAIN } else { AMONG } {
+                word.sure = word.sure.min(NOT_SHOWN);
+            }
+        }
+    }
+
     // A picture or a line on the page is a word without letters.
     for words in [&mut latin, &mut devanagari] {
         words.retain(|word| !word.text.trim().is_empty());
@@ -220,7 +287,10 @@ pub fn merge(mut latin: Vec<Word>, mut devanagari: Vec<Word>) -> Vec<Word> {
             }
         })
         .collect();
-    let known: Vec<Option<bool>> = spots.iter().map(Spot::is_devanagari).collect();
+    let known: Vec<Option<bool>> = spots
+        .iter()
+        .map(|spot| spot.is_devanagari(own_digits))
+        .collect();
     let line_of: Vec<usize> = spots
         .iter()
         .scan(0, |line, spot| {
@@ -260,7 +330,7 @@ pub fn merge(mut latin: Vec<Word>, mut devanagari: Vec<Word>) -> Vec<Word> {
                     })
                     .unwrap_or(false)
             });
-        let words = if is_devanagari {
+        let words = if is_devanagari && !spot.has_numerals() {
             spot.devanagari
         } else {
             spot.latin
@@ -930,6 +1000,30 @@ mod tests {
             ["Rent", "agreement", "घर", "भाडा", "५", "9841", "९८४१"]
         );
         assert_eq!(words.iter().filter(|word| word.start).count(), 3);
+    }
+
+    #[test]
+    fn numbers_of_a_nepali_page_are_not_read_as_latin_ones() {
+        let mut latin = line("9,359,59 E,899", (300.0, 100.0), 28.0, 0.9);
+        let mut devanagari = line("१,३८१,८२ ६,६९७", (300.0, 100.0), 28.0, 0.55);
+
+        for (one, two) in latin.iter().zip(&mut devanagari) {
+            two.at = one.at;
+        }
+
+        // What only the other one has seen, and a number that is Latin.
+        latin.extend(line("93.3X0", (300.0, 150.0), 28.0, 0.85));
+        latin.extend(line("2025", (300.0, 200.0), 28.0, 0.99));
+        devanagari.extend(line("सम्झौता", (20.0, 250.0), 28.0, 0.93));
+
+        let words = merge(latin, devanagari);
+        let sure: Vec<&str> = words
+            .iter()
+            .filter(|word| word.sure > 0.4)
+            .map(|word| word.text.as_str())
+            .collect();
+
+        assert_eq!(sure, ["१,३८१,८२", "६,६९७", "2025", "सम्झौता"]);
     }
 
     #[test]

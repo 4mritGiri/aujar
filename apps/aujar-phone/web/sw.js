@@ -9,7 +9,7 @@ const FILES = ['./', 'index.html', 'app.css', 'app.js', 'arrange.js', 'board.js'
     'app.webmanifest', 'notes.js', 'notes_bg.wasm'];
 // Large, and only for who opens a PDF or scans: kept from then on.
 const LATER = ['pdf-work.js', 'pdf.js', 'pdf_bg.wasm', 'read-work.js', 'ocr.js', 'ocr_bg.wasm', 'find.onnx', 'quick.onnx',
-    'sure.onnx', 'tesseract.js', 'tesseract.wasm', 'nep.traineddata'];
+    'sure.onnx', 'numerals.onnx', 'tesseract.js', 'tesseract.wasm', 'nep.traineddata'];
 
 addEventListener('install', event => {
     event.waitUntil(caches.open(VERSION)

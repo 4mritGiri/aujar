@@ -1,4 +1,4 @@
-//! Reads one picture for the Android app. In come five numbers of four bytes, how long each of the three models is
+//! Reads one picture for the Android app. In come six numbers of four bytes, how long each of the four models is
 //! and how wide and how high the picture, then the models and the dots. Out go the words as JSON. As a program of
 //! its own it uses all processors, and gives all its memory back.
 
@@ -16,7 +16,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         from.read_exact(&mut bytes)
             .map(|()| u32::from_be_bytes(bytes) as usize)
     };
-    let sizes = [number()?, number()?, number()?];
+    let sizes = [number()?, number()?, number()?, number()?];
     let (wide, high) = (number()?, number()?);
     let mut next = |long: usize| {
         let mut bytes = Vec::with_capacity(long.min(1 << 26));
@@ -30,6 +30,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         find: next(sizes[0])?,
         quick: next(sizes[1])?,
         sure: next(sizes[2])?,
+        numerals: next(sizes[3])?,
     };
     let dots = next(wide.saturating_mul(high).saturating_mul(4))?;
     let words = Reader::new(models)?.read(Page::new(wide, high, &dots)?)?;

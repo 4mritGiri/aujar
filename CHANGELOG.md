@@ -42,9 +42,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   changes it. The dark line at the fold of a book goes from the page.
 - **Notes on the phone: words of a scan are read by small neural networks.** They read numbers and Latin letters much better
   than Tesseract did, above all on dark or blurred photos: 119 of 145 numbers on the worst ones instead of 6. They are 9 MB, run
-  on the phone itself, also on a slow one, and in the browser ([more](modules/ocr/models/README.md)). Nepali is still read by
-  Tesseract, and words that only one of the two has seen stay. A comma that was not read is put back into its number, and a
-  picture of a page without a table around it is no longer cut to its text.
+  on the phone itself, also on a slow one, and in the browser ([more](modules/ocr/models/README.md)). Nepali words are still
+  read by Tesseract, its numbers by a small network of our own (0.2 MB), which had all 33 numbers of a printed page right where
+  Tesseract had 14; words that only one of the two has seen stay. A comma that was not read is put back into its number, and a
+  picture of a page without a table around it is no longer cut to its text. A column whose commas were
+  read as dots is written like the rest of its table. Numbers in Devanagari digits are no longer taken for Latin ones, and one
+  that is not read surely is left out. The total check knows results such as a profit, leaves out columns of
+  note numbers, and says nothing where several numbers were not read. A photo of a book with a pale fold ends at the fold.
+- **Scanned tables are straight.** The lines of a table show how a page is bent near the fold of a book: the page is
+  moved until they are level, and lines of writing that are bent are followed when they are read. Percentages keep their
+  dot and have one sign. A picture of a page that was scanned before is taken whole.
 - **Notes on the phone: cards are sheets of paper.** An index card for a document, a notebook page for Markdown, squared
   paper for a database and dotted paper for a board, in the color of the note, with a pin when it is pinned. They lie close
   together, and the title is beside the buttons, so more notes are in sight.

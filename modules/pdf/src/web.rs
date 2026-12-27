@@ -176,6 +176,7 @@ pub struct Paper {
     lines: Vec<[f32; 4]>,
     words: Vec<Word>,
     places: Vec<missed::Place>,
+    own_digits: bool,
 }
 
 #[wasm_bindgen]
@@ -190,6 +191,7 @@ impl Paper {
             lines,
             words: Vec::new(),
             places: Vec::new(),
+            own_digits: false,
         })
     }
 
@@ -207,10 +209,13 @@ impl Paper {
     pub fn read(&mut self, latin: &str, devanagari: &str) -> Result<Option<Dots>, JsError> {
         let parts = |json: &str| serde_json::from_str::<Vec<Vec<Word>>>(json).map_err(failed);
 
+        let devanagari = parts(devanagari)?;
+
+        self.own_digits = words::has_own_digits(&devanagari.concat());
         self.words = parts(latin)?
             .into_iter()
-            .zip(parts(devanagari)?)
-            .flat_map(|(latin, devanagari)| words::merge(latin, devanagari))
+            .zip(devanagari)
+            .flat_map(|(latin, devanagari)| words::merge_of(latin, devanagari, self.own_digits))
             .collect();
 
         Ok(
@@ -219,6 +224,11 @@ impl Paper {
                 Dots(sheet)
             }),
         )
+    }
+
+    /// Whether what [`Self::read`] gave is to be read with Devanagari.
+    pub fn is_devanagari(&self) -> bool {
+        self.own_digits
     }
 
     /// The words of what [`Self::read`] gave.

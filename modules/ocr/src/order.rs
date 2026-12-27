@@ -1,6 +1,8 @@
 //! In which order the lines of a page are read: from above to below, and one column of text after the other.
 
-type Line = [f32; 4];
+use crate::Place;
+
+type Line = Place;
 
 /// Columns of text have lines so many times as wide as high. Those of a table are shorter.
 const TEXT: f32 = 7.0;
@@ -8,11 +10,11 @@ const TEXT: f32 = 7.0;
 const FEW: usize = 4;
 
 fn middle(line: &Line) -> f32 {
-    f32::midpoint(line[1], line[3])
+    f32::midpoint(line.at[1], line.at[3])
 }
 
 fn high(line: &Line) -> f32 {
-    line[3] - line[1]
+    line.at[3] - line.at[1]
 }
 
 /// They stand beside each other.
@@ -25,15 +27,15 @@ fn parts(mut lines: Vec<Line>, low: usize, gap: f32) -> Vec<Vec<Line>> {
     let mut out: Vec<Vec<Line>> = Vec::new();
     let mut end = f32::MIN;
 
-    lines.sort_unstable_by(|one, two| one[low].total_cmp(&two[low]));
+    lines.sort_unstable_by(|one, two| one.at[low].total_cmp(&two.at[low]));
 
     for line in lines {
-        match out.last_mut().filter(|_| line[low] < end + gap) {
+        match out.last_mut().filter(|_| line.at[low] < end + gap) {
             Some(part) => part.push(line),
             None => out.push(vec![line]),
         }
 
-        end = end.max(line[low + 2]);
+        end = end.max(line.at[low + 2]);
     }
 
     out
@@ -42,7 +44,7 @@ fn parts(mut lines: Vec<Line>, low: usize, gap: f32) -> Vec<Vec<Line>> {
 fn is_text(lines: &[Line]) -> bool {
     let mut wide: Vec<f32> = lines
         .iter()
-        .map(|line| (line[2] - line[0]) / high(line).max(1.0))
+        .map(|line| (line.at[2] - line.at[0]) / high(line).max(1.0))
         .collect();
 
     wide.sort_unstable_by(f32::total_cmp);
@@ -102,7 +104,7 @@ fn rows(mut lines: Vec<Line>) -> Vec<Line> {
     }
 
     for row in &mut out {
-        row.sort_unstable_by(|one, two| one[0].total_cmp(&two[0]));
+        row.sort_unstable_by(|one, two| one.at[0].total_cmp(&two.at[0]));
     }
 
     out.concat()
@@ -115,7 +117,7 @@ pub fn starts(lines: &[Line]) -> Vec<bool> {
             at.checked_sub(1).is_none_or(|before| {
                 let (before, line) = (&lines[before], &lines[at]);
 
-                !are_beside(before, line) || line[0] < before[0]
+                !are_beside(before, line) || line.at[0] < before.at[0]
             })
         })
         .collect()
@@ -126,6 +128,16 @@ pub fn starts(lines: &[Line]) -> Vec<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn places(lines: Vec<[f32; 4]>) -> Vec<Place> {
+        lines
+            .into_iter()
+            .map(|at| Place {
+                at,
+                bend: crate::FLAT,
+            })
+            .collect()
+    }
 
     #[test]
     fn columns_of_text_are_read_one_after_the_other() {
@@ -139,11 +151,17 @@ mod tests {
             lines.push([50.0, top, 440.0, top + 20.0]);
         }
 
-        let found = sorted(lines);
+        let found = sorted(places(lines));
 
-        assert!(found[0][3] == 40.0, "{found:?}");
-        assert!(found[1..6].iter().all(|line| line[0] == 50.0), "{found:?}");
-        assert!(found[6..].iter().all(|line| line[0] == 500.0), "{found:?}");
+        assert!(found[0].at[3] == 40.0, "{found:?}");
+        assert!(
+            found[1..6].iter().all(|line| line.at[0] == 50.0),
+            "{found:?}"
+        );
+        assert!(
+            found[6..].iter().all(|line| line.at[0] == 500.0),
+            "{found:?}"
+        );
         assert!(starts(&found).iter().all(|start| *start));
     }
 
@@ -155,10 +173,13 @@ mod tests {
             [50.0, 50.0, 200.0, 70.0],
             [300.0, 49.0, 360.0, 69.0],
         ];
-        let found = sorted(lines);
+        let found = sorted(places(lines));
 
         assert_eq!(
-            found.iter().map(|line| line[0] as i32).collect::<Vec<_>>(),
+            found
+                .iter()
+                .map(|line| line.at[0] as i32)
+                .collect::<Vec<_>>(),
             [50, 300, 50, 300]
         );
         assert_eq!(starts(&found), [true, false, true, false]);

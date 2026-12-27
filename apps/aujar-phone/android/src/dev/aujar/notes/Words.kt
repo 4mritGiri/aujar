@@ -57,6 +57,6 @@ class Words(private val context: Context) {
     }
 
     private companion object {
-        val MODELS = listOf("find.onnx", "quick.onnx", "sure.onnx")
+        val MODELS = listOf("find.onnx", "quick.onnx", "sure.onnx", "numerals.onnx")
     }
 }

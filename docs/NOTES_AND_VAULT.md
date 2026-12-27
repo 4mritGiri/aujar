@@ -542,7 +542,7 @@ After *Done* the pages lie side by side, straight and clean; swipe from one to t
 - With more than one page, a tap on *1 of 3* shows them all; tap one to go there, or hold it to move it
 - **Text** is the digital copy: the words of the paper with its headings, lists and tables, in English and Nepali, to copy or
   share. It is read from print; formulas and handwriting are not read well, and a blurred photo gives wrong words, so look over
-  numbers and names
+  numbers and names, above all on a dark or blurred photo. Numbers in Nepali digits stay as they are printed
 - **Totals are checked**: below a table with sums it says whether they fit. A row that is called a total (in many
   languages), or has a number but no name, is compared with the rows above it; and a column that is the sum, the
   difference or the product of others with those. A tick is beside each total that fits. One that does not is marked,

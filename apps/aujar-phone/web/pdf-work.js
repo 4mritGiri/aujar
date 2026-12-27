@@ -72,9 +72,10 @@ const ACTS = {
     },
     // What was read of it. Gives what has to be read once more, or nothing.
     words(key, latin, devanagari) {
-        const more = papers.get(key).read(JSON.stringify(latin), JSON.stringify(devanagari));
+        const paper = papers.get(key);
+        const more = paper.read(JSON.stringify(latin), JSON.stringify(devanagari));
 
-        return more ? dots(more) : null;
+        return more ? {...dots(more), isDevanagari: paper.is_devanagari()} : null;
     },
     // One text of all that was read, its words and its sums.
     text(key, more) {

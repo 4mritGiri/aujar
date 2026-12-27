@@ -1,7 +1,7 @@
 //! Tables on a page: from the lines around their cells, or from numbers and words that stand under each
 //! other.
 
-use crate::amounts::{Style, is_amount};
+use crate::amounts::{Style, is_amount, percents};
 use crate::words::{CELLS_SURE, Piece, sureness};
 use std::fmt::Write as _;
 
@@ -163,11 +163,23 @@ fn tidied(mut rows: Vec<Vec<String>>) -> Vec<Vec<String>> {
         }
     }
 
+    let table = Style::of_table(rows.iter().skip(1).flatten().map(String::as_str));
+
     for column in 0..columns {
-        let style = Style::of(rows.iter().skip(1).map(|row| row[column].as_str()));
+        let style = table.of_column(rows.iter().skip(1).map(|row| row[column].as_str()));
 
         for row in rows.iter_mut().skip(1) {
             if let Some(text) = style.tidy(&row[column]) {
+                row[column] = text;
+            } else if row[column].contains(char::is_alphabetic) {
+                row[column] = table.tidy_words(&row[column]);
+            }
+        }
+
+        let percents = percents(rows.iter().skip(1).map(|row| row[column].as_str()));
+
+        for (row, text) in rows.iter_mut().skip(1).zip(percents) {
+            if let Some(text) = text {
                 row[column] = text;
             }
         }
@@ -357,12 +369,25 @@ impl Frame {
             let mut joined = Vec::new();
             let mut from = 0;
 
-            for count in &mut many {
-                joined.push(join(&cells[from..from + *count]));
-                from += *count;
-                *count = 1;
+            // Unless both have numbers: the line between them was not seen.
+            let is_full = |row: &Vec<String>| row.iter().filter(|cell| is_amount(cell)).count() > 1;
+
+            for count in many {
+                let band = &cells[from..from + count];
+                let mut one = 0;
+
+                for at in 1..count {
+                    if is_full(&band[at]) && band[one..at].iter().any(is_full) {
+                        joined.push(join(&band[one..at]));
+                        one = at;
+                    }
+                }
+
+                joined.push(join(&band[one..]));
+                from += count;
             }
 
+            many = vec![1; joined.len()];
             cells = joined;
         }
 

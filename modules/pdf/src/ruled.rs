@@ -210,6 +210,175 @@ pub(crate) fn lift_fold(page: &mut Picture) {
     }
 }
 
+/// Places along a line where it is measured how far it is bent.
+const PLACES: usize = 48;
+
+/// Table lines that go from side to side show how the page is bent: near the fold of a book, writing goes up or
+/// down with them. All of it is moved until they are straight. Without such lines nothing is changed.
+pub(crate) fn straighten(page: &mut Picture) {
+    let (wide, high) = (page.wide, page.high);
+    let mut bends: Vec<Bend> = Gray::of(page, true)
+        .lines(wide / 2)
+        .iter()
+        .filter_map(|track| Bend::of(track, wide))
+        .filter(|bend| bend.most() < MOST_BENT * high as f32)
+        .collect();
+
+    bends.sort_unstable_by(|one, two| one.middle.total_cmp(&two.middle));
+
+    // The bottom of a picture is no such line: those beside each other are bent alike.
+    let is_alike = |one: &Bend, two: &Bend| {
+        one.by
+            .iter()
+            .zip(&two.by)
+            .all(|(one, two)| (one - two).abs() < ALIKE * high as f32)
+    };
+    let kept: Vec<bool> = (0..bends.len())
+        .map(|at| {
+            at.checked_sub(1)
+                .into_iter()
+                .chain([at + 1])
+                .filter_map(|beside| bends.get(beside))
+                .any(|beside| is_alike(&bends[at], beside))
+        })
+        .collect();
+    let mut kept = kept.into_iter();
+
+    bends.retain(|_| kept.next().unwrap_or_default());
+
+    // A line that was followed into a letter: the middle one of three knows better.
+    let steady: Vec<[f32; PLACES]> = bends
+        .windows(3)
+        .map(|three| {
+            std::array::from_fn(|at| {
+                let [one, two, three] = [three[0].by[at], three[1].by[at], three[2].by[at]];
+
+                one.min(two).max(one.max(two).min(three))
+            })
+        })
+        .collect();
+
+    for (bend, by) in bends.iter_mut().skip(1).zip(steady) {
+        bend.by = by;
+    }
+
+    let most = bends.iter().map(Bend::most).fold(0.0, f32::max);
+    let (Some(first), Some(last)) = (bends.first(), bends.last()) else {
+        return;
+    };
+
+    if bends.len() < 3 || most < LEAST_BENT * high as f32 {
+        return;
+    }
+
+    let fades = FADES * high as f32;
+    // How far the line of each row of dots is bent at every place.
+    let bend_at = |y: f32| -> [f32; PLACES] {
+        let after = bends.partition_point(|bend| bend.middle <= y);
+
+        match (after.checked_sub(1).map(|at| &bends[at]), bends.get(after)) {
+            (Some(one), Some(two)) => {
+                let part = (y - one.middle) / (two.middle - one.middle).max(1.0);
+
+                std::array::from_fn(|at| one.by[at].mul_add(1.0 - part, two.by[at] * part))
+            }
+            // Far from the table nobody knows.
+            (None, _) => {
+                let part = (1.0 - (first.middle - y) / fades).max(0.0);
+
+                first.by.map(|by| by * part)
+            }
+            (_, None) => {
+                let part = (1.0 - (y - last.middle) / fades).max(0.0);
+
+                last.by.map(|by| by * part)
+            }
+        }
+    };
+    let mut dots = page.dots.clone();
+
+    for (y, row) in dots.chunks_exact_mut(wide * 4).enumerate() {
+        let bend = bend_at(y as f32);
+
+        for (x, dot) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let place = ((x as f32 + 0.5) / wide as f32 * PLACES as f32 - 0.5)
+                .clamp(0.0, (PLACES - 1) as f32);
+            let (one, part) = (place as usize, place.fract());
+            let by = bend[one].mul_add(1.0 - part, bend[(one + 1).min(PLACES - 1)] * part);
+            let from = (y as f32 + by).clamp(0.0, (high - 1) as f32);
+            let (above, part) = (from as usize, from.fract());
+            let above_dot = (above * wide + x) * 4;
+            let under_dot = ((above + 1).min(high - 1) * wide + x) * 4;
+
+            for (color, value) in dot[..3].iter_mut().enumerate() {
+                let above = f32::from(page.dots[above_dot + color]);
+                let under = f32::from(page.dots[under_dot + color]);
+
+                *value = above.mul_add(1.0 - part, under * part).round() as u8;
+            }
+        }
+    }
+
+    page.dots = dots;
+}
+
+/// Bent less than such a part of the height a page is straight, and more it is something else.
+const LEAST_BENT: f32 = 0.003;
+const MOST_BENT: f32 = 0.05;
+/// Lines beside each other differ less than that.
+const ALIKE: f32 = 0.012;
+/// So far above and below a table it still counts.
+const FADES: f32 = 0.2;
+
+/// How far a line is from where it would be if it were straight.
+struct Bend {
+    /// How high it is then.
+    middle: f32,
+    by: [f32; PLACES],
+}
+
+impl Bend {
+    /// Of a line of the turned picture: its rows are the places from side to side.
+    fn of(track: &Track, wide: usize) -> Option<Self> {
+        let mut sums = [(0.0, 0.0); PLACES];
+
+        for &(x, from, to) in &track.hits {
+            let sum = &mut sums[(x * PLACES / wide).min(PLACES - 1)];
+
+            sum.0 += (from + to - 1) as f32 / 2.0;
+            sum.1 += 1.0;
+        }
+
+        let seen: Vec<(usize, f32)> = sums
+            .iter()
+            .enumerate()
+            .filter(|(_, sum)| sum.1 > 0.0)
+            .map(|(at, sum)| (at, sum.0 / sum.1))
+            .collect();
+        let middle = seen.iter().map(|(_, y)| y).sum::<f32>() / seen.len().max(1) as f32;
+        let (first, last) = (seen.first()?, seen.last()?);
+        // Where it is not seen it goes on as beside.
+        let by = std::array::from_fn(|at| {
+            let after = seen.partition_point(|(place, _)| *place < at);
+            let two = seen.get(after).unwrap_or(last);
+            let one = after.checked_sub(1).map_or(first, |before| &seen[before]);
+            let part = if two.0 > one.0 {
+                (at - one.0) as f32 / (two.0 - one.0) as f32
+            } else {
+                0.0
+            };
+
+            one.1.mul_add(1.0 - part, two.1 * part) - middle
+        });
+
+        Some(Self { middle, by })
+    }
+
+    fn most(&self) -> f32 {
+        self.by.iter().fold(0.0, |most, by| most.max(by.abs()))
+    }
+}
+
 /// Top and bottom of each table with lines.
 pub fn tables(page: &Picture, lines: &[[f32; 4]]) -> Vec<f32> {
     let longer = page.wide.max(page.high) as f32;
@@ -360,6 +529,47 @@ mod tests {
 
         lift_fold(&mut framed);
         assert_eq!(framed, before);
+    }
+
+    #[test]
+    fn a_page_that_is_bent_becomes_straight() {
+        // It goes down to the fold at the left.
+        let bent = |x: usize| {
+            let far = 300_usize.saturating_sub(x);
+
+            far * far / 5_000
+        };
+        let mut book = page(800, 1000, |x, y| {
+            let y = y.saturating_sub(bent(x));
+
+            (30..780).contains(&x) && (200..700).contains(&y) && y % 100 < 3
+                || (40..120).contains(&x) && (450..470).contains(&y)
+        });
+
+        straighten(&mut book);
+
+        // Each line is at one height, and so is the writing between them.
+        let first = |book: &Picture, x: usize, from: usize| {
+            (from..from + 90).find(|&y| is_dark(book, x, y)).unwrap()
+        };
+
+        for from in [280, 380, 580] {
+            let heights: Vec<usize> = (35..775).map(|x| first(&book, x, from)).collect();
+
+            assert!(
+                heights.iter().max().unwrap() - heights.iter().min().unwrap() < 3,
+                "{from}"
+            );
+        }
+
+        assert!(first(&book, 45, 425).abs_diff(first(&book, 115, 425)) < 3);
+
+        // One without a table stays.
+        let mut plain = page(800, 1000, letters);
+        let before = plain.clone();
+
+        straighten(&mut plain);
+        assert_eq!(plain, before);
     }
 
     #[test]

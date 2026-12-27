@@ -135,12 +135,12 @@ async function latinOf(page) {
         }
     }
 
-    const lines = await readers[0].ask('find', dots, wide, high);
-    const count = lines.length / 5;
+    const {lines, each} = await readers[0].ask('find', dots, wide, high);
+    const count = lines.length / each;
     const many = isTwice && count > 1 ? 2 : 1;
     // Every other line, so that both have as much to do.
     const parts = await turnsOf(many, at => readers[at].ask('words', dots, wide, high,
-        lines.filter((_, index) => Math.floor(index / 5) % many === at)));
+        lines.filter((_, index) => Math.floor(index / each) % many === at)));
 
     return Array.from({length: count}, (_, at) => parts[at % many][Math.floor(at / many)]).flat();
 }
@@ -171,7 +171,10 @@ export async function readWords(page, photo) {
         });
         const rest = await work('words', key, parts.map(part => known(latin.filter(word => isIn(part, word.at)))), others);
 
-        return {...await work('text', key, rest && known(await latinOf(rest))), wide, high};
+        const more = rest && (rest.isDevanagari ? await readers[0].ask('devanagari', rest.dots, rest.wide, rest.high)
+            : known(await latinOf(rest)));
+
+        return {...await work('text', key, more), wide, high};
     } catch (fault) {
         work('forget', key).catch(() => {});
         throw fault;

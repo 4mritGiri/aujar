@@ -1,6 +1,6 @@
 //! Reads the printed words in a picture: one small neural network finds where writing is, a quick one reads
 //! each line, and a larger one reads again what the quick one is not sure of. They know Latin letters, digits
-//! and signs. Everything happens on the device ([`models/README.md`](../models/README.md)).
+//! and signs. A small one knows the digits of Devanagari. Everything happens on the device ([`models/README.md`](../models/README.md)).
 
 mod find;
 mod line;
@@ -13,6 +13,15 @@ use serde::{Deserialize, Serialize};
 
 const QUICK_LETTERS: &str = include_str!("../models/quick.txt");
 const SURE_LETTERS: &str = include_str!("../models/sure.txt");
+const NUMERALS_LETTERS: &str = include_str!("../models/numerals.txt");
+/// What that one says for any letter that is no digit.
+const OTHER: char = '?';
+/// Surer than this of every letter, no other digits are looked for.
+const CERTAIN: f32 = 0.97;
+/// So sure has to be who reads those.
+const NUMERAL: f32 = 0.5;
+/// And of a number that is as short as a blurred word can look.
+const SHORT_NUMERAL: f32 = 0.9;
 /// When the quick one is less sure of a single letter, the line is read again.
 const DOUBT: f32 = 0.8;
 
@@ -76,27 +85,31 @@ impl<'a> Page<'a> {
     /// A part of it in another size, as the networks want it: blue, green, then red, all of one after the other.
     fn part(
         &self,
-        [left, top, right, bottom]: [f32; 4],
+        place: &Place,
         (wide, high): (usize, usize),
         value: impl Fn(f32, usize) -> f32,
     ) -> Vec<f32> {
+        let [left, top, right, bottom] = place.at;
         let across = (right - left) / wide as f32;
         let down = (bottom - top) / high as f32;
         // Smaller: the middle of several, so that thin strokes stay.
         let many = (across.max(down).ceil() as usize).clamp(1, 3);
         let step = |at: usize, part: usize| at as f32 + (part as f32 + 0.5) / many as f32;
         let mut out = Vec::with_capacity(3 * wide * high);
+        let bends: Vec<f32> = (0..wide)
+            .map(|x| place.down(step(x, 0).mul_add(across, left)))
+            .collect();
 
         for color in 0..3 {
             for y in 0..high {
-                for x in 0..wide {
+                for (x, bend) in bends.iter().enumerate() {
                     let mut sum = 0.0;
 
                     for by in 0..many {
                         for beside in 0..many {
                             sum += self.at(
                                 step(x, beside).mul_add(across, left) - 0.5,
-                                step(y, by).mul_add(down, top) - 0.5,
+                                step(y, by).mul_add(down, top) - 0.5 + bend,
                                 2 - color,
                             );
                         }
@@ -124,12 +137,38 @@ pub struct Models {
     pub find: Vec<u8>,
     pub quick: Vec<u8>,
     pub sure: Vec<u8>,
+    pub numerals: Vec<u8>,
 }
 
-/// Where a line is, and whether it goes on with the one before.
+/// How many places along a line say how far it is bent there.
+pub const BENDS: usize = 8;
+const FLAT: [f32; BENDS] = [0.0; BENDS];
+
+/// Where a line is. The pages of a book are never quite flat.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    /// Left, top, right, bottom, as if it were straight.
+    pub at: [f32; 4],
+    /// So much further down it is, from the left to the right.
+    pub bend: [f32; BENDS],
+}
+
+impl Place {
+    /// How much further down it is at `x`.
+    fn down(&self, x: f32) -> f32 {
+        let part = (x - self.at[0]) / (self.at[2] - self.at[0]).max(1.0) * BENDS as f32 - 0.5;
+        let part = part.clamp(0.0, (BENDS - 1) as f32);
+        let one = part as usize;
+        let two = (one + 1).min(BENDS - 1);
+
+        self.bend[one].mul_add(1.0 - part.fract(), self.bend[two] * part.fract())
+    }
+}
+
+/// And whether it goes on with the one before.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Line {
-    pub at: [f32; 4],
+    pub place: Place,
     pub start: bool,
 }
 
@@ -137,14 +176,31 @@ pub struct Reader {
     find: Model,
     quick: line::Reader,
     sure: line::Reader,
+    numerals: line::Reader,
+}
+
+/// Nothing but numbers in digits of Devanagari. Two of those look like Latin ones, and say nothing alone.
+fn are_numbers(words: &[Word]) -> bool {
+    let is_own = |c: char| matches!(c, '\u{967}' | '\u{968}' | '\u{96a}'..='\u{96f}');
+
+    words.iter().any(|word| word.text.contains(is_own))
+        && words.iter().all(|word| !word.text.contains(OTHER))
 }
 
 impl Reader {
-    pub fn new(Models { find, quick, sure }: Models) -> Result<Self> {
+    pub fn new(
+        Models {
+            find,
+            quick,
+            sure,
+            numerals,
+        }: Models,
+    ) -> Result<Self> {
         Ok(Self {
             find: load(find)?,
             quick: line::Reader::new(load(quick)?, QUICK_LETTERS),
             sure: line::Reader::new(load(sure)?, SURE_LETTERS),
+            numerals: line::Reader::of_numbers(load(numerals)?, NUMERALS_LETTERS),
         })
     }
 
@@ -161,7 +217,7 @@ impl Reader {
         Ok(lines
             .into_iter()
             .zip(starts)
-            .map(|(at, start)| Line { at, start })
+            .map(|(place, start)| Line { place, start })
             .collect())
     }
 
@@ -178,17 +234,38 @@ impl Reader {
         Ok(all)
     }
 
-    fn line(&self, page: Page, at: [f32; 4], threads: Option<&line::Threads>) -> Result<Vec<Word>> {
-        let (words, least) = self.quick.read(page, at, threads)?;
+    fn line(
+        &self,
+        page: Page,
+        place: &Place,
+        threads: Option<&line::Threads>,
+    ) -> Result<Vec<Word>> {
+        let (words, least) = self.quick.read(page, place, threads)?;
+
+        if least < CERTAIN {
+            let (numbers, least) = self.numerals.read(page, place, threads)?;
+
+            let digits = numbers
+                .iter()
+                .flat_map(|word| word.text.chars())
+                .filter(|c| c.is_numeric())
+                .count();
+            let enough = if digits < 4 { SHORT_NUMERAL } else { NUMERAL };
+
+            if least >= enough && are_numbers(&numbers) {
+                return Ok(numbers);
+            }
+        }
 
         if least >= DOUBT && !words.is_empty() {
             return Ok(words);
         }
 
-        let (words, _) = self.sure.read(page, at, threads)?;
+        let (words, _) = self.sure.read(page, place, threads)?;
 
         // Something is written there, in letters that it does not know: as much as fits, and not sure at all.
         Ok(if words.is_empty() {
+            let at = place.at;
             let long = (at[2] - at[0]) / (at[3] - at[1]).max(1.0) * 1.5;
 
             vec![Word {
@@ -206,7 +283,7 @@ impl Reader {
     fn all(&self, page: Page, lines: &[Line]) -> Result<Vec<Vec<Word>>> {
         lines
             .iter()
-            .map(|line| self.line(page, line.at, None))
+            .map(|line| self.line(page, &line.place, None))
             .collect()
     }
 
@@ -226,7 +303,7 @@ impl Reader {
 
                 lines.get(index).map(|line| (index, line))
             } {
-                out.push((index, self.line(page, line.at, Some(&alone))?));
+                out.push((index, self.line(page, &line.place, Some(&alone))?));
             }
 
             Ok::<_, Fault>(out)

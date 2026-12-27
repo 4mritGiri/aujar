@@ -2,7 +2,7 @@
 //! it is one is what the rows above it add up to, and a column is often what those before it make. No number
 //! is changed here: what does not fit is said, with the one that would.
 
-use crate::amounts::{Style, WHOLE, is_amount, is_nothing};
+use crate::amounts::{Style, WHOLE, digit, is_amount, is_local, is_nothing};
 use serde::Serialize;
 
 /// Words of a row that is a total, in small letters.
@@ -51,6 +51,20 @@ const LESS: &[&str] = &[
     "घटाउ",
     "छुट",
 ];
+/// A row that is what is left: costs are taken away from what comes in, and mostly no minus says so.
+const RESULT: &[&str] = &[
+    "profit",
+    "loss",
+    "surplus",
+    "deficit",
+    "gewinn",
+    "bénéfice",
+    "beneficio",
+    "नाफा",
+    "नोक्सान",
+];
+/// Heads of columns that say where to read more.
+const REFERENCE: &[&str] = &["note", "schedule", "annex", "ref", "अनुस", "टिप्पणी"];
 /// Digits that look like each other when they are read.
 const ALIKE: &[(char, char)] = &[
     ('0', '6'),
@@ -68,6 +82,17 @@ const ALIKE: &[(char, char)] = &[
     ('5', '9'),
     ('6', '8'),
     ('8', '9'),
+];
+/// The same for digits of Devanagari.
+const LOCAL_ALIKE: &[(char, char)] = &[
+    ('0', '1'),
+    ('0', '9'),
+    ('1', '9'),
+    ('2', '3'),
+    ('3', '6'),
+    ('4', '5'),
+    ('6', '9'),
+    ('7', '9'),
 ];
 
 /// A number that would make it fit.
@@ -227,7 +252,13 @@ impl Table {
 
     /// Nothing but words: it names what is under it.
     fn is_section(&self, row: usize) -> bool {
-        !self.label(row).is_empty() && self.values[row].iter().all(Option::is_none)
+        // A number that was not read well is not nothing.
+        let has_digits = self.rows[row]
+            .iter()
+            .skip(1)
+            .any(|cell| cell.contains(char::is_numeric));
+
+        !has_digits && !self.label(row).is_empty() && self.values[row].iter().all(Option::is_none)
     }
 
     fn is_total(&self, row: usize) -> bool {
@@ -255,6 +286,19 @@ impl Table {
         LESS.iter().any(|word| label.starts_with(word))
     }
 
+    fn is_result(&self, row: usize) -> bool {
+        let label = self.label(row).to_lowercase();
+
+        RESULT.iter().any(|word| label.contains(word))
+    }
+
+    /// Numbers of notes: nobody adds them up.
+    fn is_reference(&self, column: usize) -> bool {
+        let head = self.head[column].to_lowercase();
+
+        REFERENCE.iter().any(|word| head.starts_with(word))
+    }
+
     // ---- Down a column -------------------------------------------------------------------------
 
     fn down(&self, column: usize) -> Vec<Found> {
@@ -266,8 +310,14 @@ impl Table {
             is_sum: bool,
         }
 
+        if self.is_reference(column) {
+            return Vec::new();
+        }
+
         let mut items: Vec<Item> = Vec::new();
         let mut section = 0;
+        // Under a result nobody can say which rows a total is of.
+        let mut has_result = false;
         // Here something was written that is no number.
         let mut lost: Vec<usize> = Vec::new();
         let mut out = Vec::new();
@@ -296,7 +346,22 @@ impl Table {
                 continue;
             };
 
-            if !is_total {
+            let is_result = self.is_result(row);
+
+            has_result |= is_result;
+
+            // The first of them without all others.
+            let left = (0..items.len().saturating_sub(1)).rev().find(|&from| {
+                is_result
+                    && items[from].value
+                        - items[from + 1..]
+                            .iter()
+                            .map(|item| item.value.abs())
+                            .sum::<i128>()
+                        == value
+            });
+
+            if !is_total && left.is_none() {
                 let value = if self.is_less(row) {
                     -value.abs()
                 } else {
@@ -318,9 +383,9 @@ impl Table {
 
                 off == 0 || off <= WHOLE && items.len() - from > 2 && value.abs() > 1_000 * WHOLE
             };
-            let fitting = (0..items.len())
-                .rev()
-                .filter(|&from| sum(from) == value)
+            let fitting = left
+                .into_iter()
+                .chain((0..items.len()).rev().filter(|&from| sum(from) == value))
                 .chain((0..items.len()).rev().filter(|&from| is_near(from)))
                 .next();
             let from = fitting.or_else(|| {
@@ -339,12 +404,28 @@ impl Table {
                 lost.clear();
                 continue;
             };
-            let sum = sum(from);
             let fits = fitting.is_some();
+
+            // Only its name may be what was not read.
+            if !fits && self.label(row).is_empty() && !self.is_alike(row, column, sum(from)) {
+                items.push(Item {
+                    row,
+                    value,
+                    is_sum: false,
+                });
+                continue;
+            }
+
+            let sum = if left == Some(from) { value } else { sum(from) };
             let mut kept = value;
 
-            // A sum of one is no check.
-            if !fits || items.len() - from > 1 {
+            // A sum of one is no check, and nothing can be said when several of its numbers were not read or when some of
+            // them may be costs.
+            if if fits {
+                items.len() - from > 1
+            } else {
+                lost.len() < 2 && !is_result && (!has_result || self.is_alike(row, column, sum))
+            } {
                 let mut could = Vec::new();
 
                 if !fits {
@@ -508,7 +589,7 @@ impl Table {
 
     /// One digit was read as another that looks like it.
     fn is_alike(&self, row: usize, column: usize, new: i128) -> bool {
-        let digits = |text: &str| -> String { text.chars().filter(char::is_ascii_digit).collect() };
+        let digits = |text: &str| -> String { text.chars().filter_map(digit).collect() };
         let text = &self.rows[row][column];
         let old = digits(text);
         let Some(value) = self.values[row][column] else {
@@ -524,6 +605,7 @@ impl Table {
             return true;
         }
 
+        let pairs = if is_local(text) { LOCAL_ALIKE } else { ALIKE };
         let mut other = old
             .chars()
             .zip(new_text.chars())
@@ -532,13 +614,13 @@ impl Table {
         old.len() == new_text.len()
             && other
                 .next()
-                .is_some_and(|(one, two)| ALIKE.contains(&(one.min(two), one.max(two))))
+                .is_some_and(|(one, two)| pairs.contains(&(one.min(two), one.max(two))))
             && other.next().is_none()
     }
 
     /// A 5 was read as a dollar.
     fn is_dollar(&self, row: usize, column: usize, new: i128) -> bool {
-        let digits = |text: &str| -> String { text.chars().filter(char::is_ascii_digit).collect() };
+        let digits = |text: &str| -> String { text.chars().filter_map(digit).collect() };
         let text = &self.rows[row][column];
 
         text.contains('$')
@@ -654,6 +736,67 @@ pub fn put(text: &str, table: usize, row: usize, column: usize, new: &str) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_result_is_what_is_left_of_the_income() {
+        let text = "| Details | Note | 2025 |\n| --- | ---: | ---: |\n| Sales | 21 | 9,381,829,169 |\n\
+            | Cost | 22 | 6,697,119,642 |\n| Trade cost | 23 | 1,629,203,196 |\n| Total profit | | 1,055,506,331 |\n\
+            | Other income | 24 | 77,361,672 |\n| Total operating profit | | 1,132,868,003 |";
+        let found = check(text);
+
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.iter().all(|check| check.fits && check.column == 2));
+
+        // One of its numbers is wrong or a cost: that is not known.
+        assert!(
+            check(&text.replace("1,055,506,331", "1,055,506,999"))
+                .iter()
+                .all(|check| check.fits)
+        );
+    }
+
+    #[test]
+    fn what_is_under_a_result_is_no_sum_of_all_rows() {
+        let text = "| Details | 2025 |\n| --- | ---: |\n| Sales | 9,381,829,169 |\n| Cost | 8,326,322,838 |\n\
+            | Profit | 1,055,506,331 |\n| Tax | 992,257,903 |\n| Total comprehensive income | 63,248,428 |";
+
+        assert!(check(text).iter().all(|check| check.fits));
+    }
+
+    #[test]
+    fn a_row_without_a_name_is_a_total_when_it_nearly_fits() {
+        let table = |last: &str| {
+            format!(
+                "| Name | Amount |\n| --- | ---: |\n| Rice | 12,500 |\n| Tea | 5,000 |\n|  | {last} |"
+            )
+        };
+
+        assert!(check(&table("17,500"))[0].fits);
+        assert!(!check(&table("17,800"))[0].fits);
+        assert!(check(&table("90,250")).is_empty());
+    }
+
+    #[test]
+    fn a_digit_of_devanagari_that_was_read_wrong_is_found() {
+        let text = "| विवरण | रकम |\n| --- | ---: |\n| चामल | १२,१०० |\n| चिया | ५,२९० |\n| जम्मा | १८,१९० |";
+        let found = check(text);
+
+        assert_eq!(
+            found[0].guess.as_ref().map(|guess| guess.text.as_str()),
+            Some("१२,९००")
+        );
+    }
+
+    #[test]
+    fn nothing_is_said_when_several_numbers_were_not_read() {
+        let table = |one: &str| {
+            format!(
+                "| Name | Amount |\n| --- | ---: |\n| Rice | {one} |\n| Tea | १,३%८ |\n| Salt | 5,000 |\n| Oil | 7,000 |\n| Total | 20,000 |"
+            )
+        };
+
+        assert!(check(&table("१,३८१,८ २१,")).is_empty());
+    }
 
     const ASSETS: &str = "Other assets\n\n| Particulars | 2082 | 2081 |\n| --- | --- | --- |\n\
         | Non-Current |  |  |\n| Deposits | 46,520,594 | 38,236,714 |\n\

@@ -1,7 +1,7 @@
 //! The words of one line. The network goes along it in small steps and says for each which letter it sees, or
 //! none.
 
-use crate::{Page, Result, Word, engine};
+use crate::{Page, Place, Result, Word, engine};
 use rten::{Model, RunOptions, ThreadPool, ValueOrView};
 use rten_tensor::{NdTensor, prelude::*};
 use std::sync::Arc;
@@ -26,6 +26,8 @@ pub struct Reader {
     model: Model,
     /// What the steps after "none" mean. The last one is a space, and is not in it.
     letters: Vec<char>,
+    /// It is sure when it is sure of the digits: a comma or a dot is known from the rest of a table.
+    only_digits: bool,
 }
 
 impl Reader {
@@ -36,6 +38,15 @@ impl Reader {
                 .lines()
                 .filter_map(|line| line.chars().next())
                 .collect(),
+            only_digits: false,
+        }
+    }
+
+    /// One that reads numbers.
+    pub fn of_numbers(model: Model, letters: &str) -> Self {
+        Self {
+            only_digits: true,
+            ..Self::new(model, letters)
         }
     }
 
@@ -43,13 +54,13 @@ impl Reader {
     pub fn read(
         &self,
         page: Page,
-        at: [f32; 4],
+        place: &Place,
         threads: Option<&Threads>,
     ) -> Result<(Vec<Word>, f32)> {
-        let [left, top, right, bottom] = at;
+        let [left, top, right, bottom] = place.at;
         let long = ((right - left) / (bottom - top).max(1.0) * HIGH as f32).ceil() as usize;
         let wide = long.clamp(16, LONGEST).next_multiple_of(8);
-        let dots = page.part(at, (wide, HIGH), |value, _| value / 127.5 - 1.0);
+        let dots = page.part(place, (wide, HIGH), |value, _| value / 127.5 - 1.0);
         let input = NdTensor::from_data([1, 3, HIGH, wide], dots);
         let options = threads.map(|threads| {
             let mut options = RunOptions::default();
@@ -86,12 +97,13 @@ impl Reader {
         let edge = (bottom - top) * AROUND;
 
         Ok(self.words(&best, |from, to| {
-            [
+            let (from, to) = (
                 (from as f32 - 0.3).mul_add(step, left),
-                top + edge,
                 (to as f32 + 1.3).mul_add(step, left),
-                bottom - edge,
-            ]
+            );
+            let down = place.down(f32::midpoint(from, to));
+
+            [from, top + edge + down, to, bottom - edge + down]
         }))
     }
 
@@ -149,7 +161,9 @@ impl Reader {
                 continue;
             }
 
-            least = least.min(sure);
+            if !self.only_digits || letter.is_numeric() {
+                least = least.min(sure);
+            }
 
             let word = open.get_or_insert_with(|| Open {
                 text: String::new(),

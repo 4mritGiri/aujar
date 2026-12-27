@@ -20,7 +20,7 @@ async function engine(language) {
         throw new Error('this phone or browser is too old to read words');
 
     if (language === 'latin') {
-        const [, ...models] = await Promise.all([init(), ...['find', 'quick', 'sure'].map(name => file(`${name}.onnx`))]);
+        const [, ...models] = await Promise.all([init(), ...['find', 'quick', 'sure', 'numerals'].map(name => file(`${name}.onnx`))]);
 
         return new Eyes(...models.map(model => new Uint8Array(model)));
     }
@@ -115,18 +115,20 @@ async function other(picture, latin) {
     return [];
 }
 
+const pictureOf = (dots, wide, high) => new ImageData(new Uint8ClampedArray(dots.buffer, dots.byteOffset, dots.length), wide, high);
+
 const ACTS = {
     // Only to be ready.
     async wake() {
         await ready('latin');
     },
-    // Where lines are, five numbers for each.
-    find: async (dots, wide, high) => (await ready('latin')).find(dots, wide, high),
+    // Where lines are, the same many numbers for each.
+    find: async (dots, wide, high) => ({lines: (await ready('latin')).find(dots, wide, high), each: Eyes.each()}),
     // The words of each of those lines.
     words: async (dots, wide, high, lines) => JSON.parse((await ready('latin')).words(dots, wide, high, lines)),
     // The words in Devanagari, when what was read has room for some.
-    other: (dots, wide, high, latin) => other(new ImageData(new Uint8ClampedArray(dots.buffer, dots.byteOffset, dots.length),
-        wide, high), latin),
+    other: (dots, wide, high, latin) => other(pictureOf(dots, wide, high), latin),
+    devanagari: (...page) => words('nep', pictureOf(...page)),
 };
 
 addEventListener('message', async ({data: [id, act, ...given]}) => {

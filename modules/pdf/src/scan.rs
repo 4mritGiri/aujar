@@ -6,6 +6,8 @@ pub type Point = (f32, f32);
 
 /// The photo is looked at this small: enough for edges, and quick on an old phone.
 const LOOK: usize = 256;
+/// The same for a photo, which is looked at more than once.
+const LOOKS: [usize; 3] = [272, 218, 182];
 /// Paper is at least this part of the photo.
 const LEAST: f32 = 0.12;
 /// What is black and white on a clean page, as parts of the paper's light.
@@ -64,16 +66,73 @@ pub fn corners(photo: &Picture) -> [Point; 4] {
         return [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
     }
 
-    seek(photo, None).map_or(
-        [(0.05, 0.05), (0.95, 0.05), (0.95, 0.95), (0.05, 0.95)],
-        |(four, _)| four,
-    )
+    // In one size the fold of a book can be lost, and the other page is taken along. What most of them see is right.
+    let small = averaged(photo);
+    let seen = small.as_ref().unwrap_or(photo);
+    let all: Vec<[Point; 4]> = LOOKS
+        .into_iter()
+        .filter_map(|look| seek(photo, seen, None, look).map(|(four, _)| four))
+        .collect();
+    let apart = |one: &[Point; 4], two: &[Point; 4]| -> f32 {
+        one.iter()
+            .zip(two)
+            .map(|(one, two)| (one.0 - two.0).hypot(one.1 - two.1))
+            .sum()
+    };
+    let to_others = |four: &[Point; 4]| {
+        let mut far: Vec<f32> = all.iter().map(|other| apart(four, other)).collect();
+
+        // The first is itself.
+        far.sort_unstable_by(f32::total_cmp);
+        far.get(1).copied().unwrap_or(0.0)
+    };
+
+    all.iter()
+        .min_by(|one, two| to_others(one).total_cmp(&to_others(two)))
+        .copied()
+        .unwrap_or([(0.05, 0.05), (0.95, 0.05), (0.95, 0.95), (0.05, 0.95)])
+}
+
+/// A large photo with about 1000 dots along the longer side, each the middle of all that it stands for: a few of them
+/// alone have too much grain to see a fold. `None` when it is small already.
+fn averaged(photo: &Picture) -> Option<Picture> {
+    let by = photo.wide.max(photo.high) / 1000;
+
+    if by < 2 {
+        return None;
+    }
+
+    let (wide, high) = (photo.wide / by, photo.high / by);
+    let mut dots = Vec::with_capacity(wide * high * 4);
+    let mut sums = vec![[0_u32; 3]; wide];
+
+    for rows in photo.dots.chunks_exact(photo.wide * 4 * by).take(high) {
+        sums.fill([0; 3]);
+
+        for row in rows.chunks_exact(photo.wide * 4) {
+            for (sum, block) in sums.iter_mut().zip(row.chunks_exact(by * 4)) {
+                for dot in block.as_chunks::<4>().0 {
+                    for (sum, value) in sum.iter_mut().zip(dot) {
+                        *sum += u32::from(*value);
+                    }
+                }
+            }
+        }
+
+        for sum in &sums {
+            dots.extend(sum.map(|sum| (sum / (by * by) as u32) as u8));
+            dots.push(255);
+        }
+    }
+
+    Picture::new(wide, high, dots)
 }
 
 /// It is no photo but a page of its own, as from a computer: white, and the same all around. The block of text on it
 /// is not the paper.
 fn is_page(photo: &Picture) -> bool {
     const WHITE_LEAST: u8 = 235;
+    const QUITE_WHITE: u8 = 250;
     const SAME: u8 = 3;
 
     let (wide, high) = (photo.wide, photo.high);
@@ -100,7 +159,24 @@ fn is_page(photo: &Picture) -> bool {
     // A line or two may go over the edge.
     let least = around[around.len() / 50];
 
-    least >= WHITE_LEAST && around[around.len() - 1] - least <= SAME
+    if least >= WHITE_LEAST && around[around.len() - 1] - least <= SAME {
+        return true;
+    }
+
+    // One that was scanned before has quite white paper, also where something of the table is left at an edge.
+    let step = (wide.max(high) / 200).max(1);
+    let (mut white, mut all) = (0, 0);
+
+    for y in (0..high).step_by(step) {
+        for x in (0..wide).step_by(step) {
+            white += usize::from(dot(x, y) >= QUITE_WHITE);
+            all += 1;
+        }
+    }
+
+    let beside = around.iter().filter(|dot| **dot >= WHITE_LEAST).count();
+
+    2 * white > all && beside * 4 > around.len() * 3
 }
 
 /// The corners on a photo, when the camera saw them at `hint` just before. The phone may have moved since,
@@ -134,7 +210,7 @@ pub fn find(photo: &Picture) -> Option<[Point; 4]> {
 
 /// The same, when it was there a moment `before`: it is still that paper as long as its edges are seen.
 pub fn find_again(photo: &Picture, before: Option<[Point; 4]>) -> Option<[Point; 4]> {
-    let (four, is_seen) = seek(photo, before)?;
+    let (four, is_seen) = seek(photo, photo, before, LOOK)?;
     let is_whole = {
         let at = |near: &dyn Fn(&Point) -> bool| four.iter().filter(|point| near(point)).count();
         let cut = [
@@ -150,10 +226,15 @@ pub fn find_again(photo: &Picture, before: Option<[Point; 4]>) -> Option<[Point;
     (is_seen && is_whole).then_some(four)
 }
 
-/// The corners, and whether there is an edge at all sides.
-fn seek(photo: &Picture, before: Option<[Point; 4]>) -> Option<([Point; 4], bool)> {
-    let step = photo.wide.max(photo.high).div_ceil(LOOK).max(1);
-    let (wide, high) = (photo.wide / step, photo.high / step);
+/// The corners, and whether there is an edge at all sides. `seen` is the same picture, or a smaller one of it.
+fn seek(
+    photo: &Picture,
+    seen: &Picture,
+    before: Option<[Point; 4]>,
+    look: usize,
+) -> Option<([Point; 4], bool)> {
+    let step = seen.wide.max(seen.high).div_ceil(look).max(1);
+    let (wide, high) = (seen.wide / step, seen.high / step);
 
     if wide < 16 || high < 16 {
         return None;
@@ -194,7 +275,7 @@ fn seek(photo: &Picture, before: Option<[Point; 4]>) -> Option<([Point; 4], bool
             break;
         }
 
-        let gray = blur(&shrink(photo, step, wide, high, weakest), wide, high);
+        let gray = blur(&shrink(seen, step, wide, high, weakest), wide, high);
         let middle = i32::from(parting(&gray));
 
         for by in [-24, -12, 0, 12, 24, 40] {
@@ -223,7 +304,7 @@ fn seek(photo: &Picture, before: Option<[Point; 4]>) -> Option<([Point; 4], bool
     }
 
     let (_, mut four, weakest) = best?;
-    let gray = blur(&shrink(photo, step, wide, high, weakest), wide, high);
+    let gray = blur(&shrink(seen, step, wide, high, weakest), wide, high);
 
     // One shadow, or one from each side.
     for _ in 0..2 {
@@ -514,6 +595,7 @@ fn past_shadow(gray: &[u8], wide: usize, high: usize, four: &[Point; 4]) -> Opti
 struct Lines {
     wide: usize,
     high: usize,
+    gray: Vec<u8>,
     /// At the top, right, bottom and left: whether a dot is beside such an edge.
     /// Then the same for faint ones at the right and left.
     near: [Vec<bool>; 6],
@@ -681,6 +763,7 @@ impl Lines {
         Self {
             wide,
             high,
+            gray: gray.to_vec(),
             near,
             longest,
         }
@@ -800,12 +883,51 @@ impl Lines {
         let out = ((to.1 - from.1) / long, (from.0 - to.0) / long);
         let by = |at: Point, far: f32| (at.0 + out.0 * far, at.1 + out.1 * far);
 
-        [2.0, 4.0, 6.0].iter().any(|one| {
+        let is_edge = [2.0, 4.0, 6.0].iter().any(|one| {
             [-4.0, -2.0, 0.0, 2.0, 4.0].iter().any(|two| {
                 self.along((side + 2) % 4, by(from, *one), by(to, one + two))
                     .is_some_and(|seen| seen > LEAST_SEEN)
             })
-        })
+        });
+
+        is_edge || side % 2 == 1 && self.is_level(from, to, out)
+    }
+
+    /// Whether it is as bright some way beyond a side as inside it. A flat book has a pale fold, and the other page
+    /// is as white as this one.
+    fn is_level(&self, from: Point, to: Point, out: Point) -> bool {
+        const PLACES: usize = 24;
+        const SAME: f32 = 0.08;
+
+        // The brightest there, so not the writing.
+        let light = |on: Point, way: f32| {
+            (6..14)
+                .filter_map(|far| {
+                    let far = far as f32 * way;
+                    let (x, y) = (on.0 + out.0 * far, on.1 + out.1 * far);
+
+                    (x >= 0.0 && y >= 0.0 && x < self.wide as f32 && y < self.high as f32)
+                        .then(|| self.gray[y as usize * self.wide + x as usize])
+                })
+                .max()
+                .map(f32::from)
+        };
+        let (mut same, mut all) = (0, 0);
+
+        for place in 0..PLACES {
+            let part = (place as f32 + 0.5) / PLACES as f32;
+            let on = (
+                from.0 + (to.0 - from.0) * part,
+                from.1 + (to.1 - from.1) * part,
+            );
+
+            if let (Some(inside), Some(outside)) = (light(on, -1.0), light(on, 1.0)) {
+                all += 1;
+                same += usize::from((outside / inside.max(1.0) - 1.0).abs() < SAME);
+            }
+        }
+
+        all * 2 > PLACES && same * 4 > all * 3
     }
 
     /// Whether something is seen at each side that is not where the photo ends. White paper on a white
@@ -1790,6 +1912,7 @@ pub fn clean(page: &mut Picture, look: Look) {
 
     trim(page);
     crate::ruled::lift_fold(page);
+    crate::ruled::straighten(page);
 
     if look != Look::Clean {
         for dot in page.dots.as_chunks_mut::<4>().0 {
@@ -2576,12 +2699,20 @@ mod tests {
             }
         }
 
+        let whole = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+        let page = Picture::new(wide, high, dots.clone()).unwrap();
+
+        assert_eq!(corners(&page), whole);
+
+        // One that was scanned before, with some of the table left in two of its corners.
+        for y in 0..12 {
+            dots[y * wide * 4..][..80 * 4].fill(90);
+            dots[((high - 1 - y) * wide + 220) * 4..][..60 * 4].fill(60);
+        }
+
         let page = Picture::new(wide, high, dots).unwrap();
 
-        assert_eq!(
-            corners(&page),
-            [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
-        );
+        assert_eq!(corners(&page), whole);
     }
 
     #[test]
