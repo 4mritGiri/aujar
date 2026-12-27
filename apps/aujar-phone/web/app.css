@@ -340,7 +340,7 @@ main .day { margin: 22px 6px 8px; font-size: 13.5px; font-weight: 650; color: va
 .known { flex-wrap: wrap; margin: 0 0 6px; } .known p { flex-basis: 100%; margin: 4px 2px; } .known .plain { display: inline; padding: 0; width: auto; }
 
 /* Files and scans */
-dialog.paper { position: fixed; inset: 0; touch-action: auto; padding: 0; background: var(--back); gap: 0; overflow: hidden; }
+dialog.paper { position: fixed; inset: 0; border: 0; touch-action: auto; padding: 0; background: var(--back); gap: 0; overflow: hidden; }
 dialog.paper[open] { gap: 0; }
 dialog.paper > .top { position: static; margin: 0; flex: none; padding: max(10px, env(safe-area-inset-top)) 10px 8px; }
 .paper .title { font-size: 18px; margin: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -420,9 +420,10 @@ dialog.cut { background: #000; color: #fff; } dialog.cut .stage { background: no
 
 /* The camera */
 dialog.camera { background: #000; color: #fff; touch-action: none; overscroll-behavior: none; }
-.camera > :is(.top, .chips, .shots) { position: relative; z-index: 1; }
-.camera.over::after { content: ''; position: absolute; inset: auto 0 0; height: 300px; background: linear-gradient(transparent, #000a 45%, #000c); pointer-events: none; }
-.over .hint, .over .zooms, .over .seen { z-index: 1; }
+dialog.paper.camera > :is(.top, .chips, .shots) { position: relative; z-index: 1; }
+.camera.on-picture::after { content: ''; position: absolute; inset: auto 0 0; height: 300px; background: linear-gradient(transparent, #000a 45%, #000c); pointer-events: none; }
+.on-picture .hint, .on-picture .zooms, .on-picture .seen { z-index: 1; }
+.camera.on-picture .round:not(.on), .camera.on-picture .top .chip:not(.on), .camera.on-picture > .chips .chip.on { background: #0000008c; }
 dialog.camera > .top { gap: 10px; background: none; backdrop-filter: none; padding: max(12px, env(safe-area-inset-top)) 14px 10px; }
 .camera .round { width: 40px; height: 40px; border-radius: 50%; color: #fff; background: #ffffff24; } .camera .round svg { width: 20px; height: 20px; stroke-width: 1.7; }
 .camera .round.on { background: #ffd60a; color: #000; }
@@ -452,7 +453,7 @@ dialog.camera > .top { gap: 10px; background: none; backdrop-filter: none; paddi
 .zooms::before { content: ''; position: absolute; bottom: calc(100% + 6px); left: 50%; width: 220px; height: 16px; transform: translateX(-50%); opacity: 0; transition: opacity .15s; pointer-events: none;
     background: linear-gradient(#ffd60a, #ffd60a) center / 2px 100% no-repeat, repeating-linear-gradient(90deg, #fffc 0 1.5px, transparent 1.5px 14px) calc(50% - var(--turned, 0) * 70px) 100% / 1400px 9px no-repeat;
     mask: linear-gradient(90deg, transparent, #000 25% 75%, transparent); }
-.turning .zooms::before { opacity: 1; } .turning .hint, .turning .seen { visibility: hidden; } .zooms { touch-action: none; }
+.wheeling .zooms::before { opacity: 1; } .wheeling .hint, .wheeling .seen { visibility: hidden; } .zooms { touch-action: none; }
 .zooms button[aria-pressed=true] { width: 38px; height: 38px; color: #ffd60a; font-size: 13px; }
 .lens::after { content: ''; position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
 .flash .lens::after { animation: flash .25s; } @keyframes flash { from { opacity: .9; } }

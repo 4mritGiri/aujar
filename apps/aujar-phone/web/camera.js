@@ -30,6 +30,8 @@ const GONE = 120;
 const HELP = 1200;
 // So long it waits for a page that runs out of the picture. Then it is meant that way.
 const CUT = 2500;
+// The finder loses such a page now and then. So long it may be gone without the time starting again.
+const CUT_GONE = 1200;
 // So large at most the picture of what is seen is drawn anew without its shadows.
 const DRAWN = 1280;
 // As near as the zoom of the page goes, where the camera has none.
@@ -491,7 +493,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         const top = height <= free.height ? (free.height - height) / 2 : Math.max(all.top - free.top, Math.min(0, under - height));
 
         Object.assign(lens.style, {width: `${width}px`, height: `${height}px`, top: `${top}px`, left: `${(all.width - width) / 2}px`});
-        box.classList.toggle('over', height > free.height + 1);
+        box.classList.toggle('on-picture', height > free.height + 1);
 
         const now = Math.min(wide, high) / Math.max(wide, high);
         const near = Object.keys(SHAPES).reduce((best, one) =>
@@ -548,7 +550,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         if (!turned) {
             turned = true;
             zooms.setPointerCapture(event.pointerId);
-            finder.classList.add('turning');
+            finder.classList.add('wheeling');
         }
 
         zoomTo(wheel.from * 2 ** ((wheel.x - event.clientX) / 70));
@@ -557,7 +559,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
     for (const end of ['pointerup', 'pointercancel']) {
         zooms.addEventListener(end, () => {
             wheel = null;
-            finder.classList.remove('turning');
+            finder.classList.remove('wheeling');
         });
     }
 
@@ -696,6 +698,9 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         return sharpness(video, wide, high, four, 1, left, top);
     }
 
+    // `from` is when the page was first seen to run out of the picture, `at` when it was last.
+    let cutting = null;
+
     function judge(bright, four) {
         const now = performance.now();
 
@@ -714,7 +719,15 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         const ready = paper && !small && fresh && bright >= DARK;
         const held = still.look(now, fresh && sure ? paper : null);
         const cut = ready && isCut(paper);
-        const share = app.prefs.autoShot && ready ? Math.min(held, cut && still.since(now) < CUT ? 0.9 : 1) : 0;
+
+        if (!fresh || cutting && now - cutting.at > CUT_GONE)
+            cutting = null;
+
+        if (cut)
+            cutting = {from: cutting?.from ?? now, at: now};
+
+        const waits = cut && now - cutting.from < CUT;
+        const share = app.prefs.autoShot && ready ? Math.min(held, waits ? 0.9 : 1) : 0;
         const sharp = share > 0.35 ? sharpSeen(paper) : null;
         const isSharp = share > 0.35 && still.isSharp(now, sharp);
 
