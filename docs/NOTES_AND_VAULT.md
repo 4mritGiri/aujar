@@ -521,7 +521,7 @@ An iPhone, and the web page on any phone, cannot do this: browsers let no page t
 phone over it:
 
 - **Zoom**: two fingers, the buttons *1*, *2* and *5*, or a finger that slides over them like on a wheel.
-- **Shape**: *4:3* beside *Auto* changes the picture to 16:9 and 1:1. The photo is cut to what is seen, and it is kept
+- **Shape**: *4:3* beside *Auto* changes the picture to 16:9, 1:1 and the whole screen (*Full*). The photo is cut to what is seen, and it is kept
   for the next time.
 - **Paper**: when the paper is held still, the photo is taken by itself, a little later when the page does not fit the picture;
   *Auto* turns that off, and the round button takes one

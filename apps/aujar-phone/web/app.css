@@ -420,13 +420,16 @@ dialog.cut { background: #000; color: #fff; } dialog.cut .stage { background: no
 
 /* The camera */
 dialog.camera { background: #000; color: #fff; touch-action: none; overscroll-behavior: none; }
+.camera > :is(.top, .chips, .shots) { position: relative; z-index: 1; }
+.camera.over::after { content: ''; position: absolute; inset: auto 0 0; height: 300px; background: linear-gradient(transparent, #000a 45%, #000c); pointer-events: none; }
+.over .hint, .over .zooms, .over .seen { z-index: 1; }
 dialog.camera > .top { gap: 10px; background: none; backdrop-filter: none; padding: max(12px, env(safe-area-inset-top)) 14px 10px; }
 .camera .round { width: 40px; height: 40px; border-radius: 50%; color: #fff; background: #ffffff24; } .camera .round svg { width: 20px; height: 20px; stroke-width: 1.7; }
 .camera .round.on { background: #ffd60a; color: #000; }
 .camera .top .chip { height: 40px; display: grid; place-items: center; padding: 0 16px; border: 0; border-radius: 20px; background: #ffffff24; color: #fff; font-weight: 500; }
 .camera .top .chip.on { background: #ffd60a; color: #000; font-weight: 600; }
-.finder { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; container-type: size; overflow: hidden; touch-action: none; }
-.lens { --shape: .75; position: relative; width: min(100cqw, 100cqh * var(--shape)); aspect-ratio: var(--shape); border-radius: 18px; overflow: hidden; }
+.finder { position: relative; flex: 1; min-height: 0; display: grid; touch-action: none; }
+.lens { position: absolute; overflow: hidden; }
 .lens video { display: block; width: 100%; height: 100%; object-fit: cover; }
 .sun { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .2s; }
 .lens.on.shaded .sun { opacity: 1; }
@@ -451,8 +454,8 @@ dialog.camera > .top { gap: 10px; background: none; backdrop-filter: none; paddi
     mask: linear-gradient(90deg, transparent, #000 25% 75%, transparent); }
 .turning .zooms::before { opacity: 1; } .turning .hint, .turning .seen { visibility: hidden; } .zooms { touch-action: none; }
 .zooms button[aria-pressed=true] { width: 38px; height: 38px; color: #ffd60a; font-size: 13px; }
-.finder::after { content: ''; position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
-.finder.flash::after { animation: flash .25s; } @keyframes flash { from { opacity: .9; } }
+.lens::after { content: ''; position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
+.flash .lens::after { animation: flash .25s; } @keyframes flash { from { opacity: .9; } }
 .flying { position: fixed; z-index: 3; transform-origin: 0 0; pointer-events: none; }
 .paper.camera > .chips { flex: none; margin: 0; padding: 14px 16px 2px; justify-content: safe center; gap: 4px; } .camera > .chips:empty { display: none; }
 .camera > .chips .chip { border: 0; background: none; color: #ffffffb3; padding: 5px 13px; font-size: 14px; font-weight: 500; } .camera > .chips .chip.on { background: #ffffff24; color: #ffd60a; font-weight: 600; }

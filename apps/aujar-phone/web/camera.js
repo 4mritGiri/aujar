@@ -34,8 +34,9 @@ const CUT = 2500;
 const DRAWN = 1280;
 // As near as the zoom of the page goes, where the camera has none.
 const NEAREST = 5;
-// The shapes the picture can have: the short side against the long one.
+// The shapes the picture can have: the short side against the long one. `Full` is that of the screen.
 const SHAPES = {'4:3': 3 / 4, '16:9': 9 / 16, '1:1': 1};
+const FULL = 'Full';
 const ALL = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
 const CAMERA = {ideal: 1920};
@@ -259,7 +260,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         drawAuto();
     });
     const shapes = chip('', () => {
-        const all = Object.keys(SHAPES);
+        const all = offered();
 
         setPrefs({shape: all[(all.indexOf(drawShape()) + 1) % all.length]});
         drawShape();
@@ -467,7 +468,8 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
     function part(wide, high) {
         const by = zoom?.isOurs ? zoom.now : 1;
         const short = SHAPES[app.prefs.shape];
-        const shape = !short ? wide / high : wide > high ? 1 / short : short;
+        const isFull = app.prefs.shape && !offered().includes(app.prefs.shape) || app.prefs.shape === FULL;
+        const shape = isFull ? box.clientWidth / box.clientHeight : !short ? wide / high : wide > high ? 1 / short : short;
         const [across, down] = [Math.min(wide, high * shape) / by, Math.min(high, wide / shape) / by];
 
         return [(wide - across) / 2, (high - down) / 2, across, down];
@@ -475,15 +477,32 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
 
     const seenPart = () => part(video.videoWidth || 3, video.videoHeight || 4);
 
+    // On an upright screen only those that go from side to side.
+    const offered = () => [...Object.keys(SHAPES).filter(name => box.clientWidth > box.clientHeight
+        || box.clientHeight * SHAPES[name] >= box.clientWidth - 1), FULL];
+
+    // The picture is as wide as the screen. Where it is too high for the place between the buttons, they lie on it.
     function drawShape() {
         const [,, wide, high] = seenPart();
-        const now = Math.min(wide, high) / Math.max(wide, high);
-        const name = Object.keys(SHAPES).reduce((best, one) =>
-            Math.abs(SHAPES[one] - now) < Math.abs(SHAPES[best] - now) ? one : best);
+        const [all, free] = [box, finder].map(part => part.getBoundingClientRect());
+        const width = Math.min(all.width, all.height * wide / high);
+        const height = width * high / wide;
+        const under = all.bottom - free.top;
+        const top = height <= free.height ? (free.height - height) / 2 : Math.max(all.top - free.top, Math.min(0, under - height));
 
-        lens.style.setProperty('--shape', wide / high);
-        shapes.textContent = name;
-        shapes.setAttribute('aria-label', `Shape of the picture: ${name}`);
+        Object.assign(lens.style, {width: `${width}px`, height: `${height}px`, top: `${top}px`, left: `${(all.width - width) / 2}px`});
+        box.classList.toggle('over', height > free.height + 1);
+
+        const now = Math.min(wide, high) / Math.max(wide, high);
+        const near = Object.keys(SHAPES).reduce((best, one) =>
+            Math.abs(SHAPES[one] - now) < Math.abs(SHAPES[best] - now) ? one : best);
+        const name = !app.prefs.shape ? near : offered().includes(app.prefs.shape) ? app.prefs.shape : FULL;
+
+        if (shapes.textContent !== name) {
+            shapes.textContent = name;
+            shapes.setAttribute('aria-label', `Shape of the picture: ${name}`);
+        }
+
         return name;
     }
 
@@ -963,6 +982,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         }
     }
 
+    new ResizeObserver(drawShape).observe(finder);
     document.addEventListener('visibilitychange', away);
     drawAuto();
     drawShape();

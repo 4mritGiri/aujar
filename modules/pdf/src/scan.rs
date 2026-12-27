@@ -129,6 +129,12 @@ fn seek(photo: &Picture, before: Option<[Point; 4]>) -> Option<([Point; 4], bool
             && worth > known
         {
             let worth = worth * (SOFT + (1.0 - SOFT) * sharpness(gray, wide, high, &four));
+            // Rather writing on paper than paper. But dark paper can lie on a white table.
+            let worth = if is_brighter_outside(gray, wide, high, &four) {
+                worth / 2.0
+            } else {
+                worth
+            };
 
             if worth > known {
                 *best = Some((worth, four, weakest));
@@ -486,6 +492,8 @@ impl Lines {
     /// So many lines of each side are tried.
     const TRIED: usize = 9;
     const TURNS: usize = 128;
+    /// What a side counts that is cut off by the photo.
+    const CUT_OFF: f32 = 0.8;
     /// Of the shapes they make, so many are looked at closely.
     const GOOD: usize = 16;
     /// Another way to see the paper has to be so much better.
@@ -790,14 +798,35 @@ impl Lines {
         })
     }
 
+    /// Whether the photo ends at this side.
+    fn is_end(&self, from: Point, to: Point) -> bool {
+        const NEAR: f32 = 3.0;
+
+        let (wide, high) = (self.wide as f32 - NEAR, self.high as f32 - NEAR);
+
+        from.0.max(to.0) < NEAR
+            || from.1.max(to.1) < NEAR
+            || from.0.min(to.0) > wide
+            || from.1.min(to.1) > high
+    }
+
     /// How much these four look like the sides of paper, up to 1.
     fn worth(&self, four: &[Point; 4], kinds: [usize; 4], least: f32) -> f32 {
+        self.worth_of(four, kinds, least, 0.0)
+    }
+
+    /// The same, with so much for a side where the photo ends.
+    fn worth_of(&self, four: &[Point; 4], kinds: [usize; 4], least: f32, end: f32) -> f32 {
         let mut worth = (area(four) / (self.wide * self.high) as f32).sqrt();
 
         for side in 0..4 {
-            let seen = self
-                .along(kinds[side], four[side], four[(side + 1) % 4])
-                .unwrap_or(0.0);
+            let (from, to) = (four[side], four[(side + 1) % 4]);
+            let seen = self.along(kinds[side], from, to).unwrap_or(0.0);
+            let seen = if self.is_end(from, to) {
+                seen.max(end)
+            } else {
+                seen
+            };
 
             if seen < least {
                 return 0.0;
@@ -873,9 +902,15 @@ impl Lines {
             is_in.then_some(at)
         };
         let least = LEAST * (self.wide * self.high) as f32;
+        // A side that is cut off by the photo cannot be seen: that says nothing against it.
         let known = self
-            .worth(&self.moved(than, SIDES), SIDES, Self::LEAST_SEEN)
-            .max(self.worth(than, SIDES, Self::LEAST_SEEN));
+            .worth_of(
+                &self.moved(than, SIDES),
+                SIDES,
+                Self::LEAST_SEEN,
+                Self::CUT_OFF,
+            )
+            .max(self.worth_of(than, SIDES, Self::LEAST_SEEN, Self::CUT_OFF));
         // The best ones as they are, before each is moved to where its edges are.
         let mut good: Vec<(f32, [Point; 4], [usize; 4])> = Vec::with_capacity(Self::GOOD + 1);
 
@@ -949,6 +984,46 @@ fn crossing(one: &(Point, f32), two: &(Point, f32)) -> Option<Point> {
             (two.1 * one.0.0 - one.1 * two.0.0) / across,
         )
     })
+}
+
+/// Whether it is brighter around the shape than in it, at every side that can be seen.
+fn is_brighter_outside(gray: &[u8], wide: usize, high: usize, four: &[Point; 4]) -> bool {
+    const PLACES: usize = 24;
+
+    let more = |side: usize| {
+        let (from, to) = (four[side], four[(side + 1) % 4]);
+        let long = (to.0 - from.0).hypot(to.1 - from.1).max(1.0);
+        let out = ((to.1 - from.1) / long, (from.0 - to.0) / long);
+        let (mut inside, mut outside, mut many) = (0.0, 0.0, 0);
+
+        for place in 1..PLACES {
+            let part = place as f32 / PLACES as f32;
+            let on = (
+                from.0 + (to.0 - from.0) * part,
+                from.1 + (to.1 - from.1) * part,
+            );
+            let light = |by: f32| {
+                let (x, y) = (on.0 + out.0 * by, on.1 + out.1 * by);
+
+                (x >= 0.0 && y >= 0.0 && x < wide as f32 && y < high as f32)
+                    .then(|| f32::from(gray[y as usize * wide + x as usize]))
+            };
+
+            for by in [3.0, 5.0] {
+                if let (Some(one), Some(two)) = (light(-by), light(by)) {
+                    inside += one;
+                    outside += two;
+                    many += 1;
+                }
+            }
+        }
+
+        (many > PLACES / 2).then(|| outside / f32::max(inside, 1.0))
+    };
+
+    let all: Vec<f32> = (0..4).filter_map(more).collect();
+
+    all.len() >= 3 && all.iter().all(|more| *more > 1.01) && all.iter().product::<f32>() > 1.2
 }
 
 /// How much of the sides is as sharp as the edge of paper. That of a shadow is soft.
@@ -2235,6 +2310,33 @@ mod tests {
                 "{found:?}"
             );
         }
+    }
+
+    #[test]
+    fn it_is_brighter_around_writing_and_darker_around_paper() {
+        // -- Setup & Fixtures
+        // A page on a dark table, with lines of writing in a neat block.
+        const SIZE: usize = 200;
+
+        let page = [(30.0, 20.0), (170.0, 20.0), (170.0, 180.0), (30.0, 180.0)];
+        let block = [(60.0, 40.0), (130.0, 40.0), (130.0, 160.0), (60.0, 160.0)];
+        let gray: Vec<u8> = (0..SIZE * SIZE)
+            .map(|at| {
+                let (x, y) = (at % SIZE, at / SIZE);
+
+                if !is_in(&page, (x as f32, y as f32)) {
+                    70
+                } else if is_in(&block, (x as f32, y as f32)) && y % 6 < 3 && x % 5 < 3 {
+                    40
+                } else {
+                    245
+                }
+            })
+            .collect();
+
+        // -- Check
+        assert!(is_brighter_outside(&gray, SIZE, SIZE, &block));
+        assert!(!is_brighter_outside(&gray, SIZE, SIZE, &page));
     }
 
     /// A fold with no gap: the other page is only a little darker, and bends up.
