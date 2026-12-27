@@ -2,6 +2,7 @@
 // loaded with the first of them.
 
 import init, {Book, Making, Photo, look, put_together, read_code, shade} from './pdf.js';
+import {onPart} from './steady.js';
 
 const books = new Map();
 const photos = new Map();
@@ -12,6 +13,8 @@ const dots = made => {
 
     return {wide, high, dots: made.take()};
 };
+
+const pairs = flat => [0, 2, 4, 6].map(at => [flat[at], flat[at + 1]]);
 
 const forget = (all, key) => {
     all.get(key)?.free();
@@ -30,15 +33,19 @@ const ACTS = {
     close: key => forget(books, key),
     // What the camera sees: how light it is, then the corners of paper when it is in sight.
     // Then what makes the paper white: how much of it is in a shadow, and the dots of a picture. `before` is
-    // where it was the last time.
-    look(dots, wide, high, before) {
-        const [bright, ...corners] = look(dots, wide, high, before);
+    // where it was the last time. `all` is more of the picture, of which this is only the `part`: then the paper is
+    // looked for there, `before` is there too, and where it is there comes last.
+    look(dots, wide, high, before, all, part) {
+        const [bright, ...found] = all ? look(...all, before) : look(dots, wide, high, before);
+        const corners = all && found.length ? onPart(pairs(found), part)?.flat() ?? [] : found;
         const white = corners.length ? shade(dots, wide, high, corners) : [];
 
-        return [bright, corners, white.length ? [white[0], new Uint8ClampedArray(white.buffer.slice(1))] : []];
+        return [bright, corners, white.length ? [white[0], new Uint8ClampedArray(white.buffer.slice(1))] : [],
+            all && corners.length ? found : null];
     },
-    code(dots, wide, high) {
-        const code = read_code(dots, wide, high);
+    // `too`: also a white one on black.
+    code(dots, wide, high, too) {
+        const code = read_code(dots, wide, high, too);
         const got = code && {words: code.words, corners: code.corners};
 
         code?.free();

@@ -29,12 +29,20 @@ const SOFT: f32 = 0.35;
 /// How bright paper is while it is cleaned, before the last step makes it white.
 const PAPER: f32 = 235.0;
 /// So much darker than the paper writing becomes, and at most so many times darker than it was.
-const DEEP: f32 = 130.0;
+const DEEP: f32 = 165.0;
 const DEEPER: f32 = 5.0;
 /// Writing is at least so dark, and so many times darker than the grain of the paper.
 const WRITTEN: f32 = 12.0;
 const GRAIN: f32 = 4.0;
 const BROAD: f32 = 2.2;
+/// A thin line, like a minus, is paler in a photo than a letter. So many times what it is darker than around
+/// it is added. It is a line when it is that much darker than around it, and not sure to be one below twice that.
+const THIN: f32 = 1.6;
+const THIN_LEAST: f32 = 6.0;
+/// Where paper is darker than that in the photo, the noise counts too.
+const LIGHT: f32 = 150.0;
+/// Of a part of the page and those around it, so many show a picture where there is one.
+const PICTURE: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
@@ -812,11 +820,19 @@ impl Lines {
 
     /// How much these four look like the sides of paper, up to 1.
     fn worth(&self, four: &[Point; 4], kinds: [usize; 4], least: f32) -> f32 {
-        self.worth_of(four, kinds, least, 0.0)
+        self.worth_of(four, kinds, least, 0.0, 0.0)
     }
 
-    /// The same, with so much for a side where the photo ends.
-    fn worth_of(&self, four: &[Point; 4], kinds: [usize; 4], least: f32, end: f32) -> f32 {
+    /// The same, with so much for a side where the photo ends. 0 when it is not more than `known`: a live
+    /// camera has no time for what is worse anyway.
+    fn worth_of(
+        &self,
+        four: &[Point; 4],
+        kinds: [usize; 4],
+        least: f32,
+        end: f32,
+        known: f32,
+    ) -> f32 {
         let mut worth = (area(four) / (self.wide * self.high) as f32).sqrt();
 
         for side in 0..4 {
@@ -834,6 +850,11 @@ impl Lines {
 
             // Sides that are seen all of the way say more than how large it is.
             worth *= seen.powi(4) * if kinds[side] > 3 { Self::FAINTER } else { 1.0 };
+
+            // From here on it only becomes less.
+            if worth <= known {
+                return 0.0;
+            }
         }
 
         for side in 0..4 {
@@ -844,6 +865,10 @@ impl Lines {
             }
 
             worth *= 1.0 - runs;
+
+            if worth <= known {
+                return 0.0;
+            }
         }
 
         worth
@@ -909,8 +934,9 @@ impl Lines {
                 SIDES,
                 Self::LEAST_SEEN,
                 Self::CUT_OFF,
+                0.0,
             )
-            .max(self.worth_of(than, SIDES, Self::LEAST_SEEN, Self::CUT_OFF));
+            .max(self.worth_of(than, SIDES, Self::LEAST_SEEN, Self::CUT_OFF, 0.0));
         // The best ones as they are, before each is moved to where its edges are.
         let mut good: Vec<(f32, [Point; 4], [usize; 4])> = Vec::with_capacity(Self::GOOD + 1);
 
@@ -935,6 +961,14 @@ impl Lines {
                         continue;
                     };
 
+                    // Without an edge between them no fourth side helps.
+                    if self
+                        .along(0, one, two)
+                        .is_none_or(|seen| seen < Self::LEAST_SEEN * 0.6)
+                    {
+                        continue;
+                    }
+
                     for bottom in &self.longest[2] {
                         let (Some(three), Some(four)) = (meet(right, bottom), meet(bottom, left))
                         else {
@@ -947,11 +981,14 @@ impl Lines {
                         }
 
                         let kinds = [0, right_kind, 2, left_kind];
-                        let worth = self.worth(&four, kinds, Self::LEAST_SEEN * 0.6);
+                        let known = if good.len() < Self::GOOD {
+                            0.0
+                        } else {
+                            good[good.len() - 1].0
+                        };
+                        let worth = self.worth_of(&four, kinds, Self::LEAST_SEEN * 0.6, 0.0, known);
 
-                        if worth > 0.0
-                            && (good.len() < Self::GOOD || worth > good[good.len() - 1].0)
-                        {
+                        if worth > known {
                             let at = good.partition_point(|known| known.0 >= worth);
 
                             good.insert(at, (worth, four, kinds));
@@ -1705,13 +1742,16 @@ pub fn clean(page: &mut Picture, look: Look) {
         );
     }
 
-    deepen(page, cell);
+    even(page);
+    deepen(page, cell, &light);
 
     for dot in page.dots.as_chunks_mut::<4>().0 {
         for value in &mut dot[..3] {
             *value = (f32::from(*value) * (255.0 / PAPER / (WHITE - BLACK)) - LESS) as u8;
         }
     }
+
+    trim(page);
 
     if look != Look::Clean {
         for dot in page.dots.as_chunks_mut::<4>().0 {
@@ -1722,6 +1762,190 @@ pub fn clean(page: &mut Picture, look: Look) {
             }
 
             dot[..3].fill((gray * 255.0) as u8);
+        }
+    }
+}
+
+/// So many dots at the longer side are enough to see what is light and what is not.
+const COARSE: usize = 500;
+
+/// The page small, and how many of its dots became one.
+fn coarse(page: &Picture) -> Option<(Picture, usize)> {
+    let step = page.wide.max(page.high).div_ceil(COARSE).max(1);
+    let (wide, high) = (page.wide / step, page.high / step);
+
+    if wide < 32 || high < 32 {
+        return None;
+    }
+
+    let mut dots = vec![255; wide * high * 4];
+
+    for (at, dot) in dots.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (left, top) = (at % wide * step, at / wide * step);
+
+        for (color, value) in dot[..3].iter_mut().enumerate() {
+            let sum: usize = (top..top + step)
+                .flat_map(|y| (left..left + step).map(move |x| (y, x)))
+                .map(|(y, x)| usize::from(page.dots[(y * page.wide + x) * 4 + color]))
+                .sum();
+
+            *value = (sum / (step * step)) as u8;
+        }
+    }
+
+    Some((Picture::new(wide, high, dots)?, step))
+}
+
+/// What is left of a shadow is a soft gray, most of all where a book bends to its fold. It becomes white. A
+/// picture is darker or has a color, and stays.
+fn even(page: &mut Picture) {
+    /// Writing is thinner than twice that, as a part of the longer side.
+    const THIN: usize = 80;
+    /// So near to a side it is the fold or the shade of the edge, and not a picture.
+    const BESIDE: f32 = 0.12;
+
+    let Some((small, step)) = coarse(page) else {
+        return;
+    };
+    let (wide, high) = (small.wide, small.high);
+    let thin = (wide.max(high) / THIN).max(2);
+    let light = near_by(&small.dots, (wide, high), thin, u8::max);
+    let light = near_by(&light, (wide, high), thin, u8::min);
+    let by: Vec<[f32; 3]> = light
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+        .map(|(at, dot)| {
+            let bright = luma(dot) as f32 / PAPER;
+            let most = f32::from(dot[0].max(dot[1]).max(dot[2]));
+            let least = f32::from(dot[0].min(dot[1]).min(dot[2]));
+            let color = (most - least) / most.max(1.0);
+            let across = (at % wide) as f32 / wide as f32;
+            let beside = 1.0 - (across.min(1.0 - across) / BESIDE).min(1.0);
+            let dark = 0.8 - 0.25 * beside;
+            let sure = ((bright - dark) / 0.1).clamp(0.0, 1.0)
+                * ((0.2 + 0.4 * beside - color) / 0.1).clamp(0.0, 1.0);
+
+            std::array::from_fn(|which| {
+                let more = PAPER / f32::from(dot[which]).max(1.0);
+
+                1.0 + (more.max(1.0) - 1.0) * sure
+            })
+        })
+        .collect();
+
+    for (y, row) in page.dots.chunks_exact_mut(page.wide * 4).enumerate() {
+        let (top, under, part_y) = place(y, step, high);
+
+        for (x, dot) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (left, right, part_x) = place(x, step, wide);
+
+            for (color, value) in dot[..3].iter_mut().enumerate() {
+                let along = |row: usize| {
+                    let (from, to) = (by[row * wide + left][color], by[row * wide + right][color]);
+
+                    from + (to - from) * part_x
+                };
+
+                *value = (f32::from(*value) * (along(top) * (1.0 - part_y) + along(under) * part_y))
+                    as u8;
+            }
+        }
+    }
+}
+
+/// Paper has round corners and is never quite straight: what is dark at the very edge of the page, and only
+/// there, is the table under it, and becomes white. Words that touch the edge stay.
+fn trim(page: &mut Picture) {
+    /// So far it goes in at most, as a part of the longer side.
+    const DEEP_IN: f32 = 0.06;
+    const DARK: usize = 215;
+
+    let Some((small, step)) = coarse(page) else {
+        return;
+    };
+    let (wide, high) = (small.wide, small.high);
+    let far = (wide.max(high) as f32 * DEEP_IN) as usize;
+    let is_dark: Vec<bool> = small
+        .dots
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|dot| (luma(dot) as usize) < DARK)
+        .collect();
+    let in_from = |at: usize| {
+        let (x, y) = (at % wide, at / wide);
+
+        x.min(y).min(wide - 1 - x).min(high - 1 - y)
+    };
+    let mut known = vec![false; wide * high];
+    let mut away = vec![false; wide * high];
+
+    for from in 0..wide * high {
+        if in_from(from) > 0 || !is_dark[from] || known[from] {
+            continue;
+        }
+
+        let mut all = vec![from];
+        let mut next = 0;
+
+        known[from] = true;
+
+        while let Some(&at) = all.get(next) {
+            next += 1;
+
+            for near in around(at, wide, high) {
+                if is_dark[near] && !known[near] {
+                    known[near] = true;
+                    all.push(near);
+                }
+            }
+        }
+
+        // A drawing or a line that goes on into the page belongs to it. A word is short along the edge.
+        let at_edge = all.iter().filter(|at| in_from(**at) == 0);
+        let is_corner = at_edge.clone().any(|at| {
+            (at % wide).min(wide - 1 - at % wide) + (at / wide).min(high - 1 - at / wide) < 3
+        });
+
+        if at_edge.clone().count() < if is_corner { far / 8 } else { far } {
+            continue;
+        }
+
+        // Straight in from the edge, as long as it is dark: not what lies behind.
+        for &at in at_edge {
+            let (x, y) = (at % wide, at / wide);
+            let ways = [
+                (x == 0, 1_isize),
+                (x == wide - 1, -1),
+                (y == 0, wide as isize),
+                (y == high - 1, -(wide as isize)),
+            ];
+
+            for (_, way) in ways.into_iter().filter(|(is_here, _)| *is_here) {
+                let dark: Vec<usize> = (0..=far as isize)
+                    .map(|by| (at as isize + way * by) as usize)
+                    .take_while(|at| is_dark.get(*at).is_some_and(|dark| *dark))
+                    .collect();
+
+                // It goes on into the page: a picture.
+                if dark.len() > far {
+                    continue;
+                }
+
+                for near in dark.into_iter().flat_map(|at| around(at, wide, high)) {
+                    away[near] = true;
+                }
+            }
+        }
+    }
+
+    for (y, row) in page.dots.chunks_exact_mut(page.wide * 4).enumerate() {
+        for (x, dot) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            if away[(y / step).min(high - 1) * wide + (x / step).min(wide - 1)] {
+                dot[..3].fill(255);
+            }
         }
     }
 }
@@ -1737,30 +1961,78 @@ enum On {
 
 /// Writing that much light or a soft photo made pale becomes dark, as it is elsewhere on the page. Only
 /// where nearly all is paper: a gray picture stays gray.
-fn deepen(page: &mut Picture, cell: usize) {
+/// `light` is how bright the paper was in each part: where it was dark, the noise of the camera is stronger too.
+fn deepen(page: &mut Picture, cell: usize, light: &[[f32; 3]]) {
     let (across, down) = (page.wide.div_ceil(cell), page.high.div_ceil(cell));
     let cells: Vec<On> = (0..across * down)
         .map(|at| what_is_on(page, cell, at % across, at / across))
         .collect();
     // How many times darker, and from where on. The darkest writing near says how pale it is here: a thin
     // line beside a word is no other light.
-    let by = (0..cells.len())
+    let mut by: Vec<Option<[f32; 3]>> = (0..cells.len())
         .map(|at| {
-            let near = around(at, across, down).try_fold((0.0_f32, 0.0_f32), |most, near| {
-                match cells[near] {
-                    On::Paper => Some(most),
-                    On::Picture => None,
-                    On::Writing(deep, grain) => Some((most.0.max(deep), most.1.max(grain))),
-                }
-            });
+            let (mut deep, mut grain, mut pictures) = (0.0_f32, 0.0_f32, 0);
 
-            match near {
-                Some((deep, grain)) if deep > 0.0 => [(DEEP / deep).clamp(1.0, DEEPER), grain, 0.0],
-                _ => [1.0, WRITTEN, 0.0],
+            for near in around(at, across, down) {
+                match cells[near] {
+                    On::Paper => {}
+                    On::Picture => pictures += 1,
+                    On::Writing(dark, rough) => {
+                        deep = deep.max(dark);
+                        grain = grain.max(rough);
+                    }
+                }
+            }
+
+            if pictures >= PICTURE {
+                // Nothing in a picture is a line.
+                Some([1.0, WRITTEN, 0.0])
+            } else {
+                (deep > 0.0).then(|| {
+                    let noise = (LIGHT / light[at][1]).clamp(1.0, 4.0);
+
+                    [
+                        (DEEP / deep).clamp(1.0, DEEPER),
+                        grain,
+                        1.0 / (THIN_LEAST * noise),
+                    ]
+                })
             }
         })
         .collect();
+
+    // Between the words it is as it is around them: light does not change from one word to the next.
+    for _ in 0..2 {
+        by = (0..by.len())
+            .map(|at| {
+                by[at].or_else(|| {
+                    let near: Vec<[f32; 3]> = around(at, across, down)
+                        .filter_map(|near| by[near])
+                        .collect();
+
+                    (!near.is_empty()).then(|| {
+                        std::array::from_fn(|which| {
+                            near.iter().map(|one| one[which]).sum::<f32>() / near.len() as f32
+                        })
+                    })
+                })
+            })
+            .collect();
+    }
+
+    let by = by
+        .into_iter()
+        .map(|one| one.unwrap_or([1.0, WRITTEN, 0.0]))
+        .collect();
     let by = step(by, across, down, Near::Middle);
+    let gray: Vec<u8> = page
+        .dots
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|dot| luma(dot) as u8)
+        .collect();
+    let near = middle_near(&gray, page.wide, page.high, (cell / 4).max(2));
 
     for (y, row) in page.dots.chunks_exact_mut(page.wide * 4).enumerate() {
         let (top, under, part_y) = place(y, cell, down);
@@ -1774,7 +2046,7 @@ fn deepen(page: &mut Picture, cell: usize) {
             }
 
             let (left, right, part_x) = place(x, cell, across);
-            let [more, grain] = std::array::from_fn(|which| {
+            let [more, grain, thin] = std::array::from_fn(|which| {
                 let along = |row: usize| {
                     let (from, to) = (
                         by[row * across + left][which],
@@ -1787,14 +2059,77 @@ fn deepen(page: &mut Picture, cell: usize) {
                 along(top) * (1.0 - part_y) + along(under) * part_y
             });
             // The grain of the paper stays as pale as it is.
-            let sure = ((dark / grain - 0.4) / 0.6).clamp(0.0, 1.0);
-            let more = 1.0 + (more - 1.0) * sure;
+            let over = f32::from(near[y * page.wide + x]) - (PAPER - dark);
+            let line = (over * thin - 1.0).clamp(0.0, 1.0);
+            let drawn = dark + over.max(0.0) * THIN * line;
+            let sure = ((drawn / grain - 0.4) / 0.6).clamp(0.0, 1.0).max(line);
+            let more = (1.0 + (more - 1.0) * sure) * drawn / dark;
 
             for value in &mut dot[..3] {
                 *value = (PAPER - (PAPER - f32::from(*value)) * more) as u8;
             }
         }
     }
+}
+
+/// The middle of all dots up to `far` away from each, along both sides.
+fn middle_near(gray: &[u8], wide: usize, high: usize, far: usize) -> Vec<u8> {
+    let mut along = vec![0; gray.len()];
+
+    for (row, into) in gray.chunks_exact(wide).zip(along.chunks_exact_mut(wide)) {
+        let mut sum: u32 = row.iter().take(far).map(|value| u32::from(*value)).sum();
+        let mut many = far.min(wide) as u32;
+
+        for x in 0..wide {
+            if let Some(value) = row.get(x + far) {
+                sum += u32::from(*value);
+                many += 1;
+            }
+
+            if x > far {
+                sum -= u32::from(row[x - far - 1]);
+                many -= 1;
+            }
+
+            into[x] = (sum / many) as u8;
+        }
+    }
+
+    let mut both = vec![0; gray.len()];
+    let mut sums = vec![0_u32; wide];
+    let mut many = 0;
+
+    for y in 0..far.min(high) {
+        many += 1;
+
+        for (sum, value) in sums.iter_mut().zip(&along[y * wide..]) {
+            *sum += u32::from(*value);
+        }
+    }
+
+    for (y, into) in both.chunks_exact_mut(wide).enumerate() {
+        if y + far < high {
+            many += 1;
+
+            for (sum, value) in sums.iter_mut().zip(&along[(y + far) * wide..]) {
+                *sum += u32::from(*value);
+            }
+        }
+
+        if y > far {
+            many -= 1;
+
+            for (sum, value) in sums.iter_mut().zip(&along[(y - far - 1) * wide..]) {
+                *sum -= u32::from(*value);
+            }
+        }
+
+        for (value, sum) in into.iter_mut().zip(&sums) {
+            *value = (sum / many) as u8;
+        }
+    }
+
+    both
 }
 
 fn what_is_on(page: &Picture, cell: usize, column: usize, row: usize) -> On {
@@ -1830,12 +2165,14 @@ fn what_is_on(page: &Picture, cell: usize, column: usize, row: usize) -> On {
 
     if deep < grain.min(WRITTEN * 3.0) {
         On::Paper
-    } else if half > deep * 0.5 {
+    } else if half > deep * 0.5 && darkest(88) > deep * 0.3 {
+        // Between small letters that are not sharp there is still some paper; in a picture there is none.
         On::Picture
-    } else if deep < grain {
+    } else if deep < grain.min(DEEP / 3.0) {
         On::Paper
     } else {
-        On::Writing(deep, grain)
+        // Letters that are not sharp are broad too: all of them has to become dark, not only their middle.
+        On::Writing(deep, grain.min((deep * 0.4).max(WRITTEN)))
     }
 }
 
@@ -1947,13 +2284,6 @@ pub fn shade(photo: &Picture, corners: &[Point; 4]) -> Option<(Picture, f32)> {
         let (x, y) = (at % wide, at / wide);
 
         dot[3] = 255;
-
-        if !is_paper(
-            (x as f32 + 0.5) / wide as f32,
-            (y as f32 + 0.5) / high as f32,
-        ) {
-            continue;
-        }
 
         let rough = &rough[y / cell * across + x / cell];
         let is_printed =
@@ -2403,8 +2733,8 @@ mod tests {
             }
         }
 
-        // The table stays as it is.
-        assert_eq!(map.dots[(20 * 600 + 20) * 4], 0);
+        // It goes on beside the paper: a hand moves the picture under it until the next look.
+        assert!(map.dots[(400 * 600 + 50) * 4] > 0);
     }
 
     #[test]
@@ -2466,6 +2796,66 @@ mod tests {
         assert!(at(578, 201) < 150, "{}", at(578, 201));
         assert!(at(578, 210) > 245, "{}", at(578, 210));
         assert!((207..438).all(|x| at(x, 520) > 140), "{}", at(210, 520));
+    }
+
+    #[test]
+    fn the_table_at_the_edge_goes_and_words_there_stay() {
+        let (wide, high) = (800, 1000);
+        let mut page = Picture::new(wide, high, vec![235; wide * high * 4]).unwrap();
+
+        for y in 0..high {
+            for x in 0..wide {
+                // A strip at the right, a round corner at the top left, and a word that touches the left edge.
+                let is_table = x > 785 || x + y < 60;
+                let is_word = (500..524).contains(&y) && x < 90 && x % 12 < 7;
+
+                if is_table || is_word {
+                    page.dots[(y * wide + x) * 4..][..3].fill(30);
+                }
+            }
+        }
+
+        clean(&mut page, Look::Clean);
+
+        let at = |x: usize, y: usize| page.dots[(y * wide + x) * 4];
+
+        assert!(at(795, 400) > 245, "the strip is {}", at(795, 400));
+        assert!(at(5, 5) > 245, "the corner is {}", at(5, 5));
+        assert!(at(3, 510) < 90, "the word is {}", at(3, 510));
+        assert!(at(27, 510) < 90, "the word is {}", at(27, 510));
+    }
+
+    #[test]
+    fn a_minus_does_not_get_lost_beside_letters() {
+        let (wide, high) = (800, 1000);
+        let mut page = Picture::new(wide, high, vec![200; wide * high * 4]).unwrap();
+        let mut draw = |from: (usize, usize), size: (usize, usize), value: u8| {
+            for y in from.1..from.1 + size.1 {
+                for x in from.0..from.0 + size.0 {
+                    let at = (y * wide + x) * 4;
+
+                    page.dots[at..at + 3].fill(value);
+                }
+            }
+        };
+
+        // Dark letters, and between them a line that is hardly darker than the paper.
+        for row in 0..12 {
+            for x in [300, 308, 340, 348] {
+                draw((x, 200 + row * 40), (4, 16), 90);
+            }
+
+            draw((320, 207 + row * 40), (12, 2), 180);
+        }
+
+        clean(&mut page, Look::Clean);
+
+        let at = |x: usize, y: usize| page.dots[(y * wide + x) * 4];
+
+        assert!(at(326, 407) < 200, "the minus is {}", at(326, 407));
+        assert!(at(301, 407) < 60, "the letter is {}", at(301, 407));
+        assert!(at(326, 398) > 250, "the paper is {}", at(326, 398));
+        assert!(at(600, 800) > 250);
     }
 
     #[test]

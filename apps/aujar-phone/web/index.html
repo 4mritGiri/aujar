@@ -17,9 +17,39 @@
         <link rel="apple-touch-icon" href="icon.png" />
         <link rel="stylesheet" href="app.css" />
         <link rel="stylesheet" href="looks.css" />
+        <!-- All at once, and not each when the one before it has come. A test checks that none is missing. -->
+        <link rel="preload" href="notes_bg.wasm" as="fetch" type="application/wasm" crossorigin />
+        <link rel="modulepreload" href="app.js" />
+        <link rel="modulepreload" href="notes.js" />
+        <link rel="modulepreload" href="board.js" />
+        <link rel="modulepreload" href="calendar.js" />
+        <link rel="modulepreload" href="data.js" />
+        <link rel="modulepreload" href="doc.js" />
+        <link rel="modulepreload" href="looks.js" />
+        <link rel="modulepreload" href="native.js" />
+        <link rel="modulepreload" href="pad.js" />
+        <link rel="modulepreload" href="remind.js" />
+        <link rel="modulepreload" href="paper.js" />
+        <link rel="modulepreload" href="reader.js" />
+        <link rel="modulepreload" href="scan.js" />
+        <link rel="modulepreload" href="smart.js" />
+        <link rel="modulepreload" href="start.js" />
+        <link rel="modulepreload" href="store.js" />
+        <link rel="modulepreload" href="templates.js" />
+        <link rel="modulepreload" href="ui.js" />
+        <link rel="modulepreload" href="wifi.js" />
+        <link rel="modulepreload" href="wide.js" />
+        <link rel="modulepreload" href="kept.js" />
+        <link rel="modulepreload" href="arrange.js" />
+        <link rel="modulepreload" href="camera.js" />
+        <link rel="modulepreload" href="code.js" />
+        <link rel="modulepreload" href="erase.js" />
+        <link rel="modulepreload" href="folder.js" />
+        <link rel="modulepreload" href="live.js" />
+        <link rel="modulepreload" href="steady.js" />
     </head>
     <body>
-        <main id="main" aria-live="polite"><p class="quiet">Opening…</p></main>
+        <main id="main" aria-live="polite"><div class="opening" role="img" aria-label="Your notes are being opened"><i></i><i></i><i></i><i></i><i></i><i></i></div></main>
         <div id="says" role="status"></div>
         <script type="module" src="app.js"></script>
         <noscript>Aujar Notes needs JavaScript.</noscript>

@@ -3,8 +3,9 @@
 
 import {understand} from './code.js';
 import * as native from './native.js';
+import {live} from './live.js';
 import {see, stopSeeing, wholePage} from './paper.js';
-import {SHARP, believed, isCut, steady} from './steady.js';
+import {SHARP, believed, isCut, onPart, steady} from './steady.js';
 import {app, setPrefs} from './store.js';
 import {button, chip, make, round, svg, icon} from './ui.js';
 
@@ -14,6 +15,8 @@ const SMALL = 384;
 const FINE = 960;
 // Looks for codes beside the paper, not at every look.
 const CODES_EACH = 450;
+// Where looking for one takes long, it rests so many times as long: the paper comes first.
+const CODES_REST = 8;
 const DARK = 42;
 // More alike than that: the same page. Measured on pages of books: blurred and with a shaking outline the
 // same one is mostly over 0.35, others are under 0.25. Another one has to be there this long.
@@ -24,6 +27,11 @@ const SAME_WRITING = 0.4;
 // The whole picture, moved by so much: in a hand the same is over 0.73, others are under 0.5.
 const SAME_NEARBY = 0.62;
 const NEARBY = [0, -0.025, 0.025, -0.05, 0.05, -0.075, 0.075];
+// Just before a photo the page is still and sharp: then it is told more surely, and a little beside its place too.
+const SAME_STILL = 0.5;
+const BESIDE = [0, -0.015, 0.015, -0.03, 0.03];
+// When it is not where it was either, and that so long, it was put away: what comes then is new.
+const AWAY = 300;
 const OTHER = 400;
 const GONE = 120;
 // Not sharp after so long: the camera is told where the paper is.
@@ -32,6 +40,12 @@ const HELP = 1200;
 const CUT = 2500;
 // The finder loses such a page now and then. So long it may be gone without the time starting again.
 const CUT_GONE = 1200;
+// A camera that needs longer for a photo is slow: the page is turned before it is there. What is on its screen is
+// as good then, when its shorter side has so many dots.
+const SLOW = 1200;
+const ENOUGH = 1400;
+// So many pictures are looked at for the sharpest.
+const TURNS = 4;
 // So large at most the picture of what is seen is drawn anew without its shadows.
 const DRAWN = 1280;
 // As near as the zoom of the page goes, where the camera has none.
@@ -228,6 +242,8 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
     let fresh = true;
     let before = null;
     let changed = 0;
+    // Hands over what was seen, while the photo is not there yet.
+    let handOver = null;
     // Whether the last photo was not sharp.
     let blurred = false;
     let code = null;
@@ -238,12 +254,9 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
     const video = Object.assign(make('video'), {playsInline: true, muted: true});
     const shape = svg('polygon');
     const drawing = svg('svg', {viewBox: '0 0 1 1', preserveAspectRatio: 'none', 'aria-hidden': 'true'});
-    // Lies over the paper: the same picture, white and without its shadows. See `shade` in the pdf crate.
+    // Lies over the paper: the same picture at the same time, white and without its shadows.
     const sun = make('canvas', 'sun');
-    const bright = sun.getContext('2d');
-    // What was looked at, large, and what makes it white.
-    const kept = make('canvas');
-    const map = make('canvas');
+    const white = live(sun);
     const lens = make('div', 'lens', video, sun, drawing);
     const hint = make('p', 'hint');
     const seen = make('div', 'seen');
@@ -277,6 +290,12 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
     const pick = gallery && round('picture', 'Choose pictures', () => gallery(box));
     const glass = make('canvas');
     const pen = glass.getContext('2d', {willReadFrequently: true});
+    const whole = make('canvas').getContext('2d', {willReadFrequently: true});
+    // Where the paper is on that.
+    let onWhole = null;
+    let allSeen = null;
+    // Since when no paper is there.
+    let gone = 0;
 
     shutter.setAttribute('aria-label', 'Take the photo');
     hint.setAttribute('role', 'status');
@@ -289,6 +308,8 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         document.removeEventListener('visibilitychange', away);
         stop();
         stopSeeing();
+        handOver?.();
+        white?.end();
         closed?.(count);
     }});
 
@@ -467,8 +488,13 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
     }
 
     // The part of the picture that is used: left, top, width and height. All of it, until a shape is chosen.
-    function part(wide, high) {
+    // `isWhole`: as if none was.
+    function part(wide, high, isWhole = false) {
         const by = zoom?.isOurs ? zoom.now : 1;
+
+        if (isWhole)
+            return [(wide - wide / by) / 2, (high - high / by) / 2, wide / by, high / by];
+
         const short = SHAPES[app.prefs.shape];
         const isFull = app.prefs.shape && !offered().includes(app.prefs.shape) || app.prefs.shape === FULL;
         const shape = isFull ? box.clientWidth / box.clientHeight : !short ? wide / high : wide > high ? 1 / short : short;
@@ -477,7 +503,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         return [(wide - across) / 2, (high - down) / 2, across, down];
     }
 
-    const seenPart = () => part(video.videoWidth || 3, video.videoHeight || 4);
+    const seenPart = isWhole => part(video.videoWidth || 3, video.videoHeight || 4, isWhole);
 
     // On an upright screen only those that go from side to side.
     const offered = () => [...Object.keys(SHAPES).filter(name => box.clientWidth > box.clientHeight
@@ -494,6 +520,8 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
 
         Object.assign(lens.style, {width: `${width}px`, height: `${height}px`, top: `${top}px`, left: `${(all.width - width) / 2}px`});
         box.classList.toggle('on-picture', height > free.height + 1);
+        // So much is free under a low picture: what lies on it goes up with it.
+        finder.style.setProperty('--low', `${Math.max(0, free.height - top - height)}px`);
 
         const now = Math.min(wide, high) / Math.max(wide, high);
         const near = Object.keys(SHAPES).reduce((best, one) =>
@@ -588,21 +616,33 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         return [pen.getImageData(0, 0, ...size).data, ...size];
     }
 
-    // The same large, to be drawn when it is known where the paper is.
-    function keep() {
-        const from = seenPart();
-        const by = Math.min(1, DRAWN / Math.max(from[2], from[3], 1));
-        const size = [Math.round(from[2] * by), Math.round(from[3] * by)];
+    // All the camera sees, when the shape shows less of it: there the edges of the paper are, also those that are
+    // not in sight. Then what is seen, taken from it. `null` when it shows all.
+    function grabAll() {
+        const [from, all] = [seenPart(), seenPart(true)];
 
-        if (kept.width !== size[0] || kept.height !== size[1])
-            Object.assign(kept, {width: size[0], height: size[1]});
+        if (`${from}` === `${all}`)
+            return null;
 
-        kept.getContext('2d').drawImage(video, ...from, 0, 0, ...size);
+        const by = Math.min(1, SMALL / Math.max(all[2], all[3], 1));
+        const near = Math.min(1, SMALL / Math.max(from[2], from[3], 1));
+
+        Object.assign(whole.canvas, {width: Math.round(all[2] * by), height: Math.round(all[3] * by)});
+        whole.drawImage(video, ...all, 0, 0, whole.canvas.width, whole.canvas.height);
+        Object.assign(glass, {width: Math.round(from[2] * near), height: Math.round(from[3] * near)});
+        pen.drawImage(whole.canvas, (from[0] - all[0]) * by, (from[1] - all[1]) * by, from[2] * by, from[3] * by,
+            0, 0, glass.width, glass.height);
+
+        const got = canvas => [canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height];
+
+        return {all: got(whole.canvas), seen: got(glass), part: [(from[0] - all[0]) / all[2], (from[1] - all[1]) / all[3],
+            from[2] / all[2], from[3] / all[3]]};
     }
 
     // Look again and again, as fast as the phone can.
     async function watch(mine) {
         let codes = 0;
+        let rest = CODES_EACH;
 
         while (stream === mine) {
             await frame();
@@ -621,24 +661,32 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
                 if (mode !== 'code') {
                     const was = `${seenPart()}`;
 
-                    keep();
-
                     // Where it was says which of the shapes there is the paper.
-                    const [light, corners, shade] = await see('look', ...grab(SMALL), paper?.flat() ?? []);
+                    const large = grabAll();
+                    const [light, corners, shade, all] = large
+                        ? await see('look', ...large.seen, paper && onWhole || [], large.all, large.part)
+                        : await see('look', ...grab(SMALL), paper?.flat() ?? []);
 
                     // Meanwhile it was zoomed or got another shape: that is somewhere else now.
                     if (stream !== mine || mode === 'code' || `${seenPart()}` !== was)
                         continue;
 
+                    allSeen = large && {data: large.all[0], width: large.all[1], height: large.all[2]};
+                    onWhole = all ?? (paper && large ? onWhole : null);
+
                     if (!busy)
                         judge(light, corners.length ? pairs(corners) : null);
 
-                    lighten(shade, corners);
+                    lighten(shade);
                 }
 
-                if (found && (mode === 'code' || now - codes > CODES_EACH)) {
-                    codes = now;
-                    read(await see('code', ...grab(FINE)), mine);
+                // Not while a page is about to be taken.
+                if (found && (mode === 'code' || now - codes > rest && !shares)) {
+                    const from = performance.now();
+
+                    read(await see('code', ...grab(FINE), mode === 'code'), mine);
+                    codes = performance.now();
+                    rest = Math.max(CODES_EACH, (codes - from) * CODES_REST);
                 }
 
                 // It can rest a little: the phone stays cool.
@@ -650,10 +698,26 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         }
     }
 
+    // What was looked at and where the page is on it: all of the page, also when the shape shows less.
+    const pageSeen = () => allSeen && (onWhole || !paper) ? {view: allSeen, four: onWhole && pairs(onWhole)}
+        : {view: pen.getImageData(0, 0, glass.width, glass.height), four: paper};
+
+    // Is it surely the page that was taken last?
+    function isSame() {
+        if (!before || before.isAway)
+            return false;
+
+        const {view, four} = pageSeen();
+        const print = printOf(view, four);
+
+        return BESIDE.some(x => BESIDE.some(y =>
+            sameness(printOf(before.view, before.four.map(at => [at[0] + x, at[1] + y])), print) > SAME_STILL));
+    }
+
     // Is another page there than the one that was taken last? Without any paper: is it gone from where it
     // was? Then the next one is new, even when it looks the same. The glass still has what was looked at.
     function isOther() {
-        const now = pen.getImageData(0, 0, glass.width, glass.height);
+        const {view: now, four} = pageSeen();
 
         if (!before)
             return true;
@@ -663,32 +727,24 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
             return NEARBY.every(x => NEARBY.every(y =>
                 sameness(before.all, printOf(now, ALL.map(at => [at[0] + x, at[1] + y]))) < SAME_NEARBY));
 
-        const print = printOf(now, paper);
+        const print = printOf(now, four);
 
         return sameness(before.page, print) < SAME && NEARBY.every(x => NEARBY.every(y =>
-            sameness(printOf(before.view, paper.map(at => [at[0] + x, at[1] + y])), print) < SAME_WRITING));
+            sameness(printOf(before.view, four.map(at => [at[0] + x, at[1] + y])), print) < SAME_WRITING));
     }
 
-    // The paper white, at once: drawn from the same moment that was looked at, so nothing is beside its place.
-    function lighten([share, dots], corners) {
+    // How light the paper is now. `whiten` takes that away from every picture that comes.
+    function lighten([share, dots]) {
         // A little shade in a corner goes without a word.
         finder.classList.toggle('shaded', share > 8);
 
         if (!dots)
             return;
 
-        if (map.width !== glass.width || map.height !== glass.height)
-            Object.assign(map, {width: glass.width, height: glass.height});
+        if (!white)
+            return;
 
-        if (sun.width !== kept.width || sun.height !== kept.height)
-            Object.assign(sun, {width: kept.width, height: kept.height});
-
-        map.getContext('2d').putImageData(new ImageData(dots, map.width, map.height), 0, 0);
-        bright.globalCompositeOperation = 'copy';
-        bright.drawImage(kept, 0, 0);
-        bright.globalCompositeOperation = 'color-dodge';
-        bright.drawImage(map, 0, 0, sun.width, sun.height);
-        sun.style.clipPath = `polygon(${pairs(corners).map(([x, y]) => `${x * 100}% ${y * 100}%`).join()})`;
+        white.light(new ImageData(dots, glass.width, glass.height));
         lens.classList.add('shaded');
     }
 
@@ -700,6 +756,10 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
 
     // `from` is when the page was first seen to run out of the picture, `at` when it was last.
     let cutting = null;
+    // How much of the time the page was held still.
+    let shares = 0;
+    // How sharp its writing was then.
+    let seenSharp = 0;
 
     function judge(bright, four) {
         const now = performance.now();
@@ -708,7 +768,14 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
 
         paper = likely;
 
-        if (!fresh && isOther()) {
+        const isElse = Boolean(before) && (!fresh || !paper) && isOther();
+
+        gone = paper || !isElse ? 0 : gone || now;
+
+        if (gone && now - gone > AWAY)
+            before.isAway = true;
+
+        if (!fresh && (isElse || !before)) {
             changed ||= now;
             fresh = now - changed > (paper ? OTHER : GONE);
         } else {
@@ -729,6 +796,10 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         const waits = cut && now - cutting.from < CUT;
         const share = app.prefs.autoShot && ready ? Math.min(held, waits ? 0.9 : 1) : 0;
         const sharp = share > 0.35 ? sharpSeen(paper) : null;
+
+        shares = share;
+        seenSharp = sharp ?? 0;
+
         const isSharp = share > 0.35 && still.isSharp(now, sharp);
 
         if (!still.since(now))
@@ -756,8 +827,14 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         else
             tell(app.prefs.autoShot ? 'Hold still' : 'Tap to take it');
 
-        if (share === 1 && isSharp)
-            shoot();
+        if (share === 1 && isSharp) {
+            if (isSame()) {
+                fresh = false;
+                changed = 0;
+            } else {
+                shoot();
+            }
+        }
     }
 
     function read(got, mine) {
@@ -795,20 +872,50 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
         }
     }
 
+    function whiten() {
+        if (!white || !shown || !lens.classList.contains('shaded') || video.readyState < 2)
+            return;
+
+        const by = Math.min(1, DRAWN / Math.max(lens.clientWidth, lens.clientHeight, 1) / devicePixelRatio) * devicePixelRatio;
+        const [width, height] = [lens.clientWidth, lens.clientHeight].map(side => Math.round(side * by));
+
+        if (sun.width !== width || sun.height !== height)
+            Object.assign(sun, {width, height});
+
+        white.draw(video, seenPart(), shown);
+    }
+
     // The outline goes softly to where the paper is.
     async function follow(mine) {
+        let drawn = '';
+        let at = -1;
+
         while (stream === mine) {
             await frame();
 
             if (paper) {
                 shown = shown ? alike(paper, shown).map(([x, y], at) => [shown[at][0] + (x - shown[at][0]) * 0.35,
                     shown[at][1] + (y - shown[at][1]) * 0.35]) : paper;
-                shape.setAttribute('points', shown.flat().join(' '));
+
+                const points = shown.flat().map(at => at.toFixed(4)).join(' ');
+
+                // Drawing the same again costs a slow phone what it needs for looking.
+                if (points !== drawn) {
+                    shape.setAttribute('points', points);
+                    drawn = points;
+                }
             } else {
                 shown = null;
             }
 
-            lens.classList.toggle('on', Boolean(paper));
+            // Once for each picture of the camera.
+            if (paper && video.currentTime !== at) {
+                at = video.currentTime;
+                whiten();
+            }
+
+            if (lens.classList.contains('on') !== Boolean(paper))
+                lens.classList.toggle('on', Boolean(paper));
         }
     }
 
@@ -829,13 +936,19 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
 
     // As large as the camera can. Not with the light on: taking a photo would turn it off.
     async function photograph() {
-        const how = !torch && await photos;
+        const isEnough = Math.min(video.videoWidth, video.videoHeight) >= ENOUGH;
+        const how = !torch && !(app.prefs.slowPhotos && isEnough) && await photos;
 
         if (!how)
             return null;
 
+        const from = performance.now();
+
         try {
             const photo = await Promise.race([how.taking.takePhoto(how.size), wait(4000)]);
+
+            if (performance.now() - from > SLOW)
+                setPrefs({slowPhotos: true});
 
             if (photo?.size)
                 return photo;
@@ -874,28 +987,58 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
             const now = make('canvas');
             const four = paper;
             const corners = four?.flat() ?? null;
-            const small = paper && grab(SMALL);
-            const view = small && {data: small[0], width: small[1], height: small[2]};
+            // From when the outline was found, not from now: a hand moves.
+            const page = paper && pageSeen();
 
             const from = seenPart();
 
             Object.assign(now, {width: Math.round(from[2]), height: Math.round(from[3])});
-            now.getContext('2d').drawImage(video, ...from, 0, 0, now.width, now.height);
+
+            // A hand moves between the look and the photo: the sharpest of the next few pictures is it.
+            let live = null;
+
+            for (let turn = 0; turn < TURNS; turn += 1) {
+                if (turn)
+                    await wait(50);
+
+                if (!stream || !box.open)
+                    return;
+
+                const sharp = four && sharpSeen(four);
+
+                if (!turn || sharp > live) {
+                    now.getContext('2d').drawImage(video, ...from, 0, 0, now.width, now.height);
+                    live = sharp;
+                }
+
+                if (sharp === null || live >= Math.max(SHARP, seenSharp * 0.9))
+                    break;
+            }
+
+            blurred = live !== null && live < SHARP * 0.8;
+            // It counts at once: a photo can take its time.
+            count += 1;
+            fresh = false;
+            changed = 0;
+            before = page && {...page, page: printOf(page.view, page.four), all: printOf(page.view, ALL)};
+            // White, as it will be.
+            whiten();
+            drawLast(four && white && lens.classList.contains('shaded') ? sun : now, four);
+
+            const mine = mode;
+
+            handOver = (picture = now) => {
+                handOver = null;
+                taken(picture, corners, mine);
+            };
 
             let photo = await photograph();
 
             if (photo && (from[0] || from[1]))
                 photo = await partOf(photo);
 
-            if (!box.open)
-                return;
-
-            const live = four && sharpness(now, now.width, now.height, four);
-
-            blurred = live !== null && live < SHARP * 0.8;
-
             // Taking the photo can move the lens or the hand: then what was seen is better.
-            if (photo && live) {
+            if (photo && live && handOver) {
                 const picture = await createImageBitmap(photo);
                 const took = sharpness(picture, picture.width, picture.height, four, picture.width / now.width);
 
@@ -907,13 +1050,7 @@ export function camera({modes = ['paper'], taken = null, found = null, about = n
                     blurred = took < SHARP * 0.8;
             }
 
-            count += 1;
-            fresh = false;
-            changed = 0;
-            before = view && {view, page: printOf(view, four), all: printOf(view, ALL)};
-            // White, as it will be.
-            drawLast(four && lens.classList.contains('shaded') ? sun : now, four);
-            taken(photo ?? now, corners, mode);
+            handOver?.(photo ?? now);
 
             if (once)
                 box.close();

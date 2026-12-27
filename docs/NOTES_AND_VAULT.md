@@ -529,7 +529,7 @@ phone over it:
 - **Card**: the front and the back of an ID card come on one page, in their real size
 - **QR code**: a link, a Wi-Fi network, a contact and other codes are read and shown first; nothing is opened by itself
 - **Shadows**: that of your hand or the phone is taken off the paper while you look, and the photo is saved without it. Writing that
-  strong light made pale becomes dark again. A hard shadow across the page is not taken for its edge
+  strong light made pale becomes dark again, also thin lines such as a minus. A hard shadow across the page is not taken for its edge
 - **Sloping lines**: the page of an open book is bent; its lines are made level in the scan, so that the words are read in
   their order. Sums on the paper stay as they were printed: they get no answers
 - Pinch or use the buttons to zoom, tap to focus; there are buttons for the light and the other camera, when the phone has them

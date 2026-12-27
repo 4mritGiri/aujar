@@ -224,8 +224,8 @@ impl Code {
 }
 
 #[wasm_bindgen]
-pub fn read_code(dots: Vec<u8>, wide: usize, high: usize) -> Option<Code> {
-    code::read(&Picture::new(wide, high, dots)?).map(Code)
+pub fn read_code(dots: Vec<u8>, wide: usize, high: usize, too: bool) -> Option<Code> {
+    code::read(&Picture::new(wide, high, dots)?, too).map(Code)
 }
 
 /// What makes the paper white that was found: how many hundredths of it are in a shadow, and then the dots of a

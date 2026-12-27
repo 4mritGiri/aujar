@@ -264,3 +264,5 @@ strip = "debuginfo"
 # Drawing pages and scans goes over millions of dots: there speed counts more.
 [profile.phone.package.aujar-pdf]
 opt-level = 3
+[profile.phone.package.rqrr]
+opt-level = 3

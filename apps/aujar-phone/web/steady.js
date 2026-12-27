@@ -66,6 +66,38 @@ export const isCut = four => four.some((one, at) => {
     return [0, 1].some(way => Math.max(one[way], two[way]) < END || Math.min(one[way], two[way]) > 1 - END);
 });
 
+// Where paper is on a part of the picture, which begins at `left` and `top` and is so `wide` and `high`, all as
+// parts of the whole. Sides that run out of it end where it ends. `null` when hardly anything of it is there.
+export function onPart(four, [left, top, wide, high]) {
+    const on = four.map(([x, y]) => [(x - left) / wide, (y - top) / high]);
+
+    // Along the side that leads there: across to the corner beside it, down to that below.
+    for (const [axis, other] of [[1, [3, 2, 1, 0]], [0, [1, 0, 3, 2]]]) {
+        const from = on.map(at => [...at]);
+
+        on.forEach((at, corner) => {
+            const to = from[other[corner]];
+            const end = Math.max(0, Math.min(1, from[corner][axis]));
+
+            if (end !== from[corner][axis] && to[axis] !== from[corner][axis]) {
+                const by = Math.min(1, (end - from[corner][axis]) / (to[axis] - from[corner][axis]));
+
+                at[0] += (to[0] - at[0]) * Math.max(0, by);
+                at[1] += (to[1] - at[1]) * Math.max(0, by);
+            }
+        });
+    }
+
+    const seen = on.map(at => at.map(side => Math.max(0, Math.min(1, side))));
+    const size = Math.abs(seen.reduce((sum, [x, y], at) => {
+        const [next, down] = seen[(at + 1) % 4];
+
+        return sum + x * down - next * y;
+    }, 0)) / 2;
+
+    return size < 0.05 ? null : seen;
+}
+
 export function steady() {
     let last = null;
     let held = 0;

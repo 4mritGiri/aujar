@@ -275,6 +275,10 @@ nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; 
 .setting:not(.setting + .setting) { border-top-left-radius: 20px; border-top-right-radius: 20px; } .setting:not(:has(+ .setting)) { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; margin-bottom: 10px; } .setting svg.i { flex: none; color: var(--accent); }
 .setting > .dim { max-width: 50%; text-align: right; } main > h2:has(+ .setting), main > h2:has(+ p + .setting) { margin: 22px 6px 8px; font-size: 13.5px; font-weight: 650; color: var(--dim); } main > h2 + p.dim { margin: 0 6px 10px; }
 [data-look=paper] .setting { padding-inline: 0; border-radius: 0 !important; border-bottom: 1px solid var(--line); margin: 0; }
+/* Where the notes will be, until they are there. */
+.opening { columns: 2 155px; column-gap: 14px; padding-top: 84px; opacity: 0; animation: opening .3s .15s forwards; }
+.opening i { display: block; height: 150px; margin-bottom: 14px; border-radius: 12px; background: var(--card); break-inside: avoid; }
+.opening i:nth-child(3n + 2) { height: 210px; } .opening i:nth-child(4n) { height: 112px; } @keyframes opening { to { opacity: .7; } }
 main h2 { font-size: 15px; color: var(--dim); margin: 24px 0 4px; } .text h2 { color: inherit; }
 .big > svg { width: 1.3em; height: 1.3em; vertical-align: -.28em; }
 .big.soft { background: var(--on); color: var(--accent); }
@@ -421,9 +425,10 @@ dialog.cut { background: #000; color: #fff; } dialog.cut .stage { background: no
 /* The camera */
 dialog.camera { background: #000; color: #fff; touch-action: none; overscroll-behavior: none; }
 dialog.paper.camera > :is(.top, .chips, .shots) { position: relative; z-index: 1; }
-.camera.on-picture::after { content: ''; position: absolute; inset: auto 0 0; height: 300px; background: linear-gradient(transparent, #000a 45%, #000c); pointer-events: none; }
+.camera.on-picture::after { content: ''; position: absolute; inset: auto 0 0; height: 130px; background: linear-gradient(transparent, #0009); pointer-events: none; }
 .on-picture .hint, .on-picture .zooms, .on-picture .seen { z-index: 1; }
-.camera.on-picture .round:not(.on), .camera.on-picture .top .chip:not(.on), .camera.on-picture > .chips .chip.on { background: #0000008c; }
+.camera.on-picture .round:not(.on), .camera.on-picture .top .chip:not(.on), .camera.on-picture > .chips .chip, .camera.on-picture > .chips .chip.on, .camera.on-picture .last { background: #0000008c; }
+.camera.on-picture > .chips .chip:not(.on) { color: #fff; }
 dialog.camera > .top { gap: 10px; background: none; backdrop-filter: none; padding: max(12px, env(safe-area-inset-top)) 14px 10px; }
 .camera .round { width: 40px; height: 40px; border-radius: 50%; color: #fff; background: #ffffff24; } .camera .round svg { width: 20px; height: 20px; stroke-width: 1.7; }
 .camera .round.on { background: #ffd60a; color: #000; }
@@ -438,23 +443,23 @@ dialog.camera > .top { gap: 10px; background: none; backdrop-filter: none; paddi
     background: #000000a6; color: #ffd60a; font-size: 13px; font-weight: 500; white-space: nowrap; opacity: 0; visibility: hidden; transition: opacity .3s .15s; pointer-events: none; }
 .camera .clear svg { width: 17px; height: 17px; } .finder.shaded .clear { opacity: 1; visibility: visible; } .without .clear { display: none; }
 .lens svg { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .2s; } .lens.on svg { opacity: 1; }
-.lens polygon { fill: none; stroke: #ffffffd9; stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; transition: fill .2s, stroke .2s; }
-.lens polygon.ready { fill: #ffd60a12; stroke: #ffd60a; }
+.lens polygon { fill: none; stroke: #ffffffd9; stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; transition: stroke .2s; }
+.lens polygon.ready { stroke: #ffd60a; }
 .ring { position: absolute; width: 68px; height: 68px; margin: -34px; border: 1.5px solid #ffd60a; border-radius: 8px; box-sizing: border-box; animation: ring .25s ease-out; } @keyframes ring { from { transform: scale(1.35); } }
 .without .lens { visibility: hidden; } .without ~ .shots .shutter { visibility: hidden; }
-.camera .hint { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); margin: 0; width: max-content; max-width: calc(100% - 32px);
+.camera .hint { position: absolute; bottom: calc(16px + var(--low, 0px)); left: 50%; transform: translateX(-50%); margin: 0; width: max-content; max-width: calc(100% - 32px);
     padding: 7px 15px; border-radius: 17px; background: #000000a6; color: #fff; text-align: center; font-size: 14px; font-weight: 500; pointer-events: none; }
 .camera .hint:empty { display: none; } .without .hint { bottom: auto; top: 38%; background: none; font-weight: 400; }
-.seen { position: absolute; bottom: 62px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 32px); }
+.seen { position: absolute; bottom: calc(62px + var(--low, 0px)); left: 50%; transform: translateX(-50%); max-width: calc(100% - 32px); }
 .seen .chip { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 10px 18px; border: 0; border-radius: 20px; background: #ffd60a; color: #000; }
-.without .seen { bottom: 25%; } .zooms-too .hint { bottom: 62px; } .zooms-too .seen { bottom: 108px; } .without .zooms { display: none; }
-.zooms { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 3px; border-radius: 22px; background: #00000059; }
-.zooms button { width: 32px; height: 32px; padding: 0; border-radius: 50%; background: #0006; color: #fff; font: 600 12px/32px system-ui; transition: transform .15s; }
+.without .seen { bottom: 25%; } .zooms-too .hint { bottom: calc(62px + var(--low, 0px)); } .zooms-too .seen { bottom: calc(108px + var(--low, 0px)); } .without .zooms { display: none; }
+.zooms { position: absolute; bottom: calc(12px + var(--low, 0px)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 3px; border-radius: 22px; background: #00000059; }
+.zooms button { width: 32px; height: 32px; padding: 0; border-radius: 50%; background: #0006; color: #fff; font: 600 12px/32px system-ui; text-align: center; transition: transform .15s; }
 .zooms::before { content: ''; position: absolute; bottom: calc(100% + 6px); left: 50%; width: 220px; height: 16px; transform: translateX(-50%); opacity: 0; transition: opacity .15s; pointer-events: none;
     background: linear-gradient(#ffd60a, #ffd60a) center / 2px 100% no-repeat, repeating-linear-gradient(90deg, #fffc 0 1.5px, transparent 1.5px 14px) calc(50% - var(--turned, 0) * 70px) 100% / 1400px 9px no-repeat;
     mask: linear-gradient(90deg, transparent, #000 25% 75%, transparent); }
 .wheeling .zooms::before { opacity: 1; } .wheeling .hint, .wheeling .seen { visibility: hidden; } .zooms { touch-action: none; }
-.zooms button[aria-pressed=true] { width: 38px; height: 38px; color: #ffd60a; font-size: 13px; }
+.zooms button[aria-pressed=true] { width: 38px; height: 38px; color: #ffd60a; font: 600 13px/38px system-ui; }
 .lens::after { content: ''; position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
 .flash .lens::after { animation: flash .25s; } @keyframes flash { from { opacity: .9; } }
 .flying { position: fixed; z-index: 3; transform-origin: 0 0; pointer-events: none; }

@@ -318,22 +318,24 @@ export function dot(color) {
     return made;
 }
 
-export function when(seconds, time = false) {
-    const date = new Date(seconds * 1000);
-    const clock = date.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
-    const today = new Date();
-    const day = {day: 'numeric', month: 'short'};
+// Made once: a slow phone needs a while for each, and every note has a date.
+const CLOCK = new Intl.DateTimeFormat([], {hour: '2-digit', minute: '2-digit'});
+const DAY = new Intl.DateTimeFormat([], {day: 'numeric', month: 'short'});
+const LONG_DAY = new Intl.DateTimeFormat([], {day: 'numeric', month: 'short', year: 'numeric'});
 
+export function when(seconds, time = false) {
     if (!seconds)
         return '';
 
+    const date = new Date(seconds * 1000);
+    const today = new Date();
+
     if (date.toDateString() === today.toDateString())
-        return clock;
+        return CLOCK.format(date);
 
-    const text = date.toLocaleDateString([], date.getFullYear() === today.getFullYear() ? day
-        : {...day, year: 'numeric'});
+    const text = (date.getFullYear() === today.getFullYear() ? DAY : LONG_DAY).format(date);
 
-    return time ? `${text}, ${clock}` : text;
+    return time ? `${text}, ${CLOCK.format(date)}` : text;
 }
 
 // Two or three choices beside each other, one of them on.

@@ -8,9 +8,10 @@ pub struct Code {
     pub corners: [Point; 4],
 }
 
-/// The first code that can be read: black on white, or else white on black.
-pub fn read(photo: &Picture) -> Option<Code> {
-    look(photo, false).or_else(|| look(photo, true))
+/// The first code that can be read: black on white, or else white on black when that is wanted `too`. It takes as
+/// long again.
+pub fn read(photo: &Picture, too: bool) -> Option<Code> {
+    look(photo, false).or_else(|| too.then(|| look(photo, true)).flatten())
 }
 
 fn look(photo: &Picture, other_way: bool) -> Option<Code> {
@@ -77,7 +78,7 @@ mod tests {
     fn codes_are_read_where_they_are() {
         for (black, white) in [(20, 235), (240, 30)] {
             let photo = picture("WIFI:T:WPA;S:Sita's home;P:चिया;;", black, white);
-            let code = read(&photo).unwrap();
+            let code = read(&photo, true).unwrap();
 
             assert_eq!(code.words, "WIFI:T:WPA;S:Sita's home;P:चिया;;");
             assert!((code.corners[0].0 * photo.wide as f32 - 60.0).abs() < 6.0);
@@ -89,7 +90,7 @@ mod tests {
     fn paper_without_a_code_has_none() {
         let empty = Picture::new(200, 200, vec![230; 200 * 200 * 4]).unwrap();
 
-        assert!(read(&empty).is_none());
+        assert!(read(&empty, true).is_none());
     }
 }
 
