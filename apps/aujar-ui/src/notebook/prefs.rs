@@ -771,8 +771,22 @@ impl Notebook {
             ),
         ];
 
+        let uses = vec![
+            div()
+                .p(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(self.dim(
+                    "Fitting templates are offered under New \u{203a} From Template. Nothing else changes.",
+                ))
+                .child(self.kit_chips(cx))
+                .into_any_element(),
+        ];
+
         vec![
             self.pref_group("", opening),
+            self.pref_group("What you use it for", uses),
             self.pref_group("Import and export", bring),
         ]
     }

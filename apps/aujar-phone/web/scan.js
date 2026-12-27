@@ -31,7 +31,9 @@ const SHEET = [2480, 3508];
 const CARD = 1011;
 
 // What was on paper stays as it is: a sum with this sign, which nobody sees, gets no answer.
-const printed = text => text.replaceAll('=', '\u2060=');
+// Not in the lines that say where the words under them stand.
+const printed = text => text.replace(/^(?!<!-- aujar ).*$/gm, line => line.replaceAll('=', '\u2060='));
+const alone = text => text.replace(/^<!-- aujar .*-->\n/gm, '');
 
 const whole = [0, 0, 1, 0, 1, 1, 0, 1];
 
@@ -614,7 +616,8 @@ export function scan({folder = '', done = null} = {}) {
 
     // ---- Its words -------------------------------------------------------------------------
 
-    const allText = () => pages.map(page => page.read?.text).filter(Boolean).join('\n\n');
+    const madeText = () => pages.map(page => page.read?.text).filter(Boolean).join('\n\n');
+    const allText = () => alone(madeText());
 
     async function copy() {
         try {
@@ -771,7 +774,7 @@ export function scan({folder = '', done = null} = {}) {
             await act(title, tell);
         }).catch(fault => say(`Not made: ${fault.message}`));
         // Without the heading that is the title already.
-        const textFor = title => allText().replace(/^#{1,2} (.+)\n*/, (all, heading) => heading === title ? '' : all);
+        const textFor = title => madeText().replace(/^(?:<!-- aujar .*-->\n)?#{1,2} (.+)\n*/, (all, heading) => heading === title ? '' : all);
         const toNotes = () => run(async (title, tell) => {
             const bytes = kind === 'text' ? null : await pdf(title, tell);
 

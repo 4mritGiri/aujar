@@ -73,6 +73,14 @@ impl Kind {
         matches!(self, Self::Code(_) | Self::Math)
     }
 
+    /// Whether its lines can be in the middle or at the right.
+    pub fn can_align(&self) -> bool {
+        matches!(
+            self,
+            Self::Text | Self::Heading(_) | Self::Quote | Self::Callout(_)
+        )
+    }
+
     /// Whether its text is typed in place.
     pub fn has_text(&self) -> bool {
         !matches!(self, Self::Table | Self::Rule | Self::File { .. })

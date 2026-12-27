@@ -1,7 +1,7 @@
 // The page: where one is, the lists, a note and the settings. What notes are, and how they sync, is in
 // `notes.js`, made from Rust.
 
-import init from './notes.js';
+import init, {kits} from './notes.js';
 import * as board from './board.js';
 import {CALENDARS, IN_NEPAL, calendar} from './calendar.js';
 import * as data from './data.js';
@@ -187,7 +187,7 @@ function create(folder) {
         ['scan', 'Scan paper or a QR code', () => scan({folder})],
         ['file', 'Open a file', () => openFiles(folder)],
         ['folder', 'Folder', () => newFolder(folder)],
-        ['copy', 'From a template', () => titled('Templates', ...ready(folder), ...templates.map(note =>
+        ['copy', 'From a template', () => titled('Templates', ...ready(folder), ...kitRows(folder), ...templates.map(note =>
             ['notes', note.title, () => {
                 const old = noteOf(note.id);
                 const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
@@ -195,13 +195,68 @@ function create(folder) {
                 app.make({kind: old.kind.toLowerCase(), folder, labels: old.labels, color: old.colorName,
                     checks: old.tasks, title: old.title.replaceAll('{{date}}', today),
                     text: old.text.replaceAll('{{date}}', today)});
-            }]))],
+            }]), ['settings', 'More templates\u2026', chooseUses])],
         ['open', 'Import files', () => importFiles(folder)]);
 
     box.classList.add('new');
 
     if (looks.look() === 'aujar')
         box.querySelector('h2').after(quick(folder, box));
+}
+
+let allKits = null;
+
+const kitsOf = () => allKits ??= JSON.parse(kits());
+
+const KIT_ICONS = {students: 'pen', teachers: 'draw', business: 'table', stories: 'notes', scripts: 'text', anime: 'picture',
+    everyday: 'task'};
+
+// A note from a template of what Aujar is used for.
+const fromKit = (note, folder) => {
+    const day = new Date().toLocaleDateString([], {dateStyle: 'long'});
+    const dated = text => text.replaceAll('{{date}}', day);
+
+    app.make({kind: note.kind.toLowerCase(), folder, title: dated(note.title), text: dated(note.text)});
+};
+
+// The rows of a menu with the templates of what was chosen.
+const kitRows = folder => kitsOf().filter(({id}) => app.prefs.kits?.includes(id)).flatMap(({notes}) =>
+    // A meeting is offered above them.
+    notes.filter(({name}) => name !== 'Meeting').map(note => [KINDS[note.kind], note.name, () => fromKit(note, folder)]));
+
+// What it is used for: any of them, or none. `then` is called after each tap.
+const uses = then => make('div', 'chips wrap uses', kitsOf().map(({id, name}) => {
+    const now = app.prefs.kits ?? [];
+    const isOn = now.includes(id);
+
+    return chip([icon(KIT_ICONS[id]), ` ${name}`], () => setPrefs({kits: isOn ? now.filter(one => one !== id) : [...now, id]})
+        .then(then), isOn);
+}));
+
+function chooseUses() {
+    const about = make('p', '', 'Your choice brings fitting templates under + \u203a From a template. Nothing else changes.');
+    const box = sheet('What do you use Aujar for?', [about, uses(function again() {
+        box.querySelector('.uses').replaceWith(uses(again));
+    }), make('div', 'acts', button('on', 'Done', () => {
+        box.close();
+        app.refresh();
+    }))]);
+}
+
+// An empty home asks what it is for, and offers what goes with that.
+function welcome() {
+    const box = make('div', 'welcome');
+    const fill = () => {
+        const some = kitsOf().filter(({id}) => app.prefs.kits?.includes(id));
+
+        box.replaceChildren(make('h2', '', 'What will you use it for?'),
+            make('p', 'dim', 'Choose one or more, or just begin with the button below.'), uses(fill),
+            ...some.flatMap(({name, notes}) => [make('h3', '', name), make('div', 'folders starts', notes.map(note =>
+                button('start-of', [icon(KINDS[note.kind]), make('span', '', note.name)], () => fromKit(note, ''))))]));
+    };
+
+    fill();
+    return box;
 }
 
 // Those that come with the app.
@@ -364,7 +419,7 @@ const wanted = to => JSON.stringify({place: to.place ?? 'notes', folder: to.fold
 
 function rowsOf(to) {
     if (to.view === 'home' && !to.folder && !query && !picking && looks.look() === 'aujar')
-        return looks.dashboard(folderCard, (box, id) => hold(box, () => noteMenu(id, true)));
+        return looks.dashboard(folderCard, (box, id) => hold(box, () => noteMenu(id, true)), writable() && welcome);
 
     const found = JSON.parse(app.notes.list(wanted(to)));
     const isDue = to.only === 'reminders';
@@ -392,6 +447,8 @@ function rowsOf(to) {
 
         if (!folders.length && !found.length)
             rows.push(make('p', 'quiet', to.folder ? 'Nothing in this folder yet' : 'No folders yet'));
+    } else if (!found.length && to.view === 'home' && !query && writable()) {
+        rows.push(welcome());
     } else if (!found.length) {
         rows.push(make('p', 'quiet', query ? 'Nothing matches' : to.place === 'trash' ? 'The Trash is empty'
             : to.only ? 'No reminders. Set one with the clock in a note'
@@ -1146,6 +1203,8 @@ function showSettings() {
             .catch(fault => say(fault.message)), native.appLock() === 'on' ? 'On' : 'Off') : null,
         native.appLock() ? make('p', 'dim', 'Opens with your fingerprint, or the PIN of the phone. Reminders still show the title of a note.') : null,
         make('h2', '', 'Your notes'),
+        writable() ? line('notes', 'What you use Aujar for', chooseUses, kitsOf().filter(({id}) => prefs.kits?.includes(id))
+            .map(({name}) => name).join(', ')) : null,
         line('calendar', 'Calendar', () => go({view: 'calendar'})),
         line('copy', 'Find duplicates', showDoubles),
         native.canPin && writable() ? line('plus', 'Quick note on the home screen', () => native.pinNew() || say('The home screen does not allow it')) : null,

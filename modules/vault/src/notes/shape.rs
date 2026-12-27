@@ -106,7 +106,7 @@ pub struct Shape {
     pub merged: Vec<Merged>,
     /// How much of the page's width a picture takes, in percent; 0 for its own size.
     pub share: u8,
-    /// Where a picture is.
+    /// Where a picture is, or the lines of a paragraph or heading.
     pub align: Align,
     /// The web address a picture leads to.
     pub link: String,

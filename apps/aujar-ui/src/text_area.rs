@@ -227,6 +227,75 @@ struct LaidLine {
     start: usize,
     top: Pixels,
     layout: WrappedLine,
+    /// How far in each of its rows begins, and how wide it is.
+    rows: Vec<(Pixels, Pixels)>,
+}
+
+/// Room for the caret behind the last letter, where that is at the edge.
+const CARET_ROOM: Pixels = px(2.);
+
+/// How wide a field is for its letters.
+fn room_for(align: TextAlign, wide: Pixels) -> Pixels {
+    match align {
+        TextAlign::Right => (wide - CARET_ROOM).max(px(0.)),
+        _ => wide,
+    }
+}
+
+/// Where the rows of a line begin, and how wide they are.
+fn rows_of(layout: &WrappedLine, align: TextAlign, wide: Pixels) -> Vec<(Pixels, Pixels)> {
+    let ends = layout
+        .wrap_boundaries()
+        .iter()
+        .filter_map(|end| {
+            let run = layout.runs().get(end.run_ix)?;
+
+            Some(run.glyphs.get(end.glyph_ix)?.position.x)
+        })
+        .chain([layout.unwrapped_layout.width]);
+    let mut from = px(0.);
+
+    ends.map(|end| {
+        let long = end - from;
+
+        from = end;
+
+        let left = match align {
+            TextAlign::Left => px(0.),
+            TextAlign::Center => (wide - long) / 2.,
+            TextAlign::Right => wide - long,
+        };
+
+        (left, long)
+    })
+    .collect()
+}
+
+impl LaidLine {
+    /// The row at this height, and where it begins.
+    fn row(&self, y: Pixels, high: Pixels) -> (Pixels, Pixels) {
+        // In the middle of the row, where rounding does no harm.
+        let at = ((y + high * 0.5) / high) as usize;
+
+        self.rows.get(at).copied().unwrap_or_default()
+    }
+
+    /// Where a letter is, from the start of the line.
+    fn position(&self, index: usize, high: Pixels) -> Option<Point<Pixels>> {
+        let at = self.layout.position_for_index(index, high)?;
+
+        Some(point(at.x + self.row(at.y, high).0, at.y))
+    }
+
+    /// A place in the line, as it is when its rows begin at the left.
+    fn unshifted(&self, place: Point<Pixels>, high: Pixels) -> Point<Pixels> {
+        let left = self
+            .rows
+            .get((place.y / high) as usize)
+            .map_or(px(0.), |(left, _)| *left);
+
+        point(place.x - left, place.y)
+    }
 }
 
 pub struct TextArea {
@@ -261,6 +330,8 @@ pub struct TextArea {
     indent: Pixels,
     /// Only as wide as its text, for what is in the middle or at the right.
     hugs: bool,
+    /// Where its rows are.
+    align: TextAlign,
     /// The link the mouse went down on.
     pressed: Option<TextAreaEvent>,
     /// What was left out, or drawn as a formula, when last drawn.
@@ -330,6 +401,7 @@ impl TextArea {
             quiet: false,
             indent: px(0.),
             hugs: false,
+            align: TextAlign::Left,
             pressed: None,
             hidden: Vec::new(),
             ink: RichInk::default(),
@@ -394,6 +466,14 @@ impl TextArea {
     pub fn hugging(mut self, hugs: bool) -> Self {
         self.hugs = hugs;
         self
+    }
+
+    /// Its rows at the left, in the middle or at the right.
+    pub fn set_align(&mut self, align: TextAlign, cx: &mut Context<Self>) {
+        if self.align != align {
+            self.align = align;
+            cx.notify();
+        }
     }
 
     /// What a part looks like now: `code` is a language, and `breaks` whether Enter stays in it.
@@ -801,9 +881,12 @@ impl TextArea {
                 position.y < bounds.top() + line.top + height
             }
         })?;
-        let local = point(
-            position.x - bounds.left(),
-            position.y - bounds.top() - line.top,
+        let local = line.unshifted(
+            point(
+                position.x - bounds.left(),
+                position.y - bounds.top() - line.top,
+            ),
+            self.style.line_height,
         );
         let index = line
             .layout
@@ -1611,9 +1694,7 @@ impl TextArea {
         let bounds = self.bounds?;
         let offset = self.shown_at(offset);
         let line = self.line_for(offset)?;
-        let local = line
-            .layout
-            .position_for_index(offset - line.start, self.style.line_height)?;
+        let local = line.position(offset - line.start, self.style.line_height)?;
 
         Some(point(
             bounds.left() + local.x,
@@ -1631,16 +1712,16 @@ impl TextArea {
             .filter_map(|fold| {
                 let at = self.shown_at(fold.range.start);
                 let line = lines.iter().rev().find(|line| line.start <= at)?;
-                let start = line.layout.position_for_index(at - line.start, row)?;
-                let end = line
-                    .layout
-                    .position_for_index(at + fold.shown - line.start, row)?;
+                let start = line.position(at - line.start, row)?;
+                let end = line.position(at + fold.shown - line.start, row)?;
                 let text = inside(self.text.get(fold.range.clone())?).to_owned();
                 let room = formula::room(&text, false, f32::from(self.style.font_size) * MATH)?;
                 let (left, wide) = if start.y == end.y {
                     (start.x, end.x - start.x)
                 } else {
-                    (px(0.), end.x)
+                    let (left, _) = line.row(end.y, row);
+
+                    (left, end.x - left)
                 };
                 let layout = &line.layout;
                 let down = (row - layout.ascent() - layout.descent()) / 2. + layout.ascent();
@@ -1698,10 +1779,10 @@ impl TextArea {
             return line.start + line.layout.len();
         }
 
-        let index = match line
-            .layout
-            .closest_index_for_position(local, self.style.line_height)
-        {
+        let index = match line.layout.closest_index_for_position(
+            line.unshifted(local, self.style.line_height),
+            self.style.line_height,
+        ) {
             Ok(index) | Err(index) => index,
         };
 
@@ -1746,8 +1827,8 @@ impl TextArea {
             let from = range.start.max(line.start) - line.start;
             let to = range.end.min(end) - line.start;
             let (Some(first), Some(last)) = (
-                line.layout.position_for_index(from, line_height),
-                line.layout.position_for_index(to, line_height),
+                line.position(from, line_height),
+                line.position(to, line_height),
             ) else {
                 continue;
             };
@@ -1758,9 +1839,12 @@ impl TextArea {
             let mut y = first.y;
 
             while y <= last.y {
-                let left = if y == first.y { first.x } else { px(0.) };
+                let (row, long) = line.row(y, line_height);
+                let left = if y == first.y { first.x } else { row };
                 let right = if y == last.y {
                     last.x + tail
+                } else if self.align == TextAlign::Center {
+                    row + long
                 } else {
                     bounds.size.width
                 };
@@ -2334,7 +2418,7 @@ impl Element for TextAreaElement {
 
             if hugs {
                 // With room for the caret behind the last letter.
-                let wide = wide.ceil() + px(2.);
+                let wide = wide.ceil() + CARET_ROOM;
 
                 return size(width.map_or(wide, |most| wide.min(most)), height);
             }
@@ -2370,12 +2454,19 @@ impl Element for TextAreaElement {
         let mut laid = Vec::with_capacity(shaped.len());
         let mut start = 0;
         let mut top = px(0.);
+        let room = room_for(area.align, bounds.size.width);
 
         for layout in shaped {
             let len = layout.len();
             let height = layout.size(line_height).height;
+            let rows = rows_of(&layout, area.align, room);
 
-            laid.push(LaidLine { start, top, layout });
+            laid.push(LaidLine {
+                start,
+                top,
+                layout,
+                rows,
+            });
             start += len + 1;
             top += height;
         }
@@ -2469,6 +2560,11 @@ impl Element for TextAreaElement {
                 )
             });
         let editable = area.editable;
+        let align = area.align;
+        let room = Bounds::new(
+            bounds.origin,
+            size(room_for(align, bounds.size.width), bounds.size.height),
+        );
 
         for quad in quads {
             window.paint_quad(quad);
@@ -2484,19 +2580,14 @@ impl Element for TextAreaElement {
             let _ = line.layout.paint_background(
                 origin,
                 style.line_height,
-                TextAlign::Left,
-                Some(bounds),
+                align,
+                Some(room),
                 window,
                 cx,
             );
-            let _ = line.layout.paint(
-                origin,
-                style.line_height,
-                TextAlign::Left,
-                Some(bounds),
-                window,
-                cx,
-            );
+            let _ = line
+                .layout
+                .paint(origin, style.line_height, align, Some(room), window, cx);
         }
 
         for (text, start) in self.area.read(cx).formulas(&lines, bounds) {

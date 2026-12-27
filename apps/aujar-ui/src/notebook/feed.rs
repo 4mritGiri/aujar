@@ -10,7 +10,7 @@ use aujar_config::NotesOrder;
 use aujar_vault::{
     Address, Card, Item, Kind,
     generate::{self, Strength},
-    notes::{self, Color, Note, NoteKind, Order, Place},
+    notes::{self, Color, Note, NoteKind, Order, Place, kits},
 };
 use gpui::{
     AnyElement, App, Context, CursorStyle, FontWeight, MouseButton, MouseDownEvent, ObjectFit,
@@ -1562,22 +1562,106 @@ impl Notebook {
                 }),
         );
 
-        if rows.is_empty() {
+        let has_own = !rows.is_empty();
+
+        for (index, kit) in kits::chosen(&self.settings.notes.kits)
+            .into_iter()
+            .enumerate()
+        {
+            if has_own || index > 0 {
+                rows.push(self.menu_line());
+            }
+
             rows.push(
-                div()
-                    .p_2()
-                    .text_size(px(12.5))
-                    .line_height(px(18.))
-                    .text_color(rgb(look.ink2))
-                    .child(format!(
-                        "None yet. Notes and folders you put into a folder named \u{201c}{TEMPLATES}\u{201d} \
-                         are offered here; {{{{date}}}} in them becomes the day."
-                    ))
+                self.dim(kit.name)
+                    .px_2()
+                    .pt(px(4.))
+                    .pb(px(3.))
+                    .text_size(px(11.))
                     .into_any_element(),
             );
+            rows.extend(kit.notes().into_iter().map(|note| {
+                self.menu_row_colored(
+                    format!("kit-{}-{}", kit.id, note.title),
+                    (
+                        super::notes::kind_icon(note.kind),
+                        super::notes::kind_color(note.kind),
+                    ),
+                    kits::name_of(&note.title),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.menu = false;
+                    this.start_from(&note, window, cx);
+                }))
+                .into_any_element()
+            }));
         }
 
-        rows
+        rows.push(self.menu_line());
+        rows.push(
+            self.menu_row(
+                "kits-more",
+                Some("icons/settings.svg"),
+                "More templates\u{2026}",
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.menu = false;
+                this.open_prefs(super::prefs::Section::General, window, cx);
+            }))
+            .into_any_element(),
+        );
+        rows.push(
+            div()
+                .p_2()
+                .text_size(px(11.5))
+                .line_height(px(16.))
+                .text_color(rgb(look.ink3))
+                .child(format!(
+                    "Notes in a folder named \u{201c}{TEMPLATES}\u{201d} are offered here too."
+                ))
+                .into_any_element(),
+        );
+
+        // Many of them are more than the window is high.
+        vec![
+            div()
+                .id("template-rows")
+                .max_h(px(560.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .children(rows)
+                .into_any_element(),
+        ]
+    }
+
+    /// What the notes are used for: any of these. They say what templates there are.
+    pub(super) fn kit_chips(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let chosen = &self.settings.notes.kits;
+
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .children(kits::KITS.map(|kit| {
+                let on = chosen.iter().any(|id| id == kit.id);
+
+                self.button(format!("kit-{}", kit.id), kit.name, on)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set(
+                            |settings| {
+                                let kits = &mut settings.notes.kits;
+
+                                if on {
+                                    kits.retain(|id| id != kit.id);
+                                } else {
+                                    kits.push(kit.id.to_owned());
+                                }
+                            },
+                            cx,
+                        );
+                    }))
+            }))
     }
 
     /// What can be brought in from elsewhere.
@@ -1667,9 +1751,20 @@ impl Notebook {
 
     /// A new note like the one with this id.
     fn use_template(&mut self, id: &str, window: &mut gpui::Window, cx: &mut Context<Self>) {
-        let Some(template) = self.notes.get(id) else {
+        let Some(template) = self.notes.get(id).cloned() else {
             return;
         };
+
+        self.start_from(&template, window, cx);
+    }
+
+    /// A new note like this one.
+    pub(super) fn start_from(
+        &mut self,
+        template: &Note,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
         let note = Note {
             kind: template.kind,
             title: template.title.replace("{{date}}", &super::when::today()),

@@ -149,6 +149,9 @@ New ▾ makes one in the folder shown:
   Select words for a toolbar with bold, links, highlights and comments. Ctrl+Shift+Up and Down move a block; Ctrl+A twice picks all of them. The outline button lists the headings.
   Equations are TeX and drawn as formulas, also inside a sentence between `$` signs:
   `$E = mc^2$`. Letters the formula fonts do not have, such as Nepali, are shown as plain text.
+  **Align** puts a paragraph, a heading, a quote or a callout at the left, in the middle or at the right: Ctrl+Shift+L,
+  E and R, or in the toolbar over selected words, the block's menu and a right click. On the phone it is the button
+  beside *Turn into*.
   A right click has *Cut*, *Copy*, *Paste*, *Paste as plain text*, *Comment*, *Insert*, *Turn into*
   and *Move block*; in a table also rows and columns to insert or delete, *Wrap lines* and
   *Clear contents*. Ctrl+Z takes all of it back.
@@ -159,7 +162,12 @@ New ▾ makes one in the folder shown:
 - A **board** is a surface without edges to draw on: [see below](#boards).
 - A **folder** holds all of these, and other folders.
 
-Notes and folders in a folder named **Templates** are offered under New ▾ › From Template; `{{date}}` in
+**What will you use it for?** An empty Home asks this: student, teacher, business, story writer, script writer, anime and
+manga, everyday notes. Choose any, and fitting templates are offered there and under New ▾ › From Template, such as a
+lesson plan, an invoice that adds itself up, a script or a storyboard. *Settings › General* changes the choice; it hides
+nothing else.
+
+Notes and folders in a folder named **Templates** are offered under New ▾ › From Template too; `{{date}}` in
 one becomes today.
 
 **Settings › About › Add Guide** puts a folder *Getting Started* into your notes: five short pages to
@@ -516,7 +524,8 @@ An iPhone, and the web page on any phone, cannot do this: browsers let no page t
   have a journal, kept in the folder *Journal*. *Settings › Calendar shows* adds Nepali dates (BS, 1975 to 2100)
   to the usual ones, or puts them first. *Automatic* shows both in Nepal, by the time zone of the phone, and only the usual ones
   elsewhere. It needs no internet, and so has no festivals
-- **+ › From a template**: a meeting, study notes, the daily journal, and what is in your folder *Templates*
+- **+ › From a template**: a meeting, study notes, the daily journal, what fits *Settings › What you use Aujar for*, and
+  what is in your folder *Templates*
 - **Settings › Find duplicates** lists notes that say nearly the same; nothing is deleted by itself
 - **Settings › Lock the app** (Android): the fingerprint or PIN of the phone opens Aujar, and again after 30 seconds away. It is
   the lock of your phone, so there is no other PIN to forget. It hides the notes from someone who holds your open phone; it
@@ -560,7 +569,7 @@ After *Done* the pages lie side by side, straight and clean; swipe from one to t
   finger, a stain, a word. *More* has the rest
 - With more than one page, a tap on *1 of 3* shows them all; tap one to go there, or hold it to move it
 - **Text** is the digital copy: the words of the paper with its headings, lists and tables, in English and Nepali, to copy or
-  share. It is read from print; formulas and handwriting are not read well, and a blurred photo gives wrong words, so look over
+  share. Lines in the middle or at the right of the paper stay there. It is read from print; formulas and handwriting are not read well, and a blurred photo gives wrong words, so look over
   numbers and names, above all on a dark or blurred photo. Numbers in Nepali digits stay as they are printed
 - **Totals are checked**: below a table with sums it says whether they fit. A row that is called a total (in many
   languages), or has a number but no name, is compared with the rows above it; and a column that is the sum, the
@@ -741,7 +750,9 @@ or connect a phone under Settings › Sync, or turn on the check for leaked pass
 
 Pictures and files put into a document are copied, up to 100 MB each. A copy that no note and no
 earlier version names any more goes when you next delete a note for good, once it is a day old.
-Pictures on the web are not loaded: that would tell the other side when you read the note.
+Pictures on the web that a pasted text names are fetched once, as you paste, and kept with the note: its
+website learns of that, but not when you read the note. In imported notes, and in those you were given, they are
+not loaded until you click them.
 
 The entries are encrypted with XChaCha20-Poly1305 under a random key. That key is stored wrapped
 twice: by the master password (through Argon2id) and by the recovery key. See the

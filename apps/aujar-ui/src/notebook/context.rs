@@ -259,6 +259,19 @@ impl Notebook {
             ));
         }
 
+        if doc
+            .pieces
+            .get(at)
+            .is_some_and(|piece| piece.kind.can_align())
+        {
+            rows.push(self.beside_row(
+                ("Align", "icons/align-left.svg", Side::Align),
+                doc.side,
+                |this, cx| this.align_menu(at, cx),
+                cx,
+            ));
+        }
+
         for (label, icon, up) in [
             ("Move block up", "icons/chevron-up.svg", true),
             ("Move block down", "icons/chevron-down.svg", false),

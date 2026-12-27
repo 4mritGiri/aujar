@@ -149,14 +149,24 @@ fn color(words: &str) -> Color {
     }
 }
 
-/// The notes in one of the files: each starts with `=== kind | Title | pinned blue`.
+/// The notes in one of the files, in its folder.
 fn read(name: &str, text: &str) -> Vec<Note> {
     let name = name.trim_end_matches(".md");
     let folder = match name {
         "Index" => NAME.to_owned(),
         name => format!("{NAME}/{name}"),
     };
+    let mut notes = pages(text);
 
+    for note in &mut notes {
+        note.folder.clone_from(&folder);
+    }
+
+    notes
+}
+
+/// The notes in a text: each starts with `=== kind | Title | pinned blue`.
+pub(super) fn pages(text: &str) -> Vec<Note> {
     format!("\n{}", text.replace("\r\n", "\n"))
         .split("\n=== ")
         .skip(1)
@@ -178,7 +188,6 @@ fn read(name: &str, text: &str) -> Vec<Note> {
                 kind,
                 title: title.to_owned(),
                 text,
-                folder: folder.clone(),
                 color: color(marks),
                 pinned: marks.contains("pinned"),
                 ..Note::default()

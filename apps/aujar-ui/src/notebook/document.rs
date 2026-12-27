@@ -10,12 +10,12 @@ use crate::{
 use aujar_vault::notes::{
     Note, NoteKind,
     blocks::{self, Block, Kind, Tone},
-    files,
+    files, pictures,
     shape::{Align, Shape},
 };
 use gpui::{
     App, Bounds, ClipboardEntry, ClipboardItem, Context, Entity, EntityId, Focusable, FontWeight,
-    ImageFormat, KeyDownEvent, PathPromptOptions, Pixels, Window, prelude::*, px, rgb,
+    ImageFormat, KeyDownEvent, PathPromptOptions, Pixels, TextAlign, Window, prelude::*, px, rgb,
 };
 use std::{
     cell::RefCell,
@@ -240,6 +240,14 @@ impl Doc {
 }
 
 /// What a file is called in the text and on screen.
+fn side_of(align: Align) -> TextAlign {
+    match align {
+        Align::Auto | Align::Left => TextAlign::Left,
+        Align::Center => TextAlign::Center,
+        Align::Right => TextAlign::Right,
+    }
+}
+
 fn name_of(path: &Path) -> String {
     path.file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
@@ -348,9 +356,15 @@ impl Notebook {
             _ => None,
         };
         let breaks = piece.kind.keeps_lines();
+        let align = if piece.kind.can_align() {
+            side_of(piece.shape.align)
+        } else {
+            TextAlign::Left
+        };
 
         piece.area.update(cx, |area, cx| {
             area.set_look(style, placeholder, code, breaks, quiet, cx);
+            area.set_align(align, cx);
         });
     }
 
@@ -380,8 +394,14 @@ impl Notebook {
                     .hugging(matches!(align, Align::Center | Align::Right))
             });
 
-            if cell.is_some() && block.shape.cut {
-                area.update(cx, |area, cx| area.set_cut(true, cx));
+            if cell.is_some() {
+                area.update(cx, |area, cx| {
+                    area.set_align(side_of(align), cx);
+
+                    if block.shape.cut {
+                        area.set_cut(true, cx);
+                    }
+                });
             }
 
             cx.subscribe_in(&area, window, Self::on_field).detach();
@@ -969,6 +989,10 @@ impl Notebook {
                 piece.indent = 0;
             }
 
+            if !kind.can_align() {
+                piece.shape.align = Align::Auto;
+            }
+
             piece.kind = kind;
         }
 
@@ -985,6 +1009,7 @@ impl Notebook {
             return;
         };
         let (kind, indent, area) = (piece.kind.clone(), piece.indent, piece.area.clone());
+        let align = piece.shape.align;
         let text = area.read(cx).text().to_owned();
 
         if text.is_empty() && kind != Kind::Text {
@@ -1022,12 +1047,14 @@ impl Notebook {
             let mut above = Block::new(if kind.is_list() { kind } else { Kind::Text }, "");
 
             above.indent = indent;
+            above.shape.align = align;
             self.put_blocks(at..at, &[above], window, cx);
             self.focus_area(&area, window, cx);
         } else {
             let mut block = Block::new(next_kind(&kind), rest);
 
             block.indent = indent;
+            block.shape.align = align;
             self.put_blocks(at + 1..at + 1, &[block], window, cx);
             self.put_caret(at + 1, 0, window, cx);
         }
@@ -1184,7 +1211,7 @@ impl Notebook {
         let Some(area) = self.doc().and_then(Doc::field).cloned() else {
             return;
         };
-        let mut blocks = blocks::parse(&text);
+        let mut blocks = pictures::spread(blocks::parse(&text));
         let one = blocks.len() < 2 && blocks.iter().all(|block| block.kind == Kind::Text);
 
         if cell.is_some() || one {
@@ -1192,6 +1219,7 @@ impl Notebook {
             return;
         }
 
+        let web = self.keep_written_out(&mut blocks);
         let rest = area.update(cx, |area, cx| area.split_off(cx));
         let empty = area.read(cx).text().is_empty();
         let start = if empty { at } else { at + 1 };
@@ -1212,6 +1240,7 @@ impl Notebook {
 
         self.put_caret(end - 1, offset, window, cx);
         self.doc_changed(None, cx);
+        self.fetch_pictures(web, cx);
     }
 
     // ---- What the menus do -----------------------------------------------------------------
@@ -1442,6 +1471,39 @@ impl Notebook {
         cx.notify();
     }
 
+    /// Put the lines of these blocks at the left, in the middle or at the right.
+    pub(super) fn align_blocks(
+        &mut self,
+        range: std::ops::Range<usize>,
+        align: Align,
+        cx: &mut Context<Self>,
+    ) {
+        // At the left is as usual, and needs no word in the file.
+        let align = match align {
+            Align::Left => Align::Auto,
+            align => align,
+        };
+
+        if let Some(doc) = self.doc_mut() {
+            for piece in doc.pieces.iter_mut().take(range.end).skip(range.start) {
+                if piece.kind.can_align() {
+                    piece.shape.align = align;
+                }
+            }
+        }
+
+        for piece in self
+            .doc()
+            .into_iter()
+            .flat_map(|doc| doc.pieces.iter().take(range.end).skip(range.start))
+        {
+            self.dress(piece, false, cx);
+        }
+
+        self.doc_changed(None, cx);
+        cx.notify();
+    }
+
     pub(super) fn tick_block(&mut self, at: usize, cx: &mut Context<Self>) {
         if let Some(Kind::Todo(done)) = self
             .doc_mut()
@@ -1583,6 +1645,17 @@ impl Notebook {
                 return true;
             }
             "tab" if !command => return self.tab(shift, window, cx),
+            "l" | "e" | "r" if command && shift => {
+                let (first, last) = doc.range().unwrap_or((doc.at(), doc.at()));
+                let align = match key {
+                    "l" => Align::Left,
+                    "e" => Align::Center,
+                    _ => Align::Right,
+                };
+
+                self.align_blocks(first..last + 1, align, cx);
+                return true;
+            }
             _ => {}
         }
 

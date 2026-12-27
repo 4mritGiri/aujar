@@ -223,7 +223,17 @@ fn link(text: &str) -> Option<(&str, &str, &str)> {
         .then_some((words, address, after))
 }
 
-/// The class for where something stands; none when it is as usual.
+/// The class for where something stands; empty when it is as usual.
+fn side_name(align: Align) -> &'static str {
+    match align {
+        Align::Auto => "",
+        Align::Left => "left",
+        Align::Center => "center",
+        Align::Right => "right",
+    }
+}
+
+/// The same as an attribute.
 fn side(align: Align) -> &'static str {
     match align {
         Align::Auto => "",
@@ -276,7 +286,26 @@ pub fn block(block: &Block, number: Option<u32>, task: &mut usize) -> String {
     let words = || inline(&block.text);
     let indent = match block.indent {
         0 => String::new(),
-        indent => format!(" class=\"in{}\"", indent.min(8)),
+        indent => format!("in{}", indent.min(8)),
+    };
+    let align = if block.kind.can_align() {
+        side_name(block.shape.align)
+    } else {
+        ""
+    };
+    // As an attribute; none when it is as usual.
+    let looks = |names: &[&str]| {
+        let names: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|name| !name.is_empty())
+            .collect();
+
+        if names.is_empty() {
+            String::new()
+        } else {
+            format!(" class=\"{}\"", names.join(" "))
+        }
     };
     let item = |mark: String| {
         format!(
@@ -287,8 +316,13 @@ pub fn block(block: &Block, number: Option<u32>, task: &mut usize) -> String {
     };
 
     match &block.kind {
-        Kind::Text => format!("<p{indent}>{}</p>", words()),
-        Kind::Heading(level) => format!("<h{0}>{1}</h{0}>", (*level).clamp(1, 6), words()),
+        Kind::Text => format!("<p{}>{}</p>", looks(&[&indent, align]), words()),
+        Kind::Heading(level) => format!(
+            "<h{0}{1}>{2}</h{0}>",
+            (*level).clamp(1, 6),
+            looks(&[align]),
+            words()
+        ),
         Kind::Bullet => item("<span class=\"dot\">\u{2022}</span>".to_owned()),
         Kind::Number(first) => item(format!(
             "<span class=\"dot\">{}.</span>",
@@ -303,10 +337,10 @@ pub fn block(block: &Block, number: Option<u32>, task: &mut usize) -> String {
                 if *done { " checked" } else { "" }
             ))
         }
-        Kind::Quote => format!("<blockquote>{}</blockquote>", words()),
+        Kind::Quote => format!("<blockquote{}>{}</blockquote>", looks(&[align]), words()),
         Kind::Callout(tone) => format!(
-            "<div class=\"callout {}\">{}</div>",
-            tone.word().to_lowercase(),
+            "<div{}>{}</div>",
+            looks(&["callout", &tone.word().to_lowercase(), align]),
             words()
         ),
         Kind::Code(_) => format!("<pre><code>{}</code></pre>", escape(&block.text)),
@@ -442,6 +476,27 @@ mod tests {
             text: text.to_owned(),
             ..Note::default()
         })
+    }
+
+    #[test]
+    fn words_in_the_middle_or_at_the_right_are_shown_there() {
+        let text = "<!-- aujar align=right -->\nNPR\n\n<!-- aujar indent=1 align=center -->\nA\n\n\
+                    <!-- aujar align=center -->\n## B\n\n<!-- aujar align=right -->\n- C";
+        let blocks = blocks::parse(text);
+        let shown: String = blocks
+            .iter()
+            .map(|part| block(part, None, &mut 0))
+            .collect();
+
+        assert!(
+            shown.starts_with(
+                "<p class=\"right\">NPR</p><p class=\"in1 center\">A</p><h2 class=\"center\">B</h2>"
+            ),
+            "{shown}"
+        );
+        // A list has its marks at the left.
+        assert!(!shown[shown.len() - 60..].contains("right"), "{shown}");
+        assert_eq!(blocks::write(&blocks), text);
     }
 
     #[test]

@@ -50,6 +50,7 @@ mod tabs;
 mod tree;
 mod viewer;
 mod wallet;
+mod web_picture;
 mod when;
 
 use crate::{
@@ -497,6 +498,8 @@ pub struct Notebook {
     vault: passwords::VaultUi,
     confirm: Option<Confirm>,
     toast: Option<Toast>,
+    /// The addresses of pictures that are being fetched.
+    fetching: std::collections::HashSet<String>,
     /// Folders with all the room, as in `home`, not as a list.
     gallery: bool,
     /// Cards instead of rows.
@@ -647,6 +650,7 @@ impl Notebook {
             vault,
             confirm: None,
             toast: None,
+            fetching: std::collections::HashSet::new(),
             gallery,
             grid,
             sidebar: settings.notes.sidebar,

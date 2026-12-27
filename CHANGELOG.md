@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Notes: templates for what you do.** An empty Home asks what you will use it for: student, teacher, business, story
+  writer, script writer, anime and manga, or everyday notes. Its 32 templates are there on the computer and the phone.
+- **Notes: text at the left, in the middle or at the right.** Paragraphs and headings have *Align*, on the computer
+  (also Ctrl+Shift+L, E and R) and on the phone, and a scan puts titles and sums where they are on the paper.
 - **Notes & Vault.** A place for quick notes and passwords, in one window with a sidebar, a list
   (rows or cards) and the open item, in light and dark ([guide](docs/NOTES_AND_VAULT.md)).
   Notes have formatting, checklists, tags, colors, reminders, ruled or dotted paper, a sketch
@@ -349,6 +353,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   in the settings.
 
 ### Fixed
+- **Notes: pictures in pasted Markdown show.** Only their names did. Those on the web are fetched once, as you paste, and
+  kept with the note; also those in a sentence, a badge, an HTML `<img>` tag or written out as `data:`, and links to a picture that stand alone,
+  as ChatGPT copies them. In notes you
+  have already, click the picture to load it.
 - **Copied pictures came out empty in other programs on Linux.** A snip, a picture from the clipboard
   history or one from a note was only on the clipboard for Aujar itself. Other programs now get it.
 - **Words in SVG previews.** On a system without Arial (most Linux ones) the text in an SVG picture

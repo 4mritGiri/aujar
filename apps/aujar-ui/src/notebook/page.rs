@@ -226,11 +226,14 @@ impl Notebook {
             return self.picture_block(at, (piece, doc), (file, path), cx);
         }
 
-        let web = path.starts_with("https://") || path.starts_with("http://");
+        let web = super::web_picture::is_web(path);
+        let fetches = web && picture && !self.is_fixed();
         let link = path.to_owned();
         let title = piece.area.read(cx).text().to_owned();
         let open = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-            if web {
+            if fetches {
+                this.fetch_pictures(vec![link.clone()], cx);
+            } else if web {
                 this.open_address(&link, cx);
             } else {
                 this.open_attachment(&link, (&title, None), window, cx);
@@ -244,7 +247,9 @@ impl Notebook {
             name.to_owned()
         };
         let about = match (&here, web) {
-            // Loading it would tell its server that the note was opened.
+            _ if self.fetching.contains(path) => "Loading…".to_owned(),
+            // Loading it by itself would tell its server that the note was opened.
+            (_, true) if fetches => "On the web. Click to load it and keep it here".to_owned(),
             (_, true) => "On the web, not loaded. Click to open it in the browser".to_owned(),
             (Some(file), _) => std::fs::metadata(file).map_or_else(
                 |_| "File".to_owned(),
@@ -1121,6 +1126,48 @@ impl Notebook {
         }
 
         let turns = turn.is_some();
+        let sides = kind.can_align().then(|| {
+            use aujar_vault::notes::shape::Align;
+
+            let now = doc.pieces[at].shape.align;
+
+            div()
+                .flex()
+                .items_center()
+                .gap(px(1.))
+                .child(self.separator())
+                .children(
+                    [
+                        (
+                            "words-left",
+                            "icons/align-left.svg",
+                            "Left   Ctrl+Shift+L",
+                            Align::Left,
+                        ),
+                        (
+                            "words-center",
+                            "icons/align-center.svg",
+                            "Center   Ctrl+Shift+E",
+                            Align::Center,
+                        ),
+                        (
+                            "words-right",
+                            "icons/align-right.svg",
+                            "Right   Ctrl+Shift+R",
+                            Align::Right,
+                        ),
+                    ]
+                    .map(|(id, icon, tip, align)| {
+                        let on = now == align || now == Align::Auto && align == Align::Left;
+
+                        self.icon_button(id, icon, tip, on).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.align_blocks(at..at + 1, align, cx);
+                            },
+                        ))
+                    }),
+                )
+        });
         let bar = shell
             .children(turn)
             .when(turns, |this| this.child(self.separator()))
@@ -1196,6 +1243,7 @@ impl Notebook {
                     this.format(window, cx, crate::text_area::TextArea::clear_marks);
                 })),
             )
+            .children(sides)
             .child(self.separator())
             .when(turns, |this| {
                 this.child(

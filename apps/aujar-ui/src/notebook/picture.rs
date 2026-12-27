@@ -90,6 +90,12 @@ impl Notebook {
                     this.open_address(&to, cx);
                 }))
         });
+        // As it was laid out the last time.
+        let page = doc
+            .laid
+            .borrow()
+            .get(&(at, true, 0))
+            .map(|page| f32::from(page.size.width));
         let frame = div()
             .id(SharedString::from(format!("picture-{at}")))
             .relative()
@@ -97,10 +103,15 @@ impl Notebook {
             .map(|this| match self.shape_of(&file) {
                 // As wide as there is room, and as high as that makes it.
                 Some((wide, high)) => {
+                    let own = wide.min(HIGHEST * wide / high);
                     let mut this = if shape.share > 0 {
                         this.w(relative(f32::from(shape.share) / 100.))
+                    } else if page.is_some_and(|page| own <= page) {
+                        // With a share of the page's width, room would be kept for a height that
+                        // goes with all of it.
+                        this.w(px(own))
                     } else {
-                        this.w_full().max_w(px(wide.min(HIGHEST * wide / high)))
+                        this.w_full().max_w(px(own))
                     };
 
                     this.style().aspect_ratio = Some(wide / high);

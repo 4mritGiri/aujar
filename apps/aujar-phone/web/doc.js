@@ -18,6 +18,9 @@ const kindOf = block => typeof block.kind === 'string' ? block.kind : Object.key
 const plain = (kind = 'text', text = '', indent = 0) => ({kind, indent, text, rows: [], shape: {}});
 const hasText = block => !['table', 'rule', 'file'].includes(kindOf(block));
 const keepsLines = block => ['code', 'math'].includes(kindOf(block));
+const canAlign = block => ['text', 'heading', 'quote', 'callout'].includes(kindOf(block));
+const SIDES = [['left', 'Left', 'left'], ['center', 'Middle', 'middle'], ['right', 'Right', 'right']];
+const sideOf = block => canAlign(block) && ['center', 'right'].includes(block.shape?.align) ? block.shape.align : 'left';
 const isList = block => ['bullet', 'number', 'todo'].includes(kindOf(block));
 
 export const KINDS = [
@@ -374,6 +377,7 @@ function writer(at, sums) {
     }
 
     box.append(words);
+    box.classList.add(sideOf(block));
     box.style.marginLeft = `${Math.min(block.indent, 8) * 22}px`;
 
     const below = make('div', 'preview');
@@ -426,6 +430,9 @@ function typing(event, at) {
         const kind = kindOf(block);
         const next = plain(kind === 'todo' ? {todo: false} : isList(block) ? block.kind : 'text', rest, block.indent);
 
+        if (canAlign(next))
+            next.shape = {align: canAlign(block) ? block.shape?.align ?? 'auto' : 'auto'};
+
         block.text = first;
         doc.blocks.splice(at + 1, 0, next);
         saveSoon();
@@ -439,6 +446,10 @@ function typing(event, at) {
 
         if (made) {
             Object.assign(block, JSON.parse(made), {text: value.slice(caret)});
+
+            if (!canAlign(block))
+                block.shape = {};
+
             saveSoon();
             write(at, 0);
             return;
@@ -486,9 +497,13 @@ function keyed(event, at) {
         done();
 
     if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+        const side = event.shiftKey && {l: 'left', e: 'center', r: 'right'}[event.key.toLowerCase()];
         const marks = {b: '**', i: '*', e: '`'}[event.key];
 
-        if (marks) {
+        if (side && canAlign(doc.blocks[at])) {
+            event.preventDefault();
+            align(side);
+        } else if (marks) {
             event.preventDefault();
             wrap(marks);
         } else if (event.key === 'z' && !event.shiftKey) {
@@ -613,6 +628,16 @@ function indent(by, caret = null) {
     write(doc.at, caret ?? words()?.selectionStart);
 }
 
+function align(to, caret = words()?.selectionStart) {
+    const block = doc.blocks[doc.at];
+
+    step();
+    // At the left is as usual.
+    block.shape = {...block.shape, align: to === 'left' ? 'auto' : to};
+    saveSoon();
+    write(doc.at, caret);
+}
+
 function move(up) {
     const to = doc.at + (up ? -1 : 1);
 
@@ -635,8 +660,14 @@ function remove(at) {
 }
 
 function turn(kind) {
+    const block = doc.blocks[doc.at];
+
     step();
-    doc.blocks[doc.at].kind = structuredClone(kind);
+    block.kind = structuredClone(kind);
+
+    if (!canAlign(block))
+        block.shape = {};
+
     saveSoon();
     write(doc.at);
 }
@@ -737,6 +768,13 @@ function drawBar() {
         ...kind === 'table' ? tableTools(at) : [
             round('text', 'Turn into', () => titled('Turn into', ...KINDS.map(([to, text, name]) =>
                 [name, text, () => turn(to), JSON.stringify(to) === JSON.stringify(block.kind) ? 'on' : '']))),
+            canAlign(block) ? round(SIDES.find(([side]) => side === sideOf(block))[2], 'Align', () => {
+                // The menu takes the keyboard, and the place in the words is lost.
+                const caret = words()?.selectionStart;
+
+                titled('Align', ...SIDES.map(([side, text, name]) =>
+                    [name, text, () => align(side, caret), side === sideOf(block) ? 'on' : '']));
+            }) : null,
             round('task', 'To-do', () => turn(kind === 'todo' ? 'text' : {todo: false}), kind === 'todo'),
             round('list', 'List', () => turn(kind === 'bullet' ? 'text' : 'bullet'), kind === 'bullet'),
         ],

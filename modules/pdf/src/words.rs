@@ -550,20 +550,71 @@ fn item(text: &str) -> Option<(String, &str)> {
     (number.len() < 3 && number.parse::<u8>().is_ok()).then(|| (format!("{number}. "), rest))
 }
 
+/// Where the lines of a page begin and end, and how large its letters are.
+#[derive(Clone, Copy)]
+struct Room {
+    left: f32,
+    right: f32,
+    body: f32,
+}
+
+impl Room {
+    /// What the program writes over a paragraph whose lines are in the middle or at the right: `aujar_vault::notes::shape`
+    /// reads it. `lines` are the left and right ends of each.
+    fn side(self, lines: &[(f32, f32)]) -> &'static str {
+        let wide = (self.right - self.left).max(1.0);
+        let is_all = |is: &dyn Fn(f32, f32) -> bool| {
+            lines
+                .iter()
+                .all(|(left, right)| is((left - self.left) / wide, (self.right - right) / wide))
+        };
+        let first = lines.iter().map(|(left, _)| *left).fold(f32::MAX, f32::min);
+        let last = lines.iter().map(|(left, _)| *left).fold(0.0, f32::max);
+
+        // Lines that begin under each other are a column.
+        if lines.len() > 1 && last - first < 0.5 * self.body {
+            return "";
+        }
+
+        if is_all(&|before, after| before > 0.35 && after < 0.12 && before > 5.0 * after) {
+            "<!-- aujar align=right -->\n"
+        } else if is_all(&|before, after| {
+            before > 0.1 && after > 0.1 && (before - after).abs() < 0.1
+        }) {
+            "<!-- aujar align=center -->\n"
+        } else {
+            ""
+        }
+    }
+}
+
 /// A paragraph, a heading or a list item in the making.
 struct Part {
     mark: String,
     text: String,
-    lines: usize,
+    /// Where each of its lines begins and ends.
+    lines: Vec<(f32, f32)>,
+    /// Something else begins where it does: it is in a column.
+    in_column: bool,
     size: f32,
     sure: f32,
 }
 
 impl Part {
-    fn write(&self, body: f32) -> String {
+    fn write(&self, room: Room) -> String {
+        let side = if self.mark.is_empty() && !self.in_column {
+            room.side(&self.lines)
+        } else {
+            ""
+        };
+
+        format!("{side}{}", self.words(room.body))
+    }
+
+    fn words(&self, body: f32) -> String {
         let words = self.text.split_whitespace().count();
         let is_heading = self.mark.is_empty()
-            && self.lines <= 2
+            && self.lines.len() <= 2
             && words <= 12
             && self.size >= HEADING * body
             && self.sure >= CELLS_SURE
@@ -642,6 +693,17 @@ pub fn text_of(words: &[Word], wide: f32, lines: &[[f32; 4]]) -> String {
             .filter(move |(_, after)| **after == place)
             .map(|(table, _)| table.write())
     };
+    let room = Room { left, right, body };
+    let is_under = |at: usize| {
+        let here = &pieces[at];
+
+        pieces.iter().enumerate().any(|(other, piece)| {
+            other != at
+                && table_of(other).is_none()
+                && piece.line != here.line
+                && (piece.at[0] - here.at[0]).abs() < 0.5 * body
+        })
+    };
     let mut part: Option<Part> = None;
     let mut last: Option<&Piece> = None;
 
@@ -649,13 +711,13 @@ pub fn text_of(words: &[Word], wide: f32, lines: &[[f32; 4]]) -> String {
 
     for (at, piece) in pieces.iter().enumerate() {
         if at > 0 && table_of(at - 1).is_none() && after.contains(&Some(at - 1)) {
-            out.extend(part.take().map(|part| part.write(body)));
+            out.extend(part.take().map(|part| part.write(room)));
             out.extend(tables_after(Some(at - 1)));
             last = None;
         }
 
         if table_of(at).is_some() {
-            out.extend(part.take().map(|part| part.write(body)));
+            out.extend(part.take().map(|part| part.write(room)));
             last = None;
             continue;
         }
@@ -668,6 +730,12 @@ pub fn text_of(words: &[Word], wide: f32, lines: &[[f32; 4]]) -> String {
         {
             part.text.push(' ');
             part.text.push_str(&text);
+
+            if let Some((left, right)) = part.lines.last_mut() {
+                *left = left.min(piece.at[0]);
+                *right = right.max(piece.at[2]);
+            }
+
             last = Some(piece);
             continue;
         }
@@ -703,10 +771,10 @@ pub fn text_of(words: &[Word], wide: f32, lines: &[[f32; 4]]) -> String {
                 }
 
                 part.text.push_str(&text);
-                part.lines += 1;
+                part.lines.push((piece.at[0], piece.at[2]));
             }
             _ => {
-                out.extend(part.take().map(|part| part.write(body)));
+                out.extend(part.take().map(|part| part.write(room)));
 
                 let (mark, text) = begins.map_or_else(
                     || (String::new(), text.clone()),
@@ -716,7 +784,8 @@ pub fn text_of(words: &[Word], wide: f32, lines: &[[f32; 4]]) -> String {
                 part = Some(Part {
                     mark,
                     text,
-                    lines: 1,
+                    lines: vec![(piece.at[0], piece.at[2])],
+                    in_column: is_under(at),
                     size: piece.size,
                     sure: sureness(piece.words.iter()),
                 });
@@ -726,7 +795,7 @@ pub fn text_of(words: &[Word], wide: f32, lines: &[[f32; 4]]) -> String {
         last = Some(piece);
     }
 
-    out.extend(part.map(|part| part.write(body)));
+    out.extend(part.map(|part| part.write(room)));
     out.extend(
         pieces
             .len()
@@ -908,6 +977,31 @@ mod tests {
         assert!(
             text.starts_with("Sita Rai\nWard 5, Lalitpur\n\nA line"),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn lines_in_the_middle_and_at_the_right_stay_there() {
+        let long = "This is a line of words that goes from one side of the page to the";
+        let text = read(&page(&[
+            ("Sita Traders", 850.0, 60.0, 28.0),
+            ("Yearly report", 460.0, 150.0, 28.0),
+            ("of the shop and its branches", 340.0, 192.0, 28.0),
+            (long, 60.0, 300.0, 28.0),
+            ("other one, and ends here.", 60.0, 342.0, 28.0),
+            ("Kathmandu", 880.0, 450.0, 28.0),
+            // A column at the right is none of these.
+            ("First name", 700.0, 560.0, 28.0),
+            ("Second name", 700.0, 660.0, 28.0),
+        ]));
+
+        assert_eq!(
+            text,
+            format!(
+                "<!-- aujar align=right -->\nSita Traders\n\n<!-- aujar align=center -->\nYearly \
+                 report\nof the shop and its branches\n\n{long} other one, and ends here.\n\n\
+                 <!-- aujar align=right -->\nKathmandu\n\nFirst name\n\nSecond name"
+            )
         );
     }
 

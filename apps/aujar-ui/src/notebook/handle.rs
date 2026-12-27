@@ -10,7 +10,7 @@ use super::{
 use crate::theme::rounded_px;
 use aujar_vault::notes::{
     blocks::{Block, Kind, Tone},
-    shape,
+    shape::{self, Align},
 };
 use gpui::{
     Anchor, AnyElement, Context, Focusable, MouseButton, SharedString, Window, anchored, canvas,
@@ -21,6 +21,7 @@ use gpui::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Side {
     Indent,
+    Align,
     Turn,
     Add,
     /// How large a table, beside [`Side::Add`].
@@ -548,6 +549,51 @@ impl Notebook {
             .into_any_element()
     }
 
+    /// Where the lines of a block are.
+    pub(super) fn align_menu(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
+        let now = self
+            .doc()
+            .and_then(|doc| doc.pieces.get(at))
+            .map_or(Align::Auto, |piece| piece.shape.align);
+        let rows = [
+            ("Left", "icons/align-left.svg", "Ctrl+Shift+L", Align::Left),
+            (
+                "Center",
+                "icons/align-center.svg",
+                "Ctrl+Shift+E",
+                Align::Center,
+            ),
+            (
+                "Right",
+                "icons/align-right.svg",
+                "Ctrl+Shift+R",
+                Align::Right,
+            ),
+        ]
+        .map(|(label, icon, keys, align)| {
+            let on = now == align || now == Align::Auto && align == Align::Left;
+
+            self.menu_row(label, Some(icon), label)
+                .when(on, |this| this.bg(rgba(self.look.selected)))
+                .child(self.dim(keys).text_size(px(11.)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+
+                    let (first, last) = this.doc().and_then(Doc::range).unwrap_or((at, at));
+
+                    // Stays open, to see what it did.
+                    this.align_blocks(first..last + 1, align, cx);
+                }))
+        });
+
+        div()
+            .w(px(200.))
+            .flex()
+            .flex_col()
+            .children(rows)
+            .into_any_element()
+    }
+
     /// The rows only a table has.
     fn table_rows(
         &self,
@@ -635,6 +681,15 @@ impl Notebook {
 
         if piece.kind.has_text() {
             rows.extend([self.turn_squares(at, &piece.kind, cx), self.menu_line()]);
+        }
+
+        if piece.kind.can_align() {
+            rows.push(self.beside_row(
+                ("Align", "icons/align-left.svg", Side::Align),
+                side,
+                |this, cx| this.align_menu(at, cx),
+                cx,
+            ));
         }
 
         rows.extend([

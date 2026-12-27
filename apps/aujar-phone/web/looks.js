@@ -274,7 +274,7 @@ function due(note) {
 const TILES = 8;
 
 // Home of the Aujar design: what is for today, what was worked on, and the folders.
-export function dashboard(folderCard, hold) {
+export function dashboard(folderCard, hold, welcome) {
     const date = new Date();
     const night = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime() / 1000;
     const today = list({only: 'reminders'}).filter(note => note.rang || note.remind && note.remind < night);
@@ -282,7 +282,7 @@ export function dashboard(folderCard, hold) {
     const folders = JSON.parse(app.notes.foldersIn(''));
 
     if (!notes.length && !folders.length)
-        return [make('p', 'quiet', 'No notes yet. Write your first one with the button below')];
+        return welcome ? [welcome()] : [make('p', 'quiet', 'No notes yet')];
 
     return [
         ...today.length ? [make('h2', 'part', 'Today'), make('div', 'due', today.map(due))] : [],

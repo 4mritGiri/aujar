@@ -12,6 +12,8 @@ pub struct Style {
     group: char,
     /// Some of them have cents.
     has_cents: bool,
+    /// Most of the long ones have none.
+    is_whole: bool,
 }
 
 /// A number as it is written, taken apart.
@@ -97,11 +99,14 @@ fn groups(digits: &str) -> Vec<String> {
 
     // A comma that was not read: `21572,050`.
     let is_lost = |(at, group): (usize, &String)| match group.len() {
-        6 => true,
+        6 | 9 => true,
         4 | 5 => at == 0,
         _ => false,
     };
-    let is_whole = all.iter().skip(1).all(|group| matches!(group.len(), 3 | 6));
+    let is_whole = all
+        .iter()
+        .skip(1)
+        .all(|group| matches!(group.len(), 3 | 6 | 9));
 
     if all.len() < 2
         || !is_whole
@@ -114,9 +119,14 @@ fn groups(digits: &str) -> Vec<String> {
 
     all.iter()
         .flat_map(|group| {
-            let (first, last) = group.split_at(group.len().saturating_sub(3));
+            let first = group.len() % 3;
+            let ends = (first..=group.len()).step_by(3);
 
-            [first, last].map(str::to_owned)
+            std::iter::once(0)
+                .chain(ends.clone())
+                .zip(ends)
+                .map(|(from, to)| group[from..to].to_owned())
+                .collect::<Vec<_>>()
         })
         .filter(|group| !group.is_empty())
         .collect()
@@ -212,6 +222,7 @@ impl Style {
     /// As most of these are written.
     pub fn of<'a>(cells: impl Iterator<Item = &'a str>) -> Self {
         let (mut commas, mut dots, mut cents_dot, mut cents_comma) = (0_usize, 0_usize, 0, 0);
+        let mut whole = 0;
 
         for parts in cells.filter_map(parts) {
             let between: Vec<char> = parts.digits.chars().filter(|c| is_between(*c)).collect();
@@ -226,6 +237,7 @@ impl Style {
                 commas += usize::from(rest.contains(&','));
                 dots += usize::from(rest.contains(&'.'));
             } else {
+                whole += usize::from(between.len() > 1);
                 commas += between.iter().filter(|c| **c == ',').count();
                 dots += between.iter().filter(|c| **c == '.').count();
             }
@@ -240,6 +252,7 @@ impl Style {
         Self {
             group,
             has_cents: if group == ',' { cents_dot } else { cents_comma } > 0,
+            is_whole: group == ',' && whole > 2 * (cents_dot + cents_comma),
         }
     }
 
@@ -283,8 +296,27 @@ impl Style {
         if self.group == ',' { '.' } else { ',' }
     }
 
+    /// `190,809.007` and `12.840607` where nearly all others are whole: that dot was a comma.
+    fn with_commas(self, digits: &str) -> String {
+        let parts: Vec<usize> = digits
+            .split(is_between)
+            .map(|part| part.chars().count())
+            .collect();
+        let is_comma = self.is_whole
+            && !digits.contains(char::is_whitespace)
+            && (parts.len() > 2 || parts.iter().any(|many| *many > 3))
+            && parts.iter().skip(1).all(|many| matches!(many, 3 | 6 | 9));
+
+        if is_comma {
+            digits.replace('.', ",")
+        } else {
+            digits.to_owned()
+        }
+    }
+
     /// The digits before the cents in groups, and the cents.
     fn split(self, digits: &str) -> Option<(Vec<String>, String)> {
+        let digits = &self.with_commas(digits);
         let all = groups(digits);
 
         if all.iter().map(String::len).sum::<usize>() > LONGEST {
@@ -549,6 +581,39 @@ mod tests {
         assert_eq!(
             plain.tidy_words("10.000,000 shares of Rs. 100.50 on 16.07.2025, 1.250 kg"),
             "10,000,000 shares of Rs. 100.50 on 16.07.2025, 1.250 kg"
+        );
+    }
+
+    #[test]
+    fn a_few_numbers_with_cents_do_not_make_all_others_so() {
+        let column = style(&[
+            "9,381,829,169",
+            "190,809.007",
+            "12.840607",
+            "10,340533272",
+            "6,697,119,642",
+            "1,629,203,196",
+            "19.72",
+            "1.250",
+        ]);
+
+        for (read, right) in [
+            ("190,809.007", "190,809,007"),
+            ("12.840607", "12,840,607"),
+            ("12840.607", "12,840,607"),
+            ("10,340533272", "10,340,533,272"),
+            ("19.72", "19.72"),
+            ("1.250", "1.250"),
+        ] {
+            assert_eq!(column.tidy(read).as_deref(), Some(right), "{read}");
+        }
+
+        // Rates with many places among prices stay as they are.
+        assert_eq!(
+            style(&["1.084512", "132.450125", "1,250.50"])
+                .tidy("1.084512")
+                .as_deref(),
+            None
         );
     }
 

@@ -310,7 +310,7 @@ const COMMANDS: [(&str, &str, Act); 52] = [
 ];
 
 /// The window's shortcuts.
-pub(super) const KEYS: [(&str, &str); 29] = [
+pub(super) const KEYS: [(&str, &str); 30] = [
     ("Command palette", "Ctrl+K"),
     ("New quick note", "Ctrl+N"),
     ("New login", "Ctrl+Shift+N"),
@@ -333,6 +333,10 @@ pub(super) const KEYS: [(&str, &str); 29] = [
     ("More (in a note)", "/"),
     ("Next field, or further in (in a list)", "Tab"),
     ("Move a block (in a document)", "Ctrl+Shift+Up, Down"),
+    (
+        "Text at the left, in the middle, at the right",
+        "Ctrl+Shift+L, E, R",
+    ),
     ("Pick every block (in a document)", "Ctrl+A twice"),
     ("Tools (on a board)", "V H R D O A L P T N E"),
     ("Move, zoom (on a board)", "Space+drag, Ctrl+scroll"),

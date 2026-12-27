@@ -11,7 +11,7 @@ use super::{
     when,
 };
 use crate::{support::time::now_secs, theme::rounded_px};
-use aujar_vault::notes::NoteKind;
+use aujar_vault::notes::{NoteKind, kits};
 use gpui::{
     AnimationExt, AnyElement, Bounds, ClickEvent, Context, FontWeight, MouseButton, PathBuilder,
     Pixels, SharedString, Window, canvas, div, linear_color_stop, linear_gradient, point,
@@ -782,10 +782,47 @@ impl Notebook {
                     ),
             )
             .when(self.page == Page::Folder(String::new()), |this| {
-                this.child(self.dim("Or look around first")).child(
-                    self.button("first-demo", "Add the Demo Folders", false)
-                        .on_click(cx.listener(|this, _, window, cx| this.add_demo(window, cx))),
-                )
+                let starts: Vec<_> = kits::KITS
+                    .into_iter()
+                    .filter(|kit| self.settings.notes.kits.iter().any(|id| id == kit.id))
+                    .flat_map(|kit| kit.notes())
+                    .map(|note| {
+                        self.button(
+                            format!("start-{}", note.title),
+                            kits::name_of(&note.title),
+                            false,
+                        )
+                        .flex_row_reverse()
+                        .gap_2()
+                        .child(self.icon(
+                            kind_icon(note.kind),
+                            14.,
+                            super::notes::kind_color(note.kind),
+                        ))
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.start_from(&note, window, cx);
+                            },
+                        ))
+                    })
+                    .collect();
+
+                this.child(self.dim("What will you use it for? Choose any, for fitting templates"))
+                    .child(self.kit_chips(cx).justify_center().max_w(px(620.)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .justify_center()
+                            .gap_2()
+                            .max_w(px(760.))
+                            .children(starts),
+                    )
+                    .child(self.dim("Or look around first"))
+                    .child(
+                        self.button("first-demo", "Add the Demo Folders", false)
+                            .on_click(cx.listener(|this, _, window, cx| this.add_demo(window, cx))),
+                    )
             })
             .into_any_element()
     }

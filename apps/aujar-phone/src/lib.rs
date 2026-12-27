@@ -17,7 +17,7 @@ use aujar_vault::notes::{
     blocks::{self, Block},
     board::Board,
     database::{Database, FieldKind, Layout, Test},
-    demo, docx, epub, html, library, office,
+    demo, docx, epub, html, kits, library, office,
     sketch::Sketch,
     sync::phone,
     zip,
@@ -813,6 +813,32 @@ pub fn text_from(blocks: &str) -> Result<String, JsError> {
 #[wasm_bindgen]
 pub fn blocks_of(text: &str) -> String {
     json!(blocks::parse(text)).to_string()
+}
+
+/// The templates that come with the app, as JSON: for each use its `id`, `name` and `notes`.
+#[wasm_bindgen]
+pub fn kits() -> String {
+    let all: Vec<Value> = kits::KITS
+        .iter()
+        .map(|kit| {
+            let notes: Vec<Value> = kit
+                .notes()
+                .iter()
+                .map(|note| {
+                    json!({
+                        "name": kits::name_of(&note.title),
+                        "title": note.title,
+                        "kind": note.kind.label(),
+                        "text": note.text,
+                    })
+                })
+                .collect();
+
+            json!({ "id": kit.id, "name": kit.name, "notes": notes })
+        })
+        .collect();
+
+    Value::Array(all).to_string()
 }
 
 /// The block that typing this at the start of a line makes.
