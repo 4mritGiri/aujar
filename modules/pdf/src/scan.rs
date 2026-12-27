@@ -155,12 +155,14 @@ fn seek(photo: &Picture) -> Option<([Point; 4], bool)> {
     let smooth = blur(&blur(&gray, wide, high), wide, high);
     let lines = Lines::of(&smooth, wide, high);
 
-    if let Some(sure) = lines.better(&four) {
+    let is_seen = if let Some((sure, kinds)) = lines.better(&four) {
         four = sure;
-    }
+        lines.are_clear(&four, kinds) && !lines.end_at_shadow(&four)
+    } else {
+        let near = lines.moved(&four, SIDES);
 
-    let near = lines.moved(&four);
-    let is_seen = (lines.are_seen(&four) || lines.are_seen(&near)) && !lines.end_at_shadow(&near);
+        (lines.are_seen(&four) || lines.are_seen(&near)) && !lines.end_at_shadow(&near)
+    };
 
     let four = four.map(|(x, y)| ((x + 0.5) / wide as f32, (y + 0.5) / high as f32));
     let four = settle(photo, four, weakest);
@@ -389,17 +391,30 @@ struct Lines {
     wide: usize,
     high: usize,
     /// At the top, right, bottom and left: whether a dot is beside such an edge.
-    near: [Vec<bool>; 4],
+    /// Then the same for faint ones at the right and left.
+    near: [Vec<bool>; 6],
     /// The longest lines of each: the direction to the inside, and how far from the corner of the photo.
-    longest: [Vec<(Point, f32)>; 4],
+    longest: [Vec<(Point, f32)>; 6],
 }
+
+/// The sides as they are in `Lines`, and a faint one for each that may be the fold of a book.
+const SIDES: [usize; 4] = [0, 1, 2, 3];
+const FAINT_OF: [Option<usize>; 4] = [None, Some(4), None, Some(5)];
 
 impl Lines {
     /// The least change, as a part of the light.
     const CHANGE: f32 = 0.07;
+    /// The same for a fold.
+    const FAINT: f32 = 0.02;
+    /// So much less such a side counts.
+    const FAINTER: f32 = 0.8;
+    /// So much of each side has to be seen.
+    const LEAST_SEEN: f32 = 0.42;
     /// So many lines of each side are tried.
     const TRIED: usize = 9;
     const TURNS: usize = 128;
+    /// Of the shapes they make, so many are looked at closely.
+    const GOOD: usize = 16;
     /// Another way to see the paper has to be so much better.
     const BETTER: f32 = 1.12;
     /// Beside a shadow so much of the sides is seen beyond it.
@@ -413,7 +428,7 @@ impl Lines {
             (turn.cos(), turn.sin())
         });
         let mut votes = vec![0_u16; Self::TURNS * far * 2];
-        let mut near: [Vec<bool>; 4] = std::array::from_fn(|_| vec![false; gray.len()]);
+        let mut near: [Vec<bool>; 6] = std::array::from_fn(|_| vec![false; gray.len()]);
         let change = |at: usize| {
             let dot = |at: usize| f32::from(gray[at]);
             let light = dot(at) + 16.0;
@@ -484,7 +499,77 @@ impl Lines {
             }
         }
 
-        let least = (wide.min(high) / 7) as u16;
+        // The fold of a book is hardly darker than its pages, but it is so from the top to the bottom.
+        let mut faint = vec![0_u16; Self::TURNS * far * 2];
+
+        for y in 2..high - 2 {
+            for x in 4..wide - 4 {
+                let at = y * wide + x;
+                let step = |at: usize| {
+                    let row = |at: usize| f32::from(gray[at + 3]) - f32::from(gray[at - 3]);
+
+                    row(at - wide) + row(at) + row(at + wide)
+                };
+                let much = step(at);
+
+                if much.abs() < Self::FAINT * 3.0 * (f32::from(gray[at]) + 16.0)
+                    || step(at - 1).abs() > much.abs()
+                    || step(at + 1).abs() > much.abs()
+                {
+                    continue;
+                }
+
+                near[if much > 0.0 { 5 } else { 4 }][at - 1..=at + 1].fill(true);
+
+                let middle = if much > 0.0 { 0 } else { Self::TURNS / 2 };
+
+                // As far from upright as a page is held.
+                for by in 0..=Self::TURNS / 8 {
+                    let turn = (middle + by + Self::TURNS - Self::TURNS / 16) % Self::TURNS;
+                    let off = x as f32 * ways[turn].0 + y as f32 * ways[turn].1;
+
+                    faint[turn * far * 2 + (off + far as f32) as usize] += 1;
+                }
+            }
+        }
+
+        let mut longest: [Vec<(Point, f32)>; 6] = Default::default();
+
+        Self::longest_of(
+            &votes,
+            (wide, high),
+            &ways,
+            (wide.min(high) / 7) as u16,
+            &mut longest,
+            0,
+        );
+        Self::longest_of(
+            &faint,
+            (wide, high),
+            &ways,
+            (high / 5) as u16,
+            &mut longest,
+            3,
+        );
+
+        Self {
+            wide,
+            high,
+            near,
+            longest,
+        }
+    }
+
+    /// The lines most of the edges are on, by side.
+    fn longest_of(
+        votes: &[u16],
+        (wide, high): (usize, usize),
+        ways: &[Point; Self::TURNS],
+        least: u16,
+        longest: &mut [Vec<(Point, f32)>; 6],
+        faint: usize,
+    ) {
+        let far = wide + high;
         let mut many: Vec<(u16, usize, usize)> = votes
             .iter()
             .enumerate()
@@ -493,8 +578,6 @@ impl Lines {
             .collect();
 
         many.sort_unstable_by(|one, two| two.cmp(one));
-
-        let mut longest: [Vec<(Point, f32)>; 4] = Default::default();
 
         for (_, turn, off) in many {
             let way = ways[turn];
@@ -505,7 +588,12 @@ impl Lines {
                 (false, _, false) => 2,
                 (true, true, _) => 3,
             };
-            let lines = &mut longest[side];
+            // The faint ones are after the others.
+            let lines = &mut longest[match (faint, side) {
+                (0, side) => side,
+                (_, 1) => 4,
+                _ => 5,
+            }];
             // Where it crosses the middle of the photo.
             let middle = |(way, off): (Point, f32)| {
                 off - way.0 * wide as f32 / 2.0 - way.1 * high as f32 / 2.0
@@ -519,13 +607,6 @@ impl Lines {
             if lines.len() < Self::TRIED && !is_known {
                 lines.push((way, off));
             }
-        }
-
-        Self {
-            wide,
-            high,
-            near,
-            longest,
         }
     }
 
@@ -628,22 +709,29 @@ impl Lines {
         seen.iter().all(|seen| *seen >= LEAST_SEEN) || seen.iter().all(|seen| *seen < CLEARLY)
     }
 
-    /// How much these four look like the sides of paper, up to 1.
-    fn worth(&self, four: &[Point; 4]) -> f32 {
-        const LEAST_SEEN: f32 = 0.45;
+    /// Whether nearly all of every side is seen: only then a shape made of lines is surely the paper.
+    fn are_clear(&self, four: &[Point; 4], kinds: [usize; 4]) -> bool {
+        (0..4).all(|side| {
+            self.along(kinds[side], four[side], four[(side + 1) % 4])
+                .is_some_and(|seen| seen > 0.7)
+        })
+    }
 
+    /// How much these four look like the sides of paper, up to 1.
+    fn worth(&self, four: &[Point; 4], kinds: [usize; 4], least: f32) -> f32 {
         let mut worth = (area(four) / (self.wide * self.high) as f32).sqrt();
 
         for side in 0..4 {
             let seen = self
-                .along(side, four[side], four[(side + 1) % 4])
+                .along(kinds[side], four[side], four[(side + 1) % 4])
                 .unwrap_or(0.0);
 
-            if seen < LEAST_SEEN {
+            if seen < least {
                 return 0.0;
             }
 
-            worth *= seen;
+            // Sides that are seen all of the way say more than how large it is.
+            worth *= seen.powi(4) * if kinds[side] > 3 { Self::FAINTER } else { 1.0 };
         }
 
         for side in 0..4 {
@@ -660,7 +748,7 @@ impl Lines {
     }
 
     /// Each side moved a little to where most of an edge is.
-    fn moved(&self, four: &[Point; 4]) -> [Point; 4] {
+    fn moved(&self, four: &[Point; 4], kinds: [usize; 4]) -> [Point; 4] {
         let lines: [(Point, f32); 4] = std::array::from_fn(|side| {
             let (from, to) = (four[side], four[(side + 1) % 4]);
             let long = (to.0 - from.0).hypot(to.1 - from.1).max(1.0);
@@ -677,7 +765,7 @@ impl Lines {
                     };
                     let (from, to) = (by(from, one), by(to, two));
                     // The nearest of those that are as good.
-                    let seen = self.along(side, from, to).unwrap_or(0.0)
+                    let seen = self.along(kinds[side], from, to).unwrap_or(0.0)
                         - 0.004 * (one.abs() + two.abs()) as f32;
 
                     if seen > best.0 {
@@ -699,7 +787,7 @@ impl Lines {
     }
 
     /// Four lines that are the paper more surely than those.
-    fn better(&self, than: &[Point; 4]) -> Option<[Point; 4]> {
+    fn better(&self, than: &[Point; 4]) -> Option<([Point; 4], [usize; 4])> {
         const OUT: f32 = 3.0;
 
         let meet = |one: &(Point, f32), two: &(Point, f32)| {
@@ -712,16 +800,29 @@ impl Lines {
             is_in.then_some(at)
         };
         let least = LEAST * (self.wide * self.high) as f32;
-        let mut best = (
-            self.worth(&self.moved(than)).max(self.worth(than)) * Self::BETTER,
-            None,
-        );
+        let known = self
+            .worth(&self.moved(than, SIDES), SIDES, Self::LEAST_SEEN)
+            .max(self.worth(than, SIDES, Self::LEAST_SEEN));
+        // The best ones as they are, before each is moved to where its edges are.
+        let mut good: Vec<(f32, [Point; 4], [usize; 4])> = Vec::with_capacity(Self::GOOD + 1);
+
+        let both = |side: usize| {
+            [Some(side), FAINT_OF[side]]
+                .into_iter()
+                .flatten()
+                .flat_map(|kind| self.longest[kind].iter().map(move |line| (kind, line)))
+        };
 
         for top in &self.longest[0] {
-            for left in &self.longest[3] {
+            for (left_kind, left) in both(3) {
                 let Some(one) = meet(left, top) else { continue };
 
-                for right in &self.longest[1] {
+                for (right_kind, right) in both(1) {
+                    // One of them is the outer side of the book.
+                    if left_kind > 3 && right_kind > 3 {
+                        continue;
+                    }
+
                     let Some(two) = meet(top, right).filter(|two| two.0 > one.0) else {
                         continue;
                     };
@@ -737,17 +838,31 @@ impl Lines {
                             continue;
                         }
 
-                        let worth = self.worth(&four);
+                        let kinds = [0, right_kind, 2, left_kind];
+                        let worth = self.worth(&four, kinds, Self::LEAST_SEEN * 0.6);
 
-                        if worth > best.0 {
-                            best = (worth, Some(four));
+                        if worth > 0.0
+                            && (good.len() < Self::GOOD || worth > good[good.len() - 1].0)
+                        {
+                            let at = good.partition_point(|known| known.0 >= worth);
+
+                            good.insert(at, (worth, four, kinds));
+                            good.truncate(Self::GOOD);
                         }
                     }
                 }
             }
         }
 
-        best.1.map(|four| self.moved(&four))
+        good.into_iter()
+            .map(|(_, four, kinds)| {
+                let four = self.moved(&self.moved(&four, kinds), kinds);
+
+                (self.worth(&four, kinds, Self::LEAST_SEEN), four, kinds)
+            })
+            .max_by(|one, two| one.0.total_cmp(&two.0))
+            .filter(|(worth, ..)| *worth > known * Self::BETTER)
+            .map(|(_, four, kinds)| (four, kinds))
     }
 }
 
@@ -1983,6 +2098,39 @@ mod tests {
     fn a_page_ends_at_the_fold_and_not_at_the_shadow() {
         let found = find(&book()).expect("the page");
 
+        for (one, two) in found.iter().zip(PAGE) {
+            assert!(
+                (one.0 - two.0 / 600.0).hypot(one.1 - two.1 / 800.0) < 0.04,
+                "{found:?}"
+            );
+        }
+    }
+
+    /// A fold with no gap: the other page is only a little darker, and bends up.
+    #[test]
+    fn a_faint_fold_ends_the_page() {
+        // -- Setup & Fixtures
+        let mut photo = photo(PAGE, [70, 48, 30]);
+        let wide = photo.wide;
+
+        for (at, dot) in photo.dots.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (x, y) = ((at % wide) as f32, (at / wide) as f32);
+            let fold = 150.0 - (y - 80.0) * 30.0 / 640.0;
+
+            let bend = (fold - x) * 0.35;
+
+            if x < fold && (80.0 - bend..720.0 - bend).contains(&y) {
+                // In the same light as this one.
+                let light = 1.0 - 0.45 * x / wide as f32;
+
+                dot[..3].copy_from_slice(&[222.0, 218.0, 212.0].map(|value| (value * light) as u8));
+            }
+        }
+
+        // -- Exec
+        let found = find(&photo).expect("the page");
+
+        // -- Check
         for (one, two) in found.iter().zip(PAGE) {
             assert!(
                 (one.0 - two.0 / 600.0).hypot(one.1 - two.1 / 800.0) < 0.04,

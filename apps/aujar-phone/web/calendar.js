@@ -32,7 +32,7 @@ function inWords(date, isNepali) {
         : `${day} ${nepali_months()[month + 11]} ${year}` : '';
 }
 
-// A month of either calendar: `days` are its days as dates, `of(date)` the number each has there, and `beside`
+// A month of either calendar: `days` are its days as dates, `of(date)` the number a day has there, and `beside`
 // that in the other calendar.
 function monthOf(date, isNepali) {
     const names = nepali_months();
@@ -49,7 +49,7 @@ function monthOf(date, isNepali) {
             days,
             title: `${names[month - 1]} ${inNepali(year)}`,
             other: `${short(first, {month: 'short'})} – ${short(last, {month: 'short', year: 'numeric'})}`,
-            of: (_, at) => inNepali(at + 1),
+            of: day => inNepali(nepaliOf(day)?.[2] ?? ''),
             beside: day => day.getDate() === 1 ? short(day, {month: 'short'}) : String(day.getDate()),
         };
     }
@@ -63,7 +63,7 @@ function monthOf(date, isNepali) {
         title: short(date, {month: 'long', year: 'numeric'}),
         other: first && last ? `${names[first[1] - 1]}${first[0] === last[0] ? '' : ` ${inNepali(first[0])}`} – ${
             names[last[1] - 1]} ${inNepali(last[0])}` : '',
-        of: (_, at) => String(at + 1),
+        of: day => String(day.getDate()),
         beside: day => {
             const [, month, number] = nepaliOf(day) ?? [];
 
@@ -93,10 +93,11 @@ function byDay() {
     return days;
 }
 
+const timeOf = (note, what) => ({remind: note.remind, made: note.created, changed: note.updated})[what];
+
 // What was on that day, and at what time.
 function saidOf(note, what) {
-    const at = {remind: note.remind, made: note.created, changed: note.updated}[what];
-    const clock = new Date(at * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+    const clock = new Date(timeOf(note, what) * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
 
     return `${{remind: 'Reminder', made: 'New', changed: 'Changed'}[what]} \u00b7 ${clock}`;
 }
@@ -134,15 +135,20 @@ export function calendar(to, rows) {
         grid.classList.toggle('both', isBoth);
         grid.classList.toggle('bs', isNepali);
 
+        // Whole weeks: the days before and after belong to the months beside it, and lead there.
         const before = (shown[0].getDay() - start + 7) % 7;
+        const after = (start + 6 - shown.at(-1).getDay() + 7) % 7;
+        const [first, last] = [shown[0], shown.at(-1)];
+        const weeks = [...Array.from({length: before}, (_, at) => new Date(first.getFullYear(), first.getMonth(), first.getDate() - before + at)),
+            ...shown, ...Array.from({length: after}, (_, at) => new Date(last.getFullYear(), last.getMonth(), last.getDate() + 1 + at))];
         const heads = Array.from({length: 7}, (_, at) => make('small', '', isNepali ? WEEK[at]
             : new Date(2023, 0, 1 + (start + at) % 7).toLocaleDateString([], {weekday: 'narrow'})));
 
-        grid.replaceChildren(...heads, ...Array.from({length: before}, () => make('span')), ...shown.map((date, at) => {
+        grid.replaceChildren(...heads, ...weeks.map(date => {
             const has = [...days.get(keyOf(date))?.values() ?? []];
             const marks = make('span', 'marks', [has.some(({what}) => what !== 'remind') && make('i'),
                 has.some(({what}) => what === 'remind') && make('i', 'rings')].filter(Boolean));
-            const one = button(`date${keyOf(date) === keyOf(today) ? ' today' : ''}`, [make('span', '', of(date, at)),
+            const one = button(`date${keyOf(date) === keyOf(today) ? ' today' : ''}${date < first || date > last ? ' other' : ''}`, [make('span', '', of(date)),
                 isBoth && make('small', '', beside(date)), marks].filter(Boolean), () => {
                 picked = date;
                 draw();
@@ -154,7 +160,8 @@ export function calendar(to, rows) {
             return one;
         }));
 
-        const has = [...days.get(keyOf(picked))?.values() ?? []];
+        const has = [...days.get(keyOf(picked))?.values() ?? []]
+            .sort((one, two) => timeOf(one.note, one.what) - timeOf(two.note, two.what));
         const written = app.notes.find(journalOf(picked));
 
         below.replaceChildren(make('h2', 'part', make('span', 'grow', [make('span', '', picked.toLocaleDateString([],

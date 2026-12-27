@@ -331,6 +331,8 @@ main .day { margin: 22px 6px 8px; font-size: 13.5px; font-weight: 650; color: va
 .months b { display: grid; } .months b small { white-space: nowrap; } .months b small, .in-nepali { font-size: 12.5px; font-weight: 400; color: var(--dim); } .in-nepali { display: block; margin-top: 2px; }
 .month.both .date { height: 60px; gap: 1px; } .date > small { font-size: 11px; line-height: 13px; padding: 0; white-space: nowrap; } .month.both:not(.bs) .date > small { font-size: 12.5px; }
 .month.bs > small:nth-child(7), .month.bs .date:nth-child(7n) > span:first-child { color: #dc2626; } .month.bs .date[aria-pressed=true] > span:first-child { color: var(--on-accent, #fff); }
+@media (prefers-color-scheme: dark) { .month.bs > small:nth-child(7), .month.bs .date:nth-child(7n):not([aria-pressed=true]) > span:first-child { color: #ff8078; } }
+.date.other > * { opacity: .42; }
 .marks { height: 5px; display: flex; gap: 3px; } .marks i { width: 5px; height: 5px; border-radius: 50%; background: var(--dim); } .marks .rings { background: #f59e0b; }
 .doubles .rows-of { margin-bottom: 14px; padding: 4px 12px; border-radius: 14px; background: var(--card); } .doubles .line > .grow { display: grid; text-align: left; padding: 9px 0; background: none; }
 .known { flex-wrap: wrap; margin: 0 0 6px; } .known p { flex-basis: 100%; margin: 4px 2px; } .known .plain { display: inline; padding: 0; width: auto; }

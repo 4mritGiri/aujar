@@ -52,7 +52,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Notes on the phone: new lists.** Notes are together by day, each in a row of the same height with its picture or a colored
   icon, the time at the side, and its folder and labels small. Reminders are in the order they come. The settings look the same.
 - **Notes on the phone: a calendar and templates.** The calendar shows what was made, changed or is to be remembered on a day,
-  with a journal for each day. It shows the Nepali calendar (Bikram Sambat) as well, from `npdatetime`, with
+  with a journal for each day. The dimmed days of the months beside it lead there. It shows the Nepali calendar (Bikram Sambat) as well, from `npdatetime`, with
   both dates on each day: by itself in Nepal, and anywhere with *Settings › Calendar shows*. *From a template* has a meeting, study notes and the daily journal, beside your own.
 - **Notes for Android: a lock.** *Settings › Lock the app* asks for the fingerprint or the PIN of the phone when Aujar opens or was
   away for half a minute. A quick note can lie on the home screen, and a note or scan can be handed to a translation app.
