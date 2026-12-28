@@ -17,6 +17,8 @@ use std::{
 const REST: Duration = Duration::from_secs(8);
 /// ... for a folder that no cloud carries a little less, ...
 const SHORT_REST: Duration = Duration::from_secs(3);
+/// ... and with Aujar Link hardly at all, ...
+const LINK_REST: Duration = Duration::from_secs(1);
 /// ... but what is written for longer goes out now and then.
 const LONGEST: Duration = Duration::from_secs(60);
 /// Look again although nothing changed: something has not arrived, or it did not work.
@@ -99,6 +101,23 @@ pub fn changes() -> u64 {
     shared().changes
 }
 
+/// A window has to draw again.
+pub fn changed() {
+    shared().changes += 1;
+}
+
+/// Do something while no sync runs, and let none begin.
+pub fn while_idle<T>(act: impl FnOnce() -> T) -> T {
+    while std::mem::replace(&mut shared().busy, true) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let done = act();
+
+    shared().busy = false;
+    done
+}
+
 /// What to tell, each once.
 pub fn take_news() -> Vec<String> {
     std::mem::take(&mut shared().news)
@@ -123,7 +142,9 @@ pub fn look(key: Option<VaultKey>) {
     let Some(stamp) = sync::stamp(&file, &vault_path()) else {
         return;
     };
-    let rest = if now.0.as_deref() == Some(super::phones::own_folder().as_path()) {
+    let rest = if now.0.as_deref() == Some(super::links::folder().as_path()) {
+        LINK_REST
+    } else if now.0.as_deref() == Some(super::phones::own_folder().as_path()) {
         SHORT_REST
     } else {
         REST
@@ -183,6 +204,9 @@ pub fn start(gone: Gone, key: Option<VaultKey>) {
         };
         let result = sync::run(&file, here, now_secs(), gone);
         let devices = sync::devices(&file).unwrap_or_default();
+
+        super::links::poke();
+
         let mut shared = shared();
 
         shared.busy = false;

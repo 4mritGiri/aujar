@@ -22,7 +22,7 @@ for file in "$platform" "$tools/aapt2" "$tools/lib/d8.jar" "$tools/apksigner"; d
     fi
 done
 
-# The newest one: it links the program that reads words.
+# The newest one: it links the program that reads words, and the library that syncs.
 ndk="${ANDROID_NDK_HOME:-$(find "$sdk/ndk" -mindepth 1 -maxdepth 1 2>/dev/null | sort -V | tail -1)}"
 clang="$(find "$ndk/toolchains/llvm/prebuilt" -path '*/bin/aarch64-linux-android26-clang' 2>/dev/null | head -1)"
 
@@ -73,6 +73,14 @@ CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
     --config 'target.aarch64-linux-android.rustflags = ["-Clink-arg=-Wl,-z,max-page-size=16384", "-Cstrip=symbols"]'
 mkdir -p "$work/lib/arm64-v8a"
 cp "$target/aarch64-linux-android/phone/aujar-read-words" "$work/lib/arm64-v8a/libread_words.so"
+
+# What syncs with the computers, also while the app is closed. Not for the older processors: there a computer
+# is connected the old way.
+CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
+    cargo build --manifest-path "$root/Cargo.toml" --locked -p aujar-phone-link --lib \
+    --target aarch64-linux-android --profile phone \
+    --config 'target.aarch64-linux-android.rustflags = ["-Clink-arg=-Wl,-z,max-page-size=16384", "-Cstrip=symbols"]'
+cp "$target/aarch64-linux-android/phone/libaujar_phone_link.so" "$work/lib/arm64-v8a/"
 
 "$tools/aapt2" compile --dir "$app/res" -o "$work/res.zip"
 "$tools/aapt2" compile --dir "$work/res" -o "$work/logo.zip"

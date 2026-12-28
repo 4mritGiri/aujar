@@ -25,5 +25,9 @@ sha2 = "0.11"
 thiserror.workspace = true
 zeroize = "1"
 
+# The phone's page does not have it yet: it reaches a computer as before (docs/adr/0003).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+aujar-link = { workspace = true }
+
 [dev-dependencies]
 tempfile = "3"

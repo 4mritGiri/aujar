@@ -4,6 +4,7 @@ import {camera} from './camera.js';
 import {Notes} from './notes.js';
 import {AppFolder, Files, Folder, Local, NAME, canRead, canWrite, pick} from './folder.js';
 import * as kept from './kept.js';
+import {Linked} from './linked.js';
 import * as native from './native.js';
 import {app, forgetStamp, keepCopy, settle, sync} from './store.js';
 import {ask, askFor, button, field, icon, make, say, sheet, titled} from './ui.js';
@@ -12,6 +13,12 @@ import {Away, Computer} from './wifi.js';
 const main = document.getElementById('main');
 const missing = `There is no \u201c${NAME}\u201d in that folder. Turn sync on in Aujar on a computer first ` +
     '(Settings \u203a Sync), and wait until the folder has arrived here.';
+
+// How the code on a computer's screen begins: to belong to it, or to use its folder as before.
+const LINK = 'AUJAR-LINK:';
+const CALL = 'AUJAR-WIFI:';
+// Aujar Link has keys and no key file.
+const NO_FILE = new Uint8Array();
 
 let keyFile = null;
 // What to do with the notes once they are open. Set by `app.js`.
@@ -60,19 +67,19 @@ function chooser(error, then) {
             ? 'the Android app or Chrome on Android.' : 'Chrome or Edge, or Aujar itself.')));
 }
 
-export function start() {
+// `gone`: who took this phone off the list, when that was just now.
+export function start(gone = '') {
     const error = make('p', 'bad', '');
 
-    main.replaceChildren(make('div', 'start', head(), error,
-        ...native.canCall ? [make('p', '', 'With your computer, over the same Wi-Fi. There, open Settings \u203a Sync ' +
-            '\u203a Connect a phone. Then scan the code it shows.'),
-        button('big', [icon('wifi'), ' Scan the Code'], () => callIn(error, async (folder, lock, code) => {
-            const notes = new Notes(lock, code, phoneName());
-
+    main.replaceChildren(make('div', 'start', head(), gone && make('p', 'note-bar', `This phone was removed from your devices by ${gone}. ` +
+        'Its notes were deleted here; your other devices keep them.'), error,
+        ...native.canCall ? [make('p', '', 'With your computer, over the same Wi-Fi. There, open Aujar\u2019s notes, Settings \u203a Sync, ' +
+            'and add a phone. Then scan the code it shows.'),
+        button('big', [icon('wifi'), ' Scan the Code'], () => callIn(error, async (folder, lock, notes) => {
             keyFile = lock;
             app.folder = folder;
             await kept.putKey(notes.key());
-            await folder.save();
+            await folder.save?.();
             await enter(notes);
         }))] : [],
         make('p', '', `${native.canCall ? 'Or through a folder' : 'With your computers: choose the folder they sync through'}, ` +
@@ -98,17 +105,23 @@ async function startAlone(demo = false) {
     await enter(notes, true, demo);
 }
 
-// Scan the code of a computer and be let in. `then` gets it, the key file and the code of its folder.
+// Scan the code of a computer and be let in. `then` gets its folder, the key file, and the notes with nothing in
+// them yet.
 function callIn(error, then) {
     error.textContent = '';
-    scan(['On the computer: Settings \u203a Sync \u203a Connect a phone.', 'AUJAR-WIFI:', true], async code => {
+    scan(['On the computer: Settings \u203a Sync \u203a Add a phone.', native.canLink ? [LINK, CALL] : [CALL], true], async code => {
+        if (code.toUpperCase().startsWith(LINK)) {
+            await linkIn(code, error, then);
+            return;
+        }
+
         const wait = sheet('Connecting\u2026', [make('p', '', 'Looking for your computer on this Wi-Fi.')]);
 
         try {
             const folder = new Computer(code);
             const [lock, key] = await folder.join(phoneName());
 
-            await then(folder, lock, key);
+            await then(folder, lock, new Notes(lock, key, phoneName()));
         } catch (fault) {
             error.textContent = /does not know/.test(fault.message)
                 ? 'This code was used already, or is too old. Show a new one on the computer.'
@@ -121,6 +134,67 @@ function callIn(error, then) {
             wait.close();
         }
     });
+}
+
+// The same with Aujar Link. The computer asks its user first.
+async function linkIn(code, error, then) {
+    const about = make('p', '', 'Looking for your computer on this Wi-Fi.');
+    let waits = true;
+    let left = false;
+    const wait = sheet('Connecting\u2026', [about, button('big soft', 'Cancel', () => wait.close())], () => {
+        if (waits) {
+            left = true;
+            native.linkCancel();
+        }
+    });
+
+    asked = name => {
+        about.textContent = `Now say on \u201c${name}\u201d that this is your phone. After that the notes come here, which can ` +
+            'take a while the first time.';
+    };
+
+    try {
+        await native.linkJoin(code);
+        waits = false;
+
+        const folder = new Linked();
+
+        await then(folder, NO_FILE, Notes.again(NO_FILE, folder.keys(), phoneName()));
+    } catch (fault) {
+        // Who cancelled knows it.
+        if (!left) {
+            error.textContent = fault.message;
+
+            if (!error.isConnected)
+                say(fault.message);
+        }
+    } finally {
+        waits = false;
+        asked = null;
+        wait.close();
+    }
+}
+
+// Shows that the computer asks its user now.
+let asked = null;
+
+// What the app says about the computers.
+window.aujarLink = said => {
+    if (said.startsWith('asked '))
+        asked?.(said.slice(6));
+    else if (said === 'removed')
+        removed();
+    else if (app.folder?.linked && app.notes)
+        said === 'got' ? sync() : app.linkChanged();
+};
+
+// This phone was taken off the list: the app has deleted what it had, and here goes the rest.
+async function removed() {
+    app.notes = null;
+    await settle();
+    await kept.clear();
+    history.replaceState(null, '');
+    location.replace(location.pathname);
 }
 
 function password() {
@@ -196,12 +270,15 @@ function signIn(error, then, fresh = false) {
 
 // Read the code that a computer shows, one that `starts` like that. `typed`: it can be given as text too.
 function scan([about, starts, typed = false], found) {
+    const all = [starts].flat();
+
     camera({
         modes: ['code'],
         about: () => about,
         found(code, box) {
-            if (!code.toUpperCase().startsWith(starts)) {
-                say('This is another code');
+            if (!all.some(start => code.toUpperCase().startsWith(start))) {
+                say(code.toUpperCase().startsWith(LINK) ? 'For this code the app has to be newer. On the computer, choose \u201cThe App Is Older\u201d'
+                    : 'This is another code');
                 return;
             }
 
@@ -211,7 +288,7 @@ function scan([about, starts, typed = false], found) {
         type: typed && (async box => {
             box.close();
 
-            const text = (await askFor('The code as text', '', {placeholder: `${starts}1:\u2026`,
+            const text = (await askFor('The code as text', '', {placeholder: `${all[0]}1:\u2026`,
                 autocapitalize: 'characters'}))?.trim();
 
             if (text)
@@ -299,6 +376,11 @@ async function enter(notes, alone = false, demo = false) {
 
         if (app.folder && !app.folder.wifi)
             await kept.drop('wifi');
+
+        if (app.folder?.linked)
+            await kept.put('link', true);
+        else if (app.folder)
+            await kept.drop('link');
     }
 
     app.waiting = await kept.get('waiting') ?? false;
@@ -312,6 +394,16 @@ async function enter(notes, alone = false, demo = false) {
 
 export async function begin(then) {
     opened = then;
+
+    const gone = native.linkGone();
+
+    if (gone) {
+        await kept.clear();
+        native.linkGoneSeen();
+        start(gone);
+        return;
+    }
+
     Object.assign(app.prefs, await kept.get('prefs'));
 
     const alone = await kept.get('alone') ?? false;
@@ -335,14 +427,23 @@ export async function begin(then) {
         return;
     }
 
-    const computer = native.canCall && await Computer.again();
+    const isLinked = native.canLink && await kept.get('link');
+    const computer = !isLinked && native.canCall && await Computer.again();
 
-    if (computer)
+    if (isLinked)
+        app.folder = new Linked();
+    else if (computer)
         app.folder = computer;
     else if (native.isApp)
         app.folder = native.hasFolder() ? new AppFolder() : null;
     else if (handle)
         app.folder = new Folder(handle);
+
+    // It has no password: without the key there is only to connect again.
+    if (isLinked && !key) {
+        start();
+        return;
+    }
 
     if (key) {
         try {
@@ -383,12 +484,17 @@ export function pickAgain() {
 
 // Over Wi-Fi from now on, in place of a folder or when the computer took this phone off its list.
 export function callAgain() {
-    callIn(make('p'), async (folder, lock, code) => {
+    callIn(make('p'), async (folder, lock, notes) => {
+        if (folder.linked) {
+            await linkAgain(folder, notes);
+            return;
+        }
+
         if (lock.length !== keyFile.length || lock.some((byte, at) => byte !== keyFile[at])) {
             if (await ask('Put the notes together?', `${folder.name} syncs in another way than before: sync was set up ` +
                 'again there, or it is another computer. The notes on this phone go to it, and its notes come here.',
             'Put Together')) {
-                await moveIn(new Notes(lock, code, phoneName()), folder, lock, true);
+                await moveIn(notes, folder, lock, true);
             } else {
                 // Without a name it is not written down.
                 folder.name = '';
@@ -411,6 +517,60 @@ export function callAgain() {
     });
 }
 
+// From a folder to Aujar Link, or once more to it.
+async function linkAgain(folder, notes) {
+    const old = app.folder;
+    let isSame = true;
+
+    await settle();
+
+    try {
+        app.notes.setKeys(folder.keys());
+        app.notes.moveToLink();
+    } catch {
+        isSame = false;
+    }
+
+    if (isSame) {
+        const there = new Set(await folder.names('objects'));
+
+        // Pictures that the computer does not have yet.
+        for (const name of app.notes.pictures()) {
+            const path = app.notes.pictureFile(name);
+
+            if (!path || there.has(path.split('/')[1]))
+                continue;
+
+            const bytes = old?.wifi ? await kept.get(`file:${path}`) : await old?.read(path).catch(() => null);
+
+            if (bytes)
+                await folder.write(path, bytes);
+        }
+
+        await kept.swap({key: await kept.seal(app.notes.key()), copy: app.notes.keep(), keyFile: NO_FILE, link: true, waiting: true},
+            ['wifi', 'folder', 'out']);
+        keyFile = NO_FILE;
+        app.folder = folder;
+        app.waiting = true;
+        native.forgetFolder();
+        forgetStamp();
+        await sync();
+        await kept.dropFiles();
+        app.refresh();
+        say(`Connected with ${folder.name}`);
+    } else if (await ask('Put the notes together?', `${folder.name} has other notes than those that were synced here. The notes on ` +
+        'this phone go to it, and its notes come here.', 'Put Together')) {
+        await moveIn(notes, folder, NO_FILE, true);
+    } else {
+        await folder.leave();
+        return;
+    }
+
+    // Off the list of those that sync the old way.
+    if (old?.wifi)
+        old.leave().catch(() => {});
+}
+
 // Notes that were only here go to a sync folder.
 export function connect() {
     if (!native.canCall) {
@@ -418,11 +578,8 @@ export function connect() {
         return;
     }
 
-    titled('Connect your computers', ['wifi', 'Over the same Wi-Fi', () => callIn(make('p'), async (folder, lock, code) => {
-        const notes = new Notes(lock, code, phoneName());
-
-        await moveIn(notes, folder, lock, true);
-    })], ['folder', `Through a sync folder on this ${native.DEVICE}`, connectFolder]);
+    titled('Connect your computers', ['wifi', 'Over the same Wi-Fi', () => callIn(make('p'),
+        (folder, lock, notes) => moveIn(notes, folder, lock, true))], ['folder', `Through a sync folder on this ${native.DEVICE}`, connectFolder]);
 }
 
 function connectFolder() {
@@ -472,6 +629,7 @@ async function moveIn(notes, folder, lock, stay) {
     // sent was for the folder before, and went along above.
     await kept.swap({keyFile: lock, waiting: true, copy: notes.keep(),
         ...folder.wifi ? {wifi: await folder.seal(), wifiName: folder.name} : {},
+        ...folder.linked ? {link: true} : {},
         ...stay ? {key: await kept.seal(notes.key())} : {}}, ['alone', 'out', ...stay ? [] : ['key']]);
     keyFile = lock;
     app.notes = notes;
@@ -479,7 +637,7 @@ async function moveIn(notes, folder, lock, stay) {
     await enter(notes);
     await kept.dropFiles();
 
-    if (folder.wifi) {
+    if (folder.wifi || folder.linked) {
         native.forgetFolder();
         await kept.drop('folder');
     }
@@ -491,6 +649,8 @@ export async function signOut() {
     const only = app.alone;
     const about = only ? `Your notes are only on this ${native.DEVICE}. All of them would be deleted, and cannot be brought back. `
         + 'Save them with \u201cSave all notes\u201d first.'
+        : app.folder?.linked ? `${app.waiting ? 'Some of what you wrote here did not go out yet, and would be lost. ' : ''}The copy of your ` +
+            'notes is taken off this phone, and it syncs no more. Your computers keep theirs. Remove this phone there too, in Settings \u203a Sync.'
         : `${app.waiting ? 'Some of what you wrote here is not in the sync folder yet, and would be lost. ' : ''}` +
             `The copy of your notes is taken off this ${native.DEVICE}. The sync folder and your computers keep theirs.`;
 
@@ -506,6 +666,9 @@ export async function signOut() {
     // Off the computer's list, if it is near.
     if (app.folder?.wifi)
         await Promise.race([app.folder.leave().catch(() => {}), new Promise(done => setTimeout(done, 3000))]);
+
+    if (app.folder?.linked)
+        await app.folder.leave();
 
     app.notes = null;
     native.remind([]);

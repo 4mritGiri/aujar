@@ -5,6 +5,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Notes: your computers sync directly.** On the same Wi-Fi they need no folder, cloud or account any more: *Add a
+  computer* on one, *Join* on the other, and compare six digits. A change is on the others within seconds. A lost
+  computer can be removed. Who used a sync folder can move over and keeps everything.
+- **Notes: your phone belongs to them too, also while its app is closed.** Scan the code of *Add a phone* once, and it syncs
+  with all your computers, in the background as well. It carries notes between computers that never meet. A phone that
+  is removed deletes its notes.
 - **Notes: gather things beside a note.** A shelf next to the text (Alt+G) keeps words, links, pictures and files for it,
   with the web page or folder they are from. Drag them into the text when you need them. It syncs with the note;
   computers and phones that sync have to be updated first.

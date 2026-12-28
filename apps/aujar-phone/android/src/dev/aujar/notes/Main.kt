@@ -46,12 +46,13 @@ import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
  * The page of `web/` in a window, with what a page cannot do itself: the sync folder, saving and
- * sharing, reminders, and calls to a computer on the same Wi-Fi. The page comes from the app's own files; no
+ * sharing, reminders, and syncing with the computers on the same Wi-Fi. The page comes from the app's own files; no
  * address on the web is loaded.
  */
 class Main : Activity() {
@@ -61,6 +62,9 @@ class Main : Activity() {
     /** Calls to a computer wait for it, and nothing else should wait with them. */
     private val calls = Executors.newSingleThreadExecutor()
     private val wifi = Wifi()
+
+    /** To be let in waits for the user of the computer. */
+    private val joins = Executors.newSingleThreadExecutor()
 
     /** Reading a page takes seconds, and saving a note does not wait for it. */
     private val eyes = Executors.newSingleThreadExecutor()
@@ -101,6 +105,13 @@ class Main : Activity() {
             take(intent)
         }
 
+        // The page asks for it: then it is there.
+        thread {
+            if (Linked.start(applicationContext)) {
+                Linked.keep(applicationContext)
+            }
+        }
+        Linked.hasPage = true
         page = WebView(this).apply {
             settings.apply {
                 javaScriptEnabled = true
@@ -130,6 +141,7 @@ class Main : Activity() {
         }
 
         setContentView(around)
+        Linked.page = hears
 
         if (lock.getBoolean(ON, false)) {
             cover()
@@ -141,6 +153,13 @@ class Main : Activity() {
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
         }
+    }
+
+    /** What happens with the computers, for the page. */
+    private val hears = { said: String ->
+        val call = "window.aujarLink && aujarLink(${JSONObject.quote(said)})"
+
+        runOnUiThread { page.evaluateJavascript(call, null) }
     }
 
     private val looks get() = getSharedPreferences("look", Context.MODE_PRIVATE)
@@ -160,6 +179,12 @@ class Main : Activity() {
     }
 
     override fun onDestroy() {
+        // A new window may have it already.
+        if (Linked.page === hears) {
+            Linked.page = null
+        }
+
+        joins.shutdown()
         work.shutdown()
         calls.execute { wifi.close() }
         calls.shutdown()
@@ -386,6 +411,26 @@ class Main : Activity() {
                 return answer(200, "application/json", JSONArray(rows).toString().toByteArray())
             }
 
+            if (path.startsWith("link/")) {
+                val (from, name) = path.split('/').drop(1).takeIf { it.size == 2 } ?: return missing()
+                val file = linked(from)?.resolve(name).takeIf { name.matches(Regex("[0-9a-fA-F]{16,64}")) }
+
+                return if (file?.isFile == true) {
+                    WebResourceResponse("application/octet-stream", null, 200, "OK", mapOf("Cache-Control" to "no-store"),
+                        file.inputStream())
+                } else {
+                    missing()
+                }
+            }
+
+            if (path.startsWith("link-list/")) {
+                val from = linked(path.removePrefix("link-list/")) ?: return missing()
+                val rows = from.listFiles().orEmpty().filter { '.' !in it.name }
+                    .map { JSONArray(listOf(it.name, it.length(), it.lastModified())) }
+
+                return answer(200, "application/json", JSONArray(rows).toString().toByteArray())
+            }
+
             if (path.startsWith("said/")) {
                 val bytes = said.remove(path.removePrefix("said/")) ?: return missing()
 
@@ -400,6 +445,9 @@ class Main : Activity() {
 
             return answer(200, mime(name), assets.open(name).use { it.readBytes() })
         }
+
+        private fun linked(name: String) = Linked.files(this@Main).resolve(name)
+            .takeIf { name == "devices" || name == "objects" || name == "parted" }
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val address = request.url
@@ -572,6 +620,63 @@ class Main : Activity() {
         } else {
             "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
         }
+
+        @JavascriptInterface
+        fun canLink() = Linked.can
+
+        @JavascriptInterface
+        fun linkOn() = Linked.start(applicationContext)
+
+        /** Gives the name of the computer, once its user has said yes. */
+        @JavascriptInterface
+        fun linkJoin(id: Int, code: String) = later(id, joins) { Linked.join(applicationContext, code, called()) }
+
+        @JavascriptInterface
+        fun linkCancel() = Native.cancel()
+
+        @JavascriptInterface
+        fun linkWrite(id: Int, path: String, content: String) = later(id) {
+            Native.write(path, Base64.decode(content, Base64.DEFAULT))
+            ""
+        }
+
+        @JavascriptInterface
+        fun linkKeys(): String = try {
+            Base64.encodeToString(Native.keys(), Base64.NO_WRAP)
+        } catch (_: RuntimeException) {
+            ""
+        }
+
+        /** Which devices belong together, as JSON. */
+        @JavascriptInterface
+        fun linkView(): String = if (linkOn()) Native.view() else "null"
+
+        @JavascriptInterface
+        fun linkHurry() {
+            if (linkOn()) {
+                Native.hurry()
+            }
+        }
+
+        @JavascriptInterface
+        fun linkLeave(id: Int) = later(id) {
+            Linked.leave(applicationContext)
+            ""
+        }
+
+        /** Who took this phone off the list, or nothing. */
+        @JavascriptInterface
+        fun linkGone() = Linked.gone(applicationContext)
+
+        /** The page has deleted what it had. */
+        @JavascriptInterface
+        fun linkGoneSeen() = Linked.goneSeen(applicationContext)
+
+        @JavascriptInterface
+        fun background() = Linked.background(applicationContext)
+
+        @JavascriptInterface
+        fun setBackground(yes: Boolean) = Linked.setBackground(applicationContext, yes)
 
         /** Call a computer; `addresses` have a slash between them. */
         @JavascriptInterface

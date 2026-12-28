@@ -1008,7 +1008,7 @@ impl Notebook {
             .on_click(cx.listener(move |this, _, window, cx| {
                 match (this.sync_copy, on) {
                     (false, true) => this.ask(Confirm::LeaveSync, window, cx),
-                    (false, false) => this.choose_sync_folder(window, cx),
+                    (false, false) => this.let_device_in(cx),
                     (true, true) => this.stop_sync(),
                     (true, false) => this.choose_sync(window, cx),
                 }

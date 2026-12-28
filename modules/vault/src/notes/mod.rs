@@ -1213,6 +1213,13 @@ impl Notes {
         Ok(())
     }
 
+    /// Delete every note here for good, with its files and earlier versions.
+    pub fn clear(&mut self) -> io::Result<()> {
+        self.change(Vec::clear)?;
+        self.drop_backup();
+        Ok(())
+    }
+
     /// What was deleted for good is not kept in the copy of the last save or as a version.
     fn drop_backup(&self) {
         if self.is_loose() {

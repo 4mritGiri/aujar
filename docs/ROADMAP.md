@@ -77,7 +77,9 @@ See [SNIP](SNIP.md) and [TEXT_EXTRACTOR](TEXT_EXTRACTOR.md).
 - Quick preview
 - Image utilities
 - Aujar Link: one connection between Linux, Windows and Android for notes, files and the clipboard
-  (proposed, [ADR 0003](adr/0003-aujar-link.md))
+  ([ADR 0003](adr/0003-aujar-link.md)). Written: notes between computers and phones on the same Wi-Fi, on phones in the background too. Next, to replace
+  KDE Connect: files, photos and the clipboard; notifications, battery and ringing the phone; media keys, touchpad and
+  keyboard; messages, calls, the phone's files and commands; a relay for use away from home
 
 ## v0.5 — Extensions
 - Plugin discovery

@@ -4,6 +4,12 @@
     <string name="new_note">New note</string>
     <string name="unlock">Unlock</string>
     <string name="reminders">Reminders</string>
+    <string name="devices">Your devices</string>
+    <string name="keep">Sync in the background</string>
+    <string name="keep_title">Aujar Notes stays in sync</string>
+    <string name="keep_about">With your computers, on the same Wi-Fi</string>
+    <string name="gone">This phone was removed from your devices</string>
+    <string name="gone_about">%1$s removed it. The notes on this phone were deleted; your other devices keep them.</string>
     <color name="back">#f6f7fa</color>
     <color name="icon_back">#101215</color>
     <style name="App" parent="@android:style/Theme.Material.Light.NoActionBar">

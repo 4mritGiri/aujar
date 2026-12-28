@@ -23,7 +23,15 @@ class Bell : BroadcastReceiver() {
         DONE -> answer(context, intent, true)
         LATER -> answer(context, intent, false)
         // Also what passed while the phone was off.
-        else -> ring(context)
+        else -> {
+            ring(context)
+
+            if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+                Linked.keep(context)
+            } else {
+                Unit
+            }
+        }
     }
 
     companion object {
@@ -74,6 +82,14 @@ class Bell : BroadcastReceiver() {
 
             kept(context).edit().remove("answers").apply()
             return answers
+        }
+
+        /** The notes are gone from this phone. */
+        @Synchronized
+        fun forget(context: Context) {
+            kept(context).edit().clear().commit()
+            context.getSystemService(NotificationManager::class.java).cancelAll()
+            plan(context)
         }
 
         fun clear(context: Context, id: String) = context.getSystemService(NotificationManager::class.java).cancel(id, 1)

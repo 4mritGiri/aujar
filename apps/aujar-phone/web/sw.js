@@ -4,7 +4,7 @@
 // Written by `just phone`: another version, other files.
 const VERSION = 'aujar-notes-dev';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'arrange.js', 'board.js', 'calendar.js', 'camera.js', 'code.js', 'data.js', 'doc.js', 'erase.js', 'folder.js',
-    'kept.js', 'live.js', 'looks.css', 'looks.js', 'native.js', 'pad.js', 'paper.js', 'reader.js', 'remind.js', 'scan.js', 'smart.js', 'start.js', 'steady.js', 'store.js', 'sums.js', 'templates.js', 'ui.js', 'wide.js', 'wifi.js',
+    'kept.js', 'linked.js', 'live.js', 'looks.css', 'looks.js', 'native.js', 'pad.js', 'paper.js', 'reader.js', 'remind.js', 'scan.js', 'smart.js', 'start.js', 'steady.js', 'store.js', 'sums.js', 'templates.js', 'ui.js', 'wide.js', 'wifi.js',
     'icon.png',
     'app.webmanifest', 'notes.js', 'notes_bg.wasm'];
 // Large, and only for who opens a PDF or scans: kept from then on.

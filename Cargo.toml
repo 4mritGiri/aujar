@@ -26,6 +26,8 @@ members = [
     "apps/aujar-ui",
     # The notes on a phone: a web page. Built by `just phone`.
     "apps/aujar-phone",
+    # Aujar Link in the Android app, a library that it loads.
+    "apps/aujar-phone-link",
     "modules/launcher",
     "modules/window",
     "modules/zones",
@@ -42,6 +44,7 @@ members = [
     "modules/mouse-borders",
     "modules/nexdesk",
     "modules/adb",
+    "modules/link",
     "modules/vault",
     "modules/math",
     "modules/ocr",
@@ -80,6 +83,7 @@ default-members = [
     "modules/mouse-borders",
     "modules/nexdesk",
     "modules/adb",
+    "modules/link",
     "modules/vault",
     "modules/math",
     "modules/ocr",
@@ -162,6 +166,7 @@ aujar-mwb-cli = { path = "crates/aujar-mwb-cli", version = "0.2.1" }
 aujar-nexdesk = { path = "modules/nexdesk", version = "0.2.1" }
 aujar-platform = { path = "crates/aujar-platform", version = "0.2.1" }
 aujar-rename = { path = "modules/rename", version = "0.2.1" }
+aujar-link = { path = "modules/link", version = "0.2.1" }
 aujar-vault = { path = "modules/vault", version = "0.2.1" }
 aujar-math = { path = "modules/math", version = "0.2.1" }
 aujar-pdf = { path = "modules/pdf", version = "0.2.1" }

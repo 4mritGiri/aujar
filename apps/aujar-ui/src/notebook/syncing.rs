@@ -5,6 +5,7 @@ use super::{Confirm, Notebook, when};
 use crate::{
     qr_view::qr_view,
     support::{
+        links,
         notes_sync::{self, Last, Status},
         phones,
         time::now_secs,
@@ -533,6 +534,11 @@ impl Notebook {
     }
 
     pub(super) fn leave_sync(&mut self) {
+        // First, while the others can still be told.
+        if links::view().is_some() {
+            links::leave();
+        }
+
         if self.report(sync::stop(&notes_path()).map_err(|error| error.to_string())) {
             notes_sync::reset();
 
@@ -550,6 +556,12 @@ impl Notebook {
 
     /// Once a second. `true` when the page must be drawn again.
     pub(super) fn syncing_tick(&mut self) -> bool {
+        if let Some(news) = links::take_news().into_iter().next_back() {
+            self.fail(news);
+        }
+
+        let linking = self.linking_tick();
+
         if let Some(news) = notes_sync::take_news().into_iter().next_back() {
             self.fail(news);
         }
@@ -571,7 +583,10 @@ impl Notebook {
             .is_some();
         let changes = notes_sync::changes();
 
-        std::mem::replace(&mut self.sync_seen, changes) != changes || old || phone.is_some()
+        std::mem::replace(&mut self.sync_seen, changes) != changes
+            || old
+            || linking
+            || phone.is_some()
     }
 
     /// Settings › Sync, between computers.
@@ -586,6 +601,10 @@ impl Notebook {
             return vec![self.joining_prefs(joining, cx)];
         }
 
+        if let Some(linking) = &self.linking {
+            return vec![self.linking_prefs(linking, cx)];
+        }
+
         let choose = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.choose_sync_folder(window, cx);
             cx.notify();
@@ -596,14 +615,14 @@ impl Notebook {
             .items_center()
             .gap(px(4.))
             .pt(px(8.))
-            .child(self.dim("Already synced on another computer?"))
+            .child(self.dim("Not on the same Wi-Fi?"))
             .child(
                 div()
-                    .id("sync-join")
+                    .id("sync-folder")
                     .cursor_pointer()
                     .text_size(px(13.))
                     .hover(|style| style.underline())
-                    .child("Choose the same folder here, then read its QR code")
+                    .child("Use a folder that Syncthing, Dropbox or a USB stick carries")
                     .on_click(cx.listener(move |this, _, window, cx| choose(this, window, cx))),
             )
             .into_any_element();
@@ -612,13 +631,9 @@ impl Notebook {
             self.pref_hero(
                 "icons/cloud.svg",
                 "Use these notes on all your computers",
-                "Choose a folder that Syncthing, Dropbox, Google Drive, Nextcloud or a USB stick \
-                 carries between them. What is in it is encrypted with a password of its own. No \
-                 account is needed.",
-                self.button("sync-choose", "Choose a Sync Folder\u{2026}", true)
-                    .h(px(34.))
-                    .px_4()
-                    .on_click(cx.listener(move |this, _, window, cx| choose(this, window, cx))),
+                "They connect to each other over your Wi-Fi, encrypted. No account and no cloud. Add \
+                 a computer on the first one, and join on the others.",
+                self.link_buttons(cx),
                 Some(other),
             ),
             self.pref_group("Phone", vec![self.connect_phone(cx)]),
@@ -717,7 +732,7 @@ impl Notebook {
             _ if status.busy => "Syncing\u{2026}".to_owned(),
             Some(Last::Done { at, waiting: 0 }) => format!("Up to date, {}", when::text(*at, now)),
             Some(Last::Done { waiting, .. }) => {
-                format!("Waiting for {waiting} notes or files to arrive in the folder")
+                format!("Waiting for {waiting} notes or files to arrive")
             }
             Some(Last::ManyGone(_)) => "Stopped until you choose above".to_owned(),
             Some(Last::Failed(error)) => error.clone(),
@@ -748,40 +763,59 @@ impl Notebook {
             ));
         }
 
-        let own = folder == phones::own_folder();
+        if let Some(linking) = &self.linking {
+            groups.push(self.linking_prefs(linking, cx));
+        }
 
-        groups.push(self.pref_group(
-            if own {
-                "With your phone"
-            } else {
-                "Between your computers"
-            },
-            vec![
-                self.pref_button(
-                    ("Synced", state),
-                    "Sync Now",
-                    |this, _, cx| this.sync_computers_now(Gone::Ask, cx),
-                    cx,
-                ),
-                if own {
-                    self.pref(
-                        "Other computers",
-                        "To sync with them too, turn sync off, choose a folder they share, and connect \
-                         the phone again",
-                        div(),
-                    )
+        let own = folder == phones::own_folder();
+        let link = (folder == links::folder()).then(links::view).flatten();
+
+        if let Some(link) = &link {
+            groups.extend(self.link_troubles(link, cx));
+
+            // Nothing else can be done here then.
+            if link.removed.is_some() {
+                return groups;
+            }
+        }
+
+        groups.push(
+            self.pref_group(
+                if link.is_some() {
+                    ""
+                } else if own {
+                    "With your phone"
                 } else {
-                    self.pref(
-                        "Sync folder",
-                        folder.join(sync::NAME).display().to_string(),
-                        div(),
-                    )
+                    "Between your computers"
                 },
-            ],
-        ));
+                [
+                    Some(self.pref_button(
+                        ("Synced", state),
+                        "Sync Now",
+                        |this, _, cx| this.sync_computers_now(Gone::Ask, cx),
+                        cx,
+                    )),
+                    (!own && link.is_none()).then(|| {
+                        self.pref(
+                            "Sync folder",
+                            folder.join(sync::NAME).display().to_string(),
+                            div(),
+                        )
+                    }),
+                    link.is_none().then(|| self.to_link(own, cx)),
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
+            ),
+        );
 
         if let Some(joining) = &self.joining {
             groups.push(self.joining_prefs(joining, cx));
+        }
+
+        if let Some(link) = &link {
+            groups.push(self.pref_group("Your devices", self.device_rows(link, cx)));
         }
 
         // A phone does not take the vault.
@@ -793,7 +827,7 @@ impl Notebook {
         }
 
         let phones = phones::known();
-        let another = (!own).then(|| {
+        let another = (!own && link.is_none()).then(|| {
             self.pref_button(
                 (
                     "Connect another computer",
@@ -836,9 +870,16 @@ impl Notebook {
             }))
             .collect();
 
-        groups.push(self.pref_group("Computers", computers));
+        if link.is_none() {
+            groups.push(self.pref_group("Computers", computers));
+        }
 
-        let mut rows = vec![self.connect_phone(cx)];
+        // With Link they are among the devices.
+        let mut rows: Vec<AnyElement> = link
+            .is_none()
+            .then(|| self.connect_phone(cx))
+            .into_iter()
+            .collect();
 
         rows.extend(phones.into_iter().map(|phone| {
             let about = format!("Over Wi-Fi. Last here {}", when::text(phone.seen, now));
@@ -856,7 +897,10 @@ impl Notebook {
             self.pref(phone.name, about, button)
         }));
 
-        if !own && let Ok(matrix) = aujar_adb::QrMatrix::encode(super::prefs::PHONE) {
+        if !own
+            && link.is_none()
+            && let Ok(matrix) = aujar_adb::QrMatrix::encode(super::prefs::PHONE)
+        {
             rows.push(self.pref(
                 "In a browser, without the app",
                 format!(
@@ -869,7 +913,16 @@ impl Notebook {
             ));
         }
 
-        groups.push(self.pref_group("Phone", rows));
+        if !rows.is_empty() {
+            let title = if link.is_some() {
+                "Phones with an older app"
+            } else {
+                "Phone"
+            };
+
+            groups.push(self.pref_group(title, rows));
+        }
+
         groups
     }
 
@@ -880,7 +933,14 @@ impl Notebook {
                 "With Aujar\u{2019}s Android app, over the same Wi-Fi. No account and no cloud",
             ),
             "Connect\u{2026}",
-            |this, window, cx| this.ask(Confirm::InvitePhone, window, cx),
+            |this, window, cx| {
+                // Whoever has a folder of their own goes on with it, until they choose Link.
+                if sync::folder(&notes_path()).is_some_and(|at| at != phones::own_folder()) {
+                    this.ask(Confirm::InvitePhone, window, cx);
+                } else {
+                    this.let_phone_in(cx);
+                }
+            },
             cx,
         )
     }

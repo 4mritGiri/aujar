@@ -22,6 +22,8 @@ export const app = {
     // Draw again what is shown, and write down what is being typed. Set by `app.js`.
     refresh() {},
     flush() {},
+    // Something is new about the computers.
+    linkChanged() {},
 };
 
 export const dark = matchMedia('(prefers-color-scheme: dark)');
@@ -79,6 +81,10 @@ async function syncOnce() {
 
     await folder.sendKept?.();
 
+    // With another key the copy is another one too: both or none.
+    if (folder.linked && notes.setKeys(folder.keys()))
+        await kept.swap({key: await kept.seal(notes.key()), copy: notes.keep()}, []);
+
     notes.lookAgain();
 
     const take = async (paths, tell = () => {}) => {
@@ -89,6 +95,9 @@ async function syncOnce() {
     };
 
     await take((await folder.names('devices')).map(name => `devices/${name}`));
+
+    if (folder.linked)
+        await take([`parted/${notes.device()}`]);
 
     const asked = new Set();
 

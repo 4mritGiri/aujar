@@ -418,10 +418,46 @@ New ▾ › Import also has:
 ### On several computers
 
 Aujar can keep the same notes on all your computers, with their pictures, folders and reminders.
-There is no server and no account: you choose a folder that something else carries between them, such
-as Syncthing, Dropbox, Google Drive, Nextcloud or a USB stick.
+There is no server and no account. Two ways, and a computer uses one of them:
 
-1. On the first computer: Settings › Sync › Your computers › **Choose a Sync Folder…**, pick that folder and make up a password.
+- [Directly](#directly-over-your-wi-fi), when they are on the same Wi-Fi now and then
+- [Through a folder](#through-a-folder), when they are never on the same network
+
+#### Directly, over your Wi-Fi
+
+1. On the computer that has your notes: Settings › Sync › **Add a Computer…**
+2. On the other one: Settings › Sync › **Join Another Computer…**, and choose the first one in the list
+3. Both show the same six digits. Compare them, and say *Yes, the Same* on both. If they differ, stop:
+   somebody may be between the two
+
+The notes of both are put together; those that are the same do not come twice. From then on a change is on
+the others about three seconds after you pause, while Aujar runs on both. Any two that meet pass on what
+the third one wrote. Each computer keeps a second, encrypted copy of the notes for this.
+
+- **It is encrypted**, and each computer has a key of its own. Nobody else on the Wi-Fi can read or change
+  anything, or find out which computers are yours
+- **Remove a computer** that is lost or sold: Settings › Sync › Your devices › *Remove…*, on any of the others. It
+  gets nothing new, and what is written from then on has a new key. The notes that were on it stay readable for
+  whoever gets past its lock. If your vault went along, change the passwords in it. On the removed computer Aujar
+  asks whether to keep or delete the notes there
+- **Two computers removed each other**: the others ask you which list is right
+- **It does not find the other one**: both have to be in the same network; guest Wi-Fi often keeps devices apart. On Linux
+  a firewall may need ports 15120 to 15123 opened, for TCP and UDP. Settings shows the command for `ufw` and `firewalld`
+- **From a sync folder**: use *Add…* beside *Connect computers directly* on one computer, then *Join…* on the others.
+  Nothing comes twice, and the folder stays until you delete it. A computer that still uses the folder does not get
+  what the others write directly
+- **Phones** with Aujar's Android app belong to it too: *Add a phone…*, see [below](#a-phone-over-wi-fi). One with an older
+  app goes along through the computer it was connected to, until a device is removed: then it needs the new app
+- **A computer put back from a backup** notices it, and puts its notes together with those of the others
+
+Changes made on two computers, deleted notes and the Trash are handled as described below.
+
+#### Through a folder
+
+You choose a folder that something else carries between the computers, such as Syncthing, Dropbox, Google Drive,
+Nextcloud or a USB stick.
+
+1. On the first computer: Settings › Sync › **Use a folder…**, pick that folder and make up a password.
 2. Wait until the folder has arrived on the next computer, choose it there and type the same
    password, or connect it with a [QR code](#connect-with-a-qr-code). Notes that are on it already are put together with the others.
 
@@ -523,24 +559,30 @@ tab has the notes at a time, so that two do not write over each other; *Use Them
 The Android app and your computer sync directly when both are on the same Wi-Fi. No account, no cloud and no other
 program is needed.
 
-1. On the computer: Settings › Sync › Connect a phone › **Connect…**. It shows a QR code for two minutes
+1. On the computer: Settings › Sync › **Add a phone…**. It shows a QR code for two minutes
 2. On the phone: **Scan the Code**, or for a phone that has notes already, *Settings › Connect your computers › Over
    the same Wi-Fi*; its notes are put together with those of the computer. Without a camera, *Copy as Text* on the
    computer and *Type it* on the phone do the same
+3. The computer asks *Is this your phone?* and shows its name. Say yes only if it is
 
-While the app is open and Aujar runs on the computer, what you write on the phone is on the computer after a few seconds,
-and the other way round after about ten. The app does not sync while it is closed. Away from the computer
-everything works as before, and is synced the next time; pictures that you have not looked at on the phone are only
-there when the computer is near.
+From then on the phone belongs to all your computers, also to those that are added later. What you write is on the other
+side within seconds. Away from home everything works as before, with all pictures, and is synced the next time.
 
+- **It goes on while the app is closed**, so new notes are there before you open it. Android shows a small notification for
+  that, which you can hide. *Settings › Sync in the background* on the phone turns it off. While the screen is off, the phone
+  looks only every few minutes, to spare the battery; some makers stop such apps all the same, and their phones have a
+  setting for it (often *Battery › Unrestricted*)
+- **It carries notes between computers** that never meet each other
 - **The code works once**, for one phone. A photo of it is of no use afterwards. The vault does not go to the phone
-- **Aujar listens on your network** (port 15110, TCP and UDP) only while a phone is connected to it or a code is shown, and
-  answers only the phones on its list. Everything is encrypted
-- **Disconnect…** beside a phone lets it in no more. It keeps the notes it has: Aujar cannot delete them there
-- If sync was off, it is turned on with a folder of its own on this computer (`~/.local/share/aujar/phone-sync`), which goes
-  when you turn sync off. With a sync folder for your computers, phones use that one
+- **Remove…** beside the phone, on any of your computers, takes it off the list. When it next meets one of them **it deletes its
+  notes** and says so. This helps with a phone you gave away; a thief can keep it off the network
+- **A phone cannot add or remove devices**, so a stolen one cannot throw out the others
+- **It takes room**: the phone keeps the notes and pictures, and an encrypted copy that goes to the others
+- **A phone with an older app**, or with a 32-bit processor: choose *The App Is Older…* below the code. Such a phone syncs
+  with this one computer, over port 15110, and only while the app is open; *Disconnect…* leaves its notes on it. Once you removed
+  a device it needs the newer app. The same way is used while your computers sync through a folder
 - **The phone cannot reach the computer?** Both have to be on the same Wi-Fi; a guest network often keeps its devices
-  apart. A firewall has to let the port through: with `ufw`, `sudo ufw allow 15110`; Aujar shows the command when a
+  apart. A firewall has to let the port through: with `ufw`, `sudo ufw allow 15120:15123/tcp` and the same for `udp`; Aujar shows the command when a
   firewall is on. If the Wi-Fi has no internet, turn off mobile data on the phone
 
 An iPhone, and the web page on any phone, cannot do this: browsers let no page talk to a computer in this way.
@@ -766,14 +808,16 @@ another website. How a browser is let in, and what this cannot protect from, is 
 | Where the window was, and its size | `~/.local/share/aujar/notes/window.json` | No |
 | How sync is set up, with its key | `~/.local/share/aujar/notes/sync.json` | No |
 | Phones that sync over Wi-Fi, with their keys | `~/.local/share/aujar/notes/wifi.json` | No |
-| The sync folder for phones alone | `~/.local/share/aujar/phone-sync/` | Yes |
+| This computer's keys for syncing directly, and the list of your devices | `~/.local/share/aujar/notes/link.json` | No |
+| The copy that goes to your other computers directly | `~/.local/share/aujar/link/` | Yes |
+| The sync folder for phones with an older app | `~/.local/share/aujar/phone-sync/` | Yes |
 | Vault | `~/.local/share/aujar/vault/vault` | Yes |
 | PIN of this computer | `~/.local/share/aujar/vault/pin` | Yes |
 | Browsers that were let in (hashes, no keys) | `~/.local/share/aujar/vault/browsers.json` | No |
 
 `%APPDATA%\aujar` on Windows. All are readable only by you. Put private text in the vault: a note
-can be moved there with the shield button. Nothing leaves this computer unless you choose a folder
-or connect a phone under Settings › Sync, or turn on the check for leaked passwords.
+can be moved there with the shield button. Nothing leaves this computer unless you connect a
+computer or a phone, or choose a folder, under Settings › Sync, or turn on the check for leaked passwords.
 
 Pictures and files put into a document are copied, up to 100 MB each. A copy that no note and no
 earlier version names any more goes when you next delete a note for good, once it is a day old.

@@ -15,6 +15,7 @@ mod cards;
 mod context;
 mod database;
 mod demo;
+mod devices;
 mod document;
 mod feed;
 mod find;
@@ -218,6 +219,11 @@ enum Confirm {
     LeaveSync,
     ForgetComputer(String, String),
     DeleteEverywhere,
+    /// Aujar Link: go on with it in place of the folder, take a device off the list (its id and
+    /// name), delete the notes on this computer, which was removed.
+    MoveToLink,
+    RemoveDevice(String, String),
+    DeleteHere,
     /// Send the vault along, and show the code that connects another computer.
     SyncVault,
     ShowCode,
@@ -381,6 +387,33 @@ impl Confirm {
                 "Delete them everywhere?\nThe notes that are gone from this computer are deleted on all \
                  your other computers too, for good.",
                 "Delete Everywhere",
+            ),
+            Self::MoveToLink => (
+                "Sync without the folder?\nThis computer keeps its notes in sync over the Wi-Fi from now on, \
+                 and does not look into the folder any more. Then add your other computers one by \
+                 one. Nothing comes twice, and the folder stays as it is until you delete it.",
+                "Continue",
+            ),
+            Self::RemoveDevice(_, name) => {
+                return (
+                    format!(
+                        "Remove \u{201c}{name}\u{201d} from your devices?\nIt gets nothing new from now on. If you \
+                         lost it: whoever gets past its lock can still read the notes on it. If the vault went \
+                         along, change the passwords in it. A phone deletes its notes when it hears of this, if it is \
+                         on the same Wi-Fi. Phones with an older app need the new one to go on."
+                    ),
+                    "Remove",
+                );
+            }
+            Self::DeleteHere => (
+                "Delete all notes on this computer?\nAlso those in the Trash, and earlier versions. They cannot \
+                 be brought back here. The vault stays. Your other devices keep their notes.",
+                "Delete All Notes",
+            ),
+            Self::SyncVault if crate::support::links::view().is_some() => (
+                "Let the vault go to your other computers too?\nIt stays encrypted with your master password. \
+                 Turn it on on each computer that should have it.",
+                "Sync the Vault",
             ),
             Self::SyncVault => (
                 "Put the vault into the sync folder too?\nIt is encrypted with your master password \
@@ -584,6 +617,8 @@ pub struct Notebook {
     sync: folders::Sync,
     /// Sync between computers is being set up.
     joining: Option<syncing::Joining>,
+    /// A computer that comes in, or this one at another.
+    linking: Option<devices::Linking>,
     /// The code that connects another computer.
     connect: Option<syncing::Connect>,
     /// What was known of that sync when it was drawn.
@@ -711,6 +746,7 @@ impl Notebook {
             shelf: None,
             sync: folders::Sync::default(),
             joining: None,
+            linking: None,
             connect: None,
             sync_seen: 0,
             host: None,
@@ -1424,6 +1460,7 @@ impl Notebook {
             || self.moving.take().is_some()
             || self.connect.take().is_some()
             || self.joining.take().is_some()
+            || self.linking.take().is_some()
             || std::mem::take(&mut self.menu)
             || self.over.close()
             || self.close_popups()
@@ -1679,6 +1716,9 @@ impl Notebook {
             Confirm::TrashMany(things) => self.trash_many(&things, cx),
             Confirm::Mirror(folder) => self.start_sync(folder, cx),
             Confirm::LeaveSync => self.leave_sync(),
+            Confirm::MoveToLink => self.let_device_in(cx),
+            Confirm::RemoveDevice(id, _) => self.remove_device(&id),
+            Confirm::DeleteHere => self.delete_notes_here(),
             Confirm::SyncVault => self.switch_vault_sync(true),
             Confirm::ShowCode => self.show_connect_code(),
             Confirm::InvitePhone => self.invite_phone(window, cx),

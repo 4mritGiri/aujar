@@ -19,6 +19,8 @@
 //! one replaces an older one also while it is locked. Two that were changed apart wait until it is
 //! unlocked, because only then can they be put together.
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod linked;
 pub mod phone;
 pub mod wifi;
 
@@ -47,6 +49,9 @@ use std::{
 
 /// The folder made in the one that was chosen.
 pub const NAME: &str = "Aujar Sync";
+/// A sheet of this computer that it does not know: it was put back from a backup. By its name, in
+/// a folder of its own, where only [`linked`] writes and [`run`] looks.
+const PARTED: &str = "parted";
 const MAGIC: &[u8; 4] = b"AJS1";
 /// What the files say about themselves. A higher one is from a later Aujar.
 const VERSION: u32 = 2;
@@ -96,6 +101,11 @@ pub enum SyncError {
     Damaged,
     #[error("The computer does not know this phone any more. Connect it again")]
     Stranger,
+    #[error(
+        "A device was removed, so your notes have a new key, which older apps cannot take. Update \
+         Aujar Notes on the phone, then use Add a phone"
+    )]
+    NewKey,
     #[error("Could not encrypt the notes")]
     Crypto,
     #[error("{0}")]
@@ -247,6 +257,51 @@ impl Record {
         self.remember(other.past.clone());
     }
 
+    /// See [`Sheet::part_from`].
+    fn part_from(&mut self, there: &Self, old: &str, new: &str) {
+        let Some(count) = self.clock.get(old).copied() else {
+            return;
+        };
+        let is_known = |clock: &Clock, object: &Option<String>| {
+            (there.clock == *clock && there.object == *object)
+                || there
+                    .past
+                    .iter()
+                    .any(|past| past.clock == *clock && Some(&past.object) == object.as_ref())
+        };
+
+        // The same change, or one that the other went on from.
+        if is_known(&self.clock, &self.object) {
+            return;
+        }
+
+        // The last that both had.
+        let common = self
+            .past
+            .iter()
+            .filter(|past| is_known(&past.clock, &Some(past.object.clone())))
+            .filter_map(|past| past.clock.get(old).copied())
+            .max()
+            .unwrap_or(0)
+            .min(count);
+
+        if common == 0 {
+            self.clock.remove(old);
+        } else {
+            self.clock.insert(old.to_owned(), common);
+        }
+
+        self.clock.insert(new.to_owned(), 1);
+
+        let clock = &self.clock;
+
+        self.past.retain(|past| is_in(&past.clock, clock));
+
+        if self.by == old {
+            new.clone_into(&mut self.by);
+        }
+    }
+
     fn remember(&mut self, past: Vec<Past>) {
         for one in past {
             if self.past.iter().all(|known| known.clock != one.clock) {
@@ -315,6 +370,23 @@ struct Sheet {
     files: BTreeMap<String, String>,
 }
 
+impl Sheet {
+    /// `there` was written by another one that went by the same name `old`, and this computer
+    /// counts under `new` from now on. What both counted under `old` since they went apart are
+    /// different changes with the same number: here they get the new name, or one of the two
+    /// would be taken for the other and be lost.
+    fn part_from(&mut self, there: &Self, old: &str, new: &str) {
+        let nothing = Record::default();
+
+        for (id, record) in &mut self.notes {
+            record.part_from(there.notes.get(id).unwrap_or(&nothing), old, new);
+        }
+
+        self.folders.part_from(&there.folders, old, new);
+        self.vault.part_from(&there.vault, old, new);
+    }
+}
+
 /// The folders without notes, and what is set for folders.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -340,6 +412,9 @@ struct State {
     folder: PathBuf,
     device: String,
     key: Secret,
+    /// Later keys, the newest last: with Aujar Link there is a new one when a device is removed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    newer: Vec<Secret>,
     /// The wrapped key in the folder, to know it again.
     lock: String,
     sheet: Sheet,
@@ -373,11 +448,18 @@ impl State {
     }
 
     fn store(&self) -> Result<Store> {
-        let key = unhex(self.key.reveal())
-            .and_then(|key| to_key(&key))
-            .ok_or(SyncError::Damaged)?;
+        let read = |key: &Secret| {
+            unhex(key.reveal())
+                .and_then(|key| to_key(&key))
+                .ok_or(SyncError::Damaged)
+        };
+        let mut store = Store::new(self.folder.join(NAME), &read(&self.key)?);
 
-        Ok(Store::new(self.folder.join(NAME), &key))
+        for key in &self.newer {
+            store.add_key(&read(key)?);
+        }
+
+        Ok(store)
     }
 }
 
@@ -447,9 +529,18 @@ struct Store {
     root: PathBuf,
     /// In place of what is at `root`.
     held: Option<Held>,
+    /// What everything new is encrypted with.
     seal: Key,
-    names: Key,
     nonces: Key,
+    /// What older files are encrypted with.
+    older: Vec<Key>,
+    /// Always of the first key: the same contents keep their name.
+    names: Key,
+}
+
+/// A key for one use, made from the key of the folder.
+fn sub(key: &Key, name: &str) -> Key {
+    Key::new(keyed(key, &[b"aujar sync", name.as_bytes()]))
 }
 
 fn keyed(key: &Key, parts: &[&[u8]]) -> [u8; 32] {
@@ -489,15 +580,21 @@ fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 impl Store {
     fn new(root: PathBuf, key: &Key) -> Self {
-        let sub = |name: &str| Key::new(keyed(key, &[b"aujar sync", name.as_bytes()]));
-
         Self {
             root,
             held: None,
-            seal: sub("seal"),
-            names: sub("names"),
-            nonces: sub("nonces"),
+            seal: sub(key, "seal"),
+            nonces: sub(key, "nonces"),
+            older: Vec::new(),
+            names: sub(key, "names"),
         }
+    }
+
+    /// Encrypt with this one from now on.
+    fn add_key(&mut self, key: &Key) {
+        self.nonces = sub(key, "nonces");
+        self.older
+            .push(std::mem::replace(&mut self.seal, sub(key, "seal")));
     }
 
     fn name_of(&self, bytes: &[u8]) -> String {
@@ -568,7 +665,9 @@ impl Store {
     }
 
     fn open_bytes(&self, name: &str, sealed: &[u8]) -> Option<Vec<u8>> {
-        let plain = open(&self.seal, name.as_bytes(), sealed)?;
+        let plain = std::iter::once(&self.seal)
+            .chain(self.older.iter().rev())
+            .find_map(|key| open(key, name.as_bytes(), sealed))?;
         let mut rest = plain.as_slice();
         let length = usize::try_from(u64::from_le_bytes(take(&mut rest)?)).ok()?;
 
@@ -649,8 +748,14 @@ pub fn is_in_use(chosen: &Path) -> bool {
 }
 
 fn make_key(password: &str, kdf: Kdf) -> Result<(Key, Vec<u8>)> {
+    let key = Key::new(random().map_err(|_| SyncError::Crypto)?);
+    let file = key_file(&key, password, kdf)?;
+
+    Ok((key, file))
+}
+
+fn key_file(key: &Key, password: &str, kdf: Kdf) -> Result<Vec<u8>> {
     let crypto = |_: VaultError| SyncError::Crypto;
-    let key = Key::new(random().map_err(crypto)?);
     let salt: [u8; SALT] = random().map_err(crypto)?;
     let mut file = MAGIC.to_vec();
 
@@ -662,8 +767,8 @@ fn make_key(password: &str, kdf: Kdf) -> Result<(Key, Vec<u8>)> {
 
     let by_password = kdf.key(password, &salt).map_err(crypto)?;
 
-    file.extend_from_slice(&wrap(&by_password, b"sync", &key).map_err(crypto)?);
-    Ok((key, file))
+    file.extend_from_slice(&wrap(&by_password, b"sync", key).map_err(crypto)?);
+    Ok(file)
 }
 
 fn open_key(file: &[u8], password: &str) -> Result<Key> {
@@ -701,6 +806,11 @@ fn mark_of(key: &Key, file: &[u8]) -> [u8; 8] {
 /// key itself, and what tells that it is of this folder. Whoever has it can read the folder.
 pub fn code(notes_file: &Path) -> Result<Secret> {
     let state = State::load(notes_file)?;
+
+    if !state.newer.is_empty() {
+        return Err(SyncError::NewKey);
+    }
+
     let bytes = |text: &str| unhex(text).ok_or(SyncError::Damaged);
     let mut parts = zeroize::Zeroizing::new(bytes(state.key.reveal())?);
     let key = to_key(&parts).ok_or(SyncError::Damaged)?;
@@ -774,7 +884,6 @@ fn start_with(
             (key, file)
         }
     };
-    let name: String = name.trim().chars().take(60).collect();
     let state = State {
         folder: chosen.to_owned(),
         device: new_id()?,
@@ -782,17 +891,24 @@ fn start_with(
         lock: hex(&file),
         sheet: Sheet {
             version: PLAIN,
-            name: if name.is_empty() {
-                "Computer".to_owned()
-            } else {
-                name
-            },
+            name: clean_name(name),
             ..Sheet::default()
         },
         ..State::default()
     };
 
     state.save(notes_file)
+}
+
+/// What the others call this computer.
+fn clean_name(name: &str) -> String {
+    let name: String = name.trim().chars().take(60).collect();
+
+    if name.is_empty() {
+        "Computer".to_owned()
+    } else {
+        name
+    }
 }
 
 /// Do not sync any more. The notes stay, here and on the other computers, and so does the folder.
@@ -998,11 +1114,23 @@ pub fn run(notes_file: &Path, vault: VaultHere, now: u64, gone: Gone) -> Result<
 
     // Someone else goes by this name: this folder was copied to another computer, or put back
     // from a backup. Two that count as one would undo each other's changes.
-    if let Some(sheet) = store.open(&state.device, &store.sheet(&state.device))
-        && store.name_of(&sheet) != state.published
-    {
-        state.device = new_id()?;
+    let parted = store.root.join(PARTED).join(&state.device);
+    // Also when it says the same as ours: the others do not take what follows on ours.
+    let own = store.open(&state.device, &parted).or_else(|| {
+        store
+            .open(&state.device, &store.sheet(&state.device))
+            .filter(|sheet| store.name_of(sheet) != state.published)
+    });
+
+    if let Some(sheet) = own {
+        let old = std::mem::replace(&mut state.device, new_id()?);
+
         state.published = String::new();
+
+        if let Ok(there) = serde_json::from_slice(&sheet) {
+            state.sheet.part_from(&there, &old, &state.device);
+            others.insert(old, there);
+        }
     }
 
     others.remove(&state.device);
@@ -1054,6 +1182,12 @@ pub fn run(notes_file: &Path, vault: VaultHere, now: u64, gone: Gone) -> Result<
     report.waiting += unreadable;
     // First what the notes here are now: if the rest fails, the next run goes on from it.
     state.save(notes_file)?;
+
+    // Its name is another one now.
+    if parted.is_file() {
+        fs::remove_file(&parted)?;
+    }
+
     copy_files(
         notes_file,
         &notes,
@@ -1841,6 +1975,20 @@ fn publish(notes: &Notes, store: &Store, state: &mut State, now: u64, lock: &Loc
     Ok(())
 }
 
+/// The contents a sheet names.
+fn names(sheet: &Sheet) -> impl Iterator<Item = &String> {
+    sheet
+        .notes
+        .values()
+        .chain([&sheet.folders, &sheet.vault])
+        .flat_map(|record| {
+            let past = record.past.iter().map(|past| &past.object);
+
+            record.object.iter().chain(past)
+        })
+        .chain(sheet.files.values())
+}
+
 /// Delete contents this computer once named and no computer names any more, after a while. Never
 /// others: they may belong to a sheet that has not arrived yet.
 fn clean_up(
@@ -1850,19 +1998,6 @@ fn clean_up(
     others: &BTreeMap<String, Sheet>,
     now: u64,
 ) -> Result<()> {
-    fn names(sheet: &Sheet) -> impl Iterator<Item = &String> {
-        sheet
-            .notes
-            .values()
-            .chain([&sheet.folders, &sheet.vault])
-            .flat_map(|record| {
-                let past = record.past.iter().map(|past| &past.object);
-
-                record.object.iter().chain(past)
-            })
-            .chain(sheet.files.values())
-    }
-
     let used: HashSet<&String> = others
         .values()
         .chain([&state.sheet])

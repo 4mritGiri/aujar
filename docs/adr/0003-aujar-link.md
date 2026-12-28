@@ -1,7 +1,7 @@
 # ADR 0003: Aujar Link, one connection between all your devices
 
-- Status: proposed. No code is written. [What to decide](#what-to-decide) lists the choices that
-  are the owner's; the rest follows from them.
+- Status: accepted, 28 December 2026. [Step 1](#steps) is written. [What to decide](#what-to-decide) lists the choices that are the
+  owner's; the rest follows from them.
 
 ## Context
 
@@ -35,7 +35,7 @@ can reach each other exchange what is new. There is no main computer and no acco
 | Group key (32 random bytes, numbered) | All members | Encrypting sheets and contents, as the folder key does now |
 
 - On computers the keys are in a file only the user can read (`0600`), as the sync key is today.
-  On Android they are wrapped by the Android Keystore.
+  On Android the file with them is encrypted with a key that the Android Keystore wraps.
 - Whoever can read a device's disk as its user can also read its notes. Link does not change that;
   disk encryption and the phone's screen lock do.
 
@@ -50,13 +50,18 @@ list before it, and is signed by a device that was allowed to change that one.
 - A device accepts only a list that follows from the one it has.
 - Two computers may change the list at the same time. Then: additions from both are kept, a removal
   in either counts, and the next list says so with a new group key.
+- What a device added or removed at the same time as the others removed *it* does not count: it may
+  be a stolen one that lets somebody in. Devices it really added are connected again.
 - If two computers removed *each other*, Aujar does not guess. The remaining devices stop taking
   list changes and ask the user which one to keep.
 
 ### 3. Connecting a device
 
 **With a camera (phone):** the computer shows a QR code for two minutes. It holds the computer's
-addresses, its public key and a random 160-bit one-time secret, and no key of the notes.
+addresses and a random 160-bit one-time secret, and no key of the notes. Each side then proves that it
+knows the secret, with an HMAC over the hash of this one connection: it fits no other, so somebody
+in the middle cannot pass it on. The code lets in only a phone, never a device that may change the
+list. A wrong guess does not close the door for the right phone.
 
 **Without a camera (computer to computer):** both screens show the same 6 digits and the user
 compares them. Each side must fix its random part *before* it sees the other's, so someone in the
@@ -93,9 +98,12 @@ a time of day, which can be wrong. So a sheet gets:
 - **a signature** of the device it belongs to, so that no member can write in another's name;
 - **the oldest Aujar that can read it**, so that a small addition does not stop older devices.
 
-A device put back from a backup would count from an old number again. If it sees a newer sheet of
-its own at another device, or a different one with the same number, it takes a new identity in the
-sheets and merges as a new device. Without this, edits could be lost silently.
+A device put back from a backup would count from an old number again. A higher number alone does not
+show that, as it may have written much since. So the signature also covers the last runs of the program
+that wrote the sheet, each with its first number: a sheet that does not follow from the one a
+device has is refused. Its owner sees this, takes a new identity in the sheets, gives what it changed
+since the backup new numbers, and merges as a new device. Without this, edits would be lost silently.
+Notes that were changed often since an old backup can come out as two notes beside each other.
 
 Unchanged: deleted notes, the question when many notes vanish, clean-up after 7 days, and the
 vault, which goes along only when turned on, as a file that still needs its master password.
@@ -111,8 +119,10 @@ after a pause in typing.
    A device that has not yet heard would still answer it; the screen shows who has not.
 3. Everything written afterwards uses the new key. Old contents are not encrypted again: the lost
    device had them already.
-4. If the lost device calls, it is told that it was removed, and Aujar on it deletes its notes and
-   keys. This is a courtesy, **not protection**: a thief can keep it offline.
+4. If the lost device calls, it is shown the signed list and stops. A **phone** deletes its notes and
+   keys. A **computer** asks whether to keep or delete its notes: it could have been removed by a stolen
+   computer, and then the notes of all others would be gone. Deleting is a courtesy, **not
+   protection**: a thief can keep the device offline.
 
 What cannot be undone: the notes that were on it can be read by whoever gets past its lock. If the
 vault went along, its file is there too, protected by the master password only, so the passwords in
@@ -158,8 +168,14 @@ allowed, also when it is not a private one.
   same code runs on computers, in the phone's WebView and in tests. Network code sits beside it.
 - On computers it runs in `aujar-ui`, which already starts in the background at login and holds the
   phone server today. Nothing in it depends on GPUI, so it can move to the daemon.
-- On Android the cryptography runs in the WebView now, and so only while the app is open. Background
-  sync (step 4) needs the same crate built as a native library.
+- On Android it is a native library from the start (`apps/aujar-phone-link`), so that it also runs while
+  the app is closed: first planned as step 4, brought forward so that nothing is built twice. It
+  carries the files into a folder of the app; the page puts the notes together from there, as it does
+  with any sync folder. While the page is closed the phone still passes on what others wrote.
+- Android wants a notification for that (a foreground service of the type `connectedDevice`). A call wakes
+  a sleeping phone, so without news computers call phones every five minutes and not every twenty
+  seconds, and a phone whose screen is off calls as seldom.
+- Processors with 32 bits have no such library; they connect in the old way.
 
 ### 10. From today's sync to Link
 
@@ -178,10 +194,15 @@ Each step is useful alone and is released before the next begins.
 |---|---|---|
 | 1 | Link on the same Wi-Fi: devices, removing, notes | Two computers and a phone in one group; a change is on the others within 5 seconds while Aujar is open; removing works; moved from the folder without a copy or a loss |
 | 2 | Files, photos, clipboard | A 1 GB file survives a broken connection; a photo is shared from the phone in two taps |
-| 3 | Relay | Phone on mobile data and laptop at home agree, also when they are never on together |
-| 4 | Android in the background, then the vault on the phone | Notes are fresh when the app is opened; Android may still delay it (15 minutes or more) |
-| 5 | Go on with a note on another device; phone notifications on the computer | |
-| 6 | macOS on real machines, signed | The macOS build is only tested in CI today |
+| 3 | Phone notifications on the computer, with answers; battery; ringing the phone | A message is answered on the computer; what an app marks as private is not shown |
+| 4 | Media keys, the phone as touchpad and keyboard | A film on the laptop is paused from the sofa |
+| 5 | Messages, calls, the phone's files, commands that the user has set up | KDE Connect can be taken off |
+| 6 | Relay | Phone on mobile data and laptop at home agree, also when they are never on together |
+| 7 | The vault on the phone; going on with a note on another device; macOS on real machines, signed | The macOS build is only tested in CI today |
+
+Steps 3 to 5 are what KDE Connect does. They came in before the relay when the owner decided to replace it.
+From then on a device can do more than read notes, so each ability is asked for on its own, on the device that
+gives it, and is off at first. Google Play lets few apps read messages and calls; installed by hand it is possible.
 
 An iPhone app is not promised. It needs an Apple developer account and a Mac, and iOS limits
 background work more than Android does.
@@ -190,13 +211,13 @@ background work more than Android does.
 
 | # | Question | Proposed | Otherwise |
 |---|---|---|---|
-| 1 | Is the order above right? | Yes | Relay before files, if use away from home matters more |
+| 1 | Is the order above right? | Yes, decided with the steps above | Relay before files, if use away from home matters more |
 | 2 | May phones add and remove devices? | No | Yes helps people without a computer, but a stolen unlocked phone could then throw out the others |
 | 3 | Who runs the relay? | Only self-hosted at first | A public one is easier for users, and costs money, care and legal duties |
-| 4 | Does a removed device delete its notes? | Yes | No: notes stay on a device that was given away |
+| 4 | Does a removed device delete its notes? | Yes; a computer asks first (see [6](#6-a-lost-device)) | No: notes stay on a device that was given away |
 | 5 | Is a recovery code on paper wanted? | Later, with the relay | Without a relay there is nothing to recover from |
 
-2 and 4 are needed before step 1. The others can wait.
+2 and 4 were decided as proposed. The others can wait.
 
 ## Consequences
 
@@ -205,7 +226,10 @@ background work more than Android does.
   cost, above all on phones.
 - The member list and the sheet format are hard to change once released. They get version numbers
   and stored examples that every later release must still read.
-- One new library, `ed25519-dalek` (BSD-3-Clause, already allowed by `deny.toml`).
+- One new library, `ed25519-dalek` (BSD-3-Clause, already allowed by `deny.toml`). Version 3 shares its
+  curve code with `snow`.
+- A phone with an older app, which syncs in the old way, goes along through its computer. It has
+  only the first key, so it cannot connect any more once a device was removed.
 - Firewalls: Windows asks once; on Linux with `ufw` or `firewalld` the port must be opened. Guest
   Wi-Fi often keeps devices apart; then only the relay or a VPN helps.
 - `docs/THREAT_MODEL.md` gets rows for a stolen phone, a stolen computer, a member that lies, the
@@ -214,6 +238,8 @@ background work more than Android does.
 
 ## Rejected
 
+- **Speaking the protocol of KDE Connect:** its app would work at once, but it knows only pairs of devices and
+  no notes, and a lost phone has to be removed on every computer. It can run beside Aujar.
 - **Only the folder and Syncthing:** works, but every user must set up a second program, and there
   is no clipboard, sending or removing.
 - **A server with accounts:** simplest for users, but the project would hold people's data and pay
@@ -234,8 +260,6 @@ Tried before writing this, in a throwaway project:
   changed data.
 - Both **build** for the phone's `wasm32-unknown-unknown` with `getrandom`'s `wasm_js`, which the
   phone app already uses. They were not yet **run** in a WebView.
-
-Before the status becomes *accepted*: decisions 2 and 4 are made.
 
 Before step 1 is released:
 

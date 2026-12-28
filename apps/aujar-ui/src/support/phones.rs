@@ -2,6 +2,7 @@
 //! the code for one is shown.
 
 use super::{notes_sync, vault_session};
+use aujar_link::pair::ADDRESSES;
 use aujar_mouse_borders::net::local_networks;
 use aujar_vault::{
     Secret, data_dir, new_id,
@@ -21,10 +22,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Addresses in the code: with more it is hard to read.
-const ADDRESSES: usize = 3;
 /// After the last phone was taken off the list, it is told so when it asks within this time.
 const TELL: Duration = Duration::from_secs(60);
+
+pub(super) const NO_NETWORK: &str = "This computer is on no Wi-Fi or other network now";
 
 static SERVER: Mutex<Option<Server>> = Mutex::new(None);
 /// As they were at the last look: a window draws them.
@@ -97,7 +98,7 @@ pub fn invite() -> Result<(Secret, u16), String> {
     let addresses = addresses();
 
     if addresses.is_empty() {
-        return Err("This computer is on no Wi-Fi or other network now".to_owned());
+        return Err(NO_NETWORK.to_owned());
     }
 
     let notes = notes_path();
@@ -117,6 +118,9 @@ pub fn invite() -> Result<(Secret, u16), String> {
         notes_sync::reset();
         notes_sync::start(Gone::Ask, vault_session::key());
     }
+
+    // No code that cannot work: with a newer key such a phone would only be turned away.
+    sync::code(&notes).map_err(|error| error.to_string())?;
 
     let mut server = hold(&SERVER);
 
@@ -184,7 +188,7 @@ fn drop_own(folder: &Path) {
 }
 
 /// Where this computer is on its networks, the likeliest first.
-fn addresses() -> Vec<Ipv4Addr> {
+pub(super) fn addresses() -> Vec<Ipv4Addr> {
     // Nothing is sent: this only asks which way it would go.
     let way = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
         .and_then(|socket| {

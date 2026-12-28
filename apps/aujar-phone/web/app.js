@@ -618,6 +618,9 @@ function banner() {
     if (!folder)
         return bar('These are your notes as they were the last time.', 'Choose the folder', pickAgain);
 
+    if (folder.linked && folder.stranger)
+        return bar('This phone does not reach your computers any more.', 'Connect again', callAgain);
+
     if (folder.stranger)
         return bar(`This phone was taken off the list on ${folder.name || 'your computer'}.`, 'Connect again', callAgain);
 
@@ -1161,7 +1164,7 @@ function showSettings() {
         line('trash', 'Trash', () => go({view: 'list', place: 'trash'})),
         make('h2', '', 'Sync'),
         app.alone ? make('p', 'dim', `Your notes are only on this ${native.DEVICE}. Connect your computers, or save a copy now and then.`)
-            : make('p', 'dim', app.folder?.wifi ? callState()
+            : app.folder?.linked ? devices(app.folder) : make('p', 'dim', app.folder?.wifi ? callState()
                 : others.length ? `With ${others.join(', ')}` : 'Through the sync folder'),
         app.alone ? line('sync', 'Connect your computers', connect) : line('sync', 'Sync now', async () => {
             if (app.folder?.stranger) {
@@ -1177,7 +1180,14 @@ function showSettings() {
             forgetStamp();
             app.folder.hurry?.();
 
-            if (await sync()) {
+            // First out with what was written here, then what they have.
+            if (app.folder.linked) {
+                const reached = await sync() && await app.folder.reach();
+
+                await sync();
+                say(reached ? 'Everything is synced' : new Away().message);
+                again();
+            } else if (await sync()) {
                 say(app.folder.writes ? 'Everything is synced' : 'Read again');
                 again();
             } else if (app.away) {
@@ -1185,9 +1195,14 @@ function showSettings() {
                 again();
             }
         }),
-        app.alone || !native.canCall ? null
+        app.folder?.linked ? line('wifi', 'Sync in the background', () => {
+            native.setBackground(!native.background());
+            again();
+        }, native.background() ? 'On' : 'Off') : null,
+        app.folder?.linked ? make('p', 'dim', 'Then new notes are here before you open the app. Android shows a small notification for it.') : null,
+        app.alone || app.folder?.linked || !native.canCall ? null
             : line('wifi', app.folder?.wifi ? 'Connect with a new code' : 'Connect over Wi-Fi instead', callAgain),
-        app.alone ? null
+        app.alone || app.folder?.linked ? null
             : line('folder', app.folder?.wifi ? 'Use a sync folder instead' : 'Choose the folder again', pickAgain),
         make('h2', '', 'Dates'),
         line('calendar', 'Calendar shows', () => choose('Calendar shows', [['', `Automatic: ${CALENDARS[IN_NEPAL ? 'bs-ad' : 'ad']}`],
@@ -1216,6 +1231,22 @@ function showSettings() {
         make('p', 'dim', native.isApp ? 'Reminders come also while the app is closed.'
             : 'In a browser, reminders come only while this page is open. The Android app shows them always.')].filter(Boolean));
 }
+
+// The computers and phones that belong together, and how it is with each.
+function devices(folder) {
+    const rows = folder.devices().filter(device => !device.here).map(({name, phone, seen, trouble}) => make('p', 'dim',
+        make('b', '', name), ` \u00b7 ${trouble ?? (seen ? `The same as here ${when(seen, true)}`
+            : phone ? 'Not met yet' : 'Not here yet')}`));
+
+    return make('div', 'devices', rows);
+}
+
+app.linkChanged = () => {
+    const at = document.querySelector('.devices');
+
+    if (at && app.folder?.linked)
+        at.replaceWith(devices(app.folder));
+};
 
 // How it is with the computer on the same Wi-Fi.
 function callState() {

@@ -69,6 +69,24 @@ export async function wifiFind(bytes, port) {
     return words ? [address, unbase64(words)] : null;
 }
 
+// The computers of this phone, reached directly: see `linked.js`.
+export const canLink = Boolean(phone?.canLink?.());
+export const linkOn = () => phone.linkOn();
+// Waits until its user has said yes there. Gives the name of the computer.
+export const linkJoin = code => call('linkJoin', code);
+export const linkCancel = () => phone.linkCancel();
+export const linkWrite = (path, bytes) => call('linkWrite', path, base64(bytes));
+export const linkKeys = () => unbase64(phone.linkKeys());
+export const linkView = () => JSON.parse(phone.linkView());
+export const linkHurry = () => phone.linkHurry();
+export const linkLeave = () => call('linkLeave');
+// Who took this phone off the list. Then all that is kept here has to go, and after that it is said to be done.
+export const linkGone = () => phone?.linkGone?.() ?? '';
+export const linkGoneSeen = () => phone.linkGoneSeen();
+// Whether it goes on while the app is closed.
+export const background = () => phone.background();
+export const setBackground = yes => phone.setBackground(yes);
+
 // The words in a picture, as `modules/ocr` gives them. Not every processor can run its program.
 export const canRead = Boolean(phone?.canRead?.());
 export const readPicture = async jpeg => JSON.parse(await call('readPicture', base64(jpeg)));

@@ -1,0 +1,31 @@
+[package]
+name = "aujar-link"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Aujar Link: which devices belong together, and how they pass on what is new (docs/adr/0003)"
+
+[lints]
+workspace = true
+
+[dependencies]
+# The book of a phone, in a file that is encrypted (book.rs).
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+# Signs the list of devices and what each of them has.
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc", "zeroize"] }
+getrandom = "0.4"
+hmac = "0.13"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+# As in Mouse Borders: pure Rust, no C.
+snow = { version = "0.10", default-features = false, features = ["default-resolver", "use-chacha20poly1305", "use-sha2", "use-curve25519", "use-getrandom"] }
+thiserror.workspace = true
+zeroize = { version = "1", features = ["derive"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+if-addrs = "0.16"
+
+[dev-dependencies]
+tempfile = "3"

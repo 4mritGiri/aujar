@@ -1,7 +1,7 @@
 //! Aujar's notes on a phone. The page (`web/`) reads and writes the files of the sync folder;
 //! what is in them is only understood here, by the same code as on the computers
-//! (`aujar_vault::notes::sync::phone`). It goes nowhere but to a computer that the phone was connected
-//! with (`wifi`).
+//! (`aujar_vault::notes::sync::phone`). It goes nowhere but to the computers that the phone was connected
+//! with: the app carries it (`apps/aujar-phone-link`), or in the older way this does (`wifi`).
 
 mod canvas;
 mod nepali;
@@ -183,6 +183,18 @@ impl Notes {
 
     pub fn key(&self) -> Option<Vec<u8>> {
         self.0.key()
+    }
+
+    /// Whether they are others than before; see `Phone::set_keys`.
+    #[wasm_bindgen(js_name = setKeys)]
+    pub fn set_keys(&mut self, keys: &[u8]) -> Result<bool, JsError> {
+        self.0.set_keys(keys).map_err(failed)
+    }
+
+    /// From a folder to Aujar Link, with the same notes.
+    #[wasm_bindgen(js_name = moveToLink)]
+    pub fn move_to_link(&mut self) -> Result<(), JsError> {
+        self.0.move_to_link().map_err(failed)
     }
 
     pub fn keep(&self) -> Result<Vec<u8>, JsError> {

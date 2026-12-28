@@ -680,6 +680,7 @@ fn start_keeper(cx: &mut App) {
                     crate::notebook::reminders::ring_due();
                     crate::support::notes_sync::look(key);
                     crate::support::phones::look();
+                    crate::support::links::look();
                 })
                 .await;
             cx.background_executor().timer(KEEPER_EVERY).await;

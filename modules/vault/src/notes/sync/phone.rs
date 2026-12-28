@@ -4,8 +4,8 @@
 //! taken to one with [`Phone::adopt`].
 
 use super::{
-    Folders, Gone, Held, PLAIN, Place, Record, Result, Round, Seen, Sheet, State, Store, SyncError,
-    bytes_of, check_code, hex, is_plain, open_key, read_code, version_of,
+    Folders, Gone, Held, PARTED, PLAIN, Place, Record, Result, Round, Seen, Sheet, State, Store,
+    SyncError, bytes_of, check_code, hex, is_plain, open_key, read_code, version_of,
 };
 use crate::{
     Secret, new_id,
@@ -62,6 +62,33 @@ pub struct Phone {
     pending: Option<String>,
 }
 
+/// The keys one after the other.
+fn keys_in(bytes: &[u8]) -> Result<Vec<crate::vault::Key>> {
+    let keys: Vec<_> = bytes
+        .chunks(32)
+        .map(to_key)
+        .collect::<Option<_>>()
+        .ok_or(SyncError::WrongCode)?;
+
+    if keys.is_empty() {
+        Err(SyncError::WrongCode)
+    } else {
+        Ok(keys)
+    }
+}
+
+fn store_of(keys: &[crate::vault::Key]) -> Result<Store> {
+    let (first, newer) = keys.split_first().ok_or(SyncError::WrongCode)?;
+    let mut store = Store::new(PathBuf::new(), first);
+
+    for key in newer {
+        store.add_key(key);
+    }
+
+    store.held = Some(Held::default());
+    Ok(store)
+}
+
 impl std::fmt::Debug for Phone {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "Phone({} notes)", self.notes.len())
@@ -77,7 +104,7 @@ impl Phone {
             None => open_key(key_file, password)?,
         };
 
-        Self::with_key(key_file, key, name, kept)
+        Self::with_key(key_file, &[key], name, kept)
     }
 
     /// Without a folder. [`Phone::key`] opens it the next time, with an empty key file.
@@ -87,30 +114,27 @@ impl Phone {
         Self::open_again(&[], &key, name, None)
     }
 
-    /// With the key from [`Phone::key`], for one that stays signed in.
+    /// With the key from [`Phone::key`], for one that stays signed in. With Aujar Link there can be several,
+    /// one after the other, the oldest first; there is no key file then.
     pub fn open_again(
         key_file: &[u8],
         key: &[u8],
         name: &str,
         kept: Option<&[u8]>,
     ) -> Result<Self> {
-        Self::with_key(
-            key_file,
-            to_key(key).ok_or(SyncError::WrongCode)?,
-            name,
-            kept,
-        )
+        Self::with_key(key_file, &keys_in(key)?, name, kept)
     }
 
     fn with_key(
         key_file: &[u8],
-        key: crate::vault::Key,
+        keys: &[crate::vault::Key],
         name: &str,
         kept: Option<&[u8]>,
     ) -> Result<Self> {
-        let mut store = Store::new(PathBuf::new(), &key);
-
-        store.held = Some(Held::default());
+        let store = store_of(keys)?;
+        let [first, newer @ ..] = keys else {
+            return Err(SyncError::WrongCode);
+        };
 
         // One of another folder does not open, and is not this one's.
         let kept: Kept = kept
@@ -130,7 +154,11 @@ impl Phone {
         Ok(Self {
             state: State {
                 device,
-                key: Secret::new(hex(key.as_slice())),
+                key: Secret::new(hex(first.as_slice())),
+                newer: newer
+                    .iter()
+                    .map(|key| Secret::new(hex(key.as_slice())))
+                    .collect(),
                 lock: hex(key_file),
                 sheet,
                 published: kept.published,
@@ -147,9 +175,50 @@ impl Phone {
         })
     }
 
-    /// Whoever has it can read the folder.
+    /// Whoever has it can read the folder. All of them, when there are several.
     pub fn key(&self) -> Option<Vec<u8>> {
-        super::unhex(self.state.key.reveal())
+        std::iter::once(&self.state.key)
+            .chain(&self.state.newer)
+            .map(|key| super::unhex(key.reveal()))
+            .collect::<Option<Vec<_>>>()
+            .map(|keys| keys.concat())
+    }
+
+    /// Use these keys of the list of devices from now on: there is a new one when a device was removed. Whether
+    /// they are others than before; then [`Phone::key`] and [`Phone::keep`] have to be kept together. An error
+    /// when they belong to other notes.
+    pub fn set_keys(&mut self, keys: &[u8]) -> Result<bool> {
+        if self.key().is_some_and(|known| known == keys) {
+            return Ok(false);
+        }
+
+        let keys = keys_in(keys)?;
+
+        if keys
+            .first()
+            .is_none_or(|first| hex(first.as_slice()) != self.state.key.reveal())
+        {
+            return Err(SyncError::OtherKey);
+        }
+
+        self.store = store_of(&keys)?;
+        self.state.newer = keys[1..]
+            .iter()
+            .map(|key| Secret::new(hex(key.as_slice())))
+            .collect();
+        Ok(true)
+    }
+
+    /// Go from a folder to Aujar Link with the same notes and the same key. What is known of their versions stays,
+    /// so nothing comes twice. In the list of devices this phone is a new one, whose sheet only it signs, so it
+    /// gets another name here.
+    pub fn move_to_link(&mut self) -> Result<()> {
+        self.state.device = new_id()?;
+        self.state.published = String::new();
+        self.state.lock = String::new();
+        self.pending = None;
+        self.look_again();
+        Ok(())
     }
 
     /// The notes as they are here, encrypted, for [`Phone::open`].
@@ -245,17 +314,9 @@ impl Phone {
             held.missing.borrow_mut().clear();
         }
 
-        let (mut others, _) = self.store.sheets()?;
+        self.part()?;
 
-        // A copy of this phone's data is used somewhere else: see `run`.
-        if let Some(sheet) = self
-            .store
-            .open(&self.state.device, &self.store.sheet(&self.state.device))
-            && self.store.name_of(&sheet) != self.state.published
-        {
-            self.state.device = new_id()?;
-            self.state.published = String::new();
-        }
+        let (mut others, _) = self.store.sheets()?;
 
         others.remove(&self.state.device);
         self.forget_missing("devices/");
@@ -313,6 +374,43 @@ impl Phone {
         }
 
         Ok(Vec::new())
+    }
+
+    /// Another one goes by this phone's name: a copy of its data is used somewhere else, or it was put back from
+    /// a backup. See `run`.
+    fn part(&mut self) -> Result<()> {
+        let device = self.state.device.clone();
+        let parted = self.store.root.join(PARTED).join(&device);
+        let own = self.store.open(&device, &parted).or_else(|| {
+            self.store
+                .open(&device, &self.store.sheet(&device))
+                .filter(|sheet| self.store.name_of(sheet) != self.state.published)
+        });
+
+        self.forget_missing(PARTED);
+
+        let Some(sheet) = own else {
+            return Ok(());
+        };
+
+        self.state.device = new_id()?;
+        self.state.published = String::new();
+
+        if let Ok(there) = serde_json::from_slice::<Sheet>(&sheet) {
+            self.state
+                .sheet
+                .part_from(&there, &device, &self.state.device);
+
+            // From now on it is one of the others.
+            let sealed = self.store.seal(&device, &sheet)?;
+
+            if let Some(held) = &mut self.store.held {
+                held.files.remove(&format!("{PARTED}/{device}"));
+                held.files.insert(format!("devices/{device}"), sealed);
+            }
+        }
+
+        Ok(())
     }
 
     fn forget_missing(&self, start: &str) {
