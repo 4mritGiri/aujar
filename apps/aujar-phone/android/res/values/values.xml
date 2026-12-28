@@ -11,7 +11,6 @@
     <string name="gone">This phone was removed from your devices</string>
     <string name="gone_about">%1$s removed it. The notes on this phone were deleted; your other devices keep them.</string>
     <color name="back">#f6f7fa</color>
-    <color name="icon_back">#101215</color>
     <style name="App" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/back</item>
         <item name="android:statusBarColor">@color/back</item>

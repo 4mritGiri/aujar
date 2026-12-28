@@ -57,12 +57,11 @@ IFS=. read -r major minor patch <<<"$version"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$out" "$work"/{assets,res/drawable-nodpi,gen,classes,dex}
+mkdir -p "$out" "$work"/{assets,gen,classes,dex}
 
 "$root/scripts/build-phone.sh" "$work/assets"
 # The app needs no service worker: its files are always there.
-rm "$work/assets/sw.js" "$work/assets/app.webmanifest"
-cp "$work/assets/icon.png" "$work/res/drawable-nodpi/logo.png"
+rm "$work/assets/sw.js" "$work/assets/app.webmanifest" "$work/assets/icon-full.png"
 
 # A program, not a library: Android unpacks only what has such a name. Pages of 16 KB are for newer phones.
 # Older processors (32 bits) read with the wasm of the page.
@@ -83,11 +82,10 @@ CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
 cp "$target/aarch64-linux-android/phone/libaujar_phone_link.so" "$work/lib/arm64-v8a/"
 
 "$tools/aapt2" compile --dir "$app/res" -o "$work/res.zip"
-"$tools/aapt2" compile --dir "$work/res" -o "$work/logo.zip"
 "$tools/aapt2" link -I "$platform" --manifest "$app/AndroidManifest.xml" -A "$work/assets" \
     --min-sdk-version 26 --target-sdk-version 35 --version-name "$version" \
     --version-code "$((major * 10000 + minor * 100 + patch))" ${AUJAR_DEBUG:+--debug-mode} \
-    --java "$work/gen" --proguard "$work/keep.txt" -o "$work/app.apk" "$work/res.zip" "$work/logo.zip"
+    --java "$work/gen" --proguard "$work/keep.txt" -o "$work/app.apk" "$work/res.zip"
 
 find "$work/gen" -name '*.java' -print0 |
     xargs -0 javac -Xlint:-options -source 17 -target 17 -classpath "$platform" -d "$work/classes"
