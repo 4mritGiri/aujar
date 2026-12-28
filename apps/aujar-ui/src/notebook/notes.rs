@@ -1057,6 +1057,20 @@ impl Notebook {
             );
         }
 
+        head.push(
+            self.icon_button(
+                "note-gathered",
+                "icons/inbox.svg",
+                match form.note.gathered.len() {
+                    0 => "Gathered   Alt+G".to_owned(),
+                    count => format!("Gathered ({count})   Alt+G"),
+                },
+                self.gathered.is_some() || !form.note.gathered.is_empty(),
+            )
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_gathered(window, cx)))
+            .into_any_element(),
+        );
+
         if form.note.kind == NoteKind::Board {
             head.push(
                 self.icon_button("board-find", "icons/search.svg", "Find   Ctrl+F", false)
@@ -1691,6 +1705,11 @@ impl Notebook {
                     .on_drop(
                         cx.listener(|this, dropped: &gpui::ExternalPaths, window, cx| {
                             this.add_files(dropped.paths().to_vec(), window, cx);
+                        }),
+                    )
+                    .on_drop(
+                        cx.listener(|this, dragged: &super::gathered::Dragged, window, cx| {
+                            this.put_clip(&dragged.0, None, window, cx);
                         }),
                     )
                     .child(div().min_h_full().flex().justify_center().child(article))

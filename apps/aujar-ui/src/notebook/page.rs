@@ -5,6 +5,7 @@ use super::{
     Notebook,
     document::{Doc, Open, Piece},
     flow::{Flow, Plan},
+    gathered::Dragged,
     notes::NoteForm,
 };
 use crate::theme::rounded_px;
@@ -1024,6 +1025,10 @@ impl Notebook {
             .on_drop(cx.listener(move |this, carried: &Carried, _, cx| {
                 this.drag_block(carried.0, at, cx);
             }))
+            .drag_over::<Dragged>(move |style, _, _, _| style.bg(rgba(look.selected)))
+            .on_drop(cx.listener(move |this, dragged: &Dragged, window, cx| {
+                this.put_clip(&dragged.0, Some(at), window, cx);
+            }))
             .child(
                 rounded_px(div(), 6.)
                     .relative()
@@ -1242,6 +1247,9 @@ impl Notebook {
                     }))
                     .on_drop(cx.listener(|this, dropped: &ExternalPaths, window, cx| {
                         this.add_files(dropped.paths().to_vec(), window, cx);
+                    }))
+                    .on_drop(cx.listener(|this, dragged: &Dragged, window, cx| {
+                        this.put_clip(&dragged.0, Some(this.last_block()), window, cx);
                     }))
                     .child(div().min_h_full().flex().justify_center().child(article))
                     .when(self.typewriter, |this| {

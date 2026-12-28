@@ -124,7 +124,7 @@ impl Notebook {
     }
 
     /// The same for the open note, which may not be saved yet.
-    fn set_open(&mut self, change: impl Fn(&mut Note), cx: &mut Context<Self>) {
+    pub(super) fn set_open(&mut self, change: impl Fn(&mut Note), cx: &mut Context<Self>) {
         self.save_note(cx);
 
         let id = self

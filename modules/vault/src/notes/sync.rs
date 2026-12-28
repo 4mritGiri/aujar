@@ -49,7 +49,9 @@ use std::{
 pub const NAME: &str = "Aujar Sync";
 const MAGIC: &[u8; 4] = b"AJS1";
 /// What the files say about themselves. A higher one is from a later Aujar.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+/// Of files without anything that an Aujar before [`VERSION`] does not know.
+const PLAIN: u32 = 1;
 const PAD: usize = 512;
 /// What the code that connects a computer starts with.
 pub const CODE: &str = "AUJAR-SYNC:1:";
@@ -779,7 +781,7 @@ fn start_with(
         key: Secret::new(hex(key.as_slice())),
         lock: hex(&file),
         sheet: Sheet {
-            version: VERSION,
+            version: PLAIN,
             name: if name.is_empty() {
                 "Computer".to_owned()
             } else {
@@ -1718,11 +1720,7 @@ fn copy_files(
     lock: &Lock,
 ) -> Result<()> {
     let there: HashSet<String> = list(&store.root.join("objects"))?.into_iter().collect();
-    let named: BTreeSet<String> = notes
-        .all()
-        .iter()
-        .flat_map(|note| files::named(&note.text))
-        .collect();
+    let named: BTreeSet<String> = notes.all().iter().flat_map(|note| note.files()).collect();
     let mut known = BTreeMap::new();
 
     for name in named {
@@ -1769,6 +1767,16 @@ fn copy_files(
     Ok(())
 }
 
+/// An Aujar that does not know the shelf would write its notes without it, which looks as if the
+/// things on it were taken off. It has to stop, but only when there is a shelf.
+fn version_of<'a>(notes: impl IntoIterator<Item = &'a Note>) -> u32 {
+    if notes.into_iter().any(|note| !note.gathered.is_empty()) {
+        VERSION
+    } else {
+        PLAIN
+    }
+}
+
 /// Write the contents that are not in the folder yet, and then the sheet that names them.
 fn publish(notes: &Notes, store: &Store, state: &mut State, now: u64, lock: &Lock) -> Result<()> {
     let there: HashSet<String> = list(&store.root.join("objects"))?.into_iter().collect();
@@ -1813,7 +1821,7 @@ fn publish(notes: &Notes, store: &Store, state: &mut State, now: u64, lock: &Loc
         }
     }
 
-    state.sheet.version = VERSION;
+    state.sheet.version = version_of(notes.all());
 
     if store.name_of(&bytes_of(&state.sheet)?) == state.published
         && store.sheet(&state.device).is_file()

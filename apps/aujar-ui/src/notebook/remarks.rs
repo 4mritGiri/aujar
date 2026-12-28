@@ -1,7 +1,7 @@
 //! Comments: each stands beside the words it is about, which are underlined in the text, with
 //! its answers and reactions. Of a folder, and where there are no words, they are a list.
 
-use super::{Confirm, Notebook, Page, cards::Popup, when};
+use super::{Confirm, Notebook, Page, cards::Popup, look::corners, when};
 use crate::{
     support::{text::first_chars, time::now_secs},
     text_area::{TextArea, without_marks},
@@ -165,7 +165,7 @@ fn stack(cards: &[(f32, f32)], fixed: Option<usize>) -> Vec<f32> {
     tops
 }
 
-fn ago(at: u64, now: u64) -> String {
+pub(super) fn ago(at: u64, now: u64) -> String {
     match now.saturating_sub(at) {
         0..60 => "just now".to_owned(),
         past @ 60..3600 => format!("{} min ago", past / 60),
@@ -229,6 +229,9 @@ impl Notebook {
     }
 
     fn show_panel(&mut self, writing: Writing, window: &mut Window, cx: &mut Context<Self>) {
+        // One beside the note at a time.
+        self.gathered = None;
+
         let (text, hint) = match &writing {
             Writing::New(..) => (String::new(), "Add a comment"),
             Writing::Reply => (String::new(), "Reply"),
@@ -1372,7 +1375,7 @@ impl Notebook {
         let view = cx.entity().downgrade();
 
         Some(
-            div()
+            corners(div(), self.panel_corners())
                 .map(|this| match self.is_small() {
                     true => this.flex_1().min_w_0(),
                     false => this.w(px(WIDE)).flex_shrink_0(),

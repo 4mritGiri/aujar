@@ -20,6 +20,7 @@ mod feed;
 mod find;
 mod flow;
 mod folders;
+mod gathered;
 mod grid;
 mod guide;
 mod handle;
@@ -196,6 +197,8 @@ enum Confirm {
     LeaveReader,
     ReplaceFile(PathBuf),
     DropScrap(usize, String),
+    /// Off the shelf of the open note, by its id.
+    DropClip(String),
     DropFolder(String),
     TrashFolder(String),
     /// Of the open database.
@@ -265,6 +268,10 @@ impl Confirm {
                 "Export every password?\nThe file is NOT encrypted: anyone who opens it can read them. \
                  Cards and addresses are left out.",
                 "Export",
+            ),
+            Self::DropClip(..) => (
+                "Take this off the shelf?\nIt cannot be brought back.",
+                "Delete",
             ),
             Self::DropScrap(..) => (
                 "Delete this from the stash?\nIt cannot be brought back.",
@@ -568,6 +575,8 @@ pub struct Notebook {
     /// The small ones for cards, of those that are made.
     small: viewer::Small,
     remarks: Option<remarks::Remarks>,
+    /// The shelf of the open note, when it is shown.
+    gathered: Option<gathered::Shown>,
     /// Things on Home are picked, not opened.
     manage: Option<Vec<cards::Thing>>,
     /// The files of the folder shown, instead of its cards.
@@ -697,6 +706,7 @@ impl Notebook {
             shapes: viewer::Shapes::default(),
             small: viewer::Small::default(),
             remarks: None,
+            gathered: None,
             manage: None,
             shelf: None,
             sync: folders::Sync::default(),
@@ -1354,6 +1364,10 @@ impl Notebook {
                 self.toggle_stash(window, cx);
                 true
             }
+            "g" if modifiers.alt && !command && self.form.is_some() => {
+                self.toggle_gathered(window, cx);
+                true
+            }
             _ => false,
         };
 
@@ -1419,6 +1433,7 @@ impl Notebook {
             || self.drop_words()
             || self.folder_edit.take().is_some()
             || self.remarks.take().is_some()
+            || (self.form.is_some() && self.gathered.take().is_some())
             || self.manage.take().is_some()
             || std::mem::take(&mut self.focus)
             || (self.form.is_none() && self.shelf.take().is_some());
@@ -1647,6 +1662,7 @@ impl Notebook {
                     self.say("The CSV file is deleted");
                 }
             }
+            Confirm::DropClip(id) => self.drop_clip(&id, cx),
             Confirm::DropScrap(index, text) => self.drop_scrap(index, &text),
             Confirm::DropFolder(folder) => {
                 let around = folder.rsplit_once('/').map_or("", |(around, _)| around);
@@ -2156,6 +2172,23 @@ impl Notebook {
             0.
         };
 
+        let right = if self.has_panel() { 0. } else { self.corner };
+
+        self.round([0., 0., right, left])
+    }
+
+    /// Whether the comments or the shelf are at the right.
+    fn has_panel(&self) -> bool {
+        self.sticky.is_none()
+            && (self.shows_gathered()
+                || self.remarks.is_some()
+                    && (self.form.is_some() || self.in_gallery() && self.reader.is_none()))
+    }
+
+    /// The corners of what is at the right, or alone in a small window.
+    fn panel_corners(&self) -> [f32; 4] {
+        let left = if self.is_small() { self.corner } else { 0. };
+
         self.round([0., 0., self.corner, left])
     }
 
@@ -2381,7 +2414,8 @@ impl Render for Notebook {
         };
         let remarks = (self.form.is_some() || self.in_gallery() && self.reader.is_none())
             .then(|| self.remarks_panel(cx))
-            .flatten();
+            .flatten()
+            .or_else(|| self.gathered_panel(cx));
         let root = div()
             .id("notebook")
             .track_focus(&self.focus_handle)

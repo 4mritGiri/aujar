@@ -11,6 +11,7 @@ pub mod diff;
 pub mod docx;
 pub mod epub;
 pub mod files;
+pub mod gathered;
 pub mod history;
 pub mod html;
 pub mod kits;
@@ -31,6 +32,8 @@ pub mod stock;
 pub mod sync;
 pub mod takeout;
 pub mod zip;
+
+pub use gathered::{Clip, ClipKind};
 
 use crate::{disk, new_id};
 use serde::{Deserialize, Serialize};
@@ -292,6 +295,9 @@ pub struct Note {
     pub locked: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub comments: Vec<Comment>,
+    /// The shelf beside its text.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gathered: Vec<Clip>,
     /// The block to go back to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub marked: Option<usize>,
@@ -336,6 +342,16 @@ impl Note {
             && self.text.trim().is_empty()
             && self.checks.iter().all(|check| check.text.trim().is_empty())
             && self.sketch.as_ref().is_none_or(sketch::Sketch::is_empty)
+            && self.gathered.is_empty()
+    }
+
+    /// The files it names, each as `files/<name>`: in its text and on its shelf.
+    pub(crate) fn files(&self) -> impl Iterator<Item = String> {
+        files::named(&self.text).chain(
+            self.gathered
+                .iter()
+                .flat_map(|clip| files::named(&clip.file)),
+        )
     }
 
     /// The titles this note links to, written `[[title]]`.
@@ -459,7 +475,17 @@ impl Note {
 
     /// Whether every word of `query` is somewhere in the note. `#work` looks at labels only.
     pub fn matches(&self, query: &str) -> bool {
-        let text = self.plain_text().to_lowercase();
+        let mut text = self.plain_text().to_lowercase();
+
+        for part in self
+            .gathered
+            .iter()
+            .flat_map(|clip| [&clip.text, &clip.name, &clip.from])
+        {
+            text.push('\n');
+            text.push_str(&part.to_lowercase());
+        }
+
         let labels: Vec<String> = self.labels.iter().map(|l| l.to_lowercase()).collect();
 
         query.to_lowercase().split_whitespace().all(|word| {

@@ -3,7 +3,7 @@
 
 use super::Notebook;
 use crate::theme::rounded_px;
-use aujar_vault::notes::{NoteKind, blocks, files};
+use aujar_vault::notes::{Note, NoteKind, blocks, files};
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Image, ImageFormat, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent,
@@ -97,6 +97,13 @@ pub(super) fn shots(note: &str, text: &str) -> Vec<Shot> {
             _ => None,
         })
         .collect()
+}
+
+/// The same picture on the note's shelf.
+fn swap_gathered(note: &mut Note, old: &str, new: &str) {
+    for clip in note.gathered.iter_mut().filter(|clip| clip.file == old) {
+        new.clone_into(&mut clip.file);
+    }
 }
 
 /// `picture` as the bytes of a file that ends like `path`; PNG for those that are not written.
@@ -547,6 +554,8 @@ impl Notebook {
                     if note.kind != NoteKind::Database {
                         note.text = note.text.replace(&shot.path, &new);
                     }
+
+                    swap_gathered(note, &shot.path, &new);
                 })
                 .map_err(|error| error.to_string())?;
 
@@ -557,6 +566,11 @@ impl Notebook {
 
         if open {
             self.saw_note();
+
+            if let Some(form) = self.form.as_mut() {
+                swap_gathered(&mut form.note, &shot.path, &new);
+            }
+
             self.swap_picture(&shot.path, &new, cx);
         }
 

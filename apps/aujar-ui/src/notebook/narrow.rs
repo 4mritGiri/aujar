@@ -50,7 +50,8 @@ impl Notebook {
 
     /// One step out, as Escape does: from a note to its folder, from there to the one around it.
     fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.remarks.take().is_some() {
+        if self.remarks.take().is_some() || (self.form.is_some() && self.gathered.take().is_some())
+        {
             // The note is under them.
         } else if self.prefs.is_some() {
             self.close_prefs(window, cx);

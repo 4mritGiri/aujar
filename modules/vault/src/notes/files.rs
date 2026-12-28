@@ -86,7 +86,11 @@ pub fn prune(notes_file: &Path, notes: &[Note]) {
     let Ok(files) = fs::read_dir(folder(notes_file)) else {
         return;
     };
-    let mut texts: Vec<String> = notes.iter().map(|note| note.text.clone()).collect();
+    let mut texts: Vec<String> = notes
+        .iter()
+        .map(|note| note.text.clone())
+        .chain(notes.iter().flat_map(Note::files))
+        .collect();
 
     if let Ok(versions) = fs::read_dir(super::history::folder(notes_file)) {
         for version in versions.flatten() {
@@ -145,9 +149,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let notes = dir.path().join("notes.json");
         let old = std::time::SystemTime::now() - 3 * YOUNG;
-        let [named, unnamed, young] = [0, 1, 2].map(|_| keep(&notes, "a.png", b"x").unwrap());
+        let [named, unnamed, shelved, young] = [0; 4].map(|_| keep(&notes, "a.png", b"x").unwrap());
 
-        for path in [&named, &unnamed] {
+        for path in [&named, &unnamed, &shelved] {
             fs::File::options()
                 .write(true)
                 .open(find(&notes, path).unwrap())
@@ -160,13 +164,15 @@ mod tests {
             &notes,
             &[Note {
                 text: format!("![]({named})"),
+                gathered: vec![super::super::Clip::file(&shelved, "", "", 1).unwrap()],
                 ..Note::default()
             }],
         );
 
         let there = |path: &str| find(&notes, path).unwrap().exists();
 
-        assert!(there(&named) && !there(&unnamed) && there(&young));
+        assert!(there(&named) && !there(&unnamed));
+        assert!(there(&shelved) && there(&young));
     }
 }
 

@@ -4,8 +4,8 @@
 //! taken to one with [`Phone::adopt`].
 
 use super::{
-    Folders, Gone, Held, Place, Record, Result, Round, Seen, Sheet, State, Store, SyncError,
-    VERSION, bytes_of, check_code, hex, is_plain, open_key, read_code,
+    Folders, Gone, Held, PLAIN, Place, Record, Result, Round, Seen, Sheet, State, Store, SyncError,
+    bytes_of, check_code, hex, is_plain, open_key, read_code, version_of,
 };
 use crate::{
     Secret, new_id,
@@ -124,7 +124,7 @@ impl Phone {
         };
         let mut sheet = kept.sheet;
 
-        sheet.version = VERSION;
+        sheet.version = PLAIN;
         sheet.name = name.trim().chars().take(60).collect();
 
         Ok(Self {
@@ -374,6 +374,8 @@ impl Phone {
                 });
             }
         }
+
+        self.state.sheet.version = version_of(&self.notes);
 
         let device = &self.state.device;
         let is_there = self.store.open(device, &self.store.sheet(device)).is_some();

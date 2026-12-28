@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Notes: gather things beside a note.** A shelf next to the text (Alt+G) keeps words, links, pictures and files for it,
+  with the web page or folder they are from. Drag them into the text when you need them. It syncs with the note;
+  computers and phones that sync have to be updated first.
 - **Notes: templates for what you do.** An empty Home asks what you will use it for: student, teacher, business, story
   writer, script writer, anime and manga, or everyday notes. Its 32 templates are there on the computer and the phone.
 - **Notes: text at the left, in the middle or at the right.** Paragraphs and headings have *Align*, on the computer

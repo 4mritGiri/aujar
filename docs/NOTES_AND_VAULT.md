@@ -118,6 +118,7 @@ the window narrow or wide while you write.
 | Ctrl+, | Settings |
 | Ctrl+L | Lock or unlock the vault |
 | Alt+S | The stash: scraps of text, each can become a note |
+| Alt+G | What was gathered for the open note |
 | Shift+Esc | Hide everything and lock the vault. Any key brings the window back |
 | Ctrl+/ | All shortcuts |
 | Ctrl+T, Ctrl+Tab, Ctrl+W | New tab, next tab, close the tab (the last one: the window) |
@@ -196,6 +197,13 @@ read and try things in.
   comment. Reply, react with an emoji, edit, delete, or resolve it with the check mark; *Resolved*
   over them shows those again. The name is that of your account on this computer. They sync with the
   note, and are not part of what is exported.
+- **Gathered** (the tray over a note, or Alt+G): a shelf beside the text for what you collect for it.
+  Paste there with Ctrl+V, drop files, or select words in a document and right-click › *Move to
+  Gathered*. Each thing says when and where it is from: the web page (Firefox and Chrome on Linux tell it; click
+  it to go there), or the folder of a file. Drag one into the text, or use the arrow on it: it stays
+  on the shelf. Click a picture, file or link to open it, and a long text to see all of it. The
+  shelf is kept and synced with the note, and searched, but is not part of the exported text.
+  Words cannot be dragged in from another application: copy and paste them.
 - **Lock** a note or its folder and it cannot be typed in, moved or deleted until it is unlocked.
   That is against mistakes. It is not encryption: put private text in the vault.
 - **Pictures**: in a document, click one to pick it: drag its corners, or use the tools over it
@@ -434,6 +442,8 @@ once a minute. How long it takes to arrive depends on what carries the folder.
 - Not synced: earlier versions of notes, the stash, and which notes are on the desktop
 - **The switch** at the top of Settings › Sync ends it on one computer; its notes stay. Delete the folder `Aujar Sync` yourself when no
   computer uses it any more
+- Once a note has something on its shelf (*Gathered*), computers and phones with an Aujar from before
+  it stop syncing until they are updated: they would take the shelf off
 - All computers need the same version of Aujar, or one that is close: an older one says when it
   has to be updated
 
@@ -613,7 +623,7 @@ In the menu of a note, *Print or save as PDF* and *Save as an e-book* make files
 a chapter each. In the Android app, files also come from other apps with *Open with* and *Share*. All of this happens on
 the phone.
 
-Not on the phone: the vault, the map of links, the stash, the picture editor and import from Google Keep. *Stay
+Not on the phone: the vault, what was gathered for a note (it stays with the note), the map of links, the stash, the picture editor and import from Google Keep. *Stay
 signed in on this phone* keeps the key there; without it the password is asked each time.
 
 Android takes an update of the app only when it is signed with the same key as before. Without a key of your own,

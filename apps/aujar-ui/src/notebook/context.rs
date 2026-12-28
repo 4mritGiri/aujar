@@ -241,6 +241,18 @@ impl Notebook {
             return rows;
         }
 
+        if words || blocks {
+            rows.push(
+                self.context_row(
+                    ("Move to Gathered", "icons/inbox.svg"),
+                    "",
+                    |this, window, cx| this.gather_picked(window, cx),
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+
         let kind = doc.pieces.get(at).map(|piece| piece.kind.clone());
 
         rows.push(self.menu_line());

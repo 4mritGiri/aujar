@@ -342,6 +342,57 @@ fn pictures_come_along_and_may_come_later() {
 }
 
 #[test]
+fn the_shelf_of_a_note_comes_along_with_its_files() {
+    use crate::notes::Clip;
+
+    let cloud = tempfile::tempdir().unwrap();
+    let (a, b) = (
+        Computer::new("Laptop", cloud.path()),
+        Computer::new("Desk", cloud.path()),
+    );
+    let version = |of: &Computer| State::load(&of.file()).unwrap().sheet.version;
+    let id = a.add("a trip", 1);
+
+    settle(&[&a, &b], 1);
+    // An Aujar without shelves can go on.
+    assert_eq!((version(&a), version(&b)), (PLAIN, PLAIN));
+
+    let file = files::keep(&a.file(), "map.pdf", b"a map").unwrap();
+    let map = Clip::file(&file, "map.pdf", "~/Downloads", 2).unwrap();
+    let words = Clip::text("a hotel", "https://example.com", 3)
+        .unwrap()
+        .unwrap();
+
+    a.notes()
+        .edit(&id, None, |note| note.gathered.push(map.clone()))
+        .unwrap();
+    b.notes()
+        .edit(&id, None, |note| note.gathered.push(words.clone()))
+        .unwrap();
+    settle(&[&a, &b], 4);
+
+    for computer in [&a, &b] {
+        assert_eq!(
+            computer.notes().get(&id).unwrap().gathered,
+            [map.clone(), words.clone()]
+        );
+        // Otherwise an older one would take it for a shelf that was cleared.
+        assert_eq!(version(computer), VERSION);
+    }
+
+    let there = files::find(&b.file(), &file).unwrap();
+
+    assert_eq!(fs::read(there).unwrap(), b"a map");
+
+    b.notes()
+        .edit(&id, None, |note| note.gathered.clear())
+        .unwrap();
+    settle(&[&a, &b], 5);
+    assert!(a.notes().get(&id).unwrap().gathered.is_empty());
+    assert_eq!(version(&a), PLAIN);
+}
+
+#[test]
 fn nothing_in_the_folder_can_be_read() {
     let cloud = tempfile::tempdir().unwrap();
     let a = Computer::new("Laptop", cloud.path());

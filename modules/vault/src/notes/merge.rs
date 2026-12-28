@@ -4,7 +4,9 @@
 //! the versions is from here. What cannot be put together is never dropped: it comes back as a
 //! note of its own.
 
-use super::{Check, Comment, Note, NoteKind, Place, board::Board, database::Database, diff};
+use super::{
+    Check, Comment, Note, NoteKind, Place, board::Board, database::Database, diff, gathered,
+};
 use serde_json::{Map, Value, json};
 use std::{
     cmp::Ordering,
@@ -93,6 +95,7 @@ fn without_base(a: &Note, b: &Note) -> Merged {
     }
 
     note.comments = comments(&[], &a.comments, &b.comments);
+    note.gathered = gathered::merge(&[], &a.gathered, &b.gathered);
 
     // One that was not thrown away is still wanted.
     if a.place == Place::Trash {
@@ -142,6 +145,7 @@ fn with_base(base: &Note, a: &Note, b: &Note) -> Merged {
         a.checks.clone()
     });
     note.comments = comments(&base.comments, &a.comments, &b.comments);
+    note.gathered = gathered::merge(&base.gathered, &a.gathered, &b.gathered);
     note.labels = sets(&base.labels, &a.labels, &b.labels);
 
     // Thrown away on one computer and written in on the other: it is still wanted.

@@ -115,7 +115,7 @@ impl Overlays {
 type Act = fn(&mut Notebook, &mut Window, &mut Context<Notebook>);
 
 /// What the palette can do: the name, its shortcut, and the thing itself.
-const COMMANDS: [(&str, &str, Act); 52] = [
+const COMMANDS: [(&str, &str, Act); 53] = [
     ("New Quick Note", "Ctrl+N", |this, window, cx| {
         this.create(false, window, cx);
     }),
@@ -208,6 +208,13 @@ const COMMANDS: [(&str, &str, Act); 52] = [
     }),
     ("Toggle Stash", "Alt+S", |this, window, cx| {
         this.toggle_stash(window, cx);
+    }),
+    ("Toggle Gathered", "Alt+G", |this, window, cx| {
+        if this.form.is_some() {
+            this.toggle_gathered(window, cx);
+        } else {
+            this.fail("Open a note first: each has a shelf of its own");
+        }
     }),
     ("Split Right", "", |this, window, cx| {
         this.split_tab(this.tab, super::layout::Side::Right, window, cx);
@@ -310,7 +317,7 @@ const COMMANDS: [(&str, &str, Act); 52] = [
 ];
 
 /// The window's shortcuts.
-pub(super) const KEYS: [(&str, &str); 30] = [
+pub(super) const KEYS: [(&str, &str); 31] = [
     ("Command palette", "Ctrl+K"),
     ("New quick note", "Ctrl+N"),
     ("New login", "Ctrl+Shift+N"),
@@ -325,6 +332,7 @@ pub(super) const KEYS: [(&str, &str); 30] = [
     ("Show or hide the sidebar", "Ctrl+Alt+B"),
     ("Settings", "Ctrl+,"),
     ("Stash", "Alt+S"),
+    ("Gathered for this note", "Alt+G"),
     ("Lock or unlock the vault", "Ctrl+L"),
     ("Hide everything", "Shift+Esc"),
     ("Bold, italic, underline (in a note)", "Ctrl+B, I, U"),
