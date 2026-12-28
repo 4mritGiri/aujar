@@ -23,7 +23,7 @@ tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # The OCR built into Windows 10/11 (Windows.Media.Ocr).
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Foundation",
     "Foundation_Collections",
     "Globalization",
